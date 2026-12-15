@@ -254,6 +254,17 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		fail(w, 401, "invalid_key")
 		return
 	}
+	switch r.Header.Get("X-Nexus-Context") {
+	case "", "off":
+	case "window":
+		if !window(&c, w) {
+			fail(w, 400, "invalid_context")
+			return
+		}
+	default:
+		fail(w, 400, "invalid_context")
+		return
+	}
 	if openAIWorkspace() && route.Provider == "openai" && (len(c.Messages) > 32 || !withinInputLimit(c)) {
 		fail(w, 400, "invalid_request")
 		return
@@ -525,44 +536,45 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for name, value := range map[string]int64{
-		"decision_errors_total":     lostDecisions.Load(),
-		"redis_errors_total":        cacheFaults.Load(),
-		"merged_total":              merged.Load(),
-		"rollback_active":           rollback,
-		"workers_online":            onlineWorkers(),
-		"vector_hits_total":         vectorHits.Load(),
-		"vector_errors_total":       vectorErrors.Load(),
-		"embedding_tokens_total":    embeddingTokens.Load(),
-		"lease_reclaimed_total":     reclaimed.Load(),
-		"batch_retries_total":       jobRetries.Load(),
-		"batch_unknown_total":       jobUnknown.Load(),
-		"cache_hits_total":          hits.Load(),
-		"cache_misses_total":        misses.Load(),
-		"cache_evictions_total":     evicted.Load(),
-		"cache_saved_tokens_total":  savedTokens.Load(),
-		"cache_saved_nanousd_total": savedNano.Load(),
-		"cache_unpriced_hits_total": unpriced.Load(),
-		"smart_routes_total":        smartCalls.Load(),
-		"no_replica_total":          noReplica.Load(),
-		"circuit_open_total":        opens.Load(),
-		"circuit_blocked_total":     blocked.Load(),
-		"quota_denied_total":        quotaDenied.Load(),
-		"active":                    int64(gate.count()),
-		"completed_total":           completed.Load(),
-		"rejected_total":            rejected.Load(),
-		"cancelled_total":           cancelled.Load(),
-		"failed_total":              failed.Load(),
-		"unknown_total":             unknown.Load(),
-		"release_errors_total":      releaseErrors.Load(),
-		"usage_started":             inProgress.Load(),
-		"usage_isolated":            isolated.Load(),
-		"usage_oldest_seconds":      oldestReady.Load(),
-		"batch_queue_age_seconds":   batchQueueAge.Load(),
-		"batch_queued":              batchQueued.Load(),
-		"pending":                   backlog.Load(),
-		"policy":                    v,
-		"storage_errors_total":      storeErrors.Load(),
-		"conflicts_total":           conflicts.Load(),
+		"context_trimmed_bytes_total": trimmedBytes.Load(),
+		"decision_errors_total":       lostDecisions.Load(),
+		"redis_errors_total":          cacheFaults.Load(),
+		"merged_total":                merged.Load(),
+		"rollback_active":             rollback,
+		"workers_online":              onlineWorkers(),
+		"vector_hits_total":           vectorHits.Load(),
+		"vector_errors_total":         vectorErrors.Load(),
+		"embedding_tokens_total":      embeddingTokens.Load(),
+		"lease_reclaimed_total":       reclaimed.Load(),
+		"batch_retries_total":         jobRetries.Load(),
+		"batch_unknown_total":         jobUnknown.Load(),
+		"cache_hits_total":            hits.Load(),
+		"cache_misses_total":          misses.Load(),
+		"cache_evictions_total":       evicted.Load(),
+		"cache_saved_tokens_total":    savedTokens.Load(),
+		"cache_saved_nanousd_total":   savedNano.Load(),
+		"cache_unpriced_hits_total":   unpriced.Load(),
+		"smart_routes_total":          smartCalls.Load(),
+		"no_replica_total":            noReplica.Load(),
+		"circuit_open_total":          opens.Load(),
+		"circuit_blocked_total":       blocked.Load(),
+		"quota_denied_total":          quotaDenied.Load(),
+		"active":                      int64(gate.count()),
+		"completed_total":             completed.Load(),
+		"rejected_total":              rejected.Load(),
+		"cancelled_total":             cancelled.Load(),
+		"failed_total":                failed.Load(),
+		"unknown_total":               unknown.Load(),
+		"release_errors_total":        releaseErrors.Load(),
+		"usage_started":               inProgress.Load(),
+		"usage_isolated":              isolated.Load(),
+		"usage_oldest_seconds":        oldestReady.Load(),
+		"batch_queue_age_seconds":     batchQueueAge.Load(),
+		"batch_queued":                batchQueued.Load(),
+		"pending":                     backlog.Load(),
+		"policy":                      v,
+		"storage_errors_total":        storeErrors.Load(),
+		"conflicts_total":             conflicts.Load(),
 	} {
 		fmt.Fprintf(w, "nexus_%s %d\n", name, value)
 	}

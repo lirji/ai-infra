@@ -92,7 +92,7 @@ var categories = []struct {
 	pattern *regexp.Regexp
 }{
 	{"分布式", regexp.MustCompile("(?i)分布式|共识|副本|仲裁|kafka|选举|节点|任务均分|raft")},
-	{"SQL", regexp.MustCompile("(?i)sql|select |join |count[(]|limit |索引")},
+	{"SQL", regexp.MustCompile("(?i)sql|select |join |count[(]|limit |索引|表.{0,50}查询|group by|having ")},
 	{"Java", regexp.MustCompile("(?i)java|jvm|spring|intstream")},
 	{"摘要", regexp.MustCompile("总结|摘要|概括|归纳")},
 	{"信息提取", regexp.MustCompile("提取|抽取")},

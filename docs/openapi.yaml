@@ -22,6 +22,10 @@ paths:
         - name: X-Nexus-Route
           in: header
           schema: {type: string, enum: [default, auto]}
+        - name: X-Nexus-Context
+          in: header
+          description: window 保留前置系统指令、第一轮、最近三轮与当前问题，要求历史按用户与助手交替出现
+          schema: {type: string, enum: ['off', window], default: 'off'}
         - name: X-Nexus-Prompt
           in: header
           schema: {type: string, enum: ['off', active]}
@@ -64,6 +68,12 @@ paths:
               schema: {type: integer}
             X-Prompt-Version:
               schema: {type: integer}
+            X-Context-Dropped-Bytes:
+              description: 本次请求裁剪的正文 UTF-8 字节数
+              schema: {type: integer, minimum: 0}
+            X-Context-Messages:
+              description: 裁剪后且注入项目提示词前的消息数
+              schema: {type: integer, minimum: 1}
             X-Cache-Source:
               schema: {type: string, enum: [memory, redis, merged, pgvector, fallback]}
             X-Vector-Similarity:
