@@ -1,6 +1,6 @@
 # Ai-Infra · NexusAI
 
-最新实施与验证见[费用结算、质量门禁和服务端记忆](docs/OPERATING_LOOP.md)。
+[租户和权限管理 · RBAC 与 ABAC](docs/TENANCY.md) · [费用结算、质量门禁和服务端记忆](docs/OPERATING_LOOP.md)。
 
 [五项升级验收与已知限制](docs/ASSURANCE.md) · [运营控制台与万题实测](docs/SCALE.md) · 分布式调度、真实评测、路由回放、会话摘要、成本和告警处置。
 
