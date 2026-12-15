@@ -1,5 +1,10 @@
 # Ai-Infra 进度
 
+2026-12-15｜OpenAI 专用联调
+
+- 按最新要求，后续真实模型使用 OpenAI，不再运行 Qwen。已有其他渠道兼容代码和历史记录保留。常规启动仍使用 mock。
+- `scripts/nexus openai-probe` 两次真实请求均通过，结果见[实测记录](docs/FLEET_RESULTS.md#openai-联调)。长前缀缓存测试须另定请求规模和额度。
+
 2026-12-15｜多副本、集群与硬件实验
 
 - V1 已补验 OpenAI 普通响应、Prometheus 三目标和 Grafana 十面板。运行时仅启用 mock。百炼无地域配置和 Key。

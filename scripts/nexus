@@ -22,6 +22,12 @@ wait_for_stack(){
   return 1
 }
 case "${1:-help}" in
+ openai-probe)
+   : "${OPENAI_API_KEY:?需要 OPENAI_API_KEY}"
+   unset NEXUS_JSON_ONLY NEXUS_STREAM_ONLY
+   cd gateway
+   NEXUS_SMOKE=openai go test -count=1 -run '^TestLive$' -v
+   ;;
  build)
    command -v go >/dev/null || { echo '请安装 Go 1.27.5 或放到 .local/go/bin'; exit 1; }
    mvn -B package
@@ -56,5 +62,5 @@ case "${1:-help}" in
  drill) python3 scripts/process.py stop operator; python3 cluster/drill.py;;
  bench) wait_for_stack; python3 tests/benchmark.py;;
  recovery) wait_for_stack; python3 tests/recovery.py;;
- *) echo 'scripts/nexus build | up | status | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|ollama|vllm|sglang';;
+ *) echo 'scripts/nexus openai-probe | build | up | status | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|ollama|vllm|sglang';;
 esac

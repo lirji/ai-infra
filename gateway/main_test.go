@@ -114,9 +114,16 @@ func TestLive(t *testing.T) {
 	}
 	for _, stream := range modes {
 		w := simulate(stream)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), alias) || !strings.Contains(w.Body.String(), "OK") || stream && !strings.Contains(w.Body.String(), "[DONE]") {
+		if w.Code != 200 || !validProbe(w.Body.String(), stream) {
 			t.Fatalf("provider=%s stream=%v status=%d", p, stream, w.Code)
 		}
-		t.Logf("provider=%s model=%s stream=%v status=%d", p, model, stream, w.Code)
+		// 与网关持久化的终态对照，缺失用量不能按零计。
+		id := w.Header().Get("X-Request-Id")
+		data, err := os.ReadFile(filepath.Join(dir, id+".ready"))
+		var e Event
+		if err != nil || json.Unmarshal(data, &e) != nil || e.ID != id || e.Outcome != "SUCCEEDED" || e.Input == nil || e.Output == nil || e.First == nil || *e.First > e.Duration {
+			t.Fatal("请求终态、耗时或用量不完整")
+		}
+		t.Logf("provider=%s model=%s stream=%v status=%d request=%s first_content_ms=%d duration_ms=%d input_tokens=%d output_tokens=%d finish=stop", p, model, stream, w.Code, id, *e.First, e.Duration, *e.Input, *e.Output)
 	}
 }
