@@ -56,7 +56,17 @@
  <select id="unknown" resultType="map">
  select id,started,model,pending,outcome from spend_line where project=#{p} and estimated_usd is null order by started desc limit 200
  </select>
- <select id="invoices" resultType="map">select * from billing_compare where project=#{p} order by billed desc,model limit 200</select>
+ <select id="invoices" resultType="map">select * from billing_compare where project=#{p} order by billed desc,model,kind limit 200</select>
+ <select id="periods" resultType="map">
+ select span,period::text billed,lines,estimate,invoice usd,exceptions,incomplete,differences,missing_invoice,
+ missing_estimate,unresolved,delta from billing_period where project=#{p} order by period desc,span
+ </select>
+ <select id="lines" resultType="map">
+ select billed::text billed,model,kind,estimate,usd,unresolved,status,delta from billing_compare
+ where project=#{p} and billed>=#{start} and billed &lt; #{end}
+ and (#{filter}='ALL' or (#{filter}='EXCEPTION' and status!='MATCH') or status=#{filter})
+ order by billed desc,model,kind limit 9 offset #{offset}
+ </select>
  <select id="patterns" resultType="map">
  select node,source,count(*) calls,count(*) filter(where status>=400) errors,round(avg(duration)) ms,
  sum(saved)/1000000000.0 saved from decision_log where project=#{p} and created>now()-interval '24 hours' group by node,source order by node,calls desc

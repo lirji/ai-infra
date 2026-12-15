@@ -15,6 +15,8 @@ public interface OpsMapper {
     List<Map<String,Object>> daily(int p);
     List<Map<String,Object>> unknown(int p);
     List<Map<String,Object>> invoices(int p);
+    List<Map<String,Object>> periods(int p);
+    List<Map<String,Object>> lines(int p,java.time.LocalDate start,java.time.LocalDate end,String filter,int offset);
     List<Map<String,Object>> patterns(int p);
     List<Map<String,Object>> routes(int p);
     List<Map<String,Object>> feedback(int p);

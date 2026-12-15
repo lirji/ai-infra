@@ -14,8 +14,5 @@ begin
  then raise exception '已有不同金额，拒绝自动覆盖'; end if;
 end $$;
 select json_build_object('lines',coalesce((select json_agg(t) from billing_compare t),'[]'),
- 'periods',coalesce((select json_agg(v) from (
- select project,span,date_trunc(span,billed::timestamp)::date period,sum(estimate) estimate,
- sum(usd) invoice,count(*) filter(where status!='MATCH') exceptions
- from billing_compare cross join (values('day'),('week'),('month')) as windows(span) group by 1,2,3 order by 3 desc)v),'[]'));
+ 'periods',coalesce((select json_agg(v order by period desc,project,span) from billing_period v),'[]'));
 commit;

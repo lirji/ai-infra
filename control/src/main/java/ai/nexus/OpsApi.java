@@ -37,11 +37,34 @@ public class OpsApi {
         if("quality".equals(area))return Map.of("result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
         if (!("billing".equals(area)&&"finance".equals(user.getName())))admin(user,p);
         return switch(area){
-          case "billing" -> Map.of("costs",data.costs(p),"daily",data.daily(p),"pending",data.unknown(p),"invoices",data.invoices(p));
+          case "billing" -> Map.of("costs",data.costs(p),"daily",data.daily(p),"pending",data.unknown(p),"invoices",data.invoices(p),"periods",data.periods(p));
           case "access" -> Map.of("owners",data.owners(p),"history",data.history(p));
           case "incidents" -> Map.of("incidents",data.incidents(p),"dead",data.dead(p));
           default -> throw new org.springframework.web.server.ResponseStatusException(NOT_FOUND);
         };
+    }
+    /** 将明细限制在同一项目、一个自然周期内。多取一行判断是否还有下一页。 */
+    @GetMapping("/billing/lines")
+    public Map<String,Object> lines(Principal user,@PathVariable int p,
+        @RequestParam String span,@RequestParam java.time.LocalDate start,
+        @RequestParam(defaultValue="ALL") String filter,@RequestParam(defaultValue="1") int page){
+        api.access(user,p);
+        if(!"finance".equals(user.getName()))admin(user,p);
+        Api.require(page>=1 && page<=1000000 && Set.of("ALL","EXCEPTION","INCOMPLETE","DIFFERENCE").contains(filter),BAD_REQUEST);
+        java.time.LocalDate end=switch(span){
+            case "day" -> start.plusDays(1);
+            case "week" -> {
+                Api.require(start.getDayOfWeek()==java.time.DayOfWeek.MONDAY,BAD_REQUEST);
+                yield start.plusWeeks(1);
+            }
+            case "month" -> {
+                Api.require(start.getDayOfMonth()==1,BAD_REQUEST);
+                yield start.plusMonths(1);
+            }
+            default -> throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);
+        };
+        var rows=data.lines(p,start,end,filter,(page-1)*8);
+        return Map.of("rows",rows.subList(0,Math.min(rows.size(),8)),"more",rows.size()>8);
     }
     /** 确认误命中后递增项目缓存版本，旧记录自然过期，拒绝重复提交。 */
     @PostMapping(value="/reject/{id}",headers="X-Nexus=console")

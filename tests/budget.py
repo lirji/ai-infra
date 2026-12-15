@@ -152,6 +152,48 @@ def run():
             values=check.manage("/ops/billing",user="finance")["invoices"]
             assert len(values)==1 and values[0]["usd"]==0.000001234 and values[0]["status"]=="INCOMPLETE"
             print("invoice duplicate, missing usage and conflicting amount OK")
+            # 跨年周、超过旧明细上限的同一天、正负差额抵消，均需保留异常。
+            sql="""insert into invoice_line(project,billed,model,kind,usd,digest)
+                select 2,date '2025-12-31','m'||lpad(i::text,3,'0'),'chat',0.01,repeat('a',64)
+                from generate_series(1,211)i;
+                insert into embedding_day(project,billed,model,tokens,unresolved) values
+                (2,'2025-12-01','a',100,0),(2,'2025-12-01','b',100,0);
+                insert into invoice_line(project,billed,model,kind,usd,digest) values
+                (2,'2025-12-01','a','embedding',0.000003,repeat('a',64)),
+                (2,'2025-12-01','b','embedding',0.000001,repeat('a',64));"""
+            subprocess.run(docker+["psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","nexus","-d",db],input=sql.encode(),check=True)
+            summary=check.manage("/ops/billing",user="finance")
+            assert len(summary["invoices"])==200
+            periods={(r["span"],r["billed"]):r for r in summary["periods"]}
+            week=periods["week","2025-12-29"]
+            assert week["lines"]==212 and week["incomplete"]==212 and week["usd"]==2.110001234 and week.get("delta") is None
+            day=periods["day","2025-12-01"]
+            assert day["delta"]==0 and day["differences"]==day["exceptions"]==2
+            assert periods["month","2025-12-01"]["lines"]==213
+            path="/ops/billing/lines?span=week&start=2025-12-29"
+            check.manage(path,user="viewer",status=403)
+            check.manage(path,user="team",status=403)
+            check.manage(path,user="finance",p=1,status=403)
+            for bad in (path+"&page=0",path+"&filter=BAD",path.replace("29","30"),path.replace("week","month")):
+                check.manage(bad,user="finance",status=400)
+            found=[]
+            for page in range(1,28):
+                part=check.manage(path+"&filter=EXCEPTION&page="+str(page),user="finance")
+                assert part["more"]==(page<27)
+                found.extend(r["model"] for r in part["rows"])
+            assert len(found)==len(set(found))==212
+            assert not check.manage(path+"&filter=DIFFERENCE",user="finance")["rows"]
+            import sys
+            sys.path.insert(0,str(Path("scripts").resolve()))
+            from billing import preview_sql
+            rows=[dict(project=2,day="2025-12-31",model=name,kind="chat",currency="USD",usd=amount)
+                  for name,amount in [("m001","0.01"),("m002","0.011"),("unseen","0")]]
+            result=subprocess.run(docker+["psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","nexus","-d",db],
+                input=preview_sql(rows).encode(),check=True,capture_output=True)
+            report=json.loads(result.stdout)
+            assert report["new"]==report["unchanged"]==report["conflicts"]==1
+            assert check.manage("/ops/billing",user="finance")["periods"]==summary["periods"]
+            print("read-only preview, full periods, cross-year, offsetting differences, paging and access OK")
             rid=str(uuid.uuid4())
             event=str(uuid.uuid4())
             sql=f"""insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,similarity)

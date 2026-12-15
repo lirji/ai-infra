@@ -17,3 +17,25 @@ for rows,invoice in [([l,l],[bill]),([l],[bill,bill]),([l],[dict(bill,usd="NaN")
     except ValueError:continue
     raise AssertionError("错误账单被接受")
 print("reconciliation OK")
+
+from billing import payload
+from tempfile import TemporaryDirectory
+from datetime import datetime,timezone,timedelta
+header="project,day,model,kind,currency,usd"
+with TemporaryDirectory() as tmp:
+    f=Path(tmp)/"invoice.csv"
+    good="1,2020-01-01,gpt-4.1,chat,USD,0.000000001"
+    f.write_text("\ufeff"+header+"\n"+good)
+    assert payload(f)[0][0]["usd"]=="0.000000001"
+    tomorrow=(datetime.now(timezone.utc).date()+timedelta(days=1)).isoformat()
+    for text in [header+",usd\n"+good+",2",header+"\n"+good+"\n"+good,
+        header+"\n"+good.replace("2020-01-01",tomorrow),
+        header+"\n"+good.replace("gpt-4.1"," gpt-4.1"),
+        header+"\n"+good.replace("2020-01-01","20200101"),
+        *(header+"\n"+good.rsplit(",",1)[0]+","+amount for amount in
+          ["0.0000000001","-1","1e-9","1_000","NaN","100000000000",""])]:
+        f.write_text(text)
+        try:payload(f)
+        except ValueError:continue
+        raise AssertionError("不合规 CSV 通过")
+print("invoice CSV field, date and decimal validation OK")
