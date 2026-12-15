@@ -40,6 +40,34 @@ try {
     assert.equal(await range.inputValue(), "3");
     await visit("提示词版本", "quality");
     await visit("费用对账", "billing");
+    await page.locator(".operations .ant-select-selector").click();
+    await page
+      .locator(".ant-select-item-option")
+      .filter({ hasText: "月报" })
+      .click();
+    await page
+      .locator(".periods button")
+      .filter({ hasText: "查看明细" })
+      .first()
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText(/月报明细/).waitFor();
+    await dialog.locator(".ant-table-row").first().waitFor();
+    await dialog.locator(".ant-select-selector").click();
+    const filtered = page.waitForResponse((r) =>
+      r.url().includes("filter=EXCEPTION"),
+    );
+    await page
+      .locator(".ant-select-item-option")
+      .filter({ hasText: "仅异常" })
+      .click();
+    assert.equal((await filtered).status(), 200);
+    await dialog
+      .locator(".ant-table-row,.ant-table-placeholder")
+      .first()
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     await visit("告警处置", "incidents");
     await visit("组织与审计", "access");
     await page

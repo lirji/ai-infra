@@ -28,6 +28,12 @@ const time = (s: string) =>
   new Date(s).toLocaleString("zh-CN", { hour12: false });
 const labels: Row = {
   exceptions: "异常行",
+  lines: "明细数",
+  incomplete: "资料不全",
+  differences: "金额不符",
+  missing_invoice: "缺账单",
+  missing_estimate: "缺估算",
+  invoice: "账单 USD",
   similarity: "相似度",
   threshold: "实际阈值",
   topic_hash: "主题簇",
@@ -120,6 +126,22 @@ function grid(
             ) : ["started", "opened", "created", "expires"].includes(k) &&
               typeof v === "string" ? (
               time(v)
+            ) : k === "status" ? (
+              <Tag
+                color={
+                  v === "MATCH"
+                    ? "green"
+                    : v === "DIFFERENCE"
+                      ? "red"
+                      : "orange"
+                }
+              >
+                {{
+                  MATCH: "已匹配",
+                  INCOMPLETE: "资料不全",
+                  DIFFERENCE: "金额不符",
+                }[String(v)] || v}
+              </Tag>
             ) : k === "billed" ? (
               String(v).slice(0, 10)
             ) : k === "priority" ? (
@@ -132,6 +154,7 @@ function grid(
                 "amount",
                 "saved",
                 "usd",
+                "invoice",
                 "estimate",
                 "baseline",
                 "delta",
@@ -441,6 +464,7 @@ export default function Operations({
   restricted?: boolean;
   admin?: boolean;
 }) {
+  const [selected, openLines] = useState("");
   const [period, selectPeriod] = useState("day");
   const area = ["/", "/nodes", "/cache"].includes(path)
     ? "live"
@@ -504,25 +528,9 @@ export default function Operations({
       />
     );
   if (!d) return <Spin />;
-  const periods = new Map<string, Row>();
-  for (const row of d.invoices || []) {
-    const day = String(row.billed).slice(0, 10);
-    const start = new Date(day + "T00:00:00Z");
-    if (period === "week")
-      start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
-    const key =
-      period === "month" ? day.slice(0, 7) : start.toISOString().slice(0, 10);
-    const group = periods.get(key) || {
-      billed: key,
-      estimate: null,
-      usd: null,
-      exceptions: 0,
-    };
-    for (const k of ["estimate", "usd"])
-      if (row[k] != null) group[k] = (group[k] || 0) + row[k];
-    if (row.status !== "MATCH") group.exceptions++;
-    periods.set(key, group);
-  }
+  const periods: Row[] = (d.periods || [])
+    .filter((r: Row) => r.span === period)
+    .map((r: Row) => ({ ...r, invoice: r.usd }));
   const closed = d.incidents?.filter((r: Row) => r.seconds != null) || [];
   const anomalies = d.daily?.filter(
     (r: Row, i: number) =>
@@ -577,10 +585,14 @@ export default function Operations({
               />
             )}
             <p>
-              最近 200 行中的已知金额，周报以周一为起始日。
+              按完整周期合计已知金额。周报从周一开始，资料不全时不计算差额。
               <Select
+                aria-label="报表周期"
                 value={period}
-                onChange={selectPeriod}
+                onChange={(v) => {
+                  selectPeriod(v);
+                  openLines("");
+                }}
                 options={[
                   { value: "day", label: "日报" },
                   { value: "week", label: "周报" },
@@ -588,15 +600,38 @@ export default function Operations({
                 ]}
               />
             </p>
-            {grid(
-              Array.from(periods.values()),
-              "billed estimate usd exceptions",
+            {d.periods ? (
+              <div key={period} className="periods">
+                {grid(
+                  periods,
+                  "billed lines estimate invoice delta incomplete differences unresolved missing_invoice missing_estimate",
+                  (r) => (
+                    <Button size="small" onClick={() => openLines(r.billed)}>
+                      查看明细
+                    </Button>
+                  ),
+                )}
+              </div>
+            ) : (
+              <Alert type="warning" message="当前服务尚未提供完整周期汇总" />
             )}
-            <h3>供应商账单明细</h3>
-            {grid(
-              d.invoices,
-              "billed model kind estimate usd delta unresolved status",
+            {selected && (
+              <BillingLines
+                key={period + selected}
+                base={base}
+                auth={auth}
+                span={period}
+                start={selected}
+                close={() => openLines("")}
+              />
             )}
+            <details>
+              <summary>最近 200 条账单明细</summary>
+              {grid(
+                d.invoices.map((r: Row) => ({ ...r, invoice: r.usd })),
+                "billed model kind estimate invoice delta unresolved status",
+              )}
+            </details>
           </section>
           <section>
             <h2>待核费用 · 最近 200 条</h2>
@@ -741,5 +776,93 @@ export default function Operations({
         )}
       </Modal>
     </div>
+  );
+}
+
+function BillingLines({
+  base,
+  auth,
+  span,
+  start,
+  close,
+}: {
+  base: string;
+  auth: string;
+  span: string;
+  start: string;
+  close: () => void;
+}) {
+  const [filter, change] = useState("ALL");
+  const [page, go] = useState(1);
+  const q = useQuery<{ rows: Row[]; more: boolean }>({
+    queryKey: ["billing-lines", base, span, start, filter, page],
+    queryFn: async ({ signal }) =>
+      (
+        await axios.get(base + "/ops/billing/lines", {
+          signal,
+          headers: { Authorization: auth, "X-Nexus": "console" },
+          params: { span, start, filter, page },
+          timeout: 6000,
+        })
+      ).data,
+  });
+  return (
+    <Modal
+      open
+      width={960}
+      title={
+        start +
+        " 起 · " +
+        { day: "日报", week: "周报", month: "月报" }[span] +
+        "明细"
+      }
+      onCancel={close}
+      footer={null}
+    >
+      <p>仅展示已知金额。缺账单、缺估算或存在待核用量的明细均归为资料不全。</p>
+      <Space wrap>
+        <Select
+          aria-label="对账状态"
+          style={{ width: 150 }}
+          value={filter}
+          onChange={(v) => {
+            change(v);
+            go(1);
+          }}
+          options={[
+            { value: "ALL", label: "全部明细" },
+            { value: "EXCEPTION", label: "仅异常" },
+            { value: "INCOMPLETE", label: "资料不全" },
+            { value: "DIFFERENCE", label: "金额不符" },
+          ]}
+        />
+        <Button
+          disabled={page <= 1 || q.isFetching}
+          onClick={() => go(page - 1)}
+        >
+          上一页
+        </Button>
+        第 {page} 页
+        <Button
+          disabled={!q.data?.more || q.isFetching}
+          onClick={() => go(page + 1)}
+        >
+          下一页
+        </Button>
+      </Space>
+      {q.isError ? (
+        <Alert
+          message="明细读取失败"
+          action={<Button onClick={() => q.refetch()}>重试</Button>}
+        />
+      ) : q.data ? (
+        grid(
+          q.data.rows.map((r) => ({ ...r, invoice: r.usd })),
+          "billed model kind estimate invoice delta unresolved status",
+        )
+      ) : (
+        <Spin />
+      )}
+    </Modal>
   );
 }
