@@ -34,6 +34,12 @@ def verify(BASE):
     admin("/fleet", dict(rule, daily_usd=0.00000001), 400)
     rule = admin("/fleet", dict(rule, daily_usd=0.0000600))
     assert not rule["strict"]
+    # 无评测时不能解除观察。无法解析或缺失开关也不能隐式开启换模。
+    policy=admin("/platform")["policy"]
+    assert not policy["ready"] and policy["shadow"]
+    admin("/platform/policy",dict(policy,shadow=False,run=str(uuid.uuid4())),409)
+    admin("/platform/policy",dict(policy,shadow=None),400)
+    admin("/platform/policy",policy)
     prompt=dict(body="第一版",version=0,percent=100)
     admin("/platform/prompt",dict(prompt,percent=20),409)
     admin("/platform/prompt",prompt)
@@ -112,7 +118,7 @@ def run():
     subprocess.run(docker+["createdb","-U","nexus",db], check=True)
     try:
         with open(".local/budget.log","w") as log:
-            service = subprocess.Popen(["java","-Xmx192m","-jar",".local/control.jar",
+            service = subprocess.Popen(["java","-Xmx192m","-jar","control/target/control-1.0-SNAPSHOT.jar",
                 f"--server.port={PORT}",f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:19432/{db}"],
                 env=env, stdout=log, stderr=log)
         try:

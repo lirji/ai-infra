@@ -41,15 +41,15 @@ public class PlatformApi {
         Api.require(page>=1 && page<=100 && category.length()<=20,BAD_REQUEST);
         return data.cases(p,run.toString(),category,(page-1)*20);
     }
-    public record Policy(int version,int gap,BigDecimal cutoff,boolean shadow,int warning){}
+    public record Policy(int version,int gap,BigDecimal cutoff,Boolean shadow,int warning,UUID run){}
     /** 比较版本，拒绝覆盖其他管理员的修改。 */
     @PostMapping(value="/policy",headers="X-Nexus=console")
     @Transactional
     public void policy(Principal user,@PathVariable int p,@RequestBody Policy r){
         admin(user,p);
-        Api.require(r.gap>=0&&r.gap<=20&&r.warning>=1&&r.warning<=100&&r.cutoff!=null&&r.cutoff.scale()<=4
+        Api.require(r.shadow!=null&&r.gap>=0&&r.gap<=20&&r.warning>=1&&r.warning<=100&&r.cutoff!=null&&r.cutoff.scale()<=4
             &&r.cutoff.compareTo(new BigDecimal("0.75"))>=0&&r.cutoff.compareTo(BigDecimal.ONE)<=0,BAD_REQUEST);
-        Api.require(data.configure(p,r.version,r.gap,r.cutoff,r.shadow,r.warning)==1,CONFLICT);
+        Api.require(data.configure(p,r.version,r.gap,r.cutoff,r.shadow,r.warning,r.run==null?null:r.run.toString())==1,CONFLICT);
         store.change(p,user.getName(),"ROUTING_POLICY",UUID.randomUUID().toString());
     }
     public record Template(int version,String body,int percent){}

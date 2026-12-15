@@ -47,3 +47,31 @@ func TestRoutingBoundary(t *testing.T) {
 		t.Fatal("回退")
 	}
 }
+
+func TestEvidenceRequired(t *testing.T) {
+	c := Chat{Messages: []Message{{Role: "user", Content: "Java int"}}}
+	r := Route{Provider: "openai", Model: "gpt-4.1", Stable: "gpt-4.1-mini", Revision: 9, Baseline: 8}
+	v := strategy{Version: 4}
+	if out, d := plan(v, r, c, true); out.Model != r.Model || d.Reason != "no_evidence" {
+		t.Fatal(d)
+	}
+	v.Scores = map[string]float64{"Java": 0}
+	r.Stable = "unknown"
+	if out, d := plan(v, r, c, true); out.Model != r.Model || d.Reason != "unsupported_pair" {
+		t.Fatal(d)
+	}
+}
+
+func TestProbabilityRoute(t *testing.T) {
+	r := Route{Provider: "openai", Model: "gpt-4.1", Stable: "gpt-4.1-mini", Revision: 2, Baseline: 1}
+	r.Price.Input = 2000
+	r.BasePrice.Input = 400
+	v := strategy{Version: 2, Gap: 2, Scores: map[string]float64{"数学逻辑": 0.5}}
+	c := Chat{Messages: []Message{{Role: "user", Content: "事件 A 与 B 的条件概率是多少？"}}}
+	if got, d := plan(v, r, c, true); got.Model != r.Model || d.Reason != "complex" {
+		t.Fatal(d)
+	}
+	if got, _ := plan(v, r.stableRoute(), c, true); got.Model != r.Stable {
+		t.Fatal("越过灰度边界")
+	}
+}

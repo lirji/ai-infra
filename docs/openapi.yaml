@@ -81,7 +81,7 @@ paths:
             X-Embedding-Tokens:
               schema: {type: integer}
             X-Route-Reason:
-              schema: {type: string, enum: [fixed, economy, complex, latency, quality, unpriced, shadow_economy, shadow_complex, shadow_quality]}
+              schema: {type: string, enum: [fixed, economy, complex, latency, quality, unpriced, no_evidence, unsupported_pair, shadow_economy, shadow_complex, shadow_quality]}
             X-Nexus-Cache:
               schema: {type: string, enum: [hit, miss]}
             X-Saved-Tokens:

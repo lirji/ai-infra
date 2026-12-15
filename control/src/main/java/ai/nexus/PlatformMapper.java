@@ -16,7 +16,7 @@ public interface PlatformMapper {
     List<Map<String,Object>> scores(int p);
     List<Map<String,Object>> datasets(int p);
     List<Map<String,Object>> cases(int p,String run,String category,int start);
-    int configure(int p,int version,int gap,BigDecimal cutoff,boolean shadow,int warning);
+    int configure(int p,int version,int gap,BigDecimal cutoff,boolean shadow,int warning,String run);
     int publish(int p,int version,String body,int percent,String actor);
     int cap(int p,String id,BigDecimal previous,BigDecimal amount);
 }

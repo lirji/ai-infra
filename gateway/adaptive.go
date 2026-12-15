@@ -63,7 +63,7 @@ func (r Route) stableRoute() Route {
 	return r
 }
 
-var complexTask = regexp.MustCompile(`(?i)推理|分析|证明|代码|比较|设计|调试|解释原因|对比|推导|排查|诊断|复杂度|\b(debug|reason|compare|implement|analy[sz]e|prove|diagnose|design|explain\s+why)\b`)
+var complexTask = regexp.MustCompile(`(?i)推理|分析|证明|概率|不放回|条件期望|排列组合|代码|比较|设计|调试|解释原因|对比|推导|排查|诊断|复杂度|\b(debug|reason|compare|implement|analy[sz]e|prove|diagnose|design|explain\s+why)\b`)
 
 // 完整匹配的定义问答优先于主题中的关键词，英文按词边界匹配。
 func needsReasoning(c Chat) bool {

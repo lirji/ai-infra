@@ -23,7 +23,7 @@ type strategy struct {
 	Version, Gap, Prompt, Percent, Base int
 	Cutoff                              float64
 	Shadow                              bool
-	Body, Previous                      string
+	Body, Previous, Evidence            string
 	Scores                              map[string]float64
 }
 
@@ -40,13 +40,11 @@ func nodeName() string {
 func loadStrategies(s *Snapshot) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	rows, e := platform.Query(ctx, `select p.project,p.version,p.gap,p.cutoff,p.shadow,
+	rows, e := platform.Query(ctx, `select p.project,p.version,p.gap,p.cutoff,
+ p.shadow or not coalesce(e.ready and p.approved_run=e.run,false),
  coalesce(t.version,0),coalesce(t.body,''),coalesce(t.percent,0),coalesce(b.version,0),coalesce(b.body,''),
- coalesce((select jsonb_object_agg(category,delta) from
- (select category,100*(max(correct::numeric/total) filter(where model='gpt-4.1')-max(correct::numeric/total) filter(where model='gpt-4.1-mini')) delta
- from suite_summary where id=(select id from suite_run where project=p.project order by created desc limit 1)
- group by category) s),'{}')
- from routing_policy p left join lateral(select * from prompt_revision where project=p.project order by version desc limit 1)t on true
+ coalesce(e.scores,'{}'::jsonb),case when e.ready then e.run::text else '' end
+ from routing_policy p left join route_evidence e on e.project=p.project left join lateral(select * from prompt_revision where project=p.project order by version desc limit 1)t on true
  left join prompt_revision b on b.project=p.project and b.version=t.baseline where (select version from policy)=$1`, s.Version)
 	if e != nil {
 		return e
@@ -56,7 +54,7 @@ func loadStrategies(s *Snapshot) error {
 	for rows.Next() {
 		var p int
 		var v strategy
-		if e = rows.Scan(&p, &v.Version, &v.Gap, &v.Cutoff, &v.Shadow, &v.Prompt, &v.Body, &v.Percent, &v.Base, &v.Previous, &v.Scores); e != nil {
+		if e = rows.Scan(&p, &v.Version, &v.Gap, &v.Cutoff, &v.Shadow, &v.Prompt, &v.Body, &v.Percent, &v.Base, &v.Previous, &v.Scores, &v.Evidence); e != nil {
 			return e
 		}
 		result[p] = v
@@ -119,8 +117,8 @@ func (v strategy) template(key string) (int, string) {
 }
 
 type decision struct {
-	Category, Proposed, Reason string
-	Policy, Prompt             int
+	Category, Proposed, Reason, Evidence string
+	Policy, Prompt                       int
 }
 
 func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
@@ -128,12 +126,18 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 	if !auto {
 		return r, d
 	}
-	if v.Version == 0 || r.Provider != "openai" {
+	if r.Provider != "openai" || (v.Version == 0 && !openAIWorkspace()) {
 		out, reason := choose(r, c)
 		d.Reason = reason
 		d.Proposed = out.Model
 		return out, d
 	}
+	// 没有成对评测或模型不在评测范围时，保留原始路由并明确解释原因。
+	if _, ok := v.Scores[d.Category]; !ok {
+		d.Reason = "no_evidence"
+		return r, d
+	}
+	d.Evidence = v.Evidence
 	d.Proposed = "gpt-4.1-mini"
 	d.Reason = "economy"
 	if gap, ok := v.Scores[d.Category]; ok && gap > float64(v.Gap) {
@@ -149,6 +153,10 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 		return r, d
 	}
 	base := r.stableRoute()
+	if !((r.Model == "gpt-4.1" && base.Model == "gpt-4.1-mini") || (r.Model == "gpt-4.1-mini" && base.Model == "gpt-4.1")) {
+		d.Reason = "unsupported_pair"
+		return r, d
+	}
 	if r.Price.Input == 0 || base.Price.Input == 0 {
 		d.Reason = "unpriced"
 		return r, d
@@ -182,8 +190,8 @@ func recordDecision(w http.ResponseWriter, rid, trace string, k Key, route Route
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	_, e := platform.Exec(ctx, `insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace)
- values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) on conflict do nothing`, rid, k.Project, nodeName(), route.Model, d.Category, d.Proposed, d.Reason, src, saved, time.Since(start).Milliseconds(), d.Policy, d.Prompt, status, trace)
+	_, e := platform.Exec(ctx, `insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,evidence_run)
+ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,'')::uuid) on conflict do nothing`, rid, k.Project, nodeName(), route.Model, d.Category, d.Proposed, d.Reason, src, saved, time.Since(start).Milliseconds(), d.Policy, d.Prompt, status, trace, d.Evidence)
 	if e != nil {
 		lostDecisions.Add(1)
 	}

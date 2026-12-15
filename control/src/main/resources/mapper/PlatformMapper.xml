@@ -4,7 +4,9 @@
   <select id="nodes" resultType="map">
     select *,seen>now()-interval '7 seconds' online from gateway_node order by node
   </select>
-  <select id="policy" resultType="map">select * from routing_policy where project=#{p}</select>
+  <select id="policy" resultType="map">select p.project,p.version,p.gap,p.cutoff,p.warning,p.approved_run,e.run,
+      coalesce(e.ready,false) ready,p.shadow or not coalesce(e.ready and p.approved_run=e.run,false) shadow
+    from routing_policy p left join route_evidence e on p.project=e.project where p.project=#{p}</select>
   <select id="decisions" resultType="map">
     select d.*,u.estimated_usd,u.output_tokens,u.first_ms,u.outcome,
       case when u.output_tokens>1 then round((u.duration_ms-u.first_ms)::numeric/(u.output_tokens-1),2) end token_ms
@@ -47,8 +49,10 @@
     order by n limit 20 offset #{start}
   </select>
   <update id="configure">
-    update routing_policy set version=version+1,gap=#{gap},cutoff=#{cutoff},shadow=#{shadow},warning=#{warning}
+    update routing_policy set version=version+1,gap=#{gap},cutoff=#{cutoff},shadow=#{shadow},warning=#{warning},
+      approved_run=case when #{shadow} then null else #{run}::uuid end
     where project=#{p} and version=#{version}
+    and (#{shadow} or exists(select 1 from route_evidence where project=#{p} and ready and run=#{run}::uuid))
   </update>
   <insert id="publish">
     insert into prompt_revision(project,version,body,percent,baseline,actor)
