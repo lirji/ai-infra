@@ -1,5 +1,7 @@
 # 单机开发与恢复手册
 
+> V1 之后的运行方式见[多副本与集群指南](FLEET.md)，测试结果以[最新逐项验收](FLEET_RESULTS.md)为准。
+
 ## 启动与登录
 
 在根目录执行。需要 JDK 21、Maven、Go 1.27.5（竞态测试需 C 工具链）、Python 3、Node 24、npm、Docker Compose、Bash、curl 和 OpenSSL。构建会安装锁定的前端依赖，首次运行需要仓库网络。浏览器回归使用已安装的 Chrome。

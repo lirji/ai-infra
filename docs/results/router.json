@@ -1,0 +1,216 @@
+{
+  "dataset": "mock-prefix-v1",
+  "results": [
+    {
+      "ok": 12,
+      "p50": 0.541,
+      "p95": 0.787,
+      "p99": 0.787,
+      "rps": 3978.2298004553086,
+      "samples": [
+        {
+          "ms": 0.787,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.735,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.742,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.526,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.498,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.481,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.786,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.541,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.787,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.519,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.704,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.498,
+          "ok": true,
+          "node": 1
+        }
+      ],
+      "strategy": "round"
+    },
+    {
+      "ok": 12,
+      "p50": 0.435,
+      "p95": 0.504,
+      "p99": 0.504,
+      "rps": 5778.954972309175,
+      "samples": [
+        {
+          "ms": 0.418,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.482,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.504,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.483,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.495,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.428,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.469,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.435,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.392,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.487,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.435,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.435,
+          "ok": true,
+          "node": 1
+        }
+      ],
+      "strategy": "least"
+    },
+    {
+      "ok": 12,
+      "p50": 0.423,
+      "p95": 0.503,
+      "p99": 0.503,
+      "rps": 6105.835499632886,
+      "samples": [
+        {
+          "ms": 0.422,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.444,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.435,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.503,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.435,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.406,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.396,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.415,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.423,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.44,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.387,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.467,
+          "ok": true,
+          "node": 2
+        }
+      ],
+      "strategy": "prefix"
+    }
+  ],
+  "concurrency": 3
+}

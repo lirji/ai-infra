@@ -1,6 +1,6 @@
 # Ai-Infra · NexusAI
 
-面向多租户推理的单机开发版。Java 管理面维护项目、密钥和模型版本，Go 网关负责准入、SSE、取消及用量恢复，React 提供操作界面，Python 模拟引擎用于可重复测试。默认使用本地模型模拟服务，不调用收费接口。
+多租户推理平台与 Kubernetes 实验环境。Java 管理面维护项目、密钥和模型版本，Go 网关负责准入、SSE、取消及用量恢复，React 提供操作界面，Python 模拟引擎用于可重复测试。默认使用本地模型模拟服务，不调用收费接口。
 
 ## 快速开始
 
@@ -13,7 +13,11 @@ scripts/nexus up
 
 打开 [NexusAI 控制台](http://127.0.0.1:19104/)，本地账号 admin，密码取自首次初始化生成的 .local/env 中 ADMIN_PASSWORD。先创建项目密钥，再进入在线调试。输入 !slow 可以测试取消。
 
-[实测记录](docs/RESULTS.md)包含通过项、故障恢复和短测数据。OpenAI 流式冒烟已通过，普通请求和百炼实测、监控仪表盘仍待完整验收。未部署生产。
+进入流量管理调整三个模拟副本与共享配额。性能实验可对比加权轮询、最少在途和前缀亲和。算力中心展示本地 Kubernetes 观测。默认启动不改动 Kubernetes。
+
+- [多副本、集群与硬件指南](docs/FLEET.md)说明实验操作与恢复方法。
+- [最新验收与测量](docs/FLEET_RESULTS.md)涵盖 OpenAI、真实本机 Qwen、双网关竞争、Kubernetes 伸缩、监控和 Metal 算子。百炼和 NVIDIA 多卡仍待授权环境验证。
+- [V1 历史验收](docs/RESULTS.md)保留先前测试边界。未部署生产。
 
 ## 源码
 
@@ -22,6 +26,7 @@ scripts/nexus up
 | control、edge | Java 控制面、PostgreSQL 迁移和管理网关 |
 | gateway、runtime | Go 网关与 Python 模拟引擎 |
 | nexus-console | 可独立构建的前端源码，无需额外克隆或初始化子模块 |
+| cluster | 本地 CRD、协调器、故障演练和 GPU 计划生成 |
 | tests、scripts、monitor | 本机验证、构建与监控配置 |
 
 ## 阅读顺序
