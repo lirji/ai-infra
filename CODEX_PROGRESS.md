@@ -1,5 +1,7 @@
 # Ai-Infra 进度
 
+2026-12-16｜[持续优化与验收](docs/OPERATIONS_CLOSURE.md)。从 b0e41c2 和控制台 ec42c3c 在 feat/operations-closure 开始。保留原长稳进程和真实账务。先做心跳隔离、过载恢复，再做项目诊断、调度与费用、评测及外部验收。使用并发、缓存、容量、治理和追踪规范。未授权生产发布、扩大权限或新付费。 ecef2aa 心跳与公平调度，5b2eb5f 路由回放和容灾，2b2b3b5 控制台与持续压测（独立前端 7a97b1a），36e8e50 缓存与引擎对照。CI、隔离账务、登录、断网、30,447 次分段压测及两种宽度通过。保留原 soak，独立 24 小时压测 00:31:23 开始，核对 .local/closure-24h.log 与 .local/endurance.pid，不重复启动。六笔待核，外部条件见验收表。
+
 2026-12-16｜[角色、项目集合、企业登录和持续负载](docs/TENANCY.md)。基线 2895ef3，feat/policy-sso。a490cf6 授权及企业绑定，3bfdc80 控制台（独立前端 ec42c3c），b89e708 心跳与压力保护。V22 已在本机应用。独立 Keycloak 及策略浏览器测试、scripts/ci、scripts/verify --live 通过。独立 PostgreSQL 五分钟 23,097 次请求，无错误和限流。早期超时与健康异常见文档。实际企业身份源和生产环境未启用，24 小时高负载尚未验证。
 
 2026-12-15｜[租户与权限管理](docs/TENANCY.md)。基线 0848c0c，feat/tenant-rbac。1aeadea 管理身份、租户授权与双网关同步，debeb66 控制台（独立前端 2c90f2e）。V21 本机已迁移，scripts/ci、scripts/verify --live 和租户浏览器实测通过。验收租户已停用，交付前无活动密钥。仍使用本机身份，企业 OIDC 未接入，未部署生产。

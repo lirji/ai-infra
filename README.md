@@ -1,5 +1,7 @@
 # Ai-Infra · NexusAI
 
+[运行验证、持续压测与外部验收](docs/OPERATIONS_CLOSURE.md)
+
 [自定义角色、属性策略、企业登录与压测](docs/TENANCY.md) · [费用结算、质量门禁和服务端记忆](docs/OPERATING_LOOP.md)。
 
 [五项升级验收与已知限制](docs/ASSURANCE.md) · [运营控制台与万题实测](docs/SCALE.md) · 分布式调度、真实评测、路由回放、会话摘要、成本和告警处置。
