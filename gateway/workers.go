@@ -116,7 +116,15 @@ func (q *jobs) transition(op string, a assignment) (int, any) {
 	if q.pool != nil {
 		var status int
 		var data any
-		if err := q.transaction(func(v *jobs) error { status, data = v.transition(op, a); return nil }); err != nil {
+		key := a.Batch
+		if op == "claim" {
+			key = a.Node
+		}
+		scope := "item"
+		if op == "claim" {
+			scope = "claim"
+		}
+		if err := q.scoped(scope, key, Key{}, func(v *jobs) error { status, data = v.transition(op, a); return nil }); err != nil {
 			return 503, nil
 		}
 		return status, data
@@ -228,6 +236,10 @@ func (q *jobs) workerAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := r.PathValue("op")
+	if op == "load" {
+		json.NewEncoder(w).Encode(batchQueued.Load())
+		return
+	}
 	if op == "claim" || op == "renew" {
 		seen.Lock()
 		if len(seen.at) < 128 {
@@ -293,7 +305,30 @@ func runWorker(node string) {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Path != "" || !(u.Scheme == "https" || u.Scheme == "http" && u.Hostname() == "127.0.0.1") || !workerName.MatchString(node) || os.Getenv("NEXUS_WORKER_TOKEN") == "" {
 		log.Fatal("节点参数错误")
 	}
+	// 负载下降后附加槽不再领取新租约，进行中的任务仍正常提交。
+	if len(node) <= 37 {
+		for _, suffix := range []string{"-s1", "-s2"} {
+			threshold := int64(4)
+			if suffix == "-s2" {
+				threshold = 12
+			}
+			go workerLoop(base, node+suffix, threshold)
+		}
+	}
+	workerLoop(base, node, 0)
+}
+func workerLoop(base, node string, threshold int64) {
 	for range time.Tick(250 * time.Millisecond) {
+		if threshold > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			var queued int64
+			status := rpc(ctx, base, "load", assignment{Node: node}, &queued)
+			cancel()
+			if status != 200 || queued < threshold {
+				time.Sleep(750 * time.Millisecond)
+				continue
+			}
+		}
 		a := assignment{Node: node}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		code := rpc(ctx, base, "claim", a, &a)

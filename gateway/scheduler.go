@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"github.com/jackc/pgx/v5"
+	"time"
+)
+
+func ownerHash(id string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(id))) }
+
+// 与密文同一行更新调度索引，确保故障后租约与结果不会分离。
+func (q *jobs) persist(id string, j batch, data []byte) error {
+	var next, lease *int64
+	var node *string
+	var waiting, failures, unknown int
+	for _, v := range j.Items {
+		switch v.State {
+		case queued:
+			waiting++
+			if next == nil || v.Next < *next {
+				next = &v.Next
+			}
+		case running, leased:
+			node = &v.Worker
+			lease = &v.Until
+		case jobFailed:
+			failures++
+		case uncertain:
+			unknown++
+		}
+	}
+	if node != nil {
+		next = nil
+	}
+	if _, ok := q.all[id]; !ok || q.reindex {
+		if _, e := q.tx.Exec(q.ctx, "insert into batch_lane(project) values($1) on conflict do nothing", j.Owner.Project); e != nil {
+			return e
+		}
+	}
+	_, e := q.tx.Exec(q.ctx, `insert into batch_cipher(id,payload,project,owner_hash,birth,expires,priority,eligible,worker,lease_end,waiting,failed,uncertain)
+ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+ on conflict(id) do update set payload=excluded.payload,project=excluded.project,owner_hash=excluded.owner_hash,
+ birth=excluded.birth,expires=excluded.expires,priority=excluded.priority,eligible=excluded.eligible,worker=excluded.worker,
+ lease_end=excluded.lease_end,waiting=excluded.waiting,failed=excluded.failed,uncertain=excluded.uncertain`,
+		id, data, j.Owner.Project, ownerHash(j.Owner.Key), j.Created, max(j.RetainUntil, j.Created+int64(lifetime/time.Second)), j.Input.Priority, next, node, lease, waiting, failures, unknown)
+	return e
+}
+
+func (q *jobs) load(query string, args ...any) error {
+	rows, e := q.tx.Query(q.ctx, query, args...)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var data []byte
+		if e = rows.Scan(&id, &data); e != nil {
+			return e
+		}
+		raw, e := q.box.Open(nil, nil, data, []byte(id))
+		if e != nil {
+			return e
+		}
+		var b batch
+		if e = json.Unmarshal(raw, &b); e != nil {
+			return e
+		}
+		q.all[id] = b
+	}
+	return rows.Err()
+}
+
+// 正常路径只读取候选密文。按工作节点去重，按项目短锁轮转，续租和提交只锁单批。
+func (q *jobs) scoped(op, id string, k Key, fn func(*jobs) error) error {
+	if q.pool == nil {
+		return fn(q)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer cancel()
+	return pgx.BeginFunc(ctx, q.pool, func(tx pgx.Tx) error {
+		v := &jobs{box: q.box, all: map[string]batch{}, tx: tx, ctx: ctx}
+		now := time.Now().Unix()
+		var e error
+		switch op {
+		case "claim":
+			if _, e = tx.Exec(ctx, "select pg_advisory_xact_lock(7601,hashtext($1))", id); e != nil {
+				return e
+			}
+			var busy bool
+			if e = tx.QueryRow(ctx, "select exists(select from batch_cipher where worker=$1)", id).Scan(&busy); e != nil {
+				return e
+			}
+			if !busy {
+				e = v.load(`with lane as (select l.project from batch_lane l where exists(
+     select from batch_cipher b where b.project=l.project and b.eligible<=$1 and b.expires>$1)
+     order by l.served,l.project limit 1 for update skip locked)
+     select b.id,b.payload from batch_cipher b join lane using(project)
+     where b.eligible<=$1 and b.expires>$1 order by (b.priority=1 or b.birth<=$1-30) desc,b.birth,b.id limit 1 for update of b skip locked`, now)
+			}
+		case "POST":
+			if _, e = tx.Exec(ctx, "select pg_advisory_xact_lock(7602,$1)", k.Project); e != nil {
+				return e
+			}
+			if e = tx.QueryRow(ctx, "select count(*) from batch_cipher where project=$1 and expires>$2", k.Project, now).Scan(&v.projectCount); e != nil {
+				return e
+			}
+			e = v.load("select id,payload from batch_cipher where project=$1 and owner_hash=$2 order by id for update", k.Project, ownerHash(k.ID))
+		case "GET":
+			if id == "" {
+				e = v.load("select id,payload from batch_cipher where project=$1 and owner_hash=$2 and expires>$3", k.Project, ownerHash(k.ID), now)
+			} else {
+				e = v.load("select id,payload from batch_cipher where id=$1 and expires>$2", id, now)
+			}
+		case "maintenance":
+			e = v.load("select id,payload from batch_cipher where lease_end<=$1 or expires<=$1 order by id limit 32 for update skip locked", now)
+		case "boot":
+			if _, e = tx.Exec(ctx, "select pg_advisory_xact_lock(7603,1)"); e != nil {
+				return e
+			}
+			e = v.load("select id,payload from batch_cipher where project is null for update")
+			if e == nil && len(v.all) == 0 {
+				return v.load("select id,payload from batch_cipher limit 1")
+			}
+			if e != nil {
+				return e
+			}
+			v.reindex = true
+			for key, b := range v.all {
+				if e = v.save(key, b); e != nil {
+					return e
+				}
+			}
+			return nil
+		case "transfer":
+			if _, e = tx.Exec(ctx, "select pg_advisory_xact_lock(7603,1)"); e != nil {
+				return e
+			}
+			e = v.load("select id,payload from batch_cipher limit 1")
+		default:
+			e = v.load("select id,payload from batch_cipher where id=$1 for update", id)
+		}
+		if e != nil {
+			return e
+		}
+		if e = fn(v); e != nil {
+			return e
+		}
+		if op == "claim" && v.lastProject > 0 {
+			_, e = tx.Exec(ctx, "update batch_lane set served=nextval('batch_turn') where project=$1", v.lastProject)
+		}
+		return e
+	})
+}

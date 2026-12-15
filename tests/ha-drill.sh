@@ -4,11 +4,12 @@ set -euo pipefail
 prefix=nexus-drill-$(openssl rand -hex 8)
 a=$prefix-a
 b=$prefix-b
+c=$prefix-c
 export POSTGRES_PASSWORD=$(openssl rand -hex 24)
 export PGPASSWORD=$POSTGRES_PASSWORD
 docker network create --subnet "${DRILL_SUBNET:-10.219.96.0/28}" --internal "$prefix" >/dev/null
 cleanup(){
-  for node in "$b" "$a"; do
+  for node in "$c" "$b" "$a"; do
     if [[ "$(docker inspect -f '{{index .Config.Labels "nexus.drill"}}' "$node" 2>/dev/null || true)" == "$prefix" ]]; then
       docker rm -fv "$node" >/dev/null
     fi
@@ -45,4 +46,10 @@ docker stop -t 10 "$a" >/dev/null
 [[ "$(sql "$b" 'select pg_promote(true,15)')" == t ]]
 sql "$b" "insert into marker values(3)"
 [[ "$(sql "$b" 'select sum(id) from marker')" == 6 ]]
-echo "streaming replication, read-only standby, primary fencing, promotion and new write OK"
+# 新建副本追随新主，避免把旧时间线的遗留写入带回集群。
+start "$c" sh -ec "su-exec postgres pg_basebackup -h $b -U postgres -D /var/lib/postgresql/data -R -X stream; exec docker-entrypoint.sh postgres"
+await_sql "$c" "select pg_is_in_recovery()" t
+sql "$b" "insert into marker values(4)"
+await_sql "$c" "select sum(id) from marker" 10
+if sql "$c" "insert into marker values(5)" 2>/dev/null; then exit 1; fi
+echo "streaming replication, fencing, promotion, new write and standby rebuild OK"

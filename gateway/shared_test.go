@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -30,7 +32,7 @@ func TestSharedCoordinators(t *testing.T) {
 	result := make(chan int, 2)
 	for _, q := range []*jobs{left, right} {
 		go func() {
-			err := q.transaction(func(v *jobs) error {
+			err := q.scoped("POST", id, Key{ID: "test", Project: 1}, func(v *jobs) error {
 				status, _, _ := v.apply(httptest.NewRequest("POST", "/", nil), id, batchInput{Prompts: []string{"private-data"}, Max: 32}, Key{ID: "test", Project: 1}, Route{Revision: 1, Provider: "mock"})
 				if status != 202 {
 					return errors.New("提交失败")
@@ -74,7 +76,7 @@ func TestSharedCoordinators(t *testing.T) {
 	}
 	old := x.a.(assignment)
 	expire := func() {
-		if e := right.transaction(func(v *jobs) error { return v.expire(time.Now().Unix() + 60) }); e != nil {
+		if e := right.scoped("item", id, Key{}, func(v *jobs) error { return v.expire(time.Now().Unix() + 60) }); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -93,7 +95,7 @@ func TestSharedCoordinators(t *testing.T) {
 	if s, _ := right.transition("dispatch", next); s != 200 {
 		t.Fatal(s)
 	}
-	if e := left.transaction(func(v *jobs) error {
+	if e := left.scoped("item", id, Key{}, func(v *jobs) error {
 		if e := v.expire(time.Now().Unix() + 60); e != nil {
 			t.Fatal(e)
 		}
@@ -108,7 +110,7 @@ func TestSharedCoordinators(t *testing.T) {
 	if s, _ := left.transition("claim", assignment{Node: "four"}); s != 204 {
 		t.Fatal("重复派发", s)
 	}
-	if e := open().transaction(func(v *jobs) error {
+	if e := open().scoped("item", id, Key{}, func(v *jobs) error {
 		item := v.all[id].Items[0]
 		if item.State != uncertain || item.ID != next.ID {
 			return errors.New("终态丢失")
@@ -116,5 +118,36 @@ func TestSharedCoordinators(t *testing.T) {
 		return nil
 	}); e != nil {
 		t.Fatal(e)
+	}
+
+	// 超过旧上限后，两个项目仍应轮转。同项目先领优先批次。
+	for i := 1; i <= 160; i++ {
+		key := Key{ID: fmt.Sprint("owner", i), Project: 1 + i%2}
+		bid := fmt.Sprintf("%064x", i)
+		err := left.scoped("POST", bid, key, func(v *jobs) error {
+			priority := 0
+			if i >= 159 {
+				priority = 1
+			}
+			status, _, _ := v.apply(httptest.NewRequest("POST", "/", nil), bid, batchInput{Priority: priority, Prompts: []string{"test"}, Max: 32}, key, Route{Revision: 1, Provider: "openai"})
+			if status != 202 {
+				return fmt.Errorf("排队失败 %d", status)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]bool{}
+	for i := 0; i < 2; i++ {
+		status, task := right.transition("claim", assignment{Node: fmt.Sprintf("test%d", i)})
+		if status != 200 {
+			t.Fatal(status)
+		}
+		got[task.(assignment).Batch] = true
+	}
+	if !got[fmt.Sprintf("%064x", 159)] || !got[fmt.Sprintf("%064x", 160)] {
+		t.Fatal("轮转或优先级错误", got)
 	}
 }

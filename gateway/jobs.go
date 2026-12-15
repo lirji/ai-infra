@@ -38,10 +38,11 @@ const (
 )
 
 type batchInput struct {
-	Prompts []string `json:"prompts"`
-	Max     int      `json:"max_tokens"`
-	Auto    bool     `json:"auto"`
-	Cache   bool     `json:"cache"`
+	Priority int      `json:"priority,omitempty"`
+	Prompts  []string `json:"prompts"`
+	Max      int      `json:"max_tokens"`
+	Auto     bool     `json:"auto"`
+	Cache    bool     `json:"cache"`
 }
 type itemResult struct {
 	Worker   string `json:"worker,omitempty"`
@@ -71,13 +72,15 @@ type batch struct {
 }
 type jobs struct {
 	sync.Mutex
-	db          *bolt.DB
-	pool        *pgxpool.Pool
-	tx          pgx.Tx
-	ctx         context.Context
-	box         cipher.AEAD
-	all         map[string]batch
-	lastProject int
+	db           *bolt.DB
+	pool         *pgxpool.Pool
+	tx           pgx.Tx
+	ctx          context.Context
+	box          cipher.AEAD
+	all          map[string]batch
+	lastProject  int
+	projectCount int
+	reindex      bool
 }
 
 var jobBucket = []byte("inference-v1")
@@ -154,7 +157,7 @@ func (q *jobs) save(id string, j batch) error {
 	}
 	data := q.box.Seal(nil, nil, raw, []byte(id))
 	if q.tx != nil {
-		_, e = q.tx.Exec(q.ctx, "insert into batch_cipher(id,payload) values($1,$2) on conflict(id) do update set payload=excluded.payload", id, data)
+		e = q.persist(id, j, data)
 	} else {
 		e = q.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(jobBucket).Put([]byte(id), data) })
 	}
@@ -210,10 +213,10 @@ func (j batch) result(id string) any {
 			done = false
 		}
 	}
-	return map[string]any{"id": id, "items": j.Items, "done": done, "created": j.Created}
+	return map[string]any{"id": id, "items": j.Items, "done": done, "priority": j.Input.Priority, "created": j.Created}
 }
 func validInput(in batchInput, r Route) bool {
-	if len(in.Prompts) < 1 || len(in.Prompts) > 16 || in.Max < 1 || in.Max > 2048 {
+	if in.Priority < 0 || in.Priority > 1 || len(in.Prompts) < 1 || len(in.Prompts) > 16 || in.Max < 1 || in.Max > 2048 {
 		return false
 	}
 	if r.Provider != "mock" && (r.Provider != "openai" || (!openAIWorkspace() && in.Max > 32) || os.Getenv("NEXUS_PROVIDER") != "openai") {
@@ -265,7 +268,7 @@ func (q *jobs) handle(w http.ResponseWriter, r *http.Request) {
 	var status int
 	var code string
 	var data any
-	if err := q.transaction(func(v *jobs) error {
+	if err := q.scoped(r.Method, id, k, func(v *jobs) error {
 		status, code, data = v.apply(r, id, in, k, route)
 		return nil
 	}); err != nil {
@@ -306,7 +309,7 @@ func (q *jobs) apply(r *http.Request, id string, in batchInput, k Key, route Rou
 					count++
 				}
 			}
-			if len(q.all) >= 128 || count >= 16 {
+			if (q.tx == nil && (len(q.all) >= 128 || count >= 16)) || (q.tx != nil && (q.projectCount >= 512 || count >= 64)) {
 				return 429, "batch_limit", nil
 			}
 			j = batch{Owner: ticketOwner{k.ID, k.Project, route.Revision, route.Provider}, Hash: hash, Input: in, Created: time.Now().Unix()}

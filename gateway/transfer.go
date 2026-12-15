@@ -26,7 +26,7 @@ func transfer() error {
 		return e
 	}
 	defer db.Close()
-	return q.transaction(func(v *jobs) error {
+	return q.scoped("transfer", "", Key{}, func(v *jobs) error {
 		tag, e := v.tx.Exec(v.ctx, "insert into batch_import(source) values('local-v1') on conflict do nothing")
 		if e != nil || tag.RowsAffected() == 0 {
 			return e

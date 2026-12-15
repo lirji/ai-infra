@@ -4,6 +4,17 @@ from gpu_plan import plan
 import unittest
 
 class ResourcePlan(unittest.TestCase):
+    def test_kv(self):
+        from kv_capacity import capacity
+        spec=dict(weights_mib=12000,workspace_mib=1800,layers=32,kv_heads=8,
+          head_dim=128,element_bytes=2,context=4095,concurrency=4,tp=2,pp=1,replicas=1)
+        result=capacity({"a":[8900]*2,"b":[10000]*2},**spec)
+        self.assertEqual(result["required_mib_per_card"],8824)
+        self.assertEqual(len(result["slots"]),2)
+        with self.assertRaises(ValueError):capacity({"a":[10000]*3,"b":[10000]},**spec)
+        with self.assertRaises(ValueError):capacity({"a":[8823]*4},**spec)
+        with self.assertRaises(ValueError):capacity({"a":[9000]*4},**dict(spec,kv_heads=7))
+
     def test_capacity(self):
         for engine in ("vllm","sglang"):
             args=(engine,"test/image@sha256:"+"a"*64,"weights","b"*64,2,1,2)
