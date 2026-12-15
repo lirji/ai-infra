@@ -66,6 +66,9 @@ func (r Route) stableRoute() Route {
 var complexTask = regexp.MustCompile(`(?i)推理|分析|证明|概率|不放回|条件期望|排列组合|代码|比较|设计|调试|解释原因|对比|推导|排查|诊断|复杂度|\b(debug|reason|compare|implement|analy[sz]e|prove|diagnose|design|explain\s+why)\b`)
 
 // 完整匹配的定义问答优先于主题中的关键词，英文按词边界匹配。
+// “不用代码块”约束输出格式，不代表要求编写程序。
+var noFence = regexp.MustCompile("(?:不要|不用|无需|禁止|不加|不使用)代码块")
+
 func needsReasoning(c Chat) bool {
 	if len(c.Messages) != 1 {
 		return true
@@ -74,7 +77,7 @@ func needsReasoning(c Chat) bool {
 	if strings.HasPrefix(intent(text), "definition:") {
 		return false
 	}
-	return utf8.RuneCountInString(text) > 80 || complexTask.MatchString(text)
+	return utf8.RuneCountInString(text) > 80 || complexTask.MatchString(noFence.ReplaceAllString(text, ""))
 }
 
 // 只允许候选桶退回已发布的稳定版，绝不扩大灰度流量。

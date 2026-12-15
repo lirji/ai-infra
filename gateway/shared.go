@@ -50,12 +50,13 @@ func (q *jobs) maintain() error {
 			return err
 		}
 		if v.tx != nil {
-			var n, age int64
-			if err := v.tx.QueryRow(v.ctx, "select coalesce(sum(waiting),0),greatest(0,$1::bigint-coalesce(min(birth),$1::bigint)) from batch_cipher where waiting>0", now).Scan(&n, &age); err != nil {
+			var n, age, units int64
+			if err := v.tx.QueryRow(v.ctx, "select coalesce(sum(waiting),0),coalesce(sum(work_units),0),greatest(0,$1::bigint-coalesce(min(birth),$1::bigint)) from batch_cipher where waiting>0", now).Scan(&n, &units, &age); err != nil {
 				return err
 			}
 			batchQueueAge.Store(age)
 			batchQueued.Store(n)
+			batchPressure.Store(queuePressure(n, units, age))
 		} else {
 			v.observeQueue(now)
 		}

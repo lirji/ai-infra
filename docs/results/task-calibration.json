@@ -1,32 +1,34 @@
 {
   "mechanism": {
+    "accepted": false,
     "cutoff": 0.844,
     "holdout": {
-      "Hits": 3,
+      "Hits": 9,
       "FalseHits": 0,
-      "RawFalseHits": 1,
-      "Pairs": 4
+      "RawFalseHits": 6,
+      "Pairs": 16
     },
     "train": {
-      "Hits": 7,
+      "Hits": 10,
       "FalseHits": 0,
-      "RawFalseHits": 5,
-      "Pairs": 8
+      "RawFalseHits": 6,
+      "Pairs": 16
     }
   },
   "purpose": {
+    "accepted": true,
     "cutoff": 0.95,
     "holdout": {
-      "Hits": 4,
+      "Hits": 16,
       "FalseHits": 0,
       "RawFalseHits": 0,
-      "Pairs": 4
+      "Pairs": 16
     },
     "train": {
-      "Hits": 8,
+      "Hits": 16,
       "FalseHits": 0,
       "RawFalseHits": 0,
-      "Pairs": 8
+      "Pairs": 16
     }
   }
 }

@@ -17,10 +17,13 @@ func (q *jobs) persist(id string, j batch, data []byte) error {
 	var next, lease *int64
 	var node *string
 	var waiting, failures, unknown int
-	for _, v := range j.Items {
+	work := 0
+	for i, v := range j.Items {
 		switch v.State {
 		case queued:
 			waiting++
+			// 每 512 输入字节或输出预算计一份工作量，避免大请求挤占轻量任务。
+			work += max(1, (len(j.Input.Prompts[i])+j.Input.Max+511)/512)
 			if next == nil || v.Next < *next {
 				next = &v.Next
 			}
@@ -41,12 +44,12 @@ func (q *jobs) persist(id string, j batch, data []byte) error {
 			return e
 		}
 	}
-	_, e := q.tx.Exec(q.ctx, `insert into batch_cipher(id,payload,project,owner_hash,birth,expires,priority,eligible,worker,lease_end,waiting,failed,uncertain)
- values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+	_, e := q.tx.Exec(q.ctx, `insert into batch_cipher(id,payload,project,owner_hash,birth,expires,priority,eligible,worker,lease_end,waiting,failed,uncertain,work_units)
+ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
  on conflict(id) do update set payload=excluded.payload,project=excluded.project,owner_hash=excluded.owner_hash,
  birth=excluded.birth,expires=excluded.expires,priority=excluded.priority,eligible=excluded.eligible,worker=excluded.worker,
- lease_end=excluded.lease_end,waiting=excluded.waiting,failed=excluded.failed,uncertain=excluded.uncertain`,
-		id, data, j.Owner.Project, ownerHash(j.Owner.Key), j.Created, max(j.RetainUntil, j.Created+int64(lifetime/time.Second)), j.Input.Priority, next, node, lease, waiting, failures, unknown)
+ lease_end=excluded.lease_end,waiting=excluded.waiting,failed=excluded.failed,uncertain=excluded.uncertain,work_units=excluded.work_units`,
+		id, data, j.Owner.Project, ownerHash(j.Owner.Key), j.Created, max(j.RetainUntil, j.Created+int64(lifetime/time.Second)), j.Input.Priority, next, node, lease, waiting, failures, unknown, work)
 	if e == nil && failures+unknown > 0 {
 		for i, t := range j.Items {
 			if t.State != jobFailed && t.State != uncertain {

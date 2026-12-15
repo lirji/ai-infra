@@ -20,6 +20,16 @@ import (
 
 const leaseTTL = 6
 
+var batchPressure atomic.Int64
+
+// 老化只加速非空队列。持续拥塞仍受每进程三槽、项目配额及网关并发上限约束。
+func queuePressure(n, units, age int64) int64 {
+	if n == 0 {
+		return 0
+	}
+	return max(n, units) + min(12, age/5)
+}
+
 var reclaimed atomic.Int64
 var seen = struct {
 	sync.Mutex
@@ -246,7 +256,7 @@ func (q *jobs) workerAPI(w http.ResponseWriter, r *http.Request) {
 		names := []string{a.Node}
 		if len(a.Node) <= 37 {
 			for i, limit := range []int64{4, 12} {
-				if batchQueued.Load() >= limit {
+				if max(batchQueued.Load(), batchPressure.Load()) >= limit {
 					names = append(names, a.Node+[]string{"-s1", "-s2"}[i])
 				}
 			}
@@ -271,7 +281,7 @@ func (q *jobs) workerAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if op == "load" {
-		json.NewEncoder(w).Encode(batchQueued.Load())
+		json.NewEncoder(w).Encode(max(batchQueued.Load(), batchPressure.Load()))
 		return
 	}
 	if op == "claim" || op == "renew" {

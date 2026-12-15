@@ -22,7 +22,7 @@ func TestTaskCalibration(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer v.pool.Close()
-	topics := []string{"负载均衡", "向量检索", "请求合并", "事务隔离", "限流器", "分布式锁", "一致性哈希", "消息队列", "增量备份", "令牌桶", "任务调度", "数据分片"}
+	topics := []string{"负载均衡", "向量检索", "请求合并", "事务隔离", "限流器", "分布式锁", "一致性哈希", "消息队列", "增量备份", "令牌桶", "任务调度", "数据分片", "读写分离", "链路追踪", "请求路由", "垃圾回收", "数据压缩", "一致性快照", "索引下推", "服务注册", "分库分表", "断路器", "慢查询日志", "缓存预热", "多版本并发控制", "事务日志", "数据脱敏", "存储过程", "进程调度", "故障转移", "反向代理", "身份认证"}
 	var inputs []string
 	for _, name := range topics {
 		for _, suffix := range []string{"有什么用途？", "有什么用？", "的原理是什么？", "如何工作？"} {
@@ -48,13 +48,15 @@ func TestTaskCalibration(t *testing.T) {
 		}
 		vec[q] = f
 	}
-	if len(missing) > 0 {
-		features, n, e := v.embed(ctx, newRequestID(), 0, missing)
+	for len(missing) > 0 {
+		batch := missing[:min(len(missing), 16)]
+		missing = missing[len(batch):]
+		features, n, e := v.embed(ctx, newRequestID(), 0, batch)
 		if e != nil {
 			t.Fatal(e)
 		}
 		t.Log("tokens", n)
-		for i, q := range missing {
+		for i, q := range batch {
 			vec[q] = features[i]
 			if _, e = v.pool.Exec(ctx, "insert into embedding_catalog values($1,$2) on conflict do nothing", hashText(embeddingVersion+q), features[i]); e != nil {
 				t.Fatal(e)
@@ -79,12 +81,18 @@ func TestTaskCalibration(t *testing.T) {
 			}
 			rows = append(rows, r)
 		}
-		threshold := tune(rows[:8])
-		valid := scorePairs(rows[8:], threshold)
-		report := map[string]any{"cutoff": threshold, "train": scorePairs(rows[:8], threshold), "holdout": valid}
+		threshold := tune(rows[:16])
+		if task == "purpose" {
+			threshold = max(threshold, .95)
+		} else {
+			threshold = max(threshold, .844)
+		}
+		valid := scorePairs(rows[16:], threshold)
+		report := map[string]any{"cutoff": threshold, "train": scorePairs(rows[:16], threshold), "holdout": valid}
+		report["accepted"] = valid.FalseHits == 0 && valid.Hits >= 12
 		out[task] = report
 		data, _ := json.Marshal(report)
-		if valid.FalseHits == 0 && valid.Hits >= 2 {
+		if valid.FalseHits == 0 && valid.Hits >= 12 {
 			_, e = v.pool.Exec(ctx, "insert into vector_policy(model,cutoff,report) values($1,$2,$3) on conflict(model) do update set cutoff=excluded.cutoff,report=excluded.report,calibrated=now()", embeddingVersion+"/"+task, threshold, data)
 			if e != nil {
 				t.Fatal(e)

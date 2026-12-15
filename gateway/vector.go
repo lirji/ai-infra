@@ -73,7 +73,7 @@ func initVectors() {
 		go func() {
 			for range time.Tick(time.Minute) {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-				_, err := vectors.pool.Exec(ctx, "delete from vector_answer where expires<=now(); delete from conversation_memory where expires<=now()")
+				_, err := vectors.pool.Exec(ctx, "delete from vector_answer where expires<=now(); delete from conversation_memory where expires<=now();delete from context_state where expires<=now()")
 				cancel()
 				if err != nil {
 					vectorErrors.Add(1)
@@ -195,7 +195,8 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 		}
 		return probe, answer{}, false
 	}
-	cutoff = max(cutoff, policy.Cutoff)
+	// 人工标错后只收紧该项目和意图，完全相同的误命中会暂时停用向量复用。
+	cutoff = max(cutoff, policy.Cutoff, policy.Feedback[task])
 	w.Header().Set("X-Vector-Task", task)
 	// 短缩写歧义大，提高阈值，不降低已校准的安全下限。
 	if len([]rune(topic)) <= 2 {

@@ -20,6 +20,7 @@ import (
 var platform *pgxpool.Pool
 
 type strategy struct {
+	Feedback                            map[string]float64
 	Version, Gap, Prompt, Percent, Base int
 	Cutoff                              float64
 	Shadow                              bool
@@ -43,7 +44,11 @@ func loadStrategies(s *Snapshot) error {
 	rows, e := platform.Query(ctx, `select p.project,p.version,p.gap,p.cutoff,
  p.shadow or not coalesce(e.ready and p.approved_run=e.run,false),
  coalesce(t.version,0),coalesce(t.body,''),coalesce(t.percent,0),coalesce(b.version,0),coalesce(b.body,''),
- coalesce(e.scores,'{}'::jsonb),case when e.ready then e.run::text else '' end
+ coalesce(e.scores,'{}'::jsonb),case when e.ready then e.run::text else '' end,
+ coalesce((select jsonb_object_agg(task,floor) from (
+ select cache_task task,max(similarity)+0.001 as floor from decision_log
+ where project=p.project and cache_task is not null and rejected_by is not null and similarity is not null
+ and created>now()-interval '30 days' group by cache_task) recent),'{}'::jsonb)
  from routing_policy p left join route_evidence e on e.project=p.project left join lateral(select * from prompt_revision where project=p.project order by version desc limit 1)t on true
  left join prompt_revision b on b.project=p.project and b.version=t.baseline where (select version from policy)=$1`, s.Version)
 	if e != nil {
@@ -54,7 +59,7 @@ func loadStrategies(s *Snapshot) error {
 	for rows.Next() {
 		var p int
 		var v strategy
-		if e = rows.Scan(&p, &v.Version, &v.Gap, &v.Cutoff, &v.Shadow, &v.Prompt, &v.Body, &v.Percent, &v.Base, &v.Previous, &v.Scores, &v.Evidence); e != nil {
+		if e = rows.Scan(&p, &v.Version, &v.Gap, &v.Cutoff, &v.Shadow, &v.Prompt, &v.Body, &v.Percent, &v.Base, &v.Previous, &v.Scores, &v.Evidence, &v.Feedback); e != nil {
 			return e
 		}
 		result[p] = v
