@@ -21,6 +21,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -70,6 +72,9 @@ type batch struct {
 type jobs struct {
 	sync.Mutex
 	db          *bolt.DB
+	pool        *pgxpool.Pool
+	tx          pgx.Tx
+	ctx         context.Context
 	box         cipher.AEAD
 	all         map[string]batch
 	lastProject int
@@ -80,13 +85,16 @@ var jobRetries, jobUnknown atomic.Int64
 var idemPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{8,96}$")
 
 // 每条记录以批次编号作为附加认证数据。文件只存密文，不保存用户密钥。
-func openJobs(path, secret string) (*jobs, error) {
+func jobCipher(secret string) (cipher.AEAD, error) {
 	key := sha256.Sum256([]byte("nexus/batches/v1/" + secret))
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
 		return nil, err
 	}
-	box, err := cipher.NewGCMWithRandomNonce(block)
+	return cipher.NewGCMWithRandomNonce(block)
+}
+func openJobs(path, secret string) (*jobs, error) {
+	box, err := jobCipher(secret)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +153,11 @@ func (q *jobs) save(id string, j batch) error {
 		return e
 	}
 	data := q.box.Seal(nil, nil, raw, []byte(id))
-	e = q.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(jobBucket).Put([]byte(id), data) })
+	if q.tx != nil {
+		_, e = q.tx.Exec(q.ctx, "insert into batch_cipher(id,payload) values($1,$2) on conflict(id) do update set payload=excluded.payload", id, data)
+	} else {
+		e = q.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(jobBucket).Put([]byte(id), data) })
+	}
 	if e == nil {
 		q.all[id] = j
 	}
@@ -177,7 +189,13 @@ func (q *jobs) prune(now int64) error {
 			}
 			continue
 		}
-		if e := q.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(jobBucket).Delete([]byte(id)) }); e != nil {
+		var e error
+		if q.tx != nil {
+			_, e = q.tx.Exec(q.ctx, "delete from batch_cipher where id=$1", id)
+		} else {
+			e = q.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(jobBucket).Delete([]byte(id)) })
+		}
+		if e != nil {
 			return e
 		}
 		delete(q.all, id)
@@ -240,7 +258,16 @@ func (q *jobs) handle(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "policy_unavailable")
 		return
 	}
-	status, code, data := q.apply(r, id, in, k, route)
+	var status int
+	var code string
+	var data any
+	if err := q.transaction(func(v *jobs) error {
+		status, code, data = v.apply(r, id, in, k, route)
+		return nil
+	}); err != nil {
+		fail(w, 503, "storage_unavailable")
+		return
+	}
 	if code != "" {
 		fail(w, status, code)
 		return
@@ -553,7 +580,16 @@ func (q *jobs) observeQueue(now int64) {
 }
 
 func registerJobs(mux *http.ServeMux) error {
-	q, e := openJobs(filepath.Join(dir, "batches.db"), os.Getenv("CONTROL_SERVICE_TOKEN"))
+	var q *jobs
+	var e error
+	switch os.Getenv("NEXUS_BATCH_STORE") {
+	case "postgres":
+		q, e = sharedJobs("nexus", os.Getenv("CONTROL_SERVICE_TOKEN"))
+	case "", "local":
+		q, e = openJobs(filepath.Join(dir, "batches.db"), os.Getenv("CONTROL_SERVICE_TOKEN"))
+	default:
+		return errors.New("未知批次存储")
+	}
 	if e != nil {
 		return errors.New("无法解密或打开批任务存储，请检查服务令牌和文件锁")
 	}

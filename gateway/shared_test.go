@@ -1,0 +1,120 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSharedCoordinators(t *testing.T) {
+	db := os.Getenv("NEXUS_TEST_BATCH_DB")
+	if !strings.HasPrefix(db, "nexus_batch_test_") {
+		t.Skip("需要隔离数据库")
+	}
+	fixture(t, "mock", "mock-chat")
+	t.Setenv("NEXUS_WORKER_TOKEN", "worker-test")
+	open := func() *jobs {
+		q, e := sharedJobs(db, "test-only")
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(q.pool.Close)
+		return q
+	}
+	left, right := open(), open()
+	id := strings.Repeat("a", 64)
+	result := make(chan int, 2)
+	for _, q := range []*jobs{left, right} {
+		go func() {
+			err := q.transaction(func(v *jobs) error {
+				status, _, _ := v.apply(httptest.NewRequest("POST", "/", nil), id, batchInput{Prompts: []string{"private-data"}, Max: 32}, Key{ID: "test", Project: 1}, Route{Revision: 1, Provider: "mock"})
+				if status != 202 {
+					return errors.New("提交失败")
+				}
+				return nil
+			})
+			if err != nil {
+				result <- 503
+			} else {
+				result <- 202
+			}
+		}()
+	}
+	for range 2 {
+		if <-result != 202 {
+			t.Fatal("幂等失败")
+		}
+	}
+	var data []byte
+	if e := left.pool.QueryRow(context.Background(), "select payload from batch_cipher where id=$1", id).Scan(&data); e != nil || strings.Contains(string(data), "private-data") {
+		t.Fatal("加密失败", e)
+	}
+	if q, e := sharedJobs(db, "wrong"); e == nil {
+		q.pool.Close()
+		t.Fatal("错误密钥应拒绝")
+	}
+	type res struct {
+		status int
+		a      any
+	}
+	ch := make(chan res, 2)
+	for i, q := range []*jobs{left, right} {
+		go func() { s, a := q.transition("claim", assignment{Node: []string{"one", "two"}[i]}); ch <- res{s, a} }()
+	}
+	x, y := <-ch, <-ch
+	if x.status == 204 {
+		x, y = y, x
+	}
+	if x.status != 200 || y.status != 204 {
+		t.Fatal(x, y)
+	}
+	old := x.a.(assignment)
+	expire := func() {
+		if e := right.transaction(func(v *jobs) error { return v.expire(time.Now().Unix() + 60) }); e != nil {
+			t.Fatal(e)
+		}
+	}
+	expire()
+	s, r := open().transition("claim", assignment{Node: "three"})
+	if s != 200 {
+		t.Fatal(s)
+	}
+	next := r.(assignment)
+	if next.ID == old.ID {
+		t.Fatal("旧编号被复用")
+	}
+	if s, _ := left.transition("dispatch", old); s != 409 {
+		t.Fatal(s)
+	}
+	if s, _ := right.transition("dispatch", next); s != 200 {
+		t.Fatal(s)
+	}
+	if e := left.transaction(func(v *jobs) error {
+		if e := v.expire(time.Now().Unix() + 60); e != nil {
+			t.Fatal(e)
+		}
+		return errors.New("模拟回滚")
+	}); e == nil {
+		t.Fatal("事务未回滚")
+	}
+	if s, _ := right.transition("renew", next); s != 200 {
+		t.Fatal(s)
+	}
+	expire()
+	if s, _ := left.transition("claim", assignment{Node: "four"}); s != 204 {
+		t.Fatal("重复派发", s)
+	}
+	if e := open().transaction(func(v *jobs) error {
+		item := v.all[id].Items[0]
+		if item.State != uncertain || item.ID != next.ID {
+			return errors.New("终态丢失")
+		}
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+}

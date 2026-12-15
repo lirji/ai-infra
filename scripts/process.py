@@ -37,6 +37,7 @@ for name in sys.argv[2:] or default:
     env={k:os.environ[k] for k in ("PATH","HOME","JAVA_HOME","TMPDIR","LANG") if k in os.environ}
     for k in {"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(name,[]):
         env[k]=os.environ[k]
+    if name=="gateway":env["NEXUS_BATCH_STORE"]=os.getenv("NEXUS_BATCH_STORE","local")
     if name=="gateway" and os.getenv("NEXUS_EMBEDDINGS")=="1":env["NEXUS_EMBEDDINGS"]="1"
     provider=os.getenv("NEXUS_PROVIDER","mock")
     if name in ("control","gateway") and provider!="mock":

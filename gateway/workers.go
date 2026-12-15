@@ -75,18 +75,22 @@ func (q *jobs) expire(now int64) error {
 }
 func (q *jobs) expireLoop() {
 	for range time.Tick(time.Second) {
-		q.Lock()
-		now := time.Now().Unix()
-		q.observeQueue(now)
-		if q.expire(now) != nil || q.prune(now) != nil {
+		if q.maintain() != nil {
 			log.Print("批次租约回收失败")
 		}
-		q.Unlock()
 	}
 }
 
 // 每次续租、出站和提交都核对节点、尝试编号、状态与到期时间，旧节点不能覆盖新结果。
 func (q *jobs) transition(op string, a assignment) (int, any) {
+	if q.pool != nil {
+		var status int
+		var data any
+		if err := q.transaction(func(v *jobs) error { status, data = v.transition(op, a); return nil }); err != nil {
+			return 503, nil
+		}
+		return status, data
+	}
 	q.Lock()
 	defer q.Unlock()
 	now := time.Now().Unix()
@@ -214,15 +218,9 @@ func (q *jobs) workerAPI(w http.ResponseWriter, r *http.Request) {
 		if res.Code != 200 {
 			var failure struct{ Error struct{ Code string } }
 			if json.Unmarshal(res.Body.Bytes(), &failure) == nil && retryable(failure.Error.Code) {
-				q.Lock()
-				latest := q.all[a.Batch].copy()
-				if latest.Items[a.Index].ID == a.ID && latest.Items[a.Index].State == running {
-					latest.Items[a.Index].Error = failure.Error.Code
-					if q.save(a.Batch, latest) != nil {
-						log.Print("任务重试资格保存失败")
-					}
+				if q.allowRetry(a, failure.Error.Code) != nil {
+					log.Print("任务重试资格保存失败")
 				}
-				q.Unlock()
 			}
 		}
 		data = struct {

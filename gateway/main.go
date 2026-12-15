@@ -563,7 +563,7 @@ func main() {
 		go probe(i)
 	}
 	mux := http.NewServeMux()
-	if os.Getenv("NEXUS_SECONDARY") != "1" {
+	if os.Getenv("NEXUS_SECONDARY") != "1" || os.Getenv("NEXUS_BATCH_STORE") == "postgres" {
 		initVectors()
 		if err := registerJobs(mux); err != nil {
 			log.Fatal(err)
