@@ -1,0 +1,26 @@
+#!/bin/bash
+# 显式付费回归。提交给唯一消费者，使用任务号轮询，任何中断或质量退化阻断本轮。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. scripts/env.sh
+test -f .local/openai-profile
+PYTHONPATH=tests python3 - <<'PY'
+import time
+from live import api
+from server_context import run as test_context
+s=api()
+if not s["live"] or any(k["active"] for k in s["keys"]) or s["history"][0]["baseline"] or not api("/platform")["policy"]["shadow"]:
+    raise SystemExit("要求空闲、仅观察的真实研发环境")
+old=max((r["id"] for r in api("/ops/lab")["jobs"]),default=0)
+api("/ops/exam",dict(action="run"))
+for i in range(360):
+    jobs=[r for r in api("/ops/lab")["jobs"] if r["id"]>old]
+    if len(jobs)>1:raise SystemExit("多项任务同时完成，请核实任务编号")
+    if jobs and jobs[0]["state"] not in ("queued","running"):
+        print(jobs[0]["id"],jobs[0]["state"])
+        if jobs[0]["state"] in ("passed","blocked"):test_context()
+        if jobs[0]["state"]!="passed":raise SystemExit(2)
+        break
+    time.sleep(5)
+else:raise SystemExit("等待超时，不重复提交")
+PY

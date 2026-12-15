@@ -20,7 +20,9 @@ def run(live=False,paper=False,quality=False):
         return manage(path, body, status, p=project, user="admin" if live else "team")
     def synced():
         policy = api()["policy"]
-        return policy["version"] == policy["ack"]
+        if policy["version"] != policy["ack"]:return False
+        # 入口会轮询两个网关，单节点确认不能保证另一节点也已切换。
+        return not live or len([n for n in api("/platform")["nodes"] if n["online"] and n["version"]>=policy["version"]])==2
     def register(name):
         return next((x for x in api()["models"] if x["model"] == name and x["provider"] == provider), None) or api(
             "/models", dict(provider=provider, model=name))
