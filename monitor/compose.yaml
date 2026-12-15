@@ -1,9 +1,18 @@
 name: nexus-metrics
 services:
+  jaeger:
+    image: jaegertracing/all-in-one:1.57
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      MEMORY_MAX_TRACES: "5000"
+    ports:
+      - "127.0.0.1:19115:16686"
+      - "127.0.0.1:19116:4318"
   prometheus:
     image: prom/prometheus:v3.5.0
     ports: ["127.0.0.1:19105:9090"]
     volumes:
+      - ./rules.yml:/etc/prometheus/rules.yml:ro
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
     extra_hosts: ["host.docker.internal:host-gateway"]
   grafana:

@@ -1,0 +1,34 @@
+rule_files: [rules.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'nexus_policy{job="gateway"}'
+        values: '1 0 0 0 2 2'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: NexusPolicyExpired
+        exp_alerts: []
+      - eval_time: 45s
+        alertname: NexusPolicyExpired
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: critical}
+            exp_annotations: {summary: "网关策略失效，检查控制面与快照同步"}
+      - eval_time: 1m
+        alertname: NexusPolicyExpired
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_failed_total{job="gateway"}'
+        values: '0+1x30'
+      - series: 'nexus_completed_total{job="gateway"}'
+        values: '0+9x30'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: NexusErrorRate
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: NexusErrorRate
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "五分钟内至少二十次有效请求且失败率超过 1%"}

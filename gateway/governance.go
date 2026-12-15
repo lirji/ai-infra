@@ -1,10 +1,8 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"regexp"
-	"strings"
+
 	"sync"
 	"sync/atomic"
 	"time"
@@ -92,17 +90,3 @@ func permit(provider string) func(result) {
 
 // 仅接续格式有效的 v00 链路，始终重新生成出站跨度。请求编号仍独立生成。
 var parentPattern = regexp.MustCompile("^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
-
-func traceContext(parent string) (string, string) {
-	trace, flags := "", "00"
-	if m := parentPattern.FindStringSubmatch(parent); m != nil && strings.Trim(m[1], "0") != "" && strings.Trim(m[2], "0") != "" {
-		trace, flags = m[1], m[3]
-	} else {
-		var id [16]byte
-		rand.Read(id[:])
-		trace = hex.EncodeToString(id[:])
-	}
-	var span [8]byte
-	rand.Read(span[:])
-	return trace, "00-" + trace + "-" + hex.EncodeToString(span[:]) + "-" + flags
-}

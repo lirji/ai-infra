@@ -195,7 +195,7 @@ func (p *Pool) selectNode(r Rules, c Chat) (int, func(result)) {
 }
 
 // 共享准入先按消息字节上界和输出预算预留。模拟引擎输入固定为 8。
-func reserve(r Rules, c Chat, route Route, id string) int {
+func reserve(r Rules, c Chat, route Route, id, parent string) int {
 	if !r.Strict && route.Provider != "openai" {
 		return 200
 	}
@@ -209,7 +209,7 @@ func reserve(r Rules, c Chat, route Route, id string) int {
 		}
 	}
 	b, _ := json.Marshal(map[string]any{"project": r.Project, "id": id, "budget": budget, "generation": r.Generation, "revision": route.Revision, "output": c.Max})
-	return internal("reserve", b, nil)
+	return internal("reserve", b, nil, parent)
 }
 
 // 有界项目轮转等待队列。等待者由单个互斥区授予名额，超时和取消只归还一次。

@@ -175,7 +175,9 @@ func infer(w http.ResponseWriter, r *http.Request) {
 	rand.Read(id)
 	rid := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 	w.Header().Set("X-Request-Id", rid)
-	trace, parent := traceContext(r.Header.Get("traceparent"))
+	root, parent := startRequest(r.Context(), r.Header.Get("traceparent"), rid)
+	defer root.End()
+	trace := root.SpanContext().TraceID().String()
 	w.Header().Set("X-Trace-Id", trace)
 	s := current.Load()
 	if s == nil || s.Until <= start.Unix() {
@@ -270,15 +272,14 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "provider_disabled")
 		return
 	}
-	req.Header.Set("traceparent", parent)
-	e := Event{Trace: trace, Queue: &queueMS, Strategy: "direct", ID: rid, Key: k.ID, Project: k.Project, Revision: route.Revision, Outcome: "UNKNOWN"}
+	e := Event{Parent: parent, Trace: trace, Queue: &queueMS, Strategy: "direct", ID: rid, Key: k.ID, Project: k.Project, Revision: route.Revision, Outcome: "UNKNOWN"}
 	if backlog.Load() > 10000 || save(e, ".started") != nil {
 		storeErrors.Add(1)
 		fail(w, 503, "storage_unavailable")
 		return
 	}
 	admit := time.Now()
-	if status := reserve(rules, c, route, rid); status != 200 {
+	if status := reserve(rules, c, route, rid, parent); status != 200 {
 		os.Remove(dir + "/" + rid + ".started")
 		if status == 429 {
 			quotaDenied.Add(1)
@@ -326,6 +327,9 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		req.URL, _ = req.URL.Parse(urls[i])
 		w.Header().Set("X-Replica", fmt.Sprint(i+1))
 	}
+	child, endCall := startCall(parent, "model.chat")
+	req.Header.Set("traceparent", child)
+	defer func() { endCall(e.Outcome == "SUCCEEDED") }()
 	sentAt := time.Now()
 	defer func() {
 		if r.Context().Err() != nil && outcome != healthy {
@@ -397,6 +401,9 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func main() {
+	if err := initTracing(); err != nil {
+		log.Fatal(err)
+	}
 	if os.Getenv("NEXUS_PROVIDER") != "" {
 		upstream.Transport.(*http.Transport).ResponseHeaderTimeout = 20 * time.Second
 	}

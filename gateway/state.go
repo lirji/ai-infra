@@ -41,7 +41,7 @@ var client = &http.Client{Timeout: 2 * time.Second, CheckRedirect: noRedirect}
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // 服务通道只访问本机控制面，不转发调用方身份。
-func internal(path string, body []byte, result any) int {
+func internal(path string, body []byte, result any, parents ...string) (status int) {
 	method := "GET"
 	if body != nil {
 		method = "POST"
@@ -49,6 +49,11 @@ func internal(path string, body []byte, result any) int {
 	req, err := http.NewRequest(method, control+path, bytes.NewReader(body))
 	if err != nil {
 		return 0
+	}
+	if len(parents) > 0 && parents[0] != "" {
+		header, end := startCall(parents[0], "control."+path)
+		defer func() { end(status == 200) }()
+		req.Header.Set("traceparent", header)
 	}
 	req.Header.Set("X-Service", os.Getenv("CONTROL_SERVICE_TOKEN"))
 	req.Header.Set("Content-Type", "application/json")
@@ -82,6 +87,7 @@ func refresh() {
 }
 
 type Event struct {
+	Parent    string `json:"traceparent,omitempty"`
 	Trace     string `json:"trace_id,omitempty"`
 	Strategy  string `json:"strategy,omitempty"`
 	Replica   int    `json:"replica,omitempty"`
@@ -182,7 +188,11 @@ func replay() {
 		if err != nil {
 			continue
 		}
-		switch internal("usage", b, nil) {
+		var envelope struct {
+			Parent string `json:"traceparent"`
+		}
+		_ = json.Unmarshal(b, &envelope)
+		switch internal("usage", b, nil, envelope.Parent) {
 		case 200:
 			os.Remove(path)
 		case 409:

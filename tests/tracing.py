@@ -1,0 +1,45 @@
+"""需要本地监控栈。验证网关与异步控制面跨度的实际父子关系。"""
+from check import call, ask, manage, key, json, time, os
+
+
+def run():
+    rules=manage("/alerts",p=1,user="admin")
+    assert len(rules)==4 and all(r["health"]=="ok" for r in rules)
+    assert manage()["enabled"]=="mock" and manage()["history"][0]["provider"]=="mock"
+    item=key()
+    try:
+        with ask(item,"trace-private-fixture",raw=True) as res:
+            trace=res.headers["X-Trace-Id"]
+            rid=res.headers["X-Request-Id"]
+            res.read()
+        for _ in range(30):
+            try:
+                result=call("http://127.0.0.1:19115/api/traces/"+trace)
+            except AssertionError as e:
+                if e.args[0][1]!=404:raise
+            else:
+                raw=json.dumps(result)
+                assert all(secret not in raw for secret in (item["secret"], "trace-private-fixture", os.environ["CONTROL_SERVICE_TOKEN"]))
+                if not result.get("data"):
+                    time.sleep(.5)
+                    continue
+                data=result["data"][0]
+                spans={s["operationName"]:s for s in data["spans"]}
+                if {"gateway.request","model.chat","control.usage","http post /internal/v1/usage"}.issubset(spans):
+                    root=spans["gateway.request"]
+                    assert any(t["key"]=="request.id" and t["value"]==rid for t in root["tags"])
+                    for name in ["model.chat","control.usage"]:
+                        assert spans[name]["references"][0]["spanID"]==root["spanID"]
+                    java=spans["http post /internal/v1/usage"]
+                    assert java["references"][0]["spanID"]==spans["control.usage"]["spanID"]
+                    assert data["processes"][java["processID"]]["serviceName"]=="nexus-control"
+                    print("Jaeger: model and asynchronous metering spans linked; four rules healthy")
+                    return
+            time.sleep(.5)
+        raise TimeoutError("Jaeger 未收到完整链路")
+    finally:
+        manage("/keys/"+item["id"]+"/revoke",{})
+
+
+if __name__=="__main__":
+    run()

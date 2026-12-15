@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -69,6 +70,11 @@ func TestAdaptiveRouting(t *testing.T) {
 }
 
 func TestTraceContext(t *testing.T) {
+	traceContext := func(value string) (string, string) {
+		span, header := startRequest(context.Background(), value, "test")
+		defer span.End()
+		return span.SpanContext().TraceID().String(), header
+	}
 	trace := strings.Repeat("a", 32)
 	parent := "00-" + trace + "-0123456789abcdef-01"
 	id, next := traceContext(parent)

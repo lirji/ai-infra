@@ -1,0 +1,27 @@
+groups:
+  - name: nexus-gateway
+    interval: 15s
+    rules:
+      - alert: NexusGatewayUnreachable
+        expr: up{job="gateway"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "连续一分钟无法采集推理网关"}
+      - alert: NexusPolicyExpired
+        expr: nexus_policy{job="gateway"} == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "网关策略失效，检查控制面与快照同步"}
+      - alert: NexusErrorRate
+        expr: |
+          (increase(nexus_failed_total[5m]) /
+          (increase(nexus_completed_total[5m]) + increase(nexus_failed_total[5m])) > 0.01)
+          and (increase(nexus_completed_total[5m]) + increase(nexus_failed_total[5m]) >= 20)
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "五分钟内至少二十次有效请求且失败率超过 1%"}
+      - alert: NexusUsageBacklog
+        expr: nexus_pending > 100
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "超过一百条用量记录持续等待处理"}
