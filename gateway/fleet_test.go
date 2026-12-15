@@ -98,3 +98,26 @@ func TestThreeProjectsRotate(t *testing.T) {
 		}
 	}
 }
+
+func TestPrefixCapacity(t *testing.T) {
+	p := newPool()
+	p.health(0, true)
+	r := Rules{Project: 1, A: 1, Strategy: "prefix"}
+	c := Chat{Model: alias, Messages: []Message{{"user", "hot"}}}
+	_, done := p.pick(r, c)
+	done(true)
+	for i := 1; i < 1024; i++ {
+		p.cache[[32]byte{byte(i), byte(i >> 8)}] = affinity{0, time.Now().Add(time.Minute)}
+	}
+	_, done = p.pick(r, c)
+	done(true)
+	if len(p.cache) != 1024 {
+		t.Fatal("更新热点不应清空前缀")
+	}
+	c.Messages[0].Content = "new"
+	_, done = p.pick(r, c)
+	done(true)
+	if len(p.cache) != 1024 {
+		t.Fatal("新前缀应只替换一个旧键")
+	}
+}

@@ -186,8 +186,21 @@ func (p *Pool) selectNode(r Rules, c Chat) (int, func(result)) {
 			}
 		}
 		if outcome == healthy && r.Strategy == "prefix" {
-			if len(p.cache) >= 1024 {
-				clear(p.cache)
+			// 满容量时只替换一个样本中最早到期的键，刷新热键不触发淘汰。
+			if _, found := p.cache[digest]; !found && len(p.cache) >= 1024 {
+				var victim [32]byte
+				var earliest time.Time
+				count := 0
+				for k, item := range p.cache {
+					if count == 0 || item.until.Before(earliest) {
+						victim, earliest = k, item.until
+					}
+					count++
+					if count == 16 {
+						break
+					}
+				}
+				delete(p.cache, victim)
 			}
 			p.cache[digest] = affinity{best, time.Now().Add(time.Minute)}
 		}
