@@ -256,6 +256,16 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	}
 	switch r.Header.Get("X-Nexus-Context") {
 	case "", "off":
+	case "auto":
+		if !adaptiveContext(r, w, k, &c) {
+			fail(w, 422, "context_not_prepared")
+			return
+		}
+		// 真实摘要期间可能已发生权限变更。
+		if current.Load().Version != s.Version || s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) {
+			fail(w, 409, "policy_changed")
+			return
+		}
 	case "window":
 		if !window(&c, w) {
 			fail(w, 400, "invalid_context")

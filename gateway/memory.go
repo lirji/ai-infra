@@ -27,9 +27,27 @@ func memory(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	scope := hashText("memory/1/" + k.ID + "/" + embeddingVersion)
+	scope := memoOwner(k)
+	if name := r.Header.Get("X-Nexus-Session"); name != "" {
+		a, id, e := readMemo(r, k)
+		if e != nil {
+			fail(w, 400, "invalid_session")
+			return
+		}
+		if r.Method == "DELETE" {
+			tag, e := vectors.pool.Exec(ctx, "delete from context_state where scope=$1 and revision=$2", id, a.Revision)
+			if e != nil {
+				fail(w, 503, "memory_unavailable")
+				return
+			}
+			writeJSON(w, 200, map[string]int64{"deleted": tag.RowsAffected()})
+		} else {
+			writeJSON(w, 200, a)
+		}
+		return
+	}
 	if r.Method == "DELETE" {
-		tag, e := vectors.pool.Exec(ctx, "delete from conversation_memory where scope=$1", scope)
+		tag, e := vectors.pool.Exec(ctx, "with sessions as (delete from context_state where owner=$1) delete from conversation_memory where scope=$1", scope)
 		if e != nil {
 			fail(w, 503, "memory_unavailable")
 			return

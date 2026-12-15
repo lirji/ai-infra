@@ -44,3 +44,12 @@ comment on column conversation_memory.scope is '项目、密钥及向量版本�
 comment on column conversation_memory.features is '检索向量';
 comment on column conversation_memory.payload is '绑定范围与编号的认证密文';
 comment on column conversation_memory.expires is '失效时间';
+create table if not exists context_state(
+ scope text primary key,owner text not null,revision bigint not null,payload bytea not null,expires timestamptz not null);
+comment on table context_state is '显式选择的会话压缩与结构化记忆';
+comment on column context_state.scope is '密钥和会话摘要';
+comment on column context_state.owner is '密钥隔离域';
+comment on column context_state.revision is '并发写入版本';
+comment on column context_state.payload is '认证加密的摘要与偏好';
+comment on column context_state.expires is '最长保留到密钥过期';
+create index if not exists context_owner on context_state(owner,expires);
