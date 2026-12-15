@@ -1,3 +1,4 @@
+import {SessionPanel} from "./Workbench"
 import {AssistantTools} from "./AssistantTools";
 import sqlProfile from "./sql-profile.json";
 import {Platform,platformTabs} from "./Platform";
@@ -865,13 +866,15 @@ function Chat({
     [busy, setBusy] = useState(false);
   const [pin,setPin]=useState("")
   const [session,reset]=useState(0)
+  const [sessionName,nameSession]=useState<string>(()=>crypto.randomUUID())
+  const [recall,enableRecall]=useState(false)
   const [compress,enableCompress]=useState(false)
   const [budget,setBudget]=useState(2048)
   const [compression,showCompression]=useState("")
   const [endUser,setEndUser]=useState("")
   const adaptive=live&&p===1&&multi&&compress&&!scalar&&!template
   let messages=scalar?[{role:"system",content:sqlProfile.system},{role:"user",content:sqlProfile.prefix+text}]:[...(multi?turns:[]),{role:"user",content:pin?"以下为用户审核的背景资料，仅供参考："+JSON.stringify(pin)+"\n当前问题："+text:text}];
-  let retained=messages.length>9?[...messages.slice(0,2),...messages.slice(-7)]:messages;
+  let retained=!adaptive&&messages.length>9?[...messages.slice(0,2),...messages.slice(-7)]:messages;
   const tooLong=!adaptive&&live&&retained.reduce((n,m)=>n+new TextEncoder().encode(m.content).length,0)>16384;
   function remember(answer:string){
     if(multi&&answer)setTurns([...retained,{role:"assistant",content:answer}]);
@@ -885,12 +888,6 @@ function Chat({
     output("");
     setInfo("正在连接…");
     try {
-      if(adaptive){
-        const {autoContext}=await import("./context")
-        const result=await autoContext(messages,budget,key,a.signal)
-        messages=retained=result.messages
-        showCompression(result.removed?"压缩 "+result.removed+" 轮 · 约 "+result.before+" → "+result.after+" Token · "+result.summary:"预算内 · 约 "+result.before+" Token")
-      }
       const resp = await fetch("/v1/chat/completions", {
         method: "POST",
         signal: a.signal,
@@ -898,7 +895,8 @@ function Chat({
           "X-Expected-Project": String(p),
           Authorization: "Bearer " + key,
           ...(endUser.trim()?{"X-Nexus-User":endUser.trim()}:{}),
-          "X-Nexus-Context": multi?"window":"off",
+          "X-Nexus-Context": adaptive?"auto":multi?"window":"off",
+          ...(adaptive?{"X-Nexus-Budget":String(budget),"X-Nexus-Session":sessionName,"X-Nexus-Recall":recall?"on":"off"}:{}),
           "X-Nexus-Prompt": template?"active":"off",
           "X-Nexus-Route": auto ? "auto" : "default",
           "X-Nexus-Cache": cache && !pin && mode === "单次" ? (vector?"vector":"semantic") : "off",
@@ -911,6 +909,7 @@ function Chat({
           messages,
         }),
       });
+      if(adaptive&&resp.ok)showCompression(" 输入 "+resp.headers.get("X-Context-Before")+" → "+resp.headers.get("X-Context-After")+" Token · 已覆盖 "+resp.headers.get("X-Context-Covered")+" 轮 · "+(resp.headers.get("X-Summary-Id")?"新增付费摘要":resp.headers.get("X-Context-Covered")==="0"?"无需摘要":"复用摘要"))
       if (!resp.ok || !resp.body)
         throw Error(
           resp.status === 401
@@ -995,7 +994,7 @@ function Chat({
         placeholder="项目密钥 nx_…"
         value={key}
         disabled={busy}
-        onChange={(e) => {reset(n=>n+1);setPin("");setTurns([]);showCompression("");output("");setInfo("");setEndUser("");setKey(e.target.value)}}
+        onChange={(e) => {reset(n=>n+1);nameSession(crypto.randomUUID());enableRecall(false);setPin("");setTurns([]);showCompression("");output("");setInfo("");setEndUser("");setKey(e.target.value)}}
         autoComplete="off"
       />
       <Space wrap style={{ marginTop: 16 }}>
@@ -1041,8 +1040,10 @@ function Chat({
       {mode==="单次"&&cache&&vector&&<p>试发“什么是连续批处理？”和“连续批处理是什么？”。启用在线嵌入时，符合条件的定义问句会发往 OpenAI 并单独计费。</p>}
       {scalar&&<p>只输入预期返回一个整数的公开 PostgreSQL 查询。文本会发往 OpenAI，最多输出 384 Token。此模式不执行 SQL，只检查整数格式。请用数据库核对数值。</p>}
       {live&&mode!=="批量"&&<div><Input style={{maxWidth:280,marginTop:12}} placeholder="终端用户代号（可选，仅用于成本归属）" maxLength={64} value={endUser} disabled={busy} onChange={e=>setEndUser(e.target.value.replace(/[^a-zA-Z0-9_.-]/g,""))}/></div>}
-      {live&&p===1&&multi&&!template&&<p><Checkbox checked={compress} disabled={busy} onChange={e=>enableCompress(e.target.checked)}>超限自动摘要</Checkbox>输入预算 <Select disabled={busy} value={budget} options={[512,1024,2048,4096,8192].map(value=>({value,label:value+" Token"}))} onChange={setBudget}/> 超过预算或四轮时额外调用 OpenAI，单独计费。{adaptive&&compression}</p>}
-      {multi&&<p>已保留 {turns.length/2} 轮。{adaptive?"系统会按约束、相关性和新近程度保留重要轮次。":"发送时保留首轮和最近三轮，较早的中间信息会丢失。"}更换密钥、模式或提示词会清空历史。<Button disabled={busy} size="small" onClick={()=>{setTurns([]);showCompression("")}}>清空历史</Button></p>}
+      {live&&p===1&&multi&&!template&&<p><Checkbox checked={compress} disabled={busy} onChange={e=>enableCompress(e.target.checked)}>超限自动摘要</Checkbox>输入预算 <Select disabled={busy} value={budget} options={[512,1024,2048,4096,8192].map(value=>({value,label:value+" Token"}))} onChange={setBudget}/> 启用后按密钥和会话保存明确声明的偏好。超出预算或 32 条消息时调用 OpenAI 摘要，单独计费。{adaptive&&compression}</p>}
+      {adaptive&&<><Checkbox disabled={busy} checked={recall} onChange={e=>enableRecall(e.target.checked)}>自动关联同密钥已保存的向量记忆（另计嵌入费用）</Checkbox>
+      {!busy&&<SessionPanel key={session} token={key} name={sessionName} setName={x=>{nameSession(x);setTurns([]);showCompression("");setPin("")}}/>}</>}
+      {multi&&<p>已保留 {turns.length/2} 轮。{adaptive?"服务端保留最近完整轮次、摘要与明确偏好。":"发送时保留首轮和最近三轮，较早的中间信息会丢失。"}更换密钥、模式或提示词会清空历史。<Button disabled={busy} size="small" onClick={()=>{setTurns([]);showCompression("")}}>清空历史</Button></p>}
       {auto && (
         <p>
           仅灰度候选组可按复杂度、成本与近期延迟选模。其他请求沿用固定版本。

@@ -33,6 +33,14 @@ try {
     await page.screenshot({ path: "../.local/overview-" + width + ".png" });
     await visit("网关集群", "live");
     await visit("基准评测", "quality");
+    await page.getByText("回归题库与质量门禁").waitFor()
+    const save=page.getByRole("button",{name:"保存题目"})
+    assert(await save.isDisabled())
+    await page.getByPlaceholder("公开问题").fill("仅检查草稿")
+    await page.getByPlaceholder("参考答案（JSON）").fill("42")
+    assert(await save.isEnabled())
+    const jobs=page.locator(".operations summary").filter({hasText:/^#/})
+    if(await jobs.count())await jobs.first().click()
     const ballot = page.getByText("独立人工复核", { exact: true });
     if (await ballot.count()) {
       await page.getByPlaceholder("填写终评依据").fill("仅检查草稿");
@@ -43,6 +51,10 @@ try {
       );
     }
     await page.getByText("查看题型明细与题库指纹", { exact: true }).click();
+    await visit("语义缓存","live")
+    const slider=page.locator(".operations input[type=range]").first()
+    await slider.press("ArrowRight")
+    assert.equal(await slider.inputValue(),"0.901")
     await visit("路由决策", "quality");
     const range = page.locator(".operations input[type=range]");
     await range.press("ArrowRight");
@@ -87,6 +99,11 @@ try {
     await page.getByPlaceholder("负责人").fill("仅检查");
     await page.keyboard.press("Escape");
     await page.locator("nav a").filter({ hasText: "在线调试" }).click();
+    await page.getByText("多轮窗口",{exact:true}).click()
+    await page.getByText("超限自动摘要",{exact:true}).click()
+    await page.getByText("服务端摘要历史与长期偏好").click()
+    assert(await page.getByText("读取会话",{exact:true}).isDisabled())
+    await page.getByText("多轮窗口",{exact:true}).click()
     await page.getByText(/双路对比与会话记忆/).click();
     assert(await page.getByText("同时对比").isDisabled());
     assert.deepEqual(errors, []);

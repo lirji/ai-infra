@@ -1,0 +1,297 @@
+{
+  "category": "提取",
+  "decision": "trial_only",
+  "rows": [
+    {
+      "full": {
+        "finish": "stop",
+        "rid": "1b5e74af-70e9-4e48-b0f8-60396068bb98",
+        "model": "gpt-4.1",
+        "reason": "fixed",
+        "usd": 0.000146,
+        "ms": 3410,
+        "correct": true
+      },
+      "mini": {
+        "finish": "stop",
+        "rid": "f53a4cfe-7ad2-417c-ac02-fc8052a6a22b",
+        "model": "gpt-4.1-mini",
+        "reason": "fixed",
+        "usd": 2.6e-05,
+        "ms": 1330,
+        "correct": true
+      },
+      "auto": {
+        "finish": "stop",
+        "rid": "ec487f20-1170-4985-b31f-5c7c9f00bee0",
+        "model": "gpt-4.1",
+        "reason": "complex",
+        "usd": 0.00013,
+        "ms": 976,
+        "correct": true
+      }
+    },
+    {
+      "full": {
+        "finish": "stop",
+        "rid": "931390e7-e1cd-4621-a753-dd98d0f1d7c5",
+        "model": "gpt-4.1",
+        "reason": "fixed",
+        "usd": 0.000118,
+        "ms": 2363,
+        "correct": true
+      },
+      "mini": {
+        "finish": "stop",
+        "rid": "b2eaab44-85f3-4174-aef3-1cc33e4f216d",
+        "model": "gpt-4.1-mini",
+        "reason": "fixed",
+        "usd": 2.36e-05,
+        "ms": 878,
+        "correct": true
+      },
+      "auto": {
+        "finish": "stop",
+        "rid": "ffccc855-7e63-4df4-a8f7-343fdb144eaf",
+        "model": "gpt-4.1",
+        "reason": "complex",
+        "usd": 0.000118,
+        "ms": 1535,
+        "correct": true
+      }
+    },
+    {
+      "full": {
+        "finish": "stop",
+        "rid": "edadc1c2-3738-40d4-b4c2-2fcb18461d4d",
+        "model": "gpt-4.1",
+        "reason": "fixed",
+        "usd": 0.00011,
+        "ms": 821,
+        "correct": true
+      },
+      "mini": {
+        "finish": "stop",
+        "rid": "2c3d3f5f-7179-4e3d-9003-88e152ed1626",
+        "model": "gpt-4.1-mini",
+        "reason": "fixed",
+        "usd": 2.2e-05,
+        "ms": 977,
+        "correct": true
+      },
+      "auto": {
+        "finish": "stop",
+        "rid": "2bf7ba8b-3428-48fe-8b67-b3811016e00f",
+        "model": "gpt-4.1",
+        "reason": "complex",
+        "usd": 0.00011,
+        "ms": 1002,
+        "correct": true
+      }
+    },
+    {
+      "full": {
+        "finish": "stop",
+        "rid": "4dfcbdf3-0b3d-4189-8c54-ea41eb64e988",
+        "model": "gpt-4.1",
+        "reason": "fixed",
+        "usd": 0.000104,
+        "ms": 999,
+        "correct": true
+      },
+      "mini": {
+        "finish": "stop",
+        "rid": "3840b0cb-b2a1-4ba8-b09e-890b05d273cd",
+        "model": "gpt-4.1-mini",
+        "reason": "fixed",
+        "usd": 2.08e-05,
+        "ms": 1407,
+        "correct": true
+      },
+      "auto": {
+        "finish": "stop",
+        "rid": "877e431d-3709-4069-872b-6a465814bab0",
+        "model": "gpt-4.1",
+        "reason": "complex",
+        "usd": 0.000112,
+        "ms": 1153,
+        "correct": true
+      }
+    },
+    {
+      "full": {
+        "finish": "stop",
+        "rid": "e3174fb2-59de-46e8-80c8-b1687146a269",
+        "model": "gpt-4.1",
+        "reason": "fixed",
+        "usd": 0.000126,
+        "ms": 987,
+        "correct": true
+      },
+      "mini": {
+        "finish": "stop",
+        "rid": "f85e85d3-c71f-450c-b0b5-9b41a252025f",
+        "model": "gpt-4.1-mini",
+        "reason": "fixed",
+        "usd": 2.04e-05,
+        "ms": 1162,
+        "correct": true
+      },
+      "auto": {
+        "finish": "stop",
+        "rid": "a3d95354-db67-4a13-bb88-a53347b915e1",
+        "model": "gpt-4.1",
+        "reason": "complex",
+        "usd": 0.000126,
+        "ms": 985,
+        "correct": true
+      }
+    },
+    {
+      "full": {
+        "finish": "stop",
+        "rid": "f09399c0-c0f0-49d7-bdad-fc69470668c3",
+        "model": "gpt-4.1",
+        "reason": "fixed",
+        "usd": 0.000146,
+        "ms": 2034,
+        "correct": true
+      },
+      "mini": {
+        "finish": "stop",
+        "rid": "cd50a4c6-8d09-4975-80fa-69e96e6be3c0",
+        "model": "gpt-4.1-mini",
+        "reason": "fixed",
+        "usd": 2.28e-05,
+        "ms": 1114,
+        "correct": true
+      },
+      "auto": {
+        "finish": "stop",
+        "rid": "1ef67b45-8ff9-42f6-bf9e-f7680531cfd9",
+        "model": "gpt-4.1",
+        "reason": "complex",
+        "usd": 0.000146,
+        "ms": 1395,
+        "correct": true
+      }
+    },
+    {
+      "full": {
+        "finish": "stop",
+        "rid": "ba7d479c-1e19-4cf5-8aee-4444df43826b",
+        "model": "gpt-4.1",
+        "reason": "fixed",
+        "usd": 0.000116,
+        "ms": 1066,
+        "correct": true
+      },
+      "mini": {
+        "finish": "stop",
+        "rid": "e9575508-bdcd-4314-8037-18401414a920",
+        "model": "gpt-4.1-mini",
+        "reason": "fixed",
+        "usd": 2.32e-05,
+        "ms": 1155,
+        "correct": true
+      },
+      "auto": {
+        "finish": "stop",
+        "rid": "eae7bf37-ed93-4375-9ad4-fbb27675d48c",
+        "model": "gpt-4.1",
+        "reason": "complex",
+        "usd": 0.000116,
+        "ms": 1712,
+        "correct": true
+      }
+    },
+    {
+      "full": {
+        "finish": "stop",
+        "rid": "48579379-3d7f-4955-b1c1-546fa37a749c",
+        "model": "gpt-4.1",
+        "reason": "fixed",
+        "usd": 0.000164,
+        "ms": 1025,
+        "correct": true
+      },
+      "mini": {
+        "finish": "stop",
+        "rid": "74e4cebe-d064-4ca4-b116-a5f776238dc9",
+        "model": "gpt-4.1-mini",
+        "reason": "fixed",
+        "usd": 3.12e-05,
+        "ms": 1125,
+        "correct": true
+      },
+      "auto": {
+        "finish": "stop",
+        "rid": "bc4e66c4-4b05-4fbb-ae1f-e9dfc2f3a365",
+        "model": "gpt-4.1",
+        "reason": "complex",
+        "usd": 0.000156,
+        "ms": 2147,
+        "correct": true
+      }
+    },
+    {
+      "full": {
+        "finish": "stop",
+        "rid": "cde3bb84-c210-4103-a0dd-b3746393e90f",
+        "model": "gpt-4.1",
+        "reason": "fixed",
+        "usd": 0.000124,
+        "ms": 1857,
+        "correct": true
+      },
+      "mini": {
+        "finish": "stop",
+        "rid": "e331b321-a9d3-4ebf-8539-e2973f524d12",
+        "model": "gpt-4.1-mini",
+        "reason": "fixed",
+        "usd": 2.48e-05,
+        "ms": 1969,
+        "correct": true
+      },
+      "auto": {
+        "finish": "stop",
+        "rid": "9571e964-f679-49e4-b203-3df8d123af94",
+        "model": "gpt-4.1",
+        "reason": "complex",
+        "usd": 0.000124,
+        "ms": 891,
+        "correct": true
+      }
+    },
+    {
+      "full": {
+        "finish": "stop",
+        "rid": "561076db-511d-4b77-8af9-e770ac77aae7",
+        "model": "gpt-4.1",
+        "reason": "fixed",
+        "usd": 0.000108,
+        "ms": 1138,
+        "correct": true
+      },
+      "mini": {
+        "finish": "stop",
+        "rid": "858e359c-dff6-461a-8ca5-abb70d434228",
+        "model": "gpt-4.1-mini",
+        "reason": "fixed",
+        "usd": 2.16e-05,
+        "ms": 1061,
+        "correct": true
+      },
+      "auto": {
+        "finish": "stop",
+        "rid": "3177cb23-5616-4f68-9ee8-fe5fdf80fcd5",
+        "model": "gpt-4.1",
+        "reason": "complex",
+        "usd": 0.000108,
+        "ms": 1522,
+        "correct": true
+      }
+    }
+  ],
+  "restored": true
+}

@@ -1,3 +1,4 @@
+import {Workbench} from "./Workbench";
 import { Ballots, Charge, Advice } from "./Assurance";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -501,12 +502,23 @@ export default function Operations({
     refetchInterval: area === "live" ? 5000 : 30000,
     queryFn: async ({ signal }) => {
       const data = await get("/ops/" + area, signal);
+      if (admin&&base.endsWith("/1")&&["/billing","/benchmark"].includes(path)) data.lab=await get("/ops/lab",signal)
+      if (admin&&path==="/access") data.deployment=await get("/ops/live",signal)
       if (area === "incidents") data.alerts = await get("/alerts", signal);
       if (path === "/prompts")
         data.prompts = (await get("/platform", signal)).prompts;
       return data;
     },
   });
+  async function send(target:string,body:Row){
+    lock(true);
+    try{
+     await axios.post(base+"/ops/"+target,body,{headers,timeout:8000})
+     message.success("操作已记录")
+     return true
+    }catch{message.error("操作未确认，请检查输入、任务状态及权限");return false}
+    finally{await q.refetch();lock(false)}
+  }
   async function review(body: Row) {
     lock(true);
     try {
@@ -575,6 +587,7 @@ export default function Operations({
   );
   return (
     <div className="operations" data-area={area}>
+      <Workbench path={path} d={d} busy={busy} send={send}/>
       {area === "live" && <Pulse d={d} path={path} />}
       {path === "/cache" && d.savings && (
         <section>
