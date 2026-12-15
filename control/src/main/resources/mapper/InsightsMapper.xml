@@ -59,4 +59,14 @@
       and u.outcome='SUCCEEDED' and k.label='独立试卷验证' and u.created>now()-interval '10 minutes'
     on conflict do nothing
   </insert>
+  <select id="ledger" resultType="map">
+    select coalesce(u.id,r.id) request_id,coalesce(u.project,r.project) project,
+      coalesce(u.model,'unknown') model,'USD' currency,'chat' kind,
+      #{day}::date as day,u.estimated_usd,r.held_usd,coalesce(u.outcome,'UNRESOLVED') outcome
+    from usage_estimate u full join reservation r on r.id=u.id and r.project=u.project
+    where coalesce(u.project,r.project)=#{p}
+      and (u.provider='openai' or r.held_usd is not null)
+      and (coalesce(r.started,u.created) at time zone 'UTC')::date=#{day}
+    order by request_id
+  </select>
 </mapper>

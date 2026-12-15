@@ -37,6 +37,20 @@ public class InsightsApi {
     }
 
     /** 同一读快照展示费用和预算。服务目标独立采用近二十四小时窗口。 */
+    /** 只读账号仅查看汇总，不返回密钥、请求、账单和全局规则。 */
+    @GetMapping("/admin/v1/projects/{p}/overview")
+    public Map<String,Object> overview(Principal user,@PathVariable int p){
+        api.access(user,p);
+        return data.quality(p);
+    }
+
+    /** 财务按 UTC 日期核对生成费用，预留和实际估算分列。 */
+    @GetMapping("/admin/v1/projects/{p}/ledger")
+    public List<Map<String,Object>> ledger(Principal user,@PathVariable int p,@RequestParam LocalDate day){
+        api.access(user,p);
+        return data.ledger(p,day);
+    }
+
     @GetMapping("/admin/v1/projects/{p}/insights")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> insights(Principal user,@PathVariable int p,@RequestParam(defaultValue="7") int days){

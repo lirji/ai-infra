@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.Mapper;
 /** 每条聚合与明细查询都绑定已鉴权项目，评测题库只含公共合成样本。 */
 @Mapper
 public interface InsightsMapper {
+    List<Map<String,Object>> ledger(int p,java.time.LocalDate day);
     Map<String,Object> quality(int p);
     List<Map<String,Object>> costs(int p,int days);
     List<Map<String,Object>> cases();

@@ -83,3 +83,25 @@ func TestExpiryAndCancellation(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestInteractivePriorityBound(t *testing.T) {
+	g := scheduler{active: 8}
+	for i := range 5 {
+		g.pending = append(g.pending, &ticket{project: 1, batch: i == 0, ready: make(chan struct{})})
+	}
+	batch := g.pending[0]
+	for range 3 {
+		g.release()
+		select {
+		case <-batch.ready:
+			t.Fatal("交互优先失效")
+		default:
+		}
+	}
+	g.release()
+	select {
+	case <-batch.ready:
+	default:
+		t.Fatal("后台任务饥饿")
+	}
+}

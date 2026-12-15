@@ -214,13 +214,14 @@ func reserve(r Rules, c Chat, route Route, id, parent string) int {
 
 // 有界项目轮转等待队列。等待者由单个互斥区授予名额，超时和取消只归还一次。
 type ticket struct {
+	batch   bool
 	project int
 	ready   chan struct{}
 }
 type scheduler struct {
 	sync.Mutex
-	active, last int
-	pending      []*ticket
+	active, last, interactive int
+	pending                   []*ticket
 }
 
 var gate scheduler
@@ -232,14 +233,33 @@ func (g *scheduler) release() {
 		g.active--
 		return
 	}
-	chosen := 0
-	for i, t := range g.pending {
+	// 先轮转项目，同一项目最多连续优先三个交互任务，避免后台饥饿。
+	project := g.pending[0].project
+	for _, t := range g.pending {
 		if t.project != g.last {
+			project = t.project
+			break
+		}
+	}
+	chosen := -1
+	for i, t := range g.pending {
+		if t.project != project {
+			continue
+		}
+		if chosen < 0 {
+			chosen = i
+		}
+		if t.batch == (g.interactive >= 3) {
 			chosen = i
 			break
 		}
 	}
 	t := g.pending[chosen]
+	if t.batch {
+		g.interactive = 0
+	} else {
+		g.interactive = min(3, g.interactive+1)
+	}
 	g.pending = append(g.pending[:chosen], g.pending[chosen+1:]...)
 	g.last = t.project
 	close(t.ready)
@@ -257,7 +277,8 @@ func (g *scheduler) enter(ctx context.Context, p int) bool {
 		g.Unlock()
 		return false
 	}
-	t := &ticket{p, make(chan struct{})}
+	_, batch := ctx.Value(ownerContext{}).(ticketOwner)
+	t := &ticket{batch: batch, project: p, ready: make(chan struct{})}
 	g.pending = append(g.pending, t)
 	g.Unlock()
 	timer := time.NewTimer(120 * time.Millisecond)

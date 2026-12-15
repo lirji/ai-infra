@@ -16,14 +16,23 @@ public class Control {
         SpringApplication.run(Control.class,args); }
     @Bean
     public org.springframework.security.core.userdetails.UserDetailsService users() {
-        return new org.springframework.security.provisioning.InMemoryUserDetailsManager(
-            User.withUsername("admin").password("{noop}"+System.getenv("ADMIN_PASSWORD")).roles("ADMIN").build(),
-            User.withUsername("team").password("{noop}"+System.getenv("TEAM_PASSWORD")).roles("TEAM").build());
+        var users=new java.util.ArrayList<UserDetails>();
+        // 附加只读账号按环境显式启用，未配置时不创建。
+        for(String name:java.util.List.of("admin","team","viewer","finance")){
+            String role=name.toUpperCase(java.util.Locale.ROOT);
+            String password=System.getenv(role+"_PASSWORD");
+            if(password==null)continue;
+            if(password.length()<16)throw new IllegalStateException("本地凭证过短");
+            users.add(User.withUsername(name).password("{noop}"+password).roles(role).build());
+        }
+        return new org.springframework.security.provisioning.InMemoryUserDetailsManager(users);
     }
     @Bean SecurityFilterChain auth(HttpSecurity h) throws Exception {
         return h.csrf(c->c.disable()).sessionManagement(s->s.sessionCreationPolicy(
           org.springframework.security.config.http.SessionCreationPolicy.STATELESS))
           .authorizeHttpRequests(a->a.dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll().requestMatchers("/internal/**","/actuator/**").permitAll()
-          .anyRequest().authenticated()).httpBasic(withDefaults()).build();
+          .requestMatchers(org.springframework.http.HttpMethod.GET,"/admin/v1/projects/*/ledger").hasAnyRole("ADMIN","FINANCE")
+          .requestMatchers(org.springframework.http.HttpMethod.GET,"/admin/v1/projects/*/overview").hasAnyRole("ADMIN","TEAM","VIEWER")
+          .anyRequest().hasAnyRole("ADMIN","TEAM")).httpBasic(withDefaults()).build();
     }
 }

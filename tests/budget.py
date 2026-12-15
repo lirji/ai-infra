@@ -18,6 +18,15 @@ def verify():
     check.admin = BASE + "/admin/v1/projects/"
     def admin(path="", body=None, status=200):
         return check.manage(path, body, status, p=1, user="admin")
+    day=time.strftime("%Y-%m-%d",time.gmtime())
+    path="/ledger?day="+day
+    check.manage("/overview",user="viewer")
+    check.manage("/overview",user="viewer",p=1,status=403)
+    check.manage("/keys",{},user="viewer",status=403)
+    check.manage(path,user="viewer",status=403)
+    check.manage(path,user="finance",p=1,status=403)
+    check.manage("/overview",user="finance",status=403)
+    assert check.manage(path,user="finance")==[]
     model = admin("/models", dict(provider="openai", model="gpt-4.1-mini"))
     admin("/revisions", check.publish(model["id"], 1))
     key = admin("/keys", dict(label="预算验证", hours=1))
@@ -61,6 +70,8 @@ def verify():
     check.call(usage, dict(event, cached=0), HEADERS, 409)
     after = admin("/fleet")["settings"]
     assert after["settled_usd"] == 0.0000026 and after["pending_calls"] == 0
+    rows=admin(path)
+    assert len(rows)==1 and rows[0]["request_id"]==event["id"] and rows[0]["estimated_usd"]==0.0000026
     unknown = hold()
     check.call(reserve, unknown, HEADERS)
     check.call(usage, dict(event, id=unknown["id"], outcome="UNKNOWN",
@@ -77,6 +88,8 @@ def run():
     db = "nexus_budget_" + uuid.uuid4().hex
     docker = ["docker", "compose", "exec", "-T", "db"]
     env = {k: os.environ[k] for k in ("PATH","HOME","DB_PASSWORD","ADMIN_PASSWORD","TEAM_PASSWORD")}
+    for role in ("VIEWER","FINANCE"):
+        env[role+"_PASSWORD"]=os.environ[role+"_PASSWORD"]=uuid.uuid4().hex
     env.update(CONTROL_SERVICE_TOKEN=TOKEN, NEXUS_PROVIDER="openai")
     subprocess.run(docker+["createdb","-U","nexus",db], check=True)
     try:

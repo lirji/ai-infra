@@ -8,6 +8,7 @@ unset NEXUS_PROVIDER NEXUS_SMOKE OPENAI_API_KEY DASHSCOPE_API_KEY BAILIAN_BASE_U
 python3 cluster/test_plan.py
 scripts/nexus build
 scripts/nexus restart
+bash tests/shared.sh
 python3 tests/budget.py
 python3 tests/insights.py
 (cd nexus-console && node insights-test.mjs)
