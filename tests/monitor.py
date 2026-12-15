@@ -1,3 +1,4 @@
+from urllib.parse import quote_plus
 """核对实际 Prometheus 目标与 Grafana 面板及数据源返回值，不输出凭证。"""
 from check import call,base64,os,time
 def verify():
@@ -6,12 +7,12 @@ def verify():
     header={"Authorization":"Basic "+base64.b64encode(("admin:"+os.environ["GRAFANA_PASSWORD"]).encode()).decode()}
     base="http://127.0.0.1:19106/api/"
     dashboard=call(base+"dashboards/uid/nexus",headers=header)["dashboard"]
-    assert len(dashboard["panels"])==14
+    assert len(dashboard["panels"])==20
     for p in dashboard["panels"]:
         name=p["targets"][0]["expr"]
-        series=call(base+"datasources/proxy/uid/nexus/api/v1/query?query="+name,headers=header)["data"]["result"]
+        series=call(base+"datasources/proxy/uid/nexus/api/v1/query?query="+quote_plus(name),headers=header)["data"]["result"]
         assert series and series[0]["metric"]["job"]=="gateway",name
-    print("Prometheus 3/3 up · Grafana 14/14 panels returned series")
+    print("Prometheus 3/3 up · Grafana 20/20 panels returned series")
 
 if __name__=="__main__":
     for _ in range(12):

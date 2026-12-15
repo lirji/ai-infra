@@ -297,6 +297,132 @@
           "expr": "nexus_no_replica_total"
         }
       ]
+    },
+    {
+      "type": "timeseries",
+      "title": "语义缓存命中率（近 5 分钟，%）",
+      "id": 15,
+      "gridPos": {
+        "x": 0,
+        "y": 49,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * rate(nexus_cache_hits_total[5m]) / clamp_min(rate(nexus_cache_hits_total[5m]) + rate(nexus_cache_misses_total[5m]), 0.000001)"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "缓存节省 Token · 累计",
+      "id": 16,
+      "gridPos": {
+        "x": 12,
+        "y": 49,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nexus_cache_saved_tokens_total"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "缓存节省估值 · 美元",
+      "id": 17,
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nexus_cache_saved_nanousd_total / 1000000000"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "智能路由请求 · 累计",
+      "id": 18,
+      "gridPos": {
+        "x": 12,
+        "y": 56,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nexus_smart_routes_total"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "批任务安全重试 · 累计",
+      "id": 19,
+      "gridPos": {
+        "x": 0,
+        "y": 63,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nexus_batch_retries_total"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "批任务结果未知 · 累计",
+      "id": 20,
+      "gridPos": {
+        "x": 12,
+        "y": 63,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nexus_batch_unknown_total"
+        }
+      ]
     }
   ]
 }
