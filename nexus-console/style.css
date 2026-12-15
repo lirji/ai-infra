@@ -400,3 +400,4 @@ aside {overflow-y:auto}
   nav.expanded{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr))}
   nav.expanded a{flex-direction:column;font-size:12px}
 }
+header { flex-wrap: wrap; }

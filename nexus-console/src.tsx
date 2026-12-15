@@ -1,3 +1,4 @@
+import {TenantPanel,type Identity,type Scope} from "./Tenancy"
 import {SessionPanel} from "./Workbench"
 import {AssistantTools} from "./AssistantTools";
 import sqlProfile from "./sql-profile.json";
@@ -67,6 +68,7 @@ type Credential = {
   active: boolean;
   expires: string;
   revoked: boolean;
+  issued_by?: string;
 };
 type Usage = {
   trace_id: string | null;
@@ -150,21 +152,40 @@ const brand = (
   </div>
 );
 function Root() {
-  const [restricted,restrict]=useState("")
+  const [identity,setIdentity]=useState<Identity>()
   const [auth, setAuth] = useState(""),
     [p, project] = useState(1);
   const [busy, loading] = useState(false),
     [error, report] = useState("");
+  function logout(){
+    client.clear()
+    setAuth("")
+    setIdentity(undefined)
+  }
+  const membership=useQuery({
+    queryKey:["identity",identity?.login],enabled:!!auth,retry:false,
+    refetchInterval:8000,
+    queryFn:async({signal})=>(await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:auth},signal})).data
+  })
+  const current=membership.data||identity
+  const available=current?.projects.filter(x=>x.enabled)||[]
+  const scope=available.find(x=>x.id===p)
+  useEffect(()=>{
+    if(auth&&(membership.isError||!scope)){
+      logout()
+      report("授权已失效或暂时无法验证，请重新登录")
+    }
+  },[auth,membership.isError,scope])
   async function login(v: { user: string; password: string }) {
     loading(true);
     report("");
     try {
-      const id = v.user === "admin" ? 1 : 2, scope=v.user==="viewer"?"live":v.user==="finance"?"billing":"",
-        token = "Basic " + btoa(v.user + ":" + v.password);
-      await http.get("/admin/v1/projects/" + id+(scope?"/ops/"+scope:""), {
-        headers: { Authorization: token },
-      });
-      restrict(scope);project(id);
+      const token="Basic "+btoa(v.user.trim()+":"+v.password)
+      const {data}=await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:token}})
+      const first=data.projects.find(x=>x.enabled)
+      if(!first){report("当前账号没有有效项目授权");return}
+      setIdentity(data)
+      project(first.id)
       setAuth(token);
     } catch (e) {
       report(
@@ -189,7 +210,7 @@ function Root() {
             onFinish={login}
           >
             <Form.Item name="user" label="本地账号">
-              <Select options={["admin", "team","viewer","finance"].map((value) => ({ value }))} />
+              <Input autoComplete="username" />
             </Form.Item>
             <Form.Item
               name="password"
@@ -209,33 +230,29 @@ function Root() {
               登录 <ArrowRight size={16} />
             </Button>
           </Form>
-          <small>本地凭证保存在项目目录的 .local/env</small>
+          <small>租户账号请使用管理员分配的凭证</small>
         </section>
       </main>
     );
-  if(restricted)return <article><div className="opline"><h2>项目 2 · {restricted==="live"?"运行只读":"财务只读"}</h2><Button onClick={()=>{client.clear();setAuth("")}}>退出登录</Button></div><React.Suspense fallback={<Spin/>}><Operations auth={auth} base="/admin/v1/projects/2" path={restricted==="live"?"/":"/billing"} restricted/></React.Suspense></article>
-  return (
-    <Workspace
-      key={p}
-      {...{ auth, p, project }}
-      logout={() => {
-        client.clear();
-        setAuth("");
-      }}
-    />
-  );
+  if(!current||!scope)return <Spin/>
+  const selector=<>
+    <Select aria-label="切换项目" value={p} style={{width:185}}
+      onChange={id=>{client.removeQueries({predicate:q=>q.queryKey[0]!=="identity"});window.location.hash="#/";project(id)}}
+      options={available.map(x=>({value:x.id,label:x.title+" / "+x.name+" · #"+x.id}))}/>
+    <TenantPanel identity={current} scope={scope} auth={auth} refresh={membership.refetch}/>
+  </>
+  const key=p+"/"+scope.role
+  if(!scope.permissions.includes("WORKSPACE"))return <article key={key}>
+    <Space wrap>{selector}<Button onClick={logout}>退出登录</Button></Space>
+    <React.Suspense fallback={<Spin/>}><Operations auth={auth} base={"/admin/v1/projects/"+p} path={scope.permissions.includes("BILLING")?"/billing":"/"} restricted/></React.Suspense>
+  </article>
+  return <Workspace key={key} {...{auth,p,selector,scope,logout}} platform={current.platform} login={current.login}/>
 }
-function Workspace({
-  auth,
-  p,
-  project,
-  logout,
-}: {
-  auth: string;
-  p: number;
-  project: (id: number) => void;
-  logout: () => void;
+function Workspace({auth,p,selector,scope,platform,login,logout}:{
+  auth:string;p:number;selector:React.ReactNode;scope:Scope;platform:boolean;login:string;logout:()=>void
 }) {
+  const canRelease=scope.permissions.includes("RELEASE")
+  const allowed=(to:string)=>to==="/billing"?scope.permissions.includes("BILLING"):platform
   const path = useLocation().pathname;
   const [expanded,expand]=useState(false)
   useEffect(()=>{
@@ -297,7 +314,7 @@ function Workspace({
       setBusy(false);
     }
   }
-  if (!data)
+  if (!data || (axios.isAxiosError(q.error)&&q.error.response?.status===403))
     return (
       <div className="center">
         {q.isError ? (
@@ -363,7 +380,7 @@ function Workspace({
             <div>请求编号　<Typography.Text copyable>{row.id}</Typography.Text></div>
             {row.trace_id && <>
               <div>链路编号　<Typography.Text copyable>{row.trace_id}</Typography.Text>
-                {data.projects.length>1 && <a target="_blank" rel="noreferrer" href={"http://127.0.0.1:19115/trace/"+row.trace_id}>　查看链路 ↗</a>}</div>
+                {platform && <a target="_blank" rel="noreferrer" href={"http://127.0.0.1:19115/trace/"+row.trace_id}>　查看链路 ↗</a>}</div>
               <div>策略 {row.strategy}　{row.replica ? "mock-" + row.replica : row.model}　上游 HTTP {row.upstream_status ?? "—"}</div>
               {[["排队",row.queue_ms],["配额",row.admission_ms],["响应头",row.header_ms],["首字",row.first_ms],["总耗时",row.duration_ms]].map(([title,n])=>typeof n==="number"&&<div key={title} className="rank"><span>{title}</span><meter max={Math.max(1,row.duration_ms,n)} value={n}/>{n} ms</div>)}
               <div>排队 {num(row.queue_ms)} ms　配额检查 {num(row.admission_ms)} ms　等待响应头 {num(row.header_ms)} ms</div>
@@ -374,7 +391,7 @@ function Workspace({
     />
   );
   const candidates = models.filter((m) => m.provider === active.provider && m.id !== active.id && m.model !== "gpt-4.1-nano");
-  const rolloutEnabled = (!data.live && active.provider === "mock") || active.provider === data.enabled;
+  const rolloutEnabled = canRelease && ((!data.live && active.provider === "mock") || active.provider === data.enabled);
   const publish = (m: Model) => (
     <Popconfirm
       title={"将 nexus-chat 指向 " + m.model + "？"}
@@ -390,7 +407,7 @@ function Workspace({
       <Button
         size="small"
         disabled={
-          busy ||
+          !canRelease || busy ||
           ((data.live || m.provider !== "mock") && m.provider !== data.enabled) ||
           m.model === "gpt-4.1-nano" || m.id === active.id
         }
@@ -410,7 +427,7 @@ function Workspace({
         <div className="caption">推理平台</div>
         <button className="expandNav" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?"收起":"全部功能"}</button>
         <nav className={expanded?"expanded":""}>
-          {tabs.filter(([to])=>privateOps.includes(to)?data.live&&data.projects.length>1:data.live ? to!=="/lab" && (data.projects.length>1 || !["/nodes","/prompts"].includes(to)) : !platformTabs.some(t=>t[0]===to)).map(([to, label, Icon]) => (
+          {tabs.filter(([to])=>privateOps.includes(to)?data.live&&allowed(to):data.live ? to!=="/lab" && (platform || !["/nodes","/prompts"].includes(to)) : !platformTabs.some(t=>t[0]===to)).map(([to, label, Icon]) => (
             <NavLink key={to} to={to}>
               <Icon size={18} />
               {label}
@@ -426,13 +443,7 @@ function Workspace({
       </aside>
       <main>
         <header>
-          <Select
-            aria-label="切换项目"
-            value={p}
-            style={{ width: 170 }}
-            onChange={project}
-            options={data.projects.map((x) => ({ value: x.id, label: x.name }))}
-          />
+          {selector}
           <div className="spacer" />
           <span className={synced ? "good" : "wait"}>●　{status}</span>
           <Button
@@ -453,7 +464,7 @@ function Workspace({
                 在线调试
               </Button>
             )}
-            {path === "/models" && (!data.live || p===1) && (
+            {path === "/models" && canRelease && (!data.live || p!==2) && (
               <Button
                 type="primary"
                 onClick={() => {
@@ -478,7 +489,7 @@ function Workspace({
           {q.isError && (
             <Alert message="更新失败，正在显示上次结果" type="warning" />
           )}
-          {data.live && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&data.projects.length>1)&&<React.Suspense fallback={<Spin/>}><Operations key={base+path} base={base} auth={auth} path={path} admin={data.projects.length>1}/></React.Suspense>}
+          {data.live && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}><Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/></React.Suspense>}
           {data.live && platformTabs.some(t=>t[0]===path) && <Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/>}
           {["/health","/cost","/eval"].includes(path) && <Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/>}
           {path === "/" && (
@@ -546,7 +557,7 @@ function Workspace({
             <>
               <section>
                 <h2>模型渠道
-                  {!active.baseline && <Button
+                  {canRelease && !active.baseline && <Button
                     disabled={busy || !synced || !rolloutEnabled || !candidates.length}
                     onClick={() => setRollout({project:p,revision:active.revision,target:candidates[0].id,percent:10})}
                   >灰度发布</Button>}
@@ -657,7 +668,7 @@ function Workspace({
                   {
                     title: "操作",
                     render: (_, k) =>
-                      k.active ? (
+                      k.active && (scope.role!=="OPERATOR" || k.issued_by===login) ? (
                         <Popconfirm
                           title={"确认撤销 " + k.label + "？"}
                           onConfirm={() =>
@@ -777,7 +788,7 @@ function Workspace({
               <Form.Item label="渠道" name="provider">
                 <Select
                   onChange={setProvider}
-                  options={(p === 1
+                  options={(p !== 2
                     ? (data.live ? ["openai"] : ["mock", "openai", "bailian", "ollama", "vllm", "sglang"])
                     : ["mock"]
                   ).map((value) => ({ value }))}
