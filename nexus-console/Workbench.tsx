@@ -259,6 +259,17 @@ export function Workbench({
   busy: boolean;
 }) {
   const [threshold, set] = useState(0.9);
+  const [issuer, setIssuer] = useState("正在检查企业登录状态");
+  useEffect(()=>{
+    if(path!=="/access")return
+    const abort=new AbortController()
+    fetch("/admin/v1/sso",{signal:abort.signal}).then(r=>{
+      if(!r.ok)throw Error()
+      return r.json()
+    }).then(s=>setIssuer(s.enabled?"已启用 · "+s.issuer:"未配置，使用本地账号"))
+      .catch(()=>{if(!abort.signal.aborted)setIssuer("状态不可用")})
+    return ()=>abort.abort()
+  },[path])
   if (path === "/incidents") return <Notifications d={d} />;
   if (path === "/cache") {
     const accepted = d.matches.filter((r: Row) => r.similarity >= threshold);
@@ -359,8 +370,7 @@ export function Workbench({
           在顶部「租户与权限」查看成员角色与授权记录。平台管理员可开通项目和指定负责人，负责人可在本租户内限定成员的项目范围与有效期。
         </p>
         <p>
-          企业 OIDC 尚未启用。接入前校验签发方、PKCE
-          和授权组。集群同步以网关心跳为准。
+          企业 OIDC · {issuer}。集群同步以网关心跳为准。
         </p>
         {d.deployment?.nodes.map((n: Row) => (
           <Tag key={n.node} color={n.online ? "green" : "red"}>

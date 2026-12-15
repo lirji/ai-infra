@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Drawer,
+  Checkbox,
   Form,
   Input,
   InputNumber,
@@ -23,20 +24,33 @@ export type Scope = {
   name: string;
   enabled: boolean;
   permissions: string[];
+  role_title?: string;
+  hours?: number;
   role: string;
   version: number;
 };
 export type Identity = { login: string; platform: boolean; projects: Scope[] };
 type Detail = {
   scope: Scope;
+  roles: Custom[];
+  enterprise: boolean;
   members: {
     login: string;
     role: string;
     project_id?: number;
+    projects?: string;
+    starts?: string;
     expires?: string;
   }[];
   events: { actor: string; action: string; subject: string; created: string }[];
 };
+function localTime(value?: string) {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 19);
+}
 const roles: Record<string, string> = {
   PLATFORM: "平台管理员",
   OWNER: "租户负责人",
@@ -143,7 +157,7 @@ export function TenantPanel({
   }
   return (
     <>
-      <Tag>{roles[scope.role]}</Tag>
+      <Tag>{scope.role_title || roles[scope.role]}</Tag>
       {scope.permissions.includes("MEMBERS") && (
         <>
           <Button
@@ -223,13 +237,26 @@ export function TenantPanel({
                       </Form>
                     </details>
                   )}
+                  {detail.scope.enabled && (
+                    <Rules
+                      key={detail.scope.version}
+                      items={detail.roles}
+                      busy={busy}
+                      save={save}
+                    />
+                  )}
                   <h3>成员 · {detail.members.length}</h3>
                   {detail.members.map((m) => (
                     <div key={m.login}>
                       <Space wrap>
                         <b>{m.login}</b>
-                        {roles[m.role]} ·{" "}
-                        {m.project_id ? "项目 #" + m.project_id : "全部项目"} ·{" "}
+                        {roles[m.role] ||
+                          detail.roles.find((x) => x.code === m.role)
+                            ?.title}{" "}
+                        · {m.projects ? "项目 #" + m.projects : "全部项目"}{" "}
+                        {m.starts &&
+                          new Date(m.starts).toLocaleString() + " 起"}{" "}
+                        ·{" "}
                         {m.expires
                           ? new Date(m.expires).toLocaleString()
                           : "长期"}
@@ -237,16 +264,38 @@ export function TenantPanel({
                           m.login !== identity.login &&
                           !["team", "viewer", "finance"].includes(m.login) &&
                           (root || m.role !== "OWNER") && (
-                            <Popconfirm
-                              title="移除成员并撤销其在本租户签发的密钥？"
-                              onConfirm={() =>
-                                save({ action: "REMOVE", login: m.login })
-                              }
-                            >
-                              <Button size="small" danger disabled={busy}>
-                                移除
+                            <>
+                              <Button
+                                size="small"
+                                disabled={busy}
+                                onClick={() => {
+                                  show("");
+                                  form.setFieldsValue({
+                                    action: "ASSIGN",
+                                    login: m.login,
+                                    role: m.role,
+                                    range: m.projects ? "select" : "all",
+                                    projects: m.projects
+                                      ?.split(",")
+                                      .map(Number),
+                                    starts: localTime(m.starts),
+                                    expires: localTime(m.expires),
+                                  });
+                                }}
+                              >
+                                编辑授权
                               </Button>
-                            </Popconfirm>
+                              <Popconfirm
+                                title="移除成员并撤销其在本租户签发的密钥？"
+                                onConfirm={() =>
+                                  save({ action: "REMOVE", login: m.login })
+                                }
+                              >
+                                <Button size="small" danger disabled={busy}>
+                                  移除
+                                </Button>
+                              </Popconfirm>
+                            </>
                           )}
                       </Space>
                     </div>
@@ -265,6 +314,10 @@ export function TenantPanel({
                         onFinish={(v) =>
                           save({
                             ...v,
+                            projects: v.range === "select" ? v.projects : null,
+                            starts: v.starts
+                              ? new Date(v.starts).toISOString()
+                              : null,
                             expires: v.expires
                               ? new Date(v.expires).toISOString()
                               : null,
@@ -274,12 +327,22 @@ export function TenantPanel({
                         <Form.Item name="action" label="授权方式">
                           <Select
                             options={[
+                              ...(root && detail.enterprise
+                                ? [
+                                    {
+                                      value: "FEDERATE",
+                                      label: "绑定企业新账号",
+                                    },
+                                  ]
+                                : []),
                               { value: "CREATE", label: "新建账号" },
                               { value: "ASSIGN", label: "授权或变更已有账号" },
                             ]}
                           />
                         </Form.Item>
                         {field("login", "账号（小写字母开头，3 至 40 位）", 40)}
+                        {action === "FEDERATE" &&
+                          field("subject", "企业用户标识（sub）", 255)}
                         <Form.Item name="role" label="角色">
                           <Select
                             options={[
@@ -287,34 +350,121 @@ export function TenantPanel({
                               "FINANCE",
                               "OPERATOR",
                               ...(root ? ["OWNER"] : []),
-                            ].map((value) => ({ value, label: roles[value] }))}
+                              ...detail.roles.map((r) => r.code),
+                            ].map((value) => ({
+                              value,
+                              label:
+                                roles[value] ||
+                                detail.roles.find((x) => x.code === value)
+                                  ?.title,
+                            }))}
                           />
                         </Form.Item>
                         {role !== "OWNER" && (
                           <>
+                            <h4>属性策略 · 所有条件同时满足</h4>
                             <Form.Item
-                              name="project"
+                              name="range"
                               preserve={false}
                               label="项目范围"
+                              initialValue="all"
                             >
                               <Select
-                                allowClear
-                                placeholder="全部项目（含未来新增）"
-                                options={projects.map((p) => ({
-                                  value: p.id,
-                                  label: p.name,
-                                }))}
+                                options={[
+                                  {
+                                    value: "all",
+                                    label: "全部项目（含未来新增）",
+                                  },
+                                  { value: "select", label: "仅指定项目" },
+                                ]}
                               />
+                            </Form.Item>
+                            <Form.Item noStyle shouldUpdate>
+                              {({ getFieldValue }) =>
+                                getFieldValue("range") === "select" ? (
+                                  <Form.Item
+                                    name="projects"
+                                    preserve={false}
+                                    rules={[
+                                      { required: true, type: "array", min: 1 },
+                                    ]}
+                                    label="允许访问的项目"
+                                  >
+                                    <Select
+                                      mode="multiple"
+                                      options={projects.map((p) => ({
+                                        value: p.id,
+                                        label: p.name + " #" + p.id,
+                                      }))}
+                                    />
+                                  </Form.Item>
+                                ) : null
+                              }
+                            </Form.Item>
+                            <Form.Item
+                              name="starts"
+                              preserve={false}
+                              label="生效时间（本地时间，留空立即生效）"
+                            >
+                              <Input type="datetime-local" step={1} />
                             </Form.Item>
                             <Form.Item
                               name="expires"
                               preserve={false}
                               label="到期时间（本地时间，留空长期有效）"
                             >
-                              <Input type="datetime-local" />
+                              <Input type="datetime-local" step={1} />
                             </Form.Item>
                           </>
                         )}
+                        <Form.Item noStyle shouldUpdate>
+                          {({ getFieldsValue }) => {
+                            const v = getFieldsValue();
+                            const chosen = projects.filter(
+                              (x) =>
+                                v.role === "OWNER" ||
+                                v.range !== "select" ||
+                                v.projects?.includes(x.id),
+                            );
+                            const stop = v.expires
+                              ? Date.parse(v.expires)
+                              : Infinity;
+                            const start = v.starts ? Date.parse(v.starts) : 0;
+                            const valid =
+                              stop > Math.max(start, Date.now()) &&
+                              chosen.length > 0;
+                            return (
+                              <Alert
+                                type={valid ? "info" : "warning"}
+                                message={
+                                  valid
+                                    ? (start > Date.now()
+                                        ? "等待生效"
+                                        : "当前允许") +
+                                      " · " +
+                                      chosen.length +
+                                      " 个项目"
+                                    : "请检查项目与授权时段"
+                                }
+                                description={projects.map((x) => (
+                                  <Tag
+                                    key={x.id}
+                                    color={
+                                      valid && chosen.includes(x)
+                                        ? "blue"
+                                        : "default"
+                                    }
+                                  >
+                                    {valid && chosen.includes(x)
+                                      ? "允许"
+                                      : "拒绝"}{" "}
+                                    · {x.name}
+                                  </Tag>
+                                ))}
+                              />
+                            );
+                          }}
+                        </Form.Item>
                         <Button type="primary" htmlType="submit">
                           {action === "CREATE" ? "创建成员" : "保存授权"}
                         </Button>
@@ -367,5 +517,119 @@ export function TenantPanel({
         </>
       )}
     </>
+  );
+}
+
+type Custom = { code: string; title: string; actions: string; hours: number };
+const grants = {
+  WORKSPACE: "工作区",
+  MONITOR: "监控",
+  BILLING: "账单只读",
+  KEYS: "签发与撤销本人密钥",
+  RELEASE: "模型发布",
+};
+function Rules({
+  items,
+  busy,
+  save,
+}: {
+  items: Custom[];
+  busy: boolean;
+  save: (data: Record<string, unknown>) => Promise<void>;
+}) {
+  const [form] = Form.useForm();
+  const selected: string[] = Form.useWatch("actions", form) || [];
+  const hours = Form.useWatch("hours", form);
+  const effective = new Set(selected);
+  if (effective.has("KEYS") || effective.has("RELEASE"))
+    effective.add("WORKSPACE");
+  if (effective.has("WORKSPACE")) effective.add("MONITOR");
+  const labels = (list: string[]) =>
+    list.map((x) => grants[x as keyof typeof grants]).join("、");
+  return (
+    <details>
+      <summary>自定义角色与属性策略 · {items.length}</summary>
+      {items.map((r) => (
+        <p key={r.code}>
+          <b>{r.title}</b> · {r.code} · {labels(r.actions.split(","))} ·{" "}
+          {r.hours} 小时
+          <Button
+            size="small"
+            onClick={() =>
+              form.setFieldsValue({
+                role: r.code,
+                name: r.title,
+                actions: r.actions.split(","),
+                hours: r.hours,
+              })
+            }
+          >
+            编辑
+          </Button>
+          <Popconfirm
+            title="删除未分配的角色？"
+            onConfirm={() => save({ action: "DELETE_ROLE", role: r.code })}
+          >
+            <Button danger disabled={busy} size="small">
+              删除
+            </Button>
+          </Popconfirm>
+        </p>
+      ))}
+      <Form
+        form={form}
+        layout="vertical"
+        name="policy"
+        initialValues={{ hours: 24, actions: ["MONITOR"] }}
+        disabled={busy}
+        onFinish={(v) => save({ ...v, action: "ROLE" })}
+      >
+        <Form.Item
+          label="角色代码"
+          name="role"
+          rules={[
+            {
+              required: true,
+              pattern: /^C_[A-Z][A-Z0-9_]{0,29}$/,
+              message: "以 C_ 和大写字母开头，仅限大写字母、数字及下划线",
+            },
+          ]}
+        >
+          <Input placeholder="C_ANALYST" />
+        </Form.Item>
+        {field("name", "角色名称")}
+        <Form.Item
+          name="actions"
+          label="授权动作"
+          rules={[{ required: true, type: "array", min: 1 }]}
+        >
+          <Checkbox.Group
+            options={Object.entries(grants).map(([value, label]) => ({
+              value,
+              label,
+            }))}
+          />
+        </Form.Item>
+        <Form.Item
+          name="hours"
+          label="密钥有效期上限（小时）"
+          rules={[{ required: true }]}
+        >
+          <InputNumber min={1} max={720} precision={0} />
+        </Form.Item>
+        <Alert
+          message={"实际权限 · " + (labels([...effective]) || "无")}
+          description={
+            (effective.has("KEYS")
+              ? "密钥最长 " + hours + " 小时，且不超过成员授权期限。"
+              : "") +
+            "仅在成员授权的项目和时段内生效。修改角色会撤销关联成员在本租户的密钥。"
+          }
+        />
+        <Button type="primary" htmlType="submit">
+          保存角色
+        </Button>
+      </Form>
+    </details>
   );
 }

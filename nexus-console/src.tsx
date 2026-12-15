@@ -1,3 +1,4 @@
+import {Enterprise} from "./Enterprise"
 import {TenantPanel,type Identity,type Scope} from "./Tenancy"
 import {SessionPanel} from "./Workbench"
 import {AssistantTools} from "./AssistantTools";
@@ -163,7 +164,7 @@ function Root() {
     setIdentity(undefined)
   }
   const membership=useQuery({
-    queryKey:["identity",identity?.login],enabled:!!auth,retry:false,
+    queryKey:["identity",identity?.login],enabled:!!auth,retry:(attempt,e)=>attempt<2&&axios.isAxiosError(e)&&e.response?.status===429,
     refetchInterval:8000,
     queryFn:async({signal})=>(await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:auth},signal})).data
   })
@@ -176,17 +177,20 @@ function Root() {
       report("授权已失效或暂时无法验证，请重新登录")
     }
   },[auth,membership.isError,scope])
-  async function login(v: { user: string; password: string }) {
-    loading(true);
-    report("");
-    try {
-      const token="Basic "+btoa(v.user.trim()+":"+v.password)
+  async function accept(token:string){
       const {data}=await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:token}})
       const first=data.projects.find(x=>x.enabled)
       if(!first){report("当前账号没有有效项目授权");return}
       setIdentity(data)
       project(first.id)
       setAuth(token);
+  }
+  async function login(v: { user: string; password: string }) {
+    loading(true);
+    report("");
+    try {
+      const token="Basic "+btoa(v.user.trim()+":"+v.password)
+      await accept(token)
     } catch (e) {
       report(
         axios.isAxiosError(e) && e.response?.status === 401
@@ -230,6 +234,7 @@ function Root() {
               登录 <ArrowRight size={16} />
             </Button>
           </Form>
+          <Enterprise accept={accept}/>
           <small>租户账号请使用管理员分配的凭证</small>
         </section>
       </main>
@@ -241,16 +246,17 @@ function Root() {
       options={available.map(x=>({value:x.id,label:x.title+" / "+x.name+" · #"+x.id}))}/>
     <TenantPanel identity={current} scope={scope} auth={auth} refresh={membership.refetch}/>
   </>
-  const key=p+"/"+scope.role
+  const key=p+"/"+scope.role+"/"+scope.permissions.slice().sort().join(",")
   if(!scope.permissions.includes("WORKSPACE"))return <article key={key}>
     <Space wrap>{selector}<Button onClick={logout}>退出登录</Button></Space>
-    <React.Suspense fallback={<Spin/>}><Operations auth={auth} base={"/admin/v1/projects/"+p} path={scope.permissions.includes("BILLING")?"/billing":"/"} restricted/></React.Suspense>
+    <React.Suspense fallback={<Spin/>}>{["MONITOR","BILLING"].filter(x=>scope.permissions.includes(x)).map(x=><Operations key={x} auth={auth} base={"/admin/v1/projects/"+p} path={x==="BILLING"?"/billing":"/"} restricted/>)}</React.Suspense>
   </article>
   return <Workspace key={key} {...{auth,p,selector,scope,logout}} platform={current.platform} login={current.login}/>
 }
 function Workspace({auth,p,selector,scope,platform,login,logout}:{
   auth:string;p:number;selector:React.ReactNode;scope:Scope;platform:boolean;login:string;logout:()=>void
 }) {
+  const canIssue=scope.permissions.includes("KEYS")
   const canRelease=scope.permissions.includes("RELEASE")
   const allowed=(to:string)=>to==="/billing"?scope.permissions.includes("BILLING"):platform
   const path = useLocation().pathname;
@@ -427,7 +433,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
         <div className="caption">推理平台</div>
         <button className="expandNav" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?"收起":"全部功能"}</button>
         <nav className={expanded?"expanded":""}>
-          {tabs.filter(([to])=>privateOps.includes(to)?data.live&&allowed(to):data.live ? to!=="/lab" && (platform || !["/nodes","/prompts"].includes(to)) : !platformTabs.some(t=>t[0]===to)).map(([to, label, Icon]) => (
+          {tabs.filter(([to])=>to==="/keys"?canIssue:privateOps.includes(to)?data.live&&allowed(to):data.live ? to!=="/lab" && (platform || !["/nodes","/prompts"].includes(to)) : !platformTabs.some(t=>t[0]===to)).map(([to, label, Icon]) => (
             <NavLink key={to} to={to}>
               <Icon size={18} />
               {label}
@@ -476,7 +482,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
                 登记模型
               </Button>
             )}
-            {path === "/keys" && (
+            {path === "/keys" && canIssue && (
               <Button
                 type="primary"
                 onClick={() => open("key")}
@@ -642,7 +648,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
               </section>
             </>
           )}
-          {path === "/keys" && (
+          {path === "/keys" && canIssue && (
             <section>
               <h2>项目密钥</h2>
               <p>
@@ -668,7 +674,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
                   {
                     title: "操作",
                     render: (_, k) =>
-                      k.active && (scope.role!=="OPERATOR" || k.issued_by===login) ? (
+                      k.active && ((!scope.role.startsWith("C_")&&scope.role!=="OPERATOR") || k.issued_by===login) ? (
                         <Popconfirm
                           title={"确认撤销 " + k.label + "？"}
                           onConfirm={() =>
@@ -763,7 +769,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
         <Form
           layout="vertical"
           onFinish={(v) => change(dialog === "key" ? "/keys" : "/models", v)}
-          initialValues={{ hours: 24, provider: data.live ? "openai" : "mock" }}
+          initialValues={{ hours: Math.min(24,scope.hours||720), provider: data.live ? "openai" : "mock" }}
         >
           {dialog === "key" ? (
             <>
@@ -776,7 +782,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
               </Form.Item>
               <Form.Item label="有效期" name="hours">
                 <Select
-                  options={[1, 24, 168, 720].map((value) => ({
+                  options={Array.from(new Set([1,24,168,720,scope.hours||720])).filter(x=>x<=(scope.hours||720)).sort((a,b)=>a-b).map((value) => ({
                     value,
                     label: value + " 小时",
                   }))}
