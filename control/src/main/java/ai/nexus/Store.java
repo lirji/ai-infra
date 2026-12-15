@@ -16,9 +16,10 @@ public interface Store extends BaseMapper<Store.Project> {
     List<Map<String,Object>> usage(int p,int offset,String trace);
     Map<String,Object> totals(int p);
     Map<String,Object> policy();
+    Map<String,Object> clusterPolicy();
     int register(int p,String provider,String model,String id);
-    int issue(int p,String digest,String label,String id,int hours);
-    int revoke(int p,String id);
+    int issue(int p,String digest,String label,String id,int hours,String actor);
+    int revoke(int p,String id,String issuer);
     int cas(int p,long expected);
     int publish(int p,long rev,String id,String idem,int percent,boolean automatic);
     String lockCanary(int p,long revision);

@@ -25,7 +25,7 @@ public class OpsApi {
     /** 分钟聚合不包含正文、令牌或凭证。 */
     @GetMapping("/live")
     public Map<String,Object> live(Principal user,@PathVariable int p) {
-        api.access(user,p);
+        api.permit(user,p,"MONITOR",false);
         return Map.of("points",data.points(p),"lanes",data.lanes(p),"patterns",data.patterns(p),
           "clusters",data.clusters(p),"matches",data.matches(p),"savings",data.savings(p),"nodes","admin".equals(user.getName())?platform.nodes():List.of());
     }
@@ -33,9 +33,9 @@ public class OpsApi {
     @GetMapping("/{area}")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> report(Principal user,@PathVariable int p,@PathVariable String area){
-        api.access(user,p);
+        if("billing".equals(area))api.permit(user,p,"BILLING",false);else api.access(user,p);
         if("quality".equals(area))return Map.of("review","admin".equals(user.getName())?data.review(p):List.of(),"result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
-        if (!("billing".equals(area)&&"finance".equals(user.getName())))admin(user,p);
+        if (!"billing".equals(area))admin(user,p);
         return switch(area){
           case "billing" -> Map.of("anomalies",data.anomalies(p),"forecast",data.forecast(p),"accepted",data.accepted(p),"costs",data.costs(p),"daily",data.daily(p),"pending",data.unknown(p),"invoices",data.invoices(p),"periods",data.periods(p));
           case "access" -> Map.of("owners",data.owners(p),"history",data.history(p));
@@ -48,8 +48,7 @@ public class OpsApi {
     public Map<String,Object> lines(Principal user,@PathVariable int p,
         @RequestParam String span,@RequestParam java.time.LocalDate start,
         @RequestParam(defaultValue="ALL") String filter,@RequestParam(defaultValue="1") int page){
-        api.access(user,p);
-        if(!"finance".equals(user.getName()))admin(user,p);
+        api.permit(user,p,"BILLING",false);
         Api.require(page>=1 && page<=1000000 && Set.of("ALL","EXCEPTION","INCOMPLETE","DIFFERENCE").contains(filter),BAD_REQUEST);
         java.time.LocalDate end=switch(span){
             case "day" -> start.plusDays(1);

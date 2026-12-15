@@ -1,0 +1,146 @@
+package ai.nexus;
+
+import java.security.*;
+import java.util.*;
+import java.math.BigDecimal;
+import java.time.Instant;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import static org.springframework.http.HttpStatus.*;
+
+/** 由控制面解析当前身份，租户、项目与授权有效期均取自数据库。 */
+@RestController
+@RequestMapping("/admin/v1")
+public class TenantApi {
+    private final TenantMapper tenants;
+    private final Store store;
+    private final SecureRandom random=new SecureRandom();
+    public TenantApi(TenantMapper tenants,Store store){this.tenants=tenants;this.store=store;}
+
+    /** 边缘认证只读取身份，不接受代理传入的角色。 */
+    @GetMapping("/identity")
+    public Map<String,String> identity(Principal user){return Map.of("login",user.getName());}
+
+    /** 动作代码供控制台判断入口，写请求仍会单独授权。 */
+    @GetMapping("/tenancy")
+    public Map<String,Object> tenancy(Principal user){
+        var scopes=tenants.scopes(user.getName());
+        for(var s:scopes)s.put("permissions",permissions((String)s.get("role"),Boolean.TRUE.equals(s.get("enabled"))));
+        return Map.of("login",user.getName(),"platform","admin".equals(user.getName()),"projects",scopes);
+    }
+
+    static Set<String> permissions(String role,boolean enabled){
+        if(!enabled)return "PLATFORM".equals(role)?Set.of("TENANT"):Set.of();
+        if(role==null)return Set.of();
+        return switch(role){
+            case "PLATFORM" -> Set.of("TENANT","MEMBERS","BILLING","MONITOR","WORKSPACE","KEYS","RELEASE","SYSTEM");
+            case "OWNER" -> Set.of("MEMBERS","BILLING","MONITOR","WORKSPACE","KEYS","RELEASE");
+            case "MAINTAINER" -> Set.of("WORKSPACE","MONITOR","KEYS","RELEASE");
+            case "OPERATOR" -> Set.of("MONITOR","WORKSPACE","KEYS");
+            case "VIEWER" -> Set.of("MONITOR");
+            case "FINANCE" -> Set.of("BILLING");
+            default -> Set.of();
+        };
+    }
+
+    private boolean valid(String value,int limit){
+        return value!=null&&!value.isBlank()&&value.length()<=limit&&value.chars().noneMatch(Character::isISOControl);
+    }
+
+    private Map<String,Object> managed(Principal user,String code){
+        return tenants.scopes(user.getName()).stream().filter(x->code.equals(x.get("tenant"))&&
+          Set.of("PLATFORM","OWNER").contains(x.get("role"))).findFirst()
+          .orElseThrow(()->new org.springframework.web.server.ResponseStatusException(FORBIDDEN));
+    }
+
+    @GetMapping("/tenancy/{code}")
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String,Object> detail(Principal user,@PathVariable String code){
+        var scope=managed(user,code);
+        return Map.of("scope",scope,"members",tenants.members(code),"events",tenants.events(code));
+    }
+
+    public record Provision(String code,String title,String project,BigDecimal budget){}
+    private int project(String code,String name,BigDecimal budget){
+        Api.require(valid(name,60)&&budget!=null&&budget.signum()>0&&budget.scale()<=7&&budget.compareTo(BigDecimal.valueOf(100000))<0,BAD_REQUEST);
+        try{return tenants.createProject(code,name.strip(),budget);}
+        catch(org.springframework.dao.DuplicateKeyException e){throw new org.springframework.web.server.ResponseStatusException(CONFLICT);}
+    }
+
+    private long audit(String code,int p,String actor,String action,String subject){
+        String id=UUID.randomUUID().toString();
+        tenants.record(code,actor,action,subject,id);
+        return store.change(p,actor,action,id);
+    }
+
+    /** 只允许平台管理员开通付费项目。创建失败整笔回滚。 */
+    @PostMapping(value="/tenancy",headers="X-Nexus=console")
+    @Transactional
+    public Map<String,Object> create(Principal user,@RequestBody Provision body){
+        Api.require("admin".equals(user.getName()),FORBIDDEN);
+        Api.require(body.code!=null&&body.code.matches("[a-z][a-z0-9-]{1,31}")&&valid(body.title,60),BAD_REQUEST);
+        Api.require(tenants.createTenant(body.code,body.title.strip())==1,CONFLICT);
+        int p=project(body.code,body.project,body.budget);
+        return Map.of("project",p,"version",audit(body.code,p,user.getName(),"TENANT_CREATE",body.project));
+    }
+
+    public record Grant(long version,String action,String login,String role,Integer project,Instant expires,String name,BigDecimal budget){}
+    /** 所有成员及生命周期修改先锁住租户版本。撤权和密钥撤销在一个事务里提交。 */
+    @PostMapping(value="/tenancy/{code}",headers="X-Nexus=console")
+    @Transactional
+    public Map<String,Object> change(Principal user,@PathVariable String code,@RequestBody Grant g){
+        String actor=user.getName();
+        boolean root="admin".equals(actor);
+        var scope=managed(user,code);
+        int p=((Number)scope.get("id")).intValue();
+        Api.require(g.action!=null,BAD_REQUEST);
+        Api.require(((Number)scope.get("version")).longValue()==g.version,CONFLICT);
+        Api.require(tenants.advance(code,g.version)==1,CONFLICT);
+        var result=new HashMap<String,Object>();
+        String subject=code,action=g.action;
+        int revoked=0;
+        switch(action){
+            case "PROJECT" -> {
+                Api.require(root&&Boolean.TRUE.equals(scope.get("enabled")),FORBIDDEN);
+                p=project(code,g.name,g.budget);
+                subject=g.name;
+                result.put("project",p);
+            }
+            case "SUSPEND","ENABLE" -> {
+                Api.require(root&&!Set.of("alpha","beta").contains(code),FORBIDDEN);
+                boolean enable="ENABLE".equals(action);
+                Api.require(tenants.disable(code,enable)==1,CONFLICT);
+                if(!enable)revoked=tenants.revoke(code,null);
+            }
+            case "CREATE","ASSIGN","REMOVE" -> {
+                Api.require(Boolean.TRUE.equals(scope.get("enabled")),FORBIDDEN);
+                Api.require(g.login!=null&&g.login.matches("[a-z][a-z0-9_.-]{2,39}"),BAD_REQUEST);
+                Api.require(!Set.of("admin","team","viewer","finance").contains(g.login)&&!actor.equals(g.login),FORBIDDEN);
+                var existing=tenants.members(code).stream().filter(x->g.login.equals(x.get("login"))).findFirst();
+                Api.require(root||(!"OWNER".equals(g.role)&&existing.stream().noneMatch(m->"OWNER".equals(m.get("role")))),FORBIDDEN);
+                if("REMOVE".equals(action)){
+                    Api.require(tenants.remove(code,g.login)==1,CONFLICT);
+                }else{
+                    Api.require(g.role!=null&&Set.of("OWNER","OPERATOR","VIEWER","FINANCE").contains(g.role),BAD_REQUEST);
+                    Api.require(!"OWNER".equals(g.role)||(g.project==null&&g.expires==null),BAD_REQUEST);
+                    Api.require(g.expires==null||g.expires.isAfter(Instant.now()),BAD_REQUEST);
+                    if("CREATE".equals(action)){
+                        byte[] bytes=new byte[24];random.nextBytes(bytes);
+                        String secret=Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+                        Api.require(tenants.account(g.login,new BCryptPasswordEncoder().encode(secret))==1,CONFLICT);
+                        result.put("password",secret);
+                    }
+                    Api.require(tenants.assign(code,g.login,g.role,g.project,g.expires==null?null:g.expires.toString())==1,CONFLICT);
+                    action+="_"+g.role;
+                }
+                if(existing.isPresent())revoked=tenants.revoke(code,g.login);
+                subject=g.login;
+            }
+            default -> throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);
+        }
+        result.put("revoked",revoked);
+        result.put("version",audit(code,p,actor,action,subject));
+        return result;
+    }
+}

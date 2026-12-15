@@ -15,14 +15,20 @@ import org.springframework.dao.DataIntegrityViolationException;
 public class Api {
     private final Store db;
     private final FleetMapper fleet;
-    public Api(Store db,FleetMapper fleet) { this.db=db; this.fleet=fleet; }
+    private final TenantMapper tenants;
+    public Api(Store db,FleetMapper fleet,TenantMapper tenants) { this.db=db; this.fleet=fleet;this.tenants=tenants; }
 
     static void require(boolean ok,HttpStatus code) {
         if (!ok) throw new ResponseStatusException(code);
     }
-    void access(Principal user,int project) {
-        require(project==2 || (project==1 && "admin".equals(user.getName())),HttpStatus.FORBIDDEN);
-        require(db.selectById(project)!=null,HttpStatus.NOT_FOUND);
+    void access(Principal user,int p){permit(user,p,"WORKSPACE",false);}
+    /** 项目反查租户。涉及密钥和发布时锁定租户，避免与撤权交错。 */
+    String permit(Principal user,int p,String action,boolean lock){
+        // 先等并发撤权事务结束，再使用新语句的快照读取成员权限。
+        if(lock)require(tenants.lockScope(p)!=null,HttpStatus.FORBIDDEN);
+        String role=tenants.role(user.getName(),p);
+        require(TenantApi.permissions(role,true).contains(action),HttpStatus.FORBIDDEN);
+        return role;
     }
     static void service(String value) {
         require(MessageDigest.isEqual(value.getBytes(UTF_8),System.getenv("CONTROL_SERVICE_TOKEN").getBytes(UTF_8)),HttpStatus.FORBIDDEN);
@@ -44,8 +50,8 @@ public class Api {
         if(live.get("baseline")!=null){
             live.put("window",db.window(p,((Number)live.get("revision")).longValue()));
         }
-        return Map.of("live","1".equals(System.getenv("NEXUS_LIVE")),"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",db.selectList(null).stream().filter(x->x.id==2 || user.getName().equals("admin")).toList(),
-          "models",db.models(p),"keys",db.keys(p),"history",history,"policy",db.policy(),
+        return Map.of("live","1".equals(System.getenv("NEXUS_LIVE")),"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",tenants.scopes(user.getName()),
+          "models",db.models(p),"keys",db.keys(p),"history",history,"policy",visiblePolicy(),
           "usage",db.usage(p,page*20,trace),"totals",db.totals(p));
     }
 
@@ -54,11 +60,11 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/keys",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> issue(Principal user,@PathVariable int p,@RequestBody Issue body) throws NoSuchAlgorithmException {
-        access(user,p);
+        permit(user,p,"KEYS",true);
         require(body.label()!=null&&!body.label().isBlank()&&body.label().length()<=48&&body.hours()>=1&&body.hours()<=720,HttpStatus.BAD_REQUEST);
         String key=id(),secret="nx_"+id()+id();
         String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(secret.getBytes(UTF_8)));
-        db.issue(p,digest,body.label(),key,body.hours());
+        require(db.issue(p,digest,body.label(),key,body.hours(),user.getName())==1,HttpStatus.FORBIDDEN);
         return Map.of("id",key,"secret",secret,"version",audit(p,user,"ISSUE",key));
     }
 
@@ -66,9 +72,16 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/keys/{key}/revoke",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> revoke(Principal user,@PathVariable int p,@PathVariable UUID key){
-        access(user,p);
-        if(db.revoke(p,key.toString())==1) audit(p,user,"REVOKE",key.toString());
-        return db.policy();
+        var role=permit(user,p,"KEYS",true);
+        String issuer=role.equals("OPERATOR")?user.getName():null;
+        if(issuer!=null)require(tenants.owns(p,key.toString(),issuer),HttpStatus.FORBIDDEN);
+        if(db.revoke(p,key.toString(),issuer)==1) audit(p,user,"REVOKE",key.toString());
+        return visiblePolicy();
+    }
+
+    // 真实集群两台网关都确认策略后，才能向控制台报告已同步。
+    private Map<String,Object> visiblePolicy(){
+        return "1".equals(System.getenv("NEXUS_LIVE"))?db.clusterPolicy():db.policy();
     }
 
     private static final Set<String> OPENAI_MODELS=Set.of("gpt-4.1-mini","gpt-4.1");
@@ -78,10 +91,10 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/models",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> register(Principal user,@PathVariable int p,@RequestBody Model body){
-        access(user,p);
+        permit(user,p,"RELEASE",true);
         require(!"1".equals(System.getenv("NEXUS_LIVE")) || "openai".equals(body.provider()),HttpStatus.FORBIDDEN);
         boolean mock="mock".equals(body.provider());
-        require(mock || p==1,HttpStatus.FORBIDDEN);
+        require(mock || p==1 || (p>2 && "openai".equals(body.provider())),HttpStatus.FORBIDDEN);
         require(body.model()!=null && (mock?body.model().matches("mock-[a-z0-9-]{1,40}"):
             "openai".equals(body.provider())?OPENAI_MODELS.contains(body.model()):
             body.provider()!=null && body.model().equals(Map.of("bailian","qwen-plus","ollama","qwen3:8b","vllm","nexus-chat","sglang","nexus-chat").get(body.provider()))),HttpStatus.BAD_REQUEST);
@@ -95,7 +108,7 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/revisions",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> publish(Principal user,@PathVariable int p,@RequestBody Publish body){
-        access(user,p);
+        permit(user,p,"RELEASE",true);
         require(body.idem()!=null&&body.deployment()!=null,HttpStatus.BAD_REQUEST);
         int percent=body.percent()==null?100:body.percent();
         require(percent>=1 && percent<=100,HttpStatus.BAD_REQUEST);

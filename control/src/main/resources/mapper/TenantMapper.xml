@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.TenantMapper">
+  <select id="digest" resultType="string">select digest from console_account where login=#{login}</select>
+  <select id="lockScope" resultType="int">
+    select p.id from project p join tenant t on t.code=p.tenant where p.id=#{p} for share of t
+  </select>
+  <select id="owns" resultType="boolean">
+    select exists(select from api_key where project=#{p} and id=#{key}::uuid and issued_by=#{login})
+  </select>
+  <select id="role" resultType="string">
+    select case when #{login}='admin' then 'PLATFORM' when t.enabled then m.role end
+    from project p join tenant t on t.code=p.tenant
+    left join tenant_member m on m.tenant=t.code and m.login=#{login} and (m.project_id is null or m.project_id=p.id) and (m.expires is null or m.expires>statement_timestamp())
+    where p.id=#{p} and t.enabled
+
+  </select>
+  <select id="scopes" resultType="map">
+    select p.id,p.name,t.code tenant,t.title,t.version,t.enabled,
+      case when #{login}='admin' then 'PLATFORM' else m.role end as role
+    from project p join tenant t on t.code=p.tenant
+    left join tenant_member m on m.tenant=t.code and m.login=#{login} and (m.project_id is null or m.project_id=p.id) and (m.expires is null or m.expires>statement_timestamp())
+    where #{login}='admin' or (t.enabled and m.role is not null)
+    order by p.id
+  </select>
+  <select id="members" resultType="map">
+    select login,role,project_id,expires from tenant_member where tenant=#{tenant} order by login
+  </select>
+  <select id="events" resultType="map">
+    select actor,action,subject,created from tenant_event where tenant=#{tenant} order by created desc limit 100
+  </select>
+  <insert id="createTenant">
+    insert into tenant(code,title) values(#{code},#{title}) on conflict do nothing
+  </insert>
+  <!-- 新项目必须有非零生成预算，独立路由和独立限流。 -->
+  <select id="createProject" resultType="int" affectData="true" flushCache="true">
+    with p as (insert into project(id,tenant,name) values(nextval('tenant_project_id'),#{tenant},#{name}) returning id),
+    d as (insert into deployment(id,project,provider,model) select gen_random_uuid(),id,'openai','gpt-4.1' from p returning project,id),
+    r as (insert into route_revision(project,revision,deployment,idem) select project,1,id,gen_random_uuid() from d),
+    f as (insert into fleet(project,strategy,weights,rpm,tpm,parallel,strict,daily_usd) select id,'round',array[1,1,1],60,50000,4,true,#{budget} from p),
+    s as (insert into routing_policy(project) select id from p)
+    select id from p
+  </select>
+  <update id="advance">
+    update tenant set version=version+1 where code=#{tenant} and version=#{version}
+  </update>
+  <insert id="account">insert into console_account values(#{login},#{digest}) on conflict do nothing</insert>
+  <insert id="assign">
+    insert into tenant_member(tenant,login,role,project_id,expires)
+    select #{tenant},login,#{role},#{project}::int,#{expires}::timestamptz from console_account
+    where login=#{login} and digest is not null
+      and (#{project}::int is null or exists(select from project where tenant=#{tenant} and id=#{project}))
+      and (#{expires}::timestamptz is null or #{expires}::timestamptz>statement_timestamp())
+    on conflict(tenant,login) do update set role=excluded.role,project_id=excluded.project_id,expires=excluded.expires where (tenant_member.role,tenant_member.project_id,tenant_member.expires) is distinct from (excluded.role,excluded.project_id,excluded.expires)
+  </insert>
+  <delete id="remove">delete from tenant_member where tenant=#{tenant} and login=#{login}</delete>
+  <update id="disable">update tenant set enabled=#{enabled} where code=#{tenant} and enabled!=#{enabled}</update>
+  <update id="revoke">
+    update api_key k set revoked=true from project p where k.project=p.id and p.tenant=#{tenant} and not k.revoked
+    <if test="login!=null">and k.issued_by=#{login}</if>
+  </update>
+  <insert id="record">
+    insert into tenant_event(id,tenant,actor,action,subject) values(#{id}::uuid,#{tenant},#{actor},#{action},#{subject})
+  </insert>
+</mapper>

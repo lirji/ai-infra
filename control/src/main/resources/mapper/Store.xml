@@ -17,7 +17,7 @@
     left join openai_text_rate z on b.provider='openai' and z.model=b.model order by p.id
   </select>
   <select id="keys" resultType="map">
-    select id,project,label,expires,revoked,
+    select id,project,label,expires,revoked,<if test="p != 0">issued_by,</if>
       (not revoked and expires>now()) active
       <if test="p == 0">, digest</if>
     from api_key where
@@ -52,12 +52,24 @@
     sum(input_tokens) filter(where estimated_usd is not null) priced_input
     from effective_usage where project=#{p}
   </select>
+  <select id="clusterPolicy" resultType="map">
+    select p.version,case when n.online=2 then least(p.ack,n.applied) else 0 end ack,
+           case when n.online=2 then least(p.seen,n.oldest) end seen
+    from policy p cross join (
+      select count(*) as online,min(version) applied,min(seen) oldest from gateway_node
+      where node in ('A','B') and seen>now()-interval '7 seconds'
+    ) n
+  </select>
   <select id="policy" resultType="map">select version,ack,seen from policy</select>
   <insert id="register">insert into deployment(id,project,provider,model) values(#{id}::uuid,#{p},#{provider},#{model})</insert>
   <insert id="issue">
-    insert into api_key(id,project,digest,label,expires) values(#{id}::uuid,#{p},#{digest},#{label},now()+#{hours}*interval '1 hour')
+    insert into api_key(id,project,digest,label,expires,issued_by)
+    select #{id}::uuid,p.id,#{digest},#{label},least(statement_timestamp()+#{hours}*interval '1 hour',m.expires),#{actor}
+    from project p join tenant t on t.code=p.tenant left join tenant_member m on m.tenant=t.code and m.login=#{actor}
+    where t.enabled and p.id=#{p} and (#{actor}='admin' or (m.role in ('OWNER','OPERATOR','MAINTAINER')
+      and (m.project_id is null or m.project_id=p.id) and (m.expires is null or m.expires>statement_timestamp())))
   </insert>
-  <update id="revoke">update api_key set revoked=true where project=#{p} and id=#{id}::uuid and not revoked</update>
+  <update id="revoke">update api_key set revoked=true where project=#{p} and id=#{id}::uuid and not revoked <if test="issuer!=null">and issued_by=#{issuer}</if></update>
   <update id="cas">update project set revision=revision+1 where id=#{p} and revision=#{expected}</update>
   <insert id="publish">
     insert into route_revision(project,revision,deployment,idem,percent,baseline,automatic)

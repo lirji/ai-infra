@@ -31,7 +31,11 @@ if os.getenv("NEXUS_LIVE")=="1" and sys.argv[1]!="stop":
 commands["soak"]=["python3","-u","scripts/soak.py"]
 if sys.argv[1]=="stop":default.append("soak")
 commands["operator"]=["python3","cluster/controller.py","--watch"]
-for name in sys.argv[2:] or default:
+# 单独重启服务时也必须保留已选定的真实工作区配置，校验先于停止进程。
+targets=sys.argv[2:] or default
+if sys.argv[1]!="stop" and (root/".local/openai-profile").exists() and not live and set(targets)&{"control","gateway","peer","console","mock","mock2","mock3"}:
+    raise RuntimeError("真实工作区请使用 scripts/nexus restart，禁止降级启动")
+for name in targets:
     command=commands[name]
     path=root/".local"/(name+".pid")
     if path.exists():
@@ -52,12 +56,12 @@ for name in sys.argv[2:] or default:
         continue
     env={k:os.environ[k] for k in ("PATH","HOME","JAVA_HOME","TMPDIR","LANG") if k in os.environ}
     role="gateway" if name=="peer" else name
-    for k in {"quality":["DB_PASSWORD","ADMIN_PASSWORD","CONTROL_SERVICE_TOKEN"],"billing":["DB_PASSWORD"],"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(role,[]):
+    for k in {"quality":["DB_PASSWORD","ADMIN_PASSWORD","CONTROL_SERVICE_TOKEN"],"billing":["DB_PASSWORD"],"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(role,[]):
         env[k]=os.environ[k]
     if name=="billing":
         for key in ("NEXUS_INVOICE_URL","NEXUS_INVOICE_TOKEN"):
             if os.getenv(key):env[key]=os.environ[key]
-    if name in ("control","edge"):
+    if name=="control":
         for key in ("VIEWER_PASSWORD","FINANCE_PASSWORD"):
             if os.getenv(key):env[key]=os.environ[key]
     if role=="gateway":env["NEXUS_BATCH_STORE"]=os.getenv("NEXUS_BATCH_STORE","local")

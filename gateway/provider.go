@@ -61,7 +61,7 @@ func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 	} else if r.Provider != "mock" {
 		smoke := os.Getenv("NEXUS_SMOKE") == r.Provider && len(c.Messages) == 1 && c.Messages[0] == (Message{"user", "请只回复 OK"})
 		manual := os.Getenv("NEXUS_PROVIDER") == r.Provider && len(c.Messages) == 1 && c.Messages[0].Role == "user" && len(c.Messages[0].Content) <= 512
-		if openAIWorkspace() && r.Provider == "openai" && r.Project == 1 {
+		if openAIWorkspace() && r.Provider == "openai" && (r.Project == 1 || r.Project > 2) {
 			manual = len(c.Messages) > 0 && len(c.Messages) <= 32
 			if !manual || !withinInputLimit(c) || c.Max > 2048 {
 				return nil, denied

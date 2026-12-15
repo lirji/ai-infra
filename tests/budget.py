@@ -139,6 +139,8 @@ def run():
             else:
                 raise TimeoutError("临时控制面未就绪")
             verify(BASE)
+            from tenancy import verify_tenants
+            verify_tenants(BASE)
             # 只向隔离账本写入边界金额，验证重复导入、冲突回滚以及跨项目查询。
             import json
             from pathlib import Path

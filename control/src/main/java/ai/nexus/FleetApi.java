@@ -91,6 +91,7 @@ public class FleetApi {
             && r.parallel()>0 && r.parallel()<=16,HttpStatus.BAD_REQUEST);
         // 旧客户端未提供上限时保留已保存的值，不能隐式关闭预算。
         var cap=r.daily_usd();
+        Api.require(p<=2||cap==null||cap.signum()>0,HttpStatus.BAD_REQUEST);
         Api.require(cap==null || (cap.signum()>=0 && cap.stripTrailingZeros().scale()<=7
             && cap.compareTo(new BigDecimal("99999.9999999"))<=0),HttpStatus.BAD_REQUEST);
         Api.require(fleet.update(p,r.strategy(),r.a(),r.b(),r.c(),r.rpm(),r.tpm(),r.parallel(),r.strict(),r.generation(),cap)==1,HttpStatus.CONFLICT);
