@@ -1,0 +1,797 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { HashRouter, NavLink, useLocation } from "react-router-dom";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
+import axios from "axios";
+import {
+  Alert,
+  App,
+  Button,
+  ConfigProvider,
+  Form,
+  Input,
+  Modal,
+  Pagination,
+  Popconfirm,
+  Select,
+  Spin,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
+import zhCN from "antd/locale/zh_CN";
+import {
+  Activity,
+  Boxes,
+  KeyRound,
+  Terminal,
+  Layers,
+  LogOut,
+  RefreshCw,
+  ArrowUpRight,
+  ArrowRight,
+  Plus,
+  Send,
+  Command,
+} from "lucide-react";
+import "./style.css";
+
+type Model = { id: string; model: string; provider: string; created: string };
+type Route = Model & { revision: number };
+type Credential = {
+  id: string;
+  label: string;
+  active: boolean;
+  expires: string;
+  revoked: boolean;
+};
+type Usage = {
+  id: string;
+  created: string;
+  model: string;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  first_ms: number | null;
+  duration_ms: number;
+  outcome: string;
+  revision: number;
+};
+type Data = {
+  enabled: string;
+  projects: { name: string; id: number }[];
+  history: Route[];
+  models: Model[];
+  keys: Credential[];
+  usage: Usage[];
+  policy: { ack: number; version: number; seen: string };
+  totals: {
+    requests: number;
+    tokens: number;
+    success: number;
+    unknown: number;
+    ttft: number | null;
+  };
+};
+const tabs = [
+  ["/", "运行概览", Activity],
+  ["/models", "模型发布", Boxes],
+  ["/keys", "访问密钥", KeyRound],
+  ["/chat", "在线调试", Terminal],
+  ["/usage", "请求记录", Layers],
+] as const;
+const client = new QueryClient({
+  defaultOptions: { queries: { retry: false, gcTime: 0 } },
+});
+const http = axios.create({ timeout: 6000, headers: { "X-Nexus": "console" } });
+const stamp = (s: string) =>
+  new Date(s).toLocaleString("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hour12: false,
+  });
+const num = (n: number | null) => (n == null ? "—" : n.toLocaleString("zh-CN"));
+const brand = (
+  <div className="brand">
+    <span>
+      <Command size={23} />
+    </span>
+    NexusAI
+  </div>
+);
+function Root() {
+  const [auth, setAuth] = useState(""),
+    [p, project] = useState(1);
+  const [busy, loading] = useState(false),
+    [error, report] = useState("");
+  async function login(v: { user: string; password: string }) {
+    loading(true);
+    report("");
+    try {
+      const id = v.user === "team" ? 2 : 1,
+        token = "Basic " + btoa(v.user + ":" + v.password);
+      await http.get("/admin/v1/projects/" + id, {
+        headers: { Authorization: token },
+      });
+      project(id);
+      setAuth(token);
+    } catch (e) {
+      report(
+        axios.isAxiosError(e) && e.response?.status === 401
+          ? "账号或密码错误"
+          : "登录失败，请检查管理服务",
+      );
+    } finally {
+      loading(false);
+    }
+  }
+  if (!auth)
+    return (
+      <main className="login">
+        <section>
+          {brand}
+          <h1>登录推理控制台</h1>
+          <p>管理模型发布、访问凭证与请求用量</p>
+          <Form
+            layout="vertical"
+            initialValues={{ user: "admin" }}
+            onFinish={login}
+          >
+            <Form.Item name="user" label="本地账号">
+              <Select options={["admin", "team"].map((value) => ({ value }))} />
+            </Form.Item>
+            <Form.Item
+              name="password"
+              label="密码"
+              rules={[{ required: true, message: "请输入本地密码" }]}
+            >
+              <Input.Password autoComplete="current-password" />
+            </Form.Item>
+            {error && <Alert type="error" message={error} />}
+            <Button
+              block
+              type="primary"
+              size="large"
+              loading={busy}
+              htmlType="submit"
+            >
+              登录 <ArrowRight size={16} />
+            </Button>
+          </Form>
+          <small>本地凭证保存在项目目录的 .local/env</small>
+        </section>
+      </main>
+    );
+  return (
+    <Workspace
+      key={p}
+      {...{ auth, p, project }}
+      logout={() => {
+        client.clear();
+        setAuth("");
+      }}
+    />
+  );
+}
+function Workspace({
+  auth,
+  p,
+  project,
+  logout,
+}: {
+  auth: string;
+  p: number;
+  project: (id: number) => void;
+  logout: () => void;
+}) {
+  const path = useLocation().pathname;
+  const [page, setPage] = useState(1),
+    [busy, setBusy] = useState(false),
+    [secret, show] = useState(""),
+    [dialog, open] = useState("");
+  const [provider, setProvider] = useState("mock");
+  const { message } = App.useApp();
+  const base = "/admin/v1/projects/" + p;
+  const headers = { Authorization: auth };
+  const offset = path === "/usage" ? page - 1 : 0;
+  const q = useQuery({
+    queryKey: ["project", p, offset],
+    queryFn: async ({ signal }) =>
+      (
+        await http.get<Data>(base, {
+          headers,
+          signal,
+          params: { page: offset },
+        })
+      ).data,
+    refetchInterval: 4000,
+  });
+  const data = q.data;
+  async function change(url: string, payload: object) {
+    setBusy(true);
+    try {
+      const r = await http.post(base + url, payload, { headers });
+      open("");
+      if (r.data.secret) show(r.data.secret);
+      message.success("已保存，请查看网关同步状态");
+      await q.refetch();
+    } catch (e) {
+      message.error(
+        axios.isAxiosError(e) && e.response?.status === 409
+          ? "记录重复或版本已变化，请刷新确认"
+          : "操作失败，请检查权限和服务状态",
+      );
+      await q.refetch();
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!data)
+    return (
+      <div className="center">
+        {q.isError ? (
+          <Alert
+            type="error"
+            message="工作区不可用"
+            action={<Button onClick={logout}>重新登录</Button>}
+          />
+        ) : (
+          <Spin />
+        )}
+      </div>
+    );
+  const { totals: t, policy, history, models, keys, usage } = data;
+  const active = history[0],
+    fresh = Date.now() - Date.parse(policy.seen) < 15000,
+    synced = fresh && policy.ack === policy.version;
+  const status = synced ? "网关已同步" : fresh ? "策略同步中" : "网关未连接";
+  const state: Record<string, string> = {
+    SUCCEEDED: "成功",
+    CANCELLED: "已取消",
+    FAILED: "失败",
+    UNKNOWN: "待核对",
+  };
+  const table = (rows: Usage[]) => (
+    <Table
+      size="middle"
+      pagination={false}
+      scroll={{ x: 780 }}
+      rowKey="id"
+      dataSource={rows}
+      locale={{ emptyText: "暂无请求，前往在线调试发送第一条消息" }}
+      columns={[
+        { title: "接收时间 · 北京", dataIndex: "created", render: stamp },
+        { title: "模型", dataIndex: "model" },
+        { title: "版本", dataIndex: "revision", render: (v) => "v" + v },
+        {
+          title: "状态",
+          dataIndex: "outcome",
+          render: (v) => (
+            <Tag
+              bordered={false}
+              color={
+                v === "SUCCEEDED" ? "green" : v === "FAILED" ? "red" : "orange"
+              }
+            >
+              {state[v]}
+            </Tag>
+          ),
+        },
+        { title: "输入", dataIndex: "input_tokens", render: num },
+        { title: "输出", dataIndex: "output_tokens", render: num },
+        { title: "首字 ms", dataIndex: "first_ms", render: num },
+        { title: "总耗时 ms", dataIndex: "duration_ms", render: num },
+      ]}
+      expandable={{
+        expandedRowRender: (row) => (
+          <Typography.Text copyable>{row.id}</Typography.Text>
+        ),
+      }}
+    />
+  );
+  const publish = (m: Model) => (
+    <Popconfirm
+      title={"将 nexus-chat 指向 " + m.model + "？"}
+      description="将生成新的发布版本，已开始的请求不受影响。"
+      onConfirm={() =>
+        change("/revisions", {
+          deployment: m.id,
+          expected: active.revision,
+          idem: crypto.randomUUID(),
+        })
+      }
+    >
+      <Button
+        size="small"
+        disabled={
+          busy ||
+          (m.provider !== "mock" && m.provider !== data.enabled) ||
+          m.id === active.id
+        }
+      >
+        {active.id === m.id
+          ? "当前版本"
+          : m.provider === "mock" || m.provider === data.enabled
+            ? "发布"
+            : "需独立联调"}
+      </Button>
+    </Popconfirm>
+  );
+  return (
+    <div className="shell">
+      <aside>
+        {brand}
+        <div className="caption">推理平台</div>
+        <nav>
+          {tabs.map(([to, label, Icon]) => (
+            <NavLink key={to} to={to}>
+              <Icon size={18} />
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="bottom">
+          <span>LOCAL · V1</span>
+          <Button type="text" onClick={logout} icon={<LogOut size={16} />}>
+            退出登录
+          </Button>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <Select
+            aria-label="切换项目"
+            value={p}
+            style={{ width: 170 }}
+            onChange={project}
+            options={data.projects.map((x) => ({ value: x.id, label: x.name }))}
+          />
+          <div className="spacer" />
+          <span className={synced ? "good" : "wait"}>●　{status}</span>
+          <Button
+            aria-label="刷新"
+            onClick={() => q.refetch()}
+            icon={<RefreshCw size={15} />}
+          />
+        </header>
+        <article>
+          <div className="title">
+            <h1>{tabs.find((a) => a[0] === path)?.[1] || "运行概览"}</h1>
+            {path === "/" && (
+              <Button
+                href="#/chat"
+                type="primary"
+                icon={<Terminal size={16} />}
+              >
+                在线调试
+              </Button>
+            )}
+            {path === "/models" && (
+              <Button
+                type="primary"
+                onClick={() => {
+                  setProvider("mock");
+                  open("model");
+                }}
+                icon={<Plus size={16} />}
+              >
+                登记模型
+              </Button>
+            )}
+            {path === "/keys" && (
+              <Button
+                type="primary"
+                onClick={() => open("key")}
+                icon={<Plus size={16} />}
+              >
+                创建密钥
+              </Button>
+            )}
+          </div>
+          {q.isError && (
+            <Alert message="更新失败，正在显示上次结果" type="warning" />
+          )}
+          {path === "/" && (
+            <>
+              <section className="stats">
+                {[
+                  ["累计请求", num(t.requests)],
+                  [
+                    "成功率",
+                    t.requests
+                      ? ((100 * t.success) / t.requests).toFixed(1) + "%"
+                      : "—",
+                  ],
+                  ["已知 Token", num(t.tokens)],
+                  ["平均首字耗时", t.ttft == null ? "—" : num(t.ttft) + " ms"],
+                ].map(([k, v]) => (
+                  <div key={k}>
+                    <small>{k}</small>
+                    <strong>{v}</strong>
+                  </div>
+                ))}
+              </section>
+              <section>
+                <h2>
+                  推理路径{" "}
+                  <NavLink to="/models">
+                    管理发布 <ArrowUpRight size={15} />
+                  </NavLink>
+                </h2>
+                <div className="flow">
+                  {[
+                    ["请求入口", "nexus-chat", Terminal],
+                    ["路由版本", "v" + active.revision, Layers],
+                    [active.provider, active.model, Boxes],
+                  ].map(([name, val, Icon]: any, i) => (
+                    <React.Fragment key={i}>
+                      {i > 0 && <ArrowRight size={19} />}
+                      <div>
+                        <Icon size={21} />
+                        <div>
+                          <small>{name}</small>
+                          <b>{val}</b>
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  ))}
+                </div>
+                <footer>
+                  策略版本 {policy.version}　·　已加载 {policy.ack}　·　
+                  {t.unknown} 条用量待核对
+                </footer>
+              </section>
+              <section>
+                <h2>
+                  最近请求{" "}
+                  <NavLink to="/usage">
+                    全部记录 <ArrowUpRight size={15} />
+                  </NavLink>
+                </h2>
+                {table(usage.slice(0, 5))}
+              </section>
+            </>
+          )}
+          {path === "/models" && (
+            <>
+              <section>
+                <h2>模型渠道</h2>
+                <p>
+                  {data.enabled === "mock"
+                    ? "本地模式仅开放模拟渠道发布。托管模型须显式开启。"
+                    : "已开启 " +
+                      data.enabled +
+                      "，发布后将消耗真实额度。每次网关启动最多两次。"}
+                </p>
+                <Table
+                  rowKey="id"
+                  scroll={{ x: 550 }}
+                  dataSource={models}
+                  columns={[
+                    { title: "上游模型", dataIndex: "model" },
+                    { title: "渠道", dataIndex: "provider" },
+                    {
+                      title: "登记时间 · 北京",
+                      dataIndex: "created",
+                      render: stamp,
+                    },
+                    { title: "操作", render: (_, r) => publish(r) },
+                  ]}
+                />
+              </section>
+              <section>
+                <h2>发布历史 · 最近 50 版</h2>
+                <Table
+                  rowKey="revision"
+                  scroll={{ x: 540 }}
+                  dataSource={history}
+                  columns={[
+                    { title: "版本", dataIndex: "revision" },
+                    { title: "模型", dataIndex: "model" },
+                    {
+                      title: "发布时间 · 北京",
+                      dataIndex: "created",
+                      render: stamp,
+                    },
+                    { title: "重新发布", render: (_, r) => publish(r) },
+                  ]}
+                />
+              </section>
+            </>
+          )}
+          {path === "/keys" && (
+            <section>
+              <h2>项目密钥</h2>
+              <p>
+                仅用于当前项目的推理接口。撤销后，离线网关最多可能继续接受请求
+                15 秒。
+              </p>
+              <Table
+                rowKey="id"
+                scroll={{ x: 540 }}
+                dataSource={keys}
+                columns={[
+                  { title: "名称", dataIndex: "label" },
+                  {
+                    title: "到期时间 · 北京",
+                    dataIndex: "expires",
+                    render: stamp,
+                  },
+                  {
+                    title: "状态",
+                    render: (_, k) =>
+                      k.active ? "可用" : k.revoked ? "已撤销" : "已过期",
+                  },
+                  {
+                    title: "操作",
+                    render: (_, k) =>
+                      k.active ? (
+                        <Popconfirm
+                          title={"确认撤销 " + k.label + "？"}
+                          onConfirm={() =>
+                            change("/keys/" + k.id + "/revoke", {})
+                          }
+                        >
+                          <Button danger disabled={busy}>
+                            撤销
+                          </Button>
+                        </Popconfirm>
+                      ) : (
+                        "—"
+                      ),
+                  },
+                ]}
+              />
+            </section>
+          )}
+          {path === "/usage" && (
+            <section>
+              <h2>请求明细</h2>
+              <p>
+                共 {t.requests} 条，未知用量 {t.unknown} 条。展开查看请求编号。
+              </p>
+              {table(usage)}
+              <Pagination
+                style={{ marginTop: 18 }}
+                current={page}
+                pageSize={20}
+                total={t.requests}
+                showSizeChanger={false}
+                onChange={setPage}
+              />
+            </section>
+          )}
+          {path === "/chat" && (
+            <Chat
+              key={active.revision}
+              p={p}
+              route={active}
+              ready={
+                synced &&
+                (active.provider === "mock" || active.provider === data.enabled)
+              }
+              refresh={() => q.refetch()}
+            />
+          )}
+        </article>
+      </main>
+      <Modal
+        open={!!dialog}
+        destroyOnHidden
+        title={dialog === "key" ? "创建密钥" : "登记模型"}
+        footer={null}
+        onCancel={() => open("")}
+      >
+        <Form
+          layout="vertical"
+          onFinish={(v) => change(dialog === "key" ? "/keys" : "/models", v)}
+          initialValues={{ hours: 24, provider: "mock" }}
+        >
+          {dialog === "key" ? (
+            <>
+              <Form.Item
+                label="名称"
+                name="label"
+                rules={[{ required: true, whitespace: true }]}
+              >
+                <Input maxLength={48} />
+              </Form.Item>
+              <Form.Item label="有效期" name="hours">
+                <Select
+                  options={[1, 24, 168, 720].map((value) => ({
+                    value,
+                    label: value + " 小时",
+                  }))}
+                />
+              </Form.Item>
+            </>
+          ) : (
+            <>
+              <Form.Item label="渠道" name="provider">
+                <Select
+                  onChange={setProvider}
+                  options={(p === 1
+                    ? ["mock", "openai", "bailian"]
+                    : ["mock"]
+                  ).map((value) => ({ value }))}
+                />
+              </Form.Item>
+              <Form.Item
+                key={provider}
+                preserve={false}
+                label="模型 ID"
+                name="model"
+                rules={[
+                  {
+                    required: true,
+                    pattern:
+                      provider === "mock"
+                        ? /^mock-[a-z0-9-]{1,40}$/
+                        : provider === "openai"
+                          ? /^gpt-4\.1-mini$/
+                          : /^qwen-plus$/,
+                    message: "请使用提示格式",
+                  },
+                ]}
+              >
+                <Input
+                  placeholder={
+                    provider === "mock"
+                      ? "mock-demo"
+                      : provider === "openai"
+                        ? "gpt-4.1-mini"
+                        : "qwen-plus"
+                  }
+                />
+              </Form.Item>
+            </>
+          )}
+          <Button loading={busy} htmlType="submit" type="primary">
+            保存
+          </Button>
+        </Form>
+      </Modal>
+      <Modal
+        title="密钥仅显示一次"
+        open={!!secret}
+        onCancel={() => show("")}
+        footer={<Button onClick={() => show("")}>已保存</Button>}
+      >
+        <Typography.Paragraph copyable>{secret}</Typography.Paragraph>
+      </Modal>
+    </div>
+  );
+}
+
+function Chat({
+  p,
+  route,
+  ready,
+  refresh,
+}: {
+  p: number;
+  route: Route;
+  ready: boolean;
+  refresh: () => void;
+}) {
+  const [text, input] = useState("你好"),
+    [key, setKey] = useState(""),
+    [out, output] = useState(""),
+    [info, setInfo] = useState(""),
+    [busy, setBusy] = useState(false);
+  const ref = useRef<AbortController | null>(null);
+  useEffect(() => () => ref.current?.abort(), []);
+  async function run() {
+    const a = new AbortController();
+    ref.current = a;
+    setBusy(true);
+    output("");
+    setInfo("正在连接…");
+    try {
+      const resp = await fetch("/v1/chat/completions", {
+        method: "POST",
+        signal: a.signal,
+        headers: {
+          "X-Expected-Project": String(p),
+          Authorization: "Bearer " + key,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "nexus-chat",
+          stream: true,
+          max_tokens: route.provider === "mock" ? 128 : 32,
+          messages: [{ role: "user", content: text }],
+        }),
+      });
+      if (!resp.ok || !resp.body)
+        throw Error(
+          resp.status === 401
+            ? "密钥无效或尚未同步"
+            : "请求失败 · " + resp.status,
+        );
+      const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
+      let pending = "",
+        done = false;
+      setInfo("生成中");
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        const blocks = (pending + chunk.value).split("\n\n");
+        pending = blocks.pop()!;
+        for (const block of blocks) {
+          const data = block.slice(6);
+          if (data === "[DONE]") done = true;
+          else {
+            const value = JSON.parse(data).choices[0]?.delta.content || "";
+            output((old) => old + value);
+          }
+        }
+      }
+      setInfo(done ? "已完成" : "上游中断");
+    } catch (e) {
+      setInfo(a.signal.aborted ? "已取消" : (e as Error).message);
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }
+  return (
+    <section>
+      <h2>nexus-chat　/　{route.model}</h2>
+      <p>
+        输入当前项目的推理密钥。
+        {route.provider === "mock"
+          ? "模拟渠道将返回固定文本，输入 !slow 可测试取消。"
+          : "当前渠道为 " +
+            route.provider +
+            "，提交将外发并可能计费。限单条消息 512 字节，最多输出 32 Token。"}
+      </p>
+      <Input.Password
+        placeholder="项目密钥 nx_…"
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+        autoComplete="off"
+      />
+      <Input.TextArea
+        style={{ margin: "16px 0" }}
+        rows={4}
+        value={text}
+        onChange={(e) => input(e.target.value)}
+      />
+      {busy ? (
+        <Button onClick={() => ref.current?.abort()}>停止生成</Button>
+      ) : (
+        <Button
+          type="primary"
+          icon={<Send size={15} />}
+          disabled={!ready || !key || !text.trim()}
+          onClick={run}
+        >
+          发送请求
+        </Button>
+      )}
+      <div className="result" aria-live="polite">
+        <small>{info || "等待请求"}</small>
+        <p>{out}</p>
+      </div>
+    </section>
+  );
+}
+createRoot(document.getElementById("root")!).render(
+  <ConfigProvider
+    locale={zhCN}
+    theme={{
+      token: { colorPrimary: "#2856d8", borderRadius: 8, controlHeight: 36 },
+    }}
+  >
+    <QueryClientProvider client={client}>
+      <HashRouter>
+        <App>
+          <Root />
+        </App>
+      </HashRouter>
+    </QueryClientProvider>
+  </ConfigProvider>,
+);
