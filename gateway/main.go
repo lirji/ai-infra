@@ -389,7 +389,7 @@ func infer(w http.ResponseWriter, r *http.Request) {
 	if success {
 		outcome = healthy
 		e.Outcome = "SUCCEEDED"
-		observe(route, time.Since(sentAt).Milliseconds())
+		observe(route, c.Stream, time.Since(sentAt).Milliseconds())
 		if cacheable {
 			remember(ck, route, e, capture)
 		}

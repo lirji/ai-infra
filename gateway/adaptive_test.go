@@ -21,15 +21,19 @@ func TestAdaptive(t *testing.T) {
 		t.Fatal("越过灰度分组")
 	}
 	for range 3 {
-		observe(r, 2500)
-		observe(r.stableRoute(), 400)
+		observe(r, false, 2500)
+		observe(r.stableRoute(), false, 400)
 	}
 	if v, why := choose(r, hard); v.Model != r.Stable || why != "latency" {
 		t.Fatal(v, why)
 	}
+	hard.Stream = true
+	if _, why := choose(r, hard); why != "complex" {
+		t.Fatal("普通请求耗时干扰流式路由")
+	}
 	history.Lock()
-	delete(history.data, modelKey(r))
-	delete(history.data, modelKey(r.stableRoute()))
+	delete(history.data, modelKey(r, false))
+	delete(history.data, modelKey(r.stableRoute(), false))
 	history.Unlock()
 	k := Key{Project: 31, ID: "test"}
 	id := fingerprint(k, r, simple)

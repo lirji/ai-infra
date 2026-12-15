@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,17 +26,20 @@ var history = struct {
 	data map[string]performance
 }{data: map[string]performance{}}
 
-func modelKey(r Route) string { return fmt.Sprintf("%d/%s/%d", r.Project, r.Provider, r.Revision) }
-func observe(r Route, ms int64) {
+// 流式与普通请求的完整生成时间不可直接比较。
+func modelKey(r Route, stream bool) string {
+	return fmt.Sprintf("%d/%s/%d/%t", r.Project, r.Provider, r.Revision, stream)
+}
+func observe(r Route, stream bool, ms int64) {
 	history.Lock()
 	defer history.Unlock()
-	if len(history.data) >= 128 {
+	k := modelKey(r, stream)
+	if _, found := history.data[k]; !found && len(history.data) >= 128 {
 		for k := range history.data {
 			delete(history.data, k)
 			break
 		}
 	}
-	k := modelKey(r)
 	p := history.data[k]
 	if time.Since(p.at) > 5*time.Minute {
 		p = performance{}
@@ -45,10 +49,10 @@ func observe(r Route, ms int64) {
 	}
 	history.data[k] = performance{ms, p.n + 1, time.Now()}
 }
-func latency(r Route) int64 {
+func latency(r Route, stream bool) int64 {
 	history.Lock()
 	defer history.Unlock()
-	p := history.data[modelKey(r)]
+	p := history.data[modelKey(r, stream)]
 	if p.n < 3 || time.Since(p.at) > 5*time.Minute {
 		return 0
 	}
@@ -59,7 +63,19 @@ func (r Route) stableRoute() Route {
 	return r
 }
 
-var complexTask = regexp.MustCompile("(?i)推理|分析|证明|代码|比较|设计|调试|解释原因|对比|debug|reason|compare|implement|analy[sz]e|prove")
+var complexTask = regexp.MustCompile(`(?i)推理|分析|证明|代码|比较|设计|调试|解释原因|对比|推导|排查|诊断|复杂度|\b(debug|reason|compare|implement|analy[sz]e|prove|diagnose|design|explain\s+why)\b`)
+
+// 完整匹配的定义问答优先于主题中的关键词，英文按词边界匹配。
+func needsReasoning(c Chat) bool {
+	if len(c.Messages) != 1 {
+		return true
+	}
+	text := c.Messages[0].Content
+	if strings.HasPrefix(intent(text), "definition:") {
+		return false
+	}
+	return utf8.RuneCountInString(text) > 80 || complexTask.MatchString(text)
+}
 
 // 只允许候选桶退回已发布的稳定版，绝不扩大灰度流量。
 func choose(r Route, c Chat) (Route, string) {
@@ -76,18 +92,18 @@ func choose(r Route, c Chat) (Route, string) {
 			fast, strong = r, base
 		}
 	}
-	a, b := latency(fast), latency(strong)
+	if !needsReasoning(c) {
+		return fast, "economy"
+	}
+	a, b := latency(fast, c.Stream), latency(strong, c.Stream)
 	if a > 0 && b > 0 && b > 2*a+500 {
 		return fast, "latency"
 	}
-	if len(c.Messages) > 1 || utf8.RuneCountInString(c.Messages[0].Content) > 80 || complexTask.MatchString(c.Messages[0].Content) {
-		return strong, "complex"
-	}
-	return fast, "economy"
+	return strong, "complex"
 }
 
 // 封闭的 FAQ 意图语法保留主题与操作。未识别文本仅允许逐字复用。
-var definition = regexp.MustCompile("^(?:请问)?(请介绍一下|请解释一下|解释一下|介绍一下|什么是|啥是)?(语义缓存|语义缓存机制|模型路由|智能路由|异步推理|推理网关|大语言模型|大模型|向量数据库|限流|熔断|微服务|人工智能|机器学习|深度学习|负载均衡|分布式追踪|RAG|LLM|AI)(是什么|是什么东西|是什么意思|的定义|是啥|有什么含义)?[？?。]?$")
+var definition = regexp.MustCompile(`^[ 　]*(?:请问[，,]?[ 　]*)?(请介绍一下|请解释一下|解释一下|介绍一下|什么是|啥是)?[ 　]*(语义缓存|语义缓存机制|模型路由|智能路由|异步推理|推理网关|大语言模型|大模型|向量数据库|限流|熔断|微服务|人工智能|机器学习|深度学习|负载均衡|分布式追踪|RAG|LLM|AI)[ 　]*(是什么|是什么东西|是什么意思|的定义|是啥|有什么含义)?[ 　]*[？?。]?[ 　]*$`)
 
 func intent(text string) string {
 	m := definition.FindStringSubmatch(text)
