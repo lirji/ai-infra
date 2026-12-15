@@ -42,7 +42,12 @@ func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 	}
 	endpoint, key := mockURL, ""
 	denied := errors.New("真实渠道未开启或超出冒烟范围")
-	if r.Provider != "mock" {
+	if port, local := map[string]string{"ollama": "19111", "vllm": "19112", "sglang": "19113"}[r.Provider]; local {
+		if os.Getenv("NEXUS_PROVIDER") != r.Provider || r.Project != 1 {
+			return nil, denied
+		}
+		endpoint = "http://127.0.0.1:" + port + "/v1/chat/completions"
+	} else if r.Provider != "mock" {
 		smoke := os.Getenv("NEXUS_SMOKE") == r.Provider && len(c.Messages) == 1 && c.Messages[0] == (Message{"user", "请只回复 OK"})
 		manual := os.Getenv("NEXUS_PROVIDER") == r.Provider && len(c.Messages) == 1 && c.Messages[0].Role == "user" && len(c.Messages[0].Content) <= 512
 		if r.Project != 1 || c.Max > 32 || (!smoke && !manual) {

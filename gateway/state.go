@@ -27,6 +27,7 @@ type Key struct {
 type Snapshot struct {
 	Version, Until int64
 	Routes         []Route
+	Rules          []Rules
 	Keys           []Key
 }
 

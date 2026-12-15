@@ -1,6 +1,6 @@
 """仅本机可用的确定性对话引擎，特殊输入用于故障注入。"""
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-import threading,json,time,uuid
+import threading,json,time,uuid,sys,os
 
 lock=threading.Lock()
 stats=dict(active=0,calls=0,cancelled=0)
@@ -66,4 +66,4 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 stats["active"]-=1
 
-ThreadingHTTPServer(("127.0.0.1",19103),Handler).serve_forever()
+ThreadingHTTPServer((os.getenv("MOCK_BIND","127.0.0.1"),int(sys.argv[1]) if len(sys.argv)>1 else 19103),Handler).serve_forever()

@@ -107,12 +107,14 @@ func TestLive(t *testing.T) {
 	fixture(t, p, model)
 	upstream.Transport.(*http.Transport).ResponseHeaderTimeout = 20 * time.Second
 	modes := []bool{false, true}
-	if os.Getenv("NEXUS_STREAM_ONLY") == "1" {
+	if os.Getenv("NEXUS_JSON_ONLY") == "1" {
+		modes = []bool{false}
+	} else if os.Getenv("NEXUS_STREAM_ONLY") == "1" {
 		modes = []bool{true}
 	}
 	for _, stream := range modes {
 		w := simulate(stream)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), alias) || stream && !strings.Contains(w.Body.String(), "[DONE]") {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), alias) || !strings.Contains(w.Body.String(), "OK") || stream && !strings.Contains(w.Body.String(), "[DONE]") {
 			t.Fatalf("provider=%s stream=%v status=%d", p, stream, w.Code)
 		}
 		t.Logf("provider=%s model=%s stream=%v status=%d", p, model, stream, w.Code)

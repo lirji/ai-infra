@@ -1,0 +1,314 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// 由管理端按项目下发。权重为零的槽位不接收新流量。
+type Rules struct {
+	Project, A, B, C, RPM, TPM, Parallel int
+	Strategy                             string
+	Strict                               bool
+	Generation                           int64
+}
+
+func (s *Snapshot) rules(p int) Rules {
+	for _, v := range s.Rules {
+		if v.Project == p {
+			return v
+		}
+	}
+	return Rules{Project: p, A: 1, B: 1, C: 1, Strategy: "round"}
+}
+
+type Node struct {
+	ID      int    `json:"id"`
+	Healthy bool   `json:"healthy"`
+	Active  int    `json:"active"`
+	Calls   uint64 `json:"calls"`
+}
+type affinity struct {
+	index int
+	until time.Time
+}
+type Pool struct {
+	sync.Mutex
+	nodes   [3]Node
+	cursors map[int][3]int
+	cache   map[[32]byte]affinity
+}
+
+var pool = newPool()
+
+func newPool() *Pool {
+	p := &Pool{cursors: make(map[int][3]int), cache: make(map[[32]byte]affinity)}
+	for i := range p.nodes {
+		p.nodes[i].ID = i + 1
+	}
+	return p
+}
+
+var urls = [3]string{mockURL, "http://127.0.0.1:19107/v1/chat/completions", "http://127.0.0.1:19108/v1/chat/completions"}
+
+func (p *Pool) view() [3]Node        { p.Lock(); defer p.Unlock(); return p.nodes }
+func (p *Pool) health(i int, h bool) { p.Lock(); p.nodes[i].Healthy = h; p.Unlock() }
+func probe(i int) {
+	client := http.Client{Timeout: 500 * time.Millisecond, CheckRedirect: noRedirect}
+	for {
+		resp, err := client.Get(urls[i])
+		ok := err == nil && resp.StatusCode == 200
+		if err == nil {
+			resp.Body.Close()
+		}
+		pool.health(i, ok)
+		time.Sleep(650 * time.Millisecond)
+	}
+}
+
+// 平滑加权轮询打破同负载平局。亲和只用项目内短期摘要，远端排队时主动放弃。
+func (p *Pool) pick(r Rules, c Chat) (int, func(bool)) {
+	p.Lock()
+	defer p.Unlock()
+	weights := [3]int{r.A, r.B, r.C}
+	score := p.cursors[r.Project]
+	best, total := -1, 0
+	for i, n := range p.nodes {
+		w := weights[i]
+		if !n.Healthy || w <= 0 {
+			score[i] = 0
+			continue
+		}
+		score[i] += w
+		total += w
+		if best < 0 || score[i] > score[best] {
+			best = i
+		}
+	}
+	if best < 0 {
+		return -1, nil
+	}
+	score[best] -= total
+	p.cursors[r.Project] = score
+	if r.Strategy != "round" {
+		for i, n := range p.nodes {
+			if n.Healthy && weights[i] > 0 && n.Active*weights[best] < p.nodes[best].Active*weights[i] {
+				best = i
+			}
+		}
+	}
+	var digest [32]byte
+	if r.Strategy == "prefix" {
+		text := c.Messages[0].Content
+		if len(text) > 128 {
+			text = text[:128]
+		}
+		digest = sha256.Sum256([]byte(fmt.Sprintf("%d/%s/%s/%s", r.Project, c.Model, c.Messages[0].Role, text)))
+		if hit, found := p.cache[digest]; found && time.Now().Before(hit.until) {
+			n := p.nodes[hit.index]
+			if weights[hit.index] > 0 && n.Healthy && n.Active <= p.nodes[best].Active {
+				best = hit.index
+			}
+		}
+	}
+	p.nodes[best].Active++
+	p.nodes[best].Calls++
+	return best, func(success bool) {
+		p.Lock()
+		defer p.Unlock()
+		p.nodes[best].Active--
+		if success && r.Strategy == "prefix" {
+			if len(p.cache) >= 1024 {
+				clear(p.cache)
+			}
+			p.cache[digest] = affinity{best, time.Now().Add(time.Minute)}
+		}
+	}
+}
+
+// 共享准入先按消息字节上界和输出预算预留。模拟引擎输入固定为 8。
+func reserve(r Rules, c Chat, route Route, id string) int {
+	if !r.Strict {
+		return 200
+	}
+	budget := c.Max + 8
+	if route.Provider != "mock" {
+		for _, m := range c.Messages {
+			budget += len(m.Content) + 16
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"project": r.Project, "id": id, "budget": budget, "generation": r.Generation})
+	return internal("reserve", b, nil)
+}
+
+// 有界项目轮转等待队列。等待者由单个互斥区授予名额，超时和取消只归还一次。
+type ticket struct {
+	project int
+	ready   chan struct{}
+}
+type scheduler struct {
+	sync.Mutex
+	active, last int
+	pending      []*ticket
+}
+
+var gate scheduler
+
+func (g *scheduler) release() {
+	g.Lock()
+	defer g.Unlock()
+	if len(g.pending) == 0 {
+		g.active--
+		return
+	}
+	chosen := 0
+	for i, t := range g.pending {
+		if t.project != g.last {
+			chosen = i
+			break
+		}
+	}
+	t := g.pending[chosen]
+	g.pending = append(g.pending[:chosen], g.pending[chosen+1:]...)
+	g.last = t.project
+	close(t.ready)
+}
+func (g *scheduler) count() int { g.Lock(); defer g.Unlock(); return g.active }
+func (g *scheduler) enter(ctx context.Context, p int) bool {
+	g.Lock()
+	if g.active < 8 {
+		g.active++
+		g.last = p
+		g.Unlock()
+		return true
+	}
+	if len(g.pending) >= 16 {
+		g.Unlock()
+		return false
+	}
+	t := &ticket{p, make(chan struct{})}
+	g.pending = append(g.pending, t)
+	g.Unlock()
+	timer := time.NewTimer(120 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-t.ready:
+		return true
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	g.Lock()
+	for i, q := range g.pending {
+		if t == q {
+			g.pending = append(g.pending[:i], g.pending[i+1:]...)
+			g.Unlock()
+			return false
+		}
+	}
+	g.Unlock()
+	g.release()
+	return false
+}
+
+func trusted(r *http.Request) bool {
+	token := os.Getenv("CONTROL_SERVICE_TOKEN")
+	return token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(r.Header.Get("X-Service"))) == 1
+}
+func nodes(w http.ResponseWriter, r *http.Request) {
+	if !trusted(r) {
+		w.WriteHeader(403)
+		return
+	}
+	writeJSON(w, 200, pool.view())
+}
+
+var labSlot = make(chan struct{}, 1)
+
+type sample struct {
+	Node int     `json:"node"`
+	Ms   float64 `json:"ms"`
+	OK   bool    `json:"ok"`
+}
+
+func quantile(values []float64, percent int) float64 {
+	if len(values) == 0 {
+		return 0
+	}
+	sort.Float64s(values)
+	return values[(len(values)*percent+99)/100-1]
+}
+
+// 实验仅走隔离的本机模拟池，不读取租户密钥，也不能触发外部模型。
+func experiment(w http.ResponseWriter, r *http.Request) {
+	if !trusted(r) {
+		w.WriteHeader(403)
+		return
+	}
+	select {
+	case labSlot <- struct{}{}:
+		defer func() { <-labSlot }()
+	default:
+		w.WriteHeader(429)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3500*time.Millisecond)
+	defer cancel()
+	results := []any{}
+	for _, strategy := range []string{"round", "least", "prefix"} {
+		local := newPool()
+		for i, n := range pool.view() {
+			local.health(i, n.Healthy)
+		}
+		rows := make([]sample, 12)
+		start := time.Now()
+		for offset := 0; offset < len(rows); offset += 3 {
+			var group sync.WaitGroup
+			for j := offset; j < offset+3; j++ {
+				group.Add(1)
+				go func(j int) {
+					defer group.Done()
+					c := Chat{Model: alias, Messages: []Message{{"user", "固定前缀" + strconv.Itoa(j%2)}}, Max: 8}
+					i, done := local.pick(Rules{A: 1, B: 1, C: 1, Strategy: strategy}, c)
+					if i < 0 {
+						return
+					}
+					ok := false
+					defer func() { done(ok) }()
+					req, err := request(ctx, Route{Provider: "mock", Model: "mock-chat"}, c)
+					if err != nil {
+						return
+					}
+					req.URL, _ = req.URL.Parse(urls[i])
+					before := time.Now()
+					resp, err := upstream.Do(req)
+					if err == nil {
+						defer resp.Body.Close()
+						var out struct{ Choices []struct{ Message Message } }
+						ok = resp.StatusCode == 200 && json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&out) == nil && len(out.Choices) > 0 && out.Choices[0].Message.Content != ""
+					}
+					rows[j] = sample{i + 1, float64(time.Since(before).Microseconds()) / 1000, ok}
+				}(j)
+			}
+			group.Wait()
+		}
+		elapsed := time.Since(start).Seconds()
+		var values []float64
+		for _, v := range rows {
+			if v.OK {
+				values = append(values, v.Ms)
+			}
+		}
+		results = append(results, map[string]any{"strategy": strategy, "samples": rows, "ok": len(values), "p50": quantile(values, 50), "p95": quantile(values, 95), "p99": quantile(values, 99), "rps": float64(len(values)) / elapsed})
+	}
+	writeJSON(w, 200, map[string]any{"dataset": "mock-prefix-v1", "concurrency": 3, "results": results})
+}

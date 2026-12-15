@@ -19,7 +19,6 @@ import (
 	"time"
 )
 
-var slots = make(chan struct{}, 8)
 var rejected, completed, cancelled, failed, unknown, storeErrors atomic.Int64
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -206,12 +205,18 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid_key")
 		return
 	}
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	default:
+	if !gate.enter(r.Context(), k.Project) {
 		fail(w, 429, "gateway_concurrency_limit")
 		return
+	}
+	defer gate.release()
+	if s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) {
+		fail(w, 503, "policy_unavailable")
+		return
+	}
+	rules := s.rules(k.Project)
+	if route.Provider == "mock" && len(s.Rules) > 0 {
+		c.Model = route.Model
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
@@ -224,6 +229,15 @@ func infer(w http.ResponseWriter, r *http.Request) {
 	if backlog.Load() > 10000 || save(e, ".started") != nil {
 		storeErrors.Add(1)
 		fail(w, 503, "storage_unavailable")
+		return
+	}
+	if status := reserve(rules, c, route, rid); status != 200 {
+		os.Remove(dir + "/" + rid + ".started")
+		if status == 429 {
+			fail(w, 429, "quota_exhausted")
+		} else {
+			fail(w, 503, "quota_unavailable")
+		}
 		return
 	}
 	e.Outcome = "FAILED"
@@ -249,6 +263,16 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Printf("request=%s provider=%s result=%s duration_ms=%d", rid, route.Provider, e.Outcome, e.Duration)
 	}()
+	if route.Provider == "mock" && len(s.Rules) > 0 {
+		i, done := pool.pick(rules, c)
+		if i < 0 {
+			fail(w, 503, "no_replica")
+			return
+		}
+		defer func() { done(e.Outcome == "SUCCEEDED") }()
+		req.URL, _ = req.URL.Parse(urls[i])
+		w.Header().Set("X-Replica", fmt.Sprint(i+1))
+	}
 	resp, err := upstream.Do(req)
 	if err != nil {
 		log.Printf("provider=%s transport=%T", route.Provider, err)
@@ -282,7 +306,7 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 	if s := current.Load(); s != nil && s.Until > time.Now().Unix() {
 		v = s.Version
 	}
-	for name, value := range map[string]int64{"active": int64(len(slots)), "completed_total": completed.Load(), "rejected_total": rejected.Load(), "cancelled_total": cancelled.Load(), "failed_total": failed.Load(), "unknown_total": unknown.Load(), "pending": backlog.Load(), "policy": v, "storage_errors_total": storeErrors.Load(), "conflicts_total": conflicts.Load()} {
+	for name, value := range map[string]int64{"active": int64(gate.count()), "completed_total": completed.Load(), "rejected_total": rejected.Load(), "cancelled_total": cancelled.Load(), "failed_total": failed.Load(), "unknown_total": unknown.Load(), "pending": backlog.Load(), "policy": v, "storage_errors_total": storeErrors.Load(), "conflicts_total": conflicts.Load()} {
 		fmt.Fprintf(w, "nexus_%s %d\n", name, value)
 	}
 }
@@ -292,6 +316,11 @@ func main() {
 	}
 	if os.Getenv("CONTROL_SERVICE_TOKEN") == "" {
 		log.Fatal("缺少服务令牌")
+	}
+	addr := "127.0.0.1:19102"
+	if os.Getenv("NEXUS_SECONDARY") == "1" {
+		addr = "127.0.0.1:19109"
+		dir = ".local/secondary"
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		log.Fatal(err)
@@ -311,10 +340,15 @@ func main() {
 			time.Sleep(400 * time.Millisecond)
 		}
 	}()
+	for i := range urls {
+		go probe(i)
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /internal/nodes", nodes)
+	mux.HandleFunc("POST /internal/experiment", experiment)
 	mux.HandleFunc("GET /metrics", metrics)
 	mux.HandleFunc("GET /v1/models", infer)
 	mux.HandleFunc("POST /v1/chat/completions", infer)
-	server := http.Server{Addr: "127.0.0.1:19102", Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second}
+	server := http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }

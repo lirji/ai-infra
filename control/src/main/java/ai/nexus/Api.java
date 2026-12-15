@@ -14,16 +14,17 @@ import org.springframework.dao.DataIntegrityViolationException;
 @RestController
 public class Api {
     private final Store db;
-    public Api(Store db) { this.db=db; }
+    private final FleetMapper fleet;
+    public Api(Store db,FleetMapper fleet) { this.db=db; this.fleet=fleet; }
 
-    private static void require(boolean ok,HttpStatus code) {
+    static void require(boolean ok,HttpStatus code) {
         if (!ok) throw new ResponseStatusException(code);
     }
-    private void access(Principal user,int project) {
+    void access(Principal user,int project) {
         require(project==2 || (project==1 && "admin".equals(user.getName())),HttpStatus.FORBIDDEN);
         require(db.selectById(project)!=null,HttpStatus.NOT_FOUND);
     }
-    private static void service(String value) {
+    static void service(String value) {
         require(MessageDigest.isEqual(value.getBytes(UTF_8),System.getenv("CONTROL_SERVICE_TOKEN").getBytes(UTF_8)),HttpStatus.FORBIDDEN);
     }
     private static String id(){return UUID.randomUUID().toString();}
@@ -73,7 +74,7 @@ public class Api {
         boolean mock="mock".equals(body.provider());
         require(mock || p==1,HttpStatus.FORBIDDEN);
         require(body.model()!=null && (mock?body.model().matches("mock-[a-z0-9-]{1,40}"):
-            body.model().equals(Map.of("openai","gpt-4.1-mini","bailian","qwen-plus").get(body.provider()))),HttpStatus.BAD_REQUEST);
+            body.model().equals(Map.of("openai","gpt-4.1-mini","bailian","qwen-plus","ollama","qwen3:8b","vllm","nexus-chat","sglang","nexus-chat").get(body.provider()))),HttpStatus.BAD_REQUEST);
         String target=id();
         db.register(p,body.provider(),body.model(),target);
         return Map.of("id",target,"version",audit(p,user,"REGISTER",target));
@@ -107,7 +108,7 @@ public class Api {
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> snapshot(@RequestHeader("X-Service") String token){
         service(token);
-        return Map.of("version",db.policy().get("version"),"routes",db.routes(),"keys",db.keys(0),
+        return Map.of("version",db.policy().get("version"),"rules",fleet.policies(),"routes",db.routes(),"keys",db.keys(0),
             "until",Instant.now().getEpochSecond()+15);
     }
     /** 单网关版本回执。 */
@@ -118,11 +119,15 @@ public class Api {
     }
     /** 联合外键校验凭证及发布版本归属，重复事件须内容一致。 */
     @PostMapping("/internal/v1/usage")
+    @Transactional
     public void usage(@RequestHeader("X-Service") String token,@RequestBody Map<String,Object> event){
         service(token);
         require(Set.of("CANCELLED","FAILED","UNKNOWN","SUCCEEDED").contains(event.get("outcome"))
             && (event.get("input")==null)==(event.get("output")==null),HttpStatus.BAD_REQUEST);
         require(db.ingest(event)==1,HttpStatus.CONFLICT);
+        // 用量事实与释放名额同事务，未知令牌仍占用原始预算。
+        Integer actual=event.get("input")==null?null:Math.addExact(((Number)event.get("input")).intValue(),((Number)event.get("output")).intValue());
+        fleet.settle(event.get("id").toString(),((Number)event.get("project")).intValue(),actual);
     }
     @ExceptionHandler(DataIntegrityViolationException.class)
     @ResponseStatus(HttpStatus.CONFLICT)

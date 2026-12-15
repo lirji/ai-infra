@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.FleetMapper">
+  <sql id="fields">project,strategy,weights[1] a,weights[2] b,weights[3] c,rpm,tpm,parallel,strict,generation</sql>
+  <select id="settings" resultType="map">
+    select <include refid="fields"/>,
+     (select count(*) from reservation r where r.project=#{p} and r.started>now()-interval '60 seconds') reservations,
+     (select coalesce(sum(coalesce(used,budget)),0) from reservation r where r.project=#{p} and r.started>now()-interval '60 seconds') tokens,
+     (select count(*) from reservation r where r.project=#{p} and r.used is null and (r.closed or r.started &lt; now()-interval '40 seconds')) unresolved
+    from fleet where project=#{p}
+  </select>
+  <select id="policies" resultType="map">select <include refid="fields"/> from fleet</select>
+  <update id="update">
+    update fleet set strategy=#{strategy}, weights=array[#{a},#{b},#{c}], rpm=#{rpm}, tpm=#{tpm},
+    parallel=#{parallel},strict=#{strict},generation=generation+1 where project=#{p} and generation=#{generation}
+  </update>
+  <select id="lock" resultType="int">select project from fleet where project=#{p} for update</select>
+  <!-- 独立语句在项目锁授予后重新读取已提交的预留。超长租约只释放并发，分钟预算仍保留。 -->
+  <insert id="acquire">
+    insert into reservation(id,project,budget)
+    select #{id}::uuid,#{p},#{budget} from fleet f cross join lateral (
+      select count(*) calls,coalesce(sum(coalesce(used,budget)),0) tokens,
+      count(*) filter(where not closed and started>statement_timestamp()-interval '40 seconds') running
+      from reservation where project=f.project and started>statement_timestamp()-interval '60 seconds'
+    ) r where f.project=#{p} and f.strict and generation=#{generation} and r.calls &lt; f.rpm
+    and r.tokens+#{budget} &lt;= f.tpm and r.running &lt; f.parallel on conflict do nothing
+  </insert>
+  <update id="settle">
+    update reservation set closed=true,used=#{actual} where id=#{id}::uuid and project=#{p} and not closed
+  </update>
+  <insert id="save">insert into lab_run(id,project,actor,result) values(#{id}::uuid,#{p},#{actor},#{result}::jsonb)</insert>
+  <select id="runs" resultType="map">select id,created,actor,result::text as payload from lab_run where project=#{p} order by created desc limit 12</select>
+</mapper>
