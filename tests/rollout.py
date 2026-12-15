@@ -1,6 +1,7 @@
 """使用同一套灰度逻辑测试本地故障回退与显式 OpenAI 双模型联调。"""
 from decimal import Decimal
 import hashlib
+import json
 import os
 import sys
 from check import call, gateway, manage, publish, wait
@@ -73,13 +74,32 @@ def run(live=False):
             assert row["revision"]==expected and row["outcome"]==("FAILED" if fail else "SUCCEEDED")
             if live:
                 assert row["model"]==("gpt-4.1-mini" if expected==old else "gpt-4.1")
+                # 只保存是否精确匹配的判定，流式回答可能跨多个片段。
+                if stream:
+                    frames=[json.loads(line[5:]) for line in body.splitlines()
+                            if line.startswith(b"data:") and line[5:].strip()!=b"[DONE]"]
+                    choices=[choice for frame in frames for choice in frame.get("choices",[])]
+                    text="".join(choice.get("delta",{}).get("content") or "" for choice in choices)
+                    stopped=any(choice.get("finish_reason")=="stop" for choice in choices)
+                else:
+                    choice=json.loads(body)["choices"][0]
+                    text=choice["message"]["content"]
+                    stopped=choice["finish_reason"]=="stop"
+                row["matched"]=stopped and text.strip()=="OK"
                 cost = Decimal(4*row["input_tokens"]-3*row["cached_tokens"]+16*row["output_tokens"])/10000000
                 assert Decimal(str(row["estimated_usd"])) == (cost if expected==old else cost*5)
                 print(row["model"], row["input_tokens"],row["output_tokens"],row["estimated_usd"])
             return row
-        send(high,old)
-        send(low,rev)
+        stable=send(high,old)
+        candidate=send(low,rev)
         if live:
+            endpoint="http://127.0.0.1:19101/internal/v1/comparison"
+            headers={"X-Service":os.environ["CONTROL_SERVICE_TOKEN"]}
+            pair=dict(mini=stable["id"],full=candidate["id"],miniPass=stable["matched"],fullPass=candidate["matched"])
+            call(endpoint,dict(pair,full=stable["id"]),headers,409)
+            call(endpoint,pair,headers)
+            call(endpoint,pair,headers,409)
+            print("OpenAI exact OK",pair["miniPass"],pair["fullPass"])
             return
         send(low,rev)
         for _ in range(2):

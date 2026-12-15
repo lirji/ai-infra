@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.InsightsMapper">
+  <select id="quality" resultType="map">
+    select count(*) filter(where outcome in ('SUCCEEDED','FAILED')) eligible,
+      count(*) filter(where outcome='FAILED') failed,
+      count(*) filter(where outcome='CANCELLED') cancelled,
+      count(*) filter(where outcome='UNKNOWN') unknown,
+      count(first_ms) filter(where outcome='SUCCEEDED') timed,
+      percentile_disc(0.95) within group(order by first_ms) filter(where outcome='SUCCEEDED') p95
+    from usage_record where project=#{p} and created>=now()-interval '24 hours'
+  </select>
+  <!-- 与日预算统一使用 UTC 授予日。未结算的请求只在预算面板显示预留。 -->
+  <select id="costs" resultType="map">
+    select to_char(coalesce(r.started,u.created) at time zone 'UTC','YYYY-MM-DD') as day,
+      u.model,count(*) calls,count(u.estimated_usd) priced,sum(u.estimated_usd) usd,
+      sum(u.input_tokens) as input,sum(u.cached_tokens) cached,sum(u.output_tokens) as output,
+      sum(u.cached_tokens*(rate.input_usd-rate.cached_usd)/1000000) filter(where u.estimated_usd is not null) saved
+    from usage_estimate u left join reservation r on r.id=u.id and r.project=u.project
+    left join openai_text_rate rate on rate.model=u.model
+    where u.project=#{p} and u.provider='openai'
+    and u.created>=date_trunc('day',now(),'UTC')-(#{days}-1)*interval '24 hours'
+    and coalesce(r.started,u.created)>=date_trunc('day',now(),'UTC')-(#{days}-1)*interval '24 hours'
+    group by 1,2 order by 1,2
+  </select>
+  <select id="cases" resultType="map">
+    select * from evaluation_case where dataset='mock-format-v1' order by code
+  </select>
+  <select id="samples" resultType="map">
+    select e.run_id,e.dataset,e.code,c.title,e.variant,e.passed,e.duration_ms,e.created,e.request_id,
+      u.estimated_usd,u.revision
+    from evaluation_sample e join evaluation_case c using(dataset,code)
+    left join usage_estimate u on u.id=e.request_id and u.project=e.project
+    where e.project=#{p} and e.run_id in (
+      select run_id from evaluation_sample where project=#{p} group by run_id order by max(created) desc limit 20
+    ) order by e.created desc,e.variant,e.code
+  </select>
+  <insert id="save">
+    insert into evaluation_sample(project,run_id,dataset,code,variant,passed,duration_ms)
+    values(#{p},#{run}::uuid,'mock-format-v1',#{code},#{variant},#{passed},#{duration})
+  </insert>
+  <!-- 已登记的真实请求只能引入一次。模型、耗时和项目取自数据库。 -->
+  <insert id="record">
+    insert into evaluation_sample(project,run_id,dataset,code,variant,passed,duration_ms,request_id)
+    select u.project,#{run}::uuid,'openai-ok-v1','exact',u.model,#{passed},u.duration_ms,u.id
+    from usage_estimate u join api_key k on k.id=u.key_id and k.project=u.project
+    where u.project=1 and u.id=#{request}::uuid and u.provider='openai' and u.model=#{model}
+      and u.outcome='SUCCEEDED' and k.label='灰度路由验证' and u.created>now()-interval '10 minutes'
+    on conflict do nothing
+  </insert>
+</mapper>
