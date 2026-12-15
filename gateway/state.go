@@ -16,6 +16,7 @@ import (
 )
 
 type Route struct {
+	Automatic           bool
 	PriceJSON, BaseJSON string
 	Price, BasePrice    Rate
 	Project, Revision   int
@@ -243,6 +244,13 @@ func replay() {
 		switch status {
 		case 200:
 			errWrite = os.Remove(path)
+		case 0, 401, 403:
+			for key, val := range retries {
+				if now.Before(val.next) {
+					next[key] = val
+				}
+			}
+			return
 		case 409:
 			conflicts.Add(1)
 			errWrite = os.Rename(path, path+".conflict")

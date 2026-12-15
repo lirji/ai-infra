@@ -44,6 +44,7 @@ export function Batch({
   token,
   p,
   ready,
+  live,
   paid,
   auto,
   cache,
@@ -51,6 +52,7 @@ export function Batch({
   token: string;
   p: number;
   ready: boolean;
+  live: boolean;
   paid: boolean;
   auto: boolean;
   cache: boolean;
@@ -86,7 +88,7 @@ export function Batch({
     setError("");
     const body = JSON.stringify({
       prompts: lines,
-      max_tokens: paid ? 32 : 128,
+      max_tokens: live ? 512 : paid ? 32 : 128,
       auto,
       cache,
     });
@@ -128,7 +130,7 @@ export function Batch({
     return () => clearTimeout(timer);
   }, [batch, busy, error, token]);
   const tooLong = lines.findIndex(
-    (line) => new TextEncoder().encode(line).length > (paid ? 512 : 2048),
+    (line) => new TextEncoder().encode(line).length > (paid && !live ? 512 : 2048),
   );
   const pending = batch && !batch.done;
   return (
@@ -145,10 +147,11 @@ export function Batch({
       />
       {tooLong !== -1 && (
         <p role="alert">
-          第 {tooLong + 1} 条超过 {paid ? 512 : 2048} 字节，请缩短后提交。
+          第 {tooLong + 1} 条超过 {paid && !live ? 512 : 2048} 字节，请缩短后提交。
         </p>
       )}
-      {paid && (
+      {live && <p>每项单独调用 OpenAI，每项最多输出 512 Token。请先核对任务数量和预算。</p>}
+      {paid && !live && (
         <p>
           OpenAI
           调试模式每次启动最多放行两次付费请求，与单次、流式请求共享。超出限制的条目会失败。

@@ -254,6 +254,14 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		fail(w, 401, "invalid_key")
 		return
 	}
+	if openAIWorkspace() && route.Provider == "openai" && (len(c.Messages) > 32 || !withinInputLimit(c)) {
+		fail(w, 400, "invalid_request")
+		return
+	}
+	if openAIWorkspace() && route.Provider != "openai" {
+		fail(w, 403, "provider_disabled")
+		return
+	}
 	if r.Header.Get("X-Nexus-Route") == "auto" {
 		var reason string
 		route, reason = choose(route, c)
@@ -477,11 +485,17 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 }
 func metrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	v := int64(0)
+	v, rollback := int64(0), int64(0)
 	if s := current.Load(); s != nil && s.Until > time.Now().Unix() {
 		v = s.Version
+		for _, route := range s.Routes {
+			if route.Automatic {
+				rollback++
+			}
+		}
 	}
 	for name, value := range map[string]int64{
+		"rollback_active":           rollback,
 		"workers_online":            onlineWorkers(),
 		"vector_hits_total":         vectorHits.Load(),
 		"vector_errors_total":       vectorErrors.Load(),
@@ -506,12 +520,16 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"cancelled_total":           cancelled.Load(),
 		"failed_total":              failed.Load(),
 		"unknown_total":             unknown.Load(),
-		"release_errors_total":      releaseErrors.Load(), "usage_started": inProgress.Load(), "usage_isolated": isolated.Load(), "usage_oldest_seconds": oldestReady.Load(),
-		"batch_queue_age_seconds": batchQueueAge.Load(), "batch_queued": batchQueued.Load(),
-		"pending":              backlog.Load(),
-		"policy":               v,
-		"storage_errors_total": storeErrors.Load(),
-		"conflicts_total":      conflicts.Load(),
+		"release_errors_total":      releaseErrors.Load(),
+		"usage_started":             inProgress.Load(),
+		"usage_isolated":            isolated.Load(),
+		"usage_oldest_seconds":      oldestReady.Load(),
+		"batch_queue_age_seconds":   batchQueueAge.Load(),
+		"batch_queued":              batchQueued.Load(),
+		"pending":                   backlog.Load(),
+		"policy":                    v,
+		"storage_errors_total":      storeErrors.Load(),
+		"conflicts_total":           conflicts.Load(),
 	} {
 		fmt.Fprintf(w, "nexus_%s %d\n", name, value)
 	}
@@ -559,8 +577,10 @@ func main() {
 			time.Sleep(400 * time.Millisecond)
 		}
 	}()
-	for i := range urls {
-		go probe(i)
+	if !openAIWorkspace() {
+		for i := range urls {
+			go probe(i)
+		}
 	}
 	mux := http.NewServeMux()
 	if os.Getenv("NEXUS_SECONDARY") != "1" || os.Getenv("NEXUS_BATCH_STORE") == "postgres" {
@@ -571,7 +591,9 @@ func main() {
 	}
 	mux.HandleFunc("GET /internal/nodes", nodes)
 	mux.HandleFunc("GET /internal/vectors", vectorStatus)
-	mux.HandleFunc("POST /internal/experiment", experiment)
+	if !openAIWorkspace() {
+		mux.HandleFunc("POST /internal/experiment", experiment)
+	}
 	mux.HandleFunc("GET /metrics", metrics)
 	mux.HandleFunc("GET /v1/models", infer)
 	mux.HandleFunc("POST /v1/chat/completions", infer)

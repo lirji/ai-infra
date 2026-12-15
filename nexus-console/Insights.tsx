@@ -129,7 +129,7 @@ function Health({data,base,auth}:{data:Data;base:string;auth:string}){
   </>;
 }
 
-export function Insights({base,auth,path}:{base:string;auth:string;path:string}){
+export function Insights({base,auth,path,live}:{live:boolean;base:string;auth:string;path:string}){
   const [days,setDays]=useState(7);
   const [selected,select]=useState("");
   const [busy,setBusy]=useState(false);
@@ -159,7 +159,7 @@ export function Insights({base,auth,path}:{base:string;auth:string;path:string})
       <p>按 UTC 日单独限制 20,000 Token，不计入上方聊天费用。公开校准语料单独记账。</p></>:vector.isError?"向量服务暂不可用":"读取中…"}
     </section></>;
   if(path==="/health")return <Health data={data} base={base} auth={auth}/>;
-  const runs=Array.from(new Set(data.samples.map(s=>s.run_id)));
+  const runs=Array.from(new Set(data.samples.filter(s=>!live||s.dataset==="infra-holdout-v1"||s.dataset==="openai-ok-v1").map(s=>s.run_id)));
   const id=runs.includes(selected)?selected:runs[0];
   const rows=data.samples.filter(s=>s.run_id===id);
   const paper=rows[0]?.dataset==="infra-holdout-v1";
@@ -169,8 +169,8 @@ export function Insights({base,auth,path}:{base:string;auth:string;path:string})
 
   return <>
     <section>
-      <h2>评测任务 {data.admin && <Button type="primary" loading={busy} onClick={evaluate}>运行模拟评测</Button>}</h2>
-      <p>模拟评测对比同一引擎的两个输出上限，每组 3 条合成样本，不使用 OpenAI 额度。</p>
+      <h2>评测任务 {!live && data.admin && <Button type="primary" loading={busy} onClick={evaluate}>运行模拟评测</Button>}</h2>
+      {live ? <p>仅显示 OpenAI 的真实调用记录。按请求编号核对模型、费用和评分。</p> : <p>模拟评测对比同一引擎的两个输出上限，每组 3 条合成样本，不使用 OpenAI 额度。</p>}
       {!id ? <Empty description="暂无评测记录"/> :
         <Select aria-label="选择评测记录" style={{width:"100%"}} value={id} onChange={select} options={runs.map(run=>{
           const row=data.samples.find(s=>s.run_id===run)!;
@@ -179,11 +179,11 @@ export function Insights({base,auth,path}:{base:string;auth:string;path:string})
     </section>
     {paper && <section>
       <h2>独立判断题 · 质量与成本 <Tag>12 题</Tag></h2>
-      <p>每个模型一次普通请求，整卷格式不合格计零分。费用和耗时取自实际账本。单次小样本仅用于回归。</p>
+      <p>每个模型一次普通请求，格式不合格时不判断内容。费用和耗时取自实际账本。单次小样本仅用于回归。</p>
       <div className={css.compare}>
        {rows.map((s,i)=>{
          const score=grades[i]?.scores.filter(Boolean).length??0;
-         return <div key={s.variant}><b>{s.variant}</b><strong>{grades[i]?.valid?score+" / 12 · "+Math.round(score/12*100)+"%":"格式不合格 · 0 分"}</strong>
+         return <div key={s.variant}><b>{s.variant}</b><strong>{grades[i]?.valid?score+" / 12 · "+Math.round(score/12*100)+"%":"格式不合格 · 无法判分"}</strong>
           <small>{grades[i]?.valid?"格式通过":"内容无法判分"} · {s.duration_ms} ms · {usd(s.estimated_usd)}</small>
           <small>每答对一题 {score&&s.estimated_usd!=null?usd(s.estimated_usd/score):"—"}</small>
           <small style={{overflowWrap:"anywhere"}}>请求 {s.request_id}</small></div>

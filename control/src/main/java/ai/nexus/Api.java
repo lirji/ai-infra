@@ -44,7 +44,7 @@ public class Api {
         if(live.get("baseline")!=null){
             live.put("window",db.window(p,((Number)live.get("revision")).longValue()));
         }
-        return Map.of("enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",db.selectList(null).stream().filter(x->x.id==2 || user.getName().equals("admin")).toList(),
+        return Map.of("live","1".equals(System.getenv("NEXUS_LIVE")),"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",db.selectList(null).stream().filter(x->x.id==2 || user.getName().equals("admin")).toList(),
           "models",db.models(p),"keys",db.keys(p),"history",history,"policy",db.policy(),
           "usage",db.usage(p,page*20,trace),"totals",db.totals(p));
     }
@@ -79,6 +79,7 @@ public class Api {
     @Transactional
     public Map<String,Object> register(Principal user,@PathVariable int p,@RequestBody Model body){
         access(user,p);
+        require(!"1".equals(System.getenv("NEXUS_LIVE")) || "openai".equals(body.provider()),HttpStatus.FORBIDDEN);
         boolean mock="mock".equals(body.provider());
         require(mock || p==1,HttpStatus.FORBIDDEN);
         require(body.model()!=null && (mock?body.model().matches("mock-[a-z0-9-]{1,40}"):
@@ -107,6 +108,7 @@ public class Api {
         // 未开启的外部渠道不能覆盖已有的可用路由。
         var selected=db.models(p).stream().filter(v->target.equals(v.get("id").toString())).findFirst()
             .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+        require(!"1".equals(System.getenv("NEXUS_LIVE")) || "openai".equals(selected.get("provider")),HttpStatus.FORBIDDEN);
         require("mock".equals(selected.get("provider")) || selected.get("provider").equals(System.getenv("NEXUS_PROVIDER")),HttpStatus.FORBIDDEN);
         // 历史记录可追溯，但当前账号不可用的模型不能再发布。
         require(!"openai".equals(selected.get("provider")) || OPENAI_MODELS.contains(selected.get("model")),HttpStatus.FORBIDDEN);

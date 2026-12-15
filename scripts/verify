@@ -1,11 +1,30 @@
 #!/bin/bash
-# 在隔离的本地开发栈或临时 CI 主机上运行，不请求真实供应商。
+# --live 在已有真实工作区执行计费验收；无参数仅供隔离回归。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-unset NEXUS_PROVIDER NEXUS_SMOKE OPENAI_API_KEY DASHSCOPE_API_KEY BAILIAN_BASE_URL
+if [[ ${1:-} = --live ]]; then
+  test -f .local/openai-profile
+  . scripts/env.sh
+  scripts/nexus status
+  (cd gateway && go vet ./... && go test -race ./...)
+  bash tests/shared.sh
+  python3 tests/budget.py
+  python3 cluster/test_plan.py
+  python3 tests/reconcile.py
+  python3 tests/monitor.py
+  python3 tests/tracing.py
+  python3 tests/live.py
+  (cd nexus-console && npm test && node live-test.mjs)
+  exit 0
+fi
+[[ $# -eq 0 ]] || exit 2
+export NEXUS_TEST_STACK=1
+[[ ! -f .local/openai-profile ]] || { echo '真实工作区禁止故障注入，请使用隔离检出目录与独立验证环境'; exit 1; }
+unset NEXUS_LIVE NEXUS_PROVIDER NEXUS_SMOKE OPENAI_API_KEY DASHSCOPE_API_KEY BAILIAN_BASE_URL
 . scripts/env.sh
 (cd gateway && go vet ./...)
 python3 cluster/test_plan.py
+python3 tests/reconcile.py
 scripts/nexus build
 scripts/nexus restart
 bash tests/shared.sh

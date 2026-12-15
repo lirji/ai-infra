@@ -110,10 +110,12 @@ function summary(values: [string, string | number][]) {
   );
 }
 export function Fleet({
+  live,
   path,
   auth,
   base,
 }: {
+  live: boolean;
   path: string;
   auth: string;
   base: string;
@@ -235,6 +237,7 @@ export function Fleet({
       </>
     );
   }
+  if(live && path==="/lab")return <Alert message="真实工作区不运行模拟副本实验"/>;
   if (path === "/lab") {
     const current = runs.find((x) => x.id === selected) || runs[0];
     const data = current
@@ -379,6 +382,7 @@ export function Fleet({
   const weights = [s.a, s.b, s.c];
   return (
     <>
+      {live ? <section><h2>OpenAI 流量管理</h2>{admin && <Button onClick={()=>edit(s)}>编辑规则</Button>}<p>请求按项目配额和每日预算准入。模型版本在模型管理中选择。</p></section> : <>
       {summary([
         [
           "在线副本",
@@ -433,6 +437,7 @@ export function Fleet({
           ]}
         />
       </section>
+      </>}
       <section>
         <h2>
           项目共享配额<Tag>规则 v{s.generation}</Tag>
@@ -474,7 +479,7 @@ export function Fleet({
             initialValues={draft}
             onFinish={(v) => submit({ ...v, generation: draft.generation })}
           >
-            <Form.Item name="strategy" label="路由策略">
+            <Form.Item hidden={live} name="strategy" label="路由策略">
               <Select
                 options={Object.entries(strategies).map(([value, label]) => ({
                   value,
@@ -485,6 +490,7 @@ export function Fleet({
             <div className={css.fields}>
               {["a", "b", "c"].map((k, i) => (
                 <Form.Item
+                  hidden={live}
                   key={k}
                   name={k}
                   label={"副本 " + (i + 1) + " 权重"}

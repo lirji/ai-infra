@@ -2,15 +2,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/env.sh
-# 默认禁止向真实渠道发请求，人工调试仅通过显式参数启用。
-unset NEXUS_PROVIDER NEXUS_SMOKE
+# 真实运行与隔离回归使用独立启动路径，缺少凭据时禁止静默降级。
+unset NEXUS_PROVIDER NEXUS_SMOKE NEXUS_LIVE
+if [[ -f .local/openai-profile || "${1:-}" = openai || ( ( "${1:-}" = up || "${1:-}" = restart ) && "${NEXUS_TEST_STACK:-}" != 1 ) ]]; then
+ export NEXUS_LIVE=1
+ case "${1:-}" in check|fleet|bench|recovery|drill) echo '真实工作区禁止模拟实验，请运行 scripts/verify --live';exit 1;; esac
+fi
+check_engines(){
+ if [[ ${NEXUS_LIVE:-} = 1 ]]; then return 0; fi
+ for port in 19103 19107 19108; do curl -fs --max-time 2 "http://127.0.0.1:$port/" >/dev/null || return 1; done
+}
 wait_for_stack(){
   for attempt in {1..75}; do
     if curl -fs --max-time 2 http://127.0.0.1:19100/actuator/health >/dev/null &&
        curl -fs --max-time 2 http://127.0.0.1:19101/actuator/health >/dev/null &&
-       curl -fs --max-time 2 http://127.0.0.1:19103/ >/dev/null &&
-       curl -fs --max-time 2 http://127.0.0.1:19107/ >/dev/null &&
-       curl -fs --max-time 2 http://127.0.0.1:19108/ >/dev/null &&
+       check_engines &&
        curl -fs --max-time 2 http://127.0.0.1:19104/ >/dev/null &&
        curl -fs --max-time 2 http://127.0.0.1:19102/metrics | grep -E '^nexus_workers_online [2-9]' >/dev/null &&
        curl -fs --max-time 2 http://127.0.0.1:19102/metrics | grep -E '^nexus_policy [1-9]' >/dev/null; then
@@ -39,9 +45,15 @@ case "${1:-help}" in
    (cd gateway && go test -race ./... && go build -o ../.local/gateway .)
    (cd nexus-console && npm ci --ignore-scripts --prefer-offline --no-audit --no-fund && npm run build)
    ;;
- up|restart|manual)
+ up|restart|manual|openai)
+   if [[ ${NEXUS_LIVE:-} = 1 ]]; then
+     : "${OPENAI_API_KEY:?真实工作区需要 OPENAI_API_KEY，不自动回退}"
+     [[ $1 != manual ]] || { echo '真实模式不允许切换手工测试渠道'; exit 1; }
+     export NEXUS_PROVIDER=openai NEXUS_EMBEDDINGS=1
+   fi
    action=start
-   if [[ $1 = restart || $1 = manual ]]; then action=restart; fi
+   if [[ ${NEXUS_LIVE:-} = 1 && ! -f .local/openai-profile ]]; then action=restart; fi
+   if [[ $1 = restart || $1 = manual || $1 = openai ]]; then action=restart; fi
    if [[ $1 = manual ]]; then
      case ${2:-} in
        ollama|vllm|sglang) ;;
@@ -52,8 +64,13 @@ case "${1:-help}" in
      export NEXUS_PROVIDER=$2
    fi
    docker compose up -d --wait db vectors
+   if [[ ${NEXUS_LIVE:-} = 1 ]]; then
+     touch .local/openai-profile
+     python3 scripts/process.py stop mock mock2 mock3
+   fi
    python3 scripts/process.py "$action"
    wait_for_stack
+   if [[ ${NEXUS_LIVE:-} = 1 ]]; then python3 scripts/live.py; fi
    ;;
  status) wait_for_stack;;
  stop) python3 scripts/process.py stop; docker compose stop db vectors;;
@@ -67,5 +84,5 @@ case "${1:-help}" in
  drill) python3 scripts/process.py stop operator; python3 cluster/drill.py;;
  bench) wait_for_stack; python3 tests/benchmark.py;;
  recovery) wait_for_stack; python3 tests/recovery.py;;
- *) echo 'scripts/nexus openai-probe | build | up | status | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|ollama|vllm|sglang';;
+ *) echo 'scripts/nexus openai | openai-probe | build | up | status | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|ollama|vllm|sglang';;
 esac

@@ -190,11 +190,14 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 	defer cancel()
 	var cutoff float64
 	if e := v.pool.QueryRow(ctx, "select cutoff from vector_policy where model=$1", embeddingVersion).Scan(&cutoff); e != nil {
+		if !errors.Is(e, pgx.ErrNoRows) {
+			vectorErrors.Add(1)
+		}
 		return probe, answer{}, false
 	}
 	probe.digest = hashText(embeddingVersion + text)
 	e := v.pool.QueryRow(ctx, "select features::text from embedding_catalog where digest=$1", probe.digest).Scan(&probe.vec)
-	if errors.Is(e, pgx.ErrNoRows) && r.Provider == "openai" && k.Project == 1 && os.Getenv("NEXUS_EMBEDDINGS") == "1" && c.Max <= 32 {
+	if errors.Is(e, pgx.ErrNoRows) && r.Provider == "openai" && k.Project == 1 && os.Getenv("NEXUS_EMBEDDINGS") == "1" && (c.Max <= 32 || openAIWorkspace()) {
 		if !admit() {
 			return probeVector{}, answer{}, false
 		}
@@ -219,6 +222,9 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 	var digest string
 	e = v.pool.QueryRow(ctx, `select digest,payload,1-(features <=> $2::vector) from vector_answer where scope=$1 and expires>now() order by features <=> $2::vector,digest limit 1`, probe.scope, probe.vec).Scan(&digest, &encrypted, &sim)
 	if e != nil || sim < cutoff || math.IsNaN(sim) {
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) || math.IsNaN(sim) {
+			vectorErrors.Add(1)
+		}
 		return probe, answer{}, false
 	}
 	raw, e := v.box.Open(nil, nil, encrypted, []byte(probe.scope+digest))

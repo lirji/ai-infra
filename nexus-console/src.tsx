@@ -86,6 +86,7 @@ type Usage = {
   revision: number;
 };
 type Data = {
+  live: boolean;
   enabled: string;
   projects: { name: string; id: number }[];
   history: Route[];
@@ -345,7 +346,7 @@ function Workspace({
     />
   );
   const candidates = models.filter((m) => m.provider === active.provider && m.id !== active.id && m.model !== "gpt-4.1-nano");
-  const rolloutEnabled = active.provider === "mock" || active.provider === data.enabled;
+  const rolloutEnabled = (!data.live && active.provider === "mock") || active.provider === data.enabled;
   const publish = (m: Model) => (
     <Popconfirm
       title={"将 nexus-chat 指向 " + m.model + "？"}
@@ -362,13 +363,13 @@ function Workspace({
         size="small"
         disabled={
           busy ||
-          (m.provider !== "mock" && m.provider !== data.enabled) ||
+          ((data.live || m.provider !== "mock") && m.provider !== data.enabled) ||
           m.model === "gpt-4.1-nano" || m.id === active.id
         }
       >
         {m.model === "gpt-4.1-nano" ? "历史模型" : active.id === m.id
           ? "当前版本"
-          : m.provider === "mock" || m.provider === data.enabled
+          : (!data.live && m.provider === "mock") || m.provider === data.enabled
             ? "发布"
             : "需独立联调"}
       </Button>
@@ -380,7 +381,7 @@ function Workspace({
         {brand}
         <div className="caption">推理平台</div>
         <nav>
-          {tabs.map(([to, label, Icon]) => (
+          {tabs.filter(([to])=>!data.live || to!=="/lab").map(([to, label, Icon]) => (
             <NavLink key={to} to={to}>
               <Icon size={18} />
               {label}
@@ -423,11 +424,11 @@ function Workspace({
                 在线调试
               </Button>
             )}
-            {path === "/models" && (
+            {path === "/models" && (!data.live || p===1) && (
               <Button
                 type="primary"
                 onClick={() => {
-                  setProvider("mock");
+                  setProvider(data.live ? "openai" : "mock");
                   open("model");
                 }}
                 icon={<Plus size={16} />}
@@ -448,7 +449,7 @@ function Workspace({
           {q.isError && (
             <Alert message="更新失败，正在显示上次结果" type="warning" />
           )}
-          {["/health","/cost","/eval"].includes(path) && <Insights key={base+path} base={base} auth={auth} path={path}/>}
+          {["/health","/cost","/eval"].includes(path) && <Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/>}
           {path === "/" && (
             <>
               <section className="stats">
@@ -553,7 +554,7 @@ function Workspace({
                   {active.revision!==rollout.revision && <Alert type="warning" message="版本已变化，请重新选择。"/>}
                 </Modal>}
                 <p>
-                  {data.enabled === "mock"
+                  {data.live ? "当前仅允许 OpenAI 真实推理，按项目预算和供应商实际用量计费。" : data.enabled === "mock"
                     ? "本地模式仅开放模拟渠道发布。托管模型须显式开启。"
                     : ["ollama", "vllm", "sglang"].includes(data.enabled)
                       ? "已开启自托管渠道 " +
@@ -645,7 +646,7 @@ function Workspace({
             </section>
           )}
           {["/fleet", "/lab", "/cluster"].includes(path) && (
-            <Fleet key={path} path={path} base={base} auth={auth} />
+            <Fleet live={data.live} key={path} path={path} base={base} auth={auth} />
           )}
           {path === "/usage" && (
             <>
@@ -695,14 +696,15 @@ function Workspace({
             </section>
             </>
           )}
-          {path === "/chat" && (
-            <Chat
+          {path === "/chat" && data.live && active.provider!=="openai" && <Alert type="warning" message="当前项目未授权外部推理，请切换至研发项目。"/>}
+          {path === "/chat" && (!data.live || active.provider==="openai") && (
+            <Chat live={data.live}
               key={p+"-"+active.revision}
               p={p}
               route={active}
               ready={
                 synced &&
-                (active.provider === "mock" || active.provider === data.enabled)
+                ((!data.live && active.provider === "mock") || active.provider === data.enabled)
               }
               refresh={() => q.refetch()}
             />
@@ -719,7 +721,7 @@ function Workspace({
         <Form
           layout="vertical"
           onFinish={(v) => change(dialog === "key" ? "/keys" : "/models", v)}
-          initialValues={{ hours: 24, provider: "mock" }}
+          initialValues={{ hours: 24, provider: data.live ? "openai" : "mock" }}
         >
           {dialog === "key" ? (
             <>
@@ -745,7 +747,7 @@ function Workspace({
                 <Select
                   onChange={setProvider}
                   options={(p === 1
-                    ? ["mock", "openai", "bailian", "ollama", "vllm", "sglang"]
+                    ? (data.live ? ["openai"] : ["mock", "openai", "bailian", "ollama", "vllm", "sglang"])
                     : ["mock"]
                   ).map((value) => ({ value }))}
                 />
@@ -806,6 +808,7 @@ function Workspace({
 }
 
 function Chat({
+  live,
   p,
   route,
   ready,
@@ -813,6 +816,7 @@ function Chat({
 }: {
   p: number;
   route: Route;
+  live: boolean;
   ready: boolean;
   refresh: () => void;
 }) {
@@ -847,7 +851,7 @@ function Chat({
         body: JSON.stringify({
           model: "nexus-chat",
           stream: mode === "流式",
-          max_tokens: ["openai", "bailian"].includes(route.provider) ? 32 : 128,
+          max_tokens: live ? 1024 : ["openai", "bailian"].includes(route.provider) ? 32 : 128,
           messages: [{ role: "user", content: text }],
         }),
       });
@@ -912,7 +916,7 @@ function Chat({
       <h2>nexus-chat　/　{route.model}</h2>
       <p>
         输入当前项目的推理密钥。
-        {route.provider === "mock"
+        {live ? "消息将发送至 OpenAI 并计费。输入最多 16 KiB，本页最多输出 1024 Token。" : route.provider === "mock"
           ? "模拟渠道将返回固定文本，输入 !slow 可测试取消。"
           : ["ollama", "vllm", "sglang"].includes(route.provider)
             ? "自托管渠道 " + route.provider + "，消息发送至本机模型服务。"
@@ -961,7 +965,7 @@ function Chat({
         )}
         {mode==="单次"&&cache&&<Checkbox checked={vector} disabled={busy} onChange={e=>setVector(e.target.checked)}>向量匹配</Checkbox>}
       </Space>
-      {mode==="单次"&&cache&&vector&&<p>模拟模式仅用已校准的公开样本。试发“什么是连续批处理？”和“连续批处理是什么？”。启用在线嵌入时，符合条件的定义问句会发往 OpenAI 并单独计费。</p>}
+      {mode==="单次"&&cache&&vector&&<p>试发“什么是连续批处理？”和“连续批处理是什么？”。启用在线嵌入时，符合条件的定义问句会发往 OpenAI 并单独计费。</p>}
       {auto && (
         <p>
           仅灰度候选组可按复杂度、成本与近期延迟选模。其他请求沿用固定版本。
@@ -978,12 +982,14 @@ function Chat({
           token={key}
           p={p}
           ready={ready}
+          live={live}
           paid={route.provider === "openai"}
           auto={auto}
           cache={cache}
         />
       ) : (
         <>
+          {live && new TextEncoder().encode(text).length>16384 && <p role="alert">消息超过 16 KiB，请缩短后发送。</p>}
           <Input.TextArea
             style={{ margin: "16px 0" }}
             rows={4}
@@ -996,7 +1002,7 @@ function Chat({
             <Button
               type="primary"
               icon={<Send size={15} />}
-              disabled={!ready || !key || !text.trim()}
+              disabled={!ready || !key || !text.trim() || (live && new TextEncoder().encode(text).length>16384)}
               onClick={run}
             >
               发送请求

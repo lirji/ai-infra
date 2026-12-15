@@ -216,11 +216,11 @@ func validInput(in batchInput, r Route) bool {
 	if len(in.Prompts) < 1 || len(in.Prompts) > 16 || in.Max < 1 || in.Max > 2048 {
 		return false
 	}
-	if r.Provider != "mock" && (r.Provider != "openai" || in.Max > 32 || os.Getenv("NEXUS_PROVIDER") != "openai") {
+	if r.Provider != "mock" && (r.Provider != "openai" || (!openAIWorkspace() && in.Max > 32) || os.Getenv("NEXUS_PROVIDER") != "openai") {
 		return false
 	}
 	for _, v := range in.Prompts {
-		if strings.TrimSpace(v) == "" || len(v) > 2048 || r.Provider == "openai" && len(v) > 512 {
+		if strings.TrimSpace(v) == "" || len(v) > 2048 || r.Provider == "openai" && !openAIWorkspace() && len(v) > 512 {
 			return false
 		}
 	}
@@ -239,6 +239,10 @@ func (q *jobs) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if p := r.Header.Get("X-Expected-Project"); p != "" && p != fmt.Sprint(k.Project) {
 		fail(w, 403, "scope_denied")
+		return
+	}
+	if r.Method == http.MethodPost && openAIWorkspace() && route.Provider != "openai" {
+		fail(w, 403, "provider_disabled")
 		return
 	}
 	id := r.PathValue("id")

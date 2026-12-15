@@ -88,6 +88,7 @@ public class InsightsApi {
     /** 仅管理员可对固定模拟引擎发起两组受控请求。网络等待不占用数据库事务。 */
     @PostMapping(value="/admin/v1/projects/{p}/evaluate",headers="X-Nexus=console")
     public Map<String,String> evaluate(Principal user,@PathVariable int p){
+        Api.require(!"1".equals(System.getenv("NEXUS_LIVE")),HttpStatus.FORBIDDEN);
         api.access(user,p);
         Api.require("admin".equals(user.getName()),HttpStatus.FORBIDDEN);
         Api.require(slot.tryAcquire(),HttpStatus.TOO_MANY_REQUESTS);

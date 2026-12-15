@@ -35,6 +35,17 @@ var paid atomic.Int64
 var bailianHost = regexp.MustCompile("^[a-zA-Z0-9-]+[.][a-z0-9-]+[.]maas[.]aliyuncs[.]com$")
 
 // 真实出口仅面向显式开启的渠道，自动冒烟限制固定短句，手动调试限制单条短消息。默认启动不注入真实凭证。
+// 单独的供应商冒烟仍限制两次。真实工作区按项目预算、权限和最大输出准入。
+func openAIWorkspace() bool {
+	return os.Getenv("NEXUS_PROVIDER") == "openai" && os.Getenv("NEXUS_LIVE") == "1"
+}
+func withinInputLimit(c Chat) bool {
+	size := 0
+	for _, m := range c.Messages {
+		size += len(m.Content)
+	}
+	return size <= 16384
+}
 func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 	body := map[string]any{"messages": c.Messages, "model": r.Model, "stream": c.Stream, "max_tokens": c.Max}
 	if c.Stream {
@@ -50,7 +61,12 @@ func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 	} else if r.Provider != "mock" {
 		smoke := os.Getenv("NEXUS_SMOKE") == r.Provider && len(c.Messages) == 1 && c.Messages[0] == (Message{"user", "请只回复 OK"})
 		manual := os.Getenv("NEXUS_PROVIDER") == r.Provider && len(c.Messages) == 1 && c.Messages[0].Role == "user" && len(c.Messages[0].Content) <= 512
-		if r.Project != 1 || c.Max > 32 || (!smoke && !manual) {
+		if openAIWorkspace() && r.Provider == "openai" && r.Project == 1 {
+			manual = len(c.Messages) > 0 && len(c.Messages) <= 32
+			if !manual || !withinInputLimit(c) || c.Max > 2048 {
+				return nil, denied
+			}
+		} else if r.Project != 1 || c.Max > 32 || (!smoke && !manual) {
 			return nil, denied
 		}
 		switch r.Provider {
@@ -72,7 +88,7 @@ func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 		default:
 			return nil, denied
 		}
-		if key == "" || paid.Add(1) > 2 {
+		if key == "" || (!openAIWorkspace() && paid.Add(1) > 2) {
 			return nil, denied
 		}
 	}

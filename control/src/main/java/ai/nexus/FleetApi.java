@@ -128,6 +128,7 @@ public class FleetApi {
     /** 仅运行固定规模的本地模拟实验，不接受外部地址和任意提示词。 */
     @PostMapping(value="/admin/v1/projects/{p}/lab",headers="X-Nexus=console")
     public Map<String,String> run(Principal user,@PathVariable int p){
+        Api.require(!"1".equals(System.getenv("NEXUS_LIVE")),HttpStatus.FORBIDDEN);
         api.access(user,p);
         String id=UUID.randomUUID().toString();
         try {

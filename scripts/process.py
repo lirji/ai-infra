@@ -14,6 +14,9 @@ commands={
   "console":["node","nexus-console/node_modules/vite/bin/vite.js","preview","nexus-console","--config","nexus-console/vite.config.ts"]
 }
 default=list(commands)
+if os.getenv("NEXUS_LIVE")=="1" and sys.argv[1]!="stop":
+    if os.getenv("NEXUS_PROVIDER")!="openai":raise RuntimeError("真实模式仅允许 OpenAI")
+    default=[name for name in default if not name.startswith("mock")]
 commands["operator"]=["python3","cluster/controller.py","--watch"]
 for name in sys.argv[2:] or default:
     command=commands[name]
@@ -42,6 +45,7 @@ for name in sys.argv[2:] or default:
             if os.getenv(key):env[key]=os.environ[key]
     if name=="gateway":env["NEXUS_BATCH_STORE"]=os.getenv("NEXUS_BATCH_STORE","local")
     if name=="gateway" and os.getenv("NEXUS_EMBEDDINGS")=="1":env["NEXUS_EMBEDDINGS"]="1"
+    if name in ("control","gateway") and os.getenv("NEXUS_LIVE")=="1":env["NEXUS_LIVE"]="1"
     provider=os.getenv("NEXUS_PROVIDER","mock")
     if name in ("control","gateway") and provider!="mock":
         if provider not in ("openai","bailian","ollama","vllm","sglang"):

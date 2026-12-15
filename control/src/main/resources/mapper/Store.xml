@@ -4,7 +4,7 @@
   <select id="routes" resultType="map">
     select r.project,d.provider,
     <choose>
-      <when test="rollouts">r.revision,d.model,d.id,r.percent,r.baseline,b.model as stable,
+      <when test="rollouts">r.revision,r.automatic,d.model,d.id,r.percent,r.baseline,b.model as stable,
         json_build_object('input',(a.input_usd*1000)::int,'cached',(a.cached_usd*1000)::int,'output',(a.output_usd*1000)::int)::text as "priceJSON",
         json_build_object('input',(z.input_usd*1000)::int,'cached',(z.cached_usd*1000)::int,'output',(z.output_usd*1000)::int)::text as "baseJSON"</when>
       <otherwise>coalesce(r.baseline,r.revision) revision,coalesce(b.model,d.model) model,coalesce(b.id,d.id) id</otherwise>

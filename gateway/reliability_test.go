@@ -105,3 +105,31 @@ func TestInteractivePriorityBound(t *testing.T) {
 		t.Fatal("后台任务饥饿")
 	}
 }
+
+// 校验真实模式的构造与拒绝路径，不向供应商发送测试凭证。
+func TestLiveWorkspacePolicy(t *testing.T) {
+	t.Setenv("NEXUS_LIVE", "1")
+	t.Setenv("NEXUS_PROVIDER", "openai")
+	t.Setenv("OPENAI_API_KEY", "only-for-constructing-a-request")
+	fixture(t, "mock", "mock-chat")
+	if got := simulate(false).Code; got != 403 {
+		t.Fatal("模拟渠道仍可用", got)
+	}
+	route := Route{Project: 1, Provider: "openai", Model: "gpt-4.1"}
+	c := Chat{Messages: []Message{{"user", "a"}, {"assistant", "b"}, {"user", "c"}}, Max: 2048}
+	for range 3 {
+		req, e := request(t.Context(), route, c)
+		if e != nil || req.URL.Host != "api.openai.com" {
+			t.Fatal(e)
+		}
+	}
+	route.Project = 2
+	if _, e := request(t.Context(), route, c); e == nil {
+		t.Fatal("错误项目")
+	}
+	route.Project = 1
+	c.Messages[0].Content = string(make([]byte, 16384))
+	if _, e := request(t.Context(), route, c); e == nil {
+		t.Fatal("输入超限")
+	}
+}

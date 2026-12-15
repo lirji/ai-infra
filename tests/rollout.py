@@ -12,7 +12,7 @@ def bucket(project, item):
     return int.from_bytes(digest[:4], "big") % 100
 
 
-def run(live=False,paper=False):
+def run(live=False,paper=False,quality=False):
     project = 1 if live else 2
     provider = "openai" if live else "mock"
     def api(path="", body=None, status=200):
@@ -24,8 +24,9 @@ def run(live=False,paper=False):
         return next((x for x in api()["models"] if x["model"] == name and x["provider"] == provider), None) or api(
             "/models", dict(provider=provider, model=name))
     original = api()["history"][0]
-    if original["provider"]!="mock" or original["baseline"] or api()["enabled"] != provider:
-        raise RuntimeError("要求初始全量 mock 且调试模式与测试匹配")
+    expected="openai" if api().get("live") else "mock"
+    if original["provider"]!=expected or original["baseline"] or api()["enabled"] != provider:
+        raise RuntimeError("要求初始全量发布且运行模式与测试匹配")
     base = register("gpt-4.1-mini") if live else original
     target = register("gpt-4.1" if live else "mock-canary")
     if base["id"] == target["id"]:
@@ -59,13 +60,18 @@ def run(live=False,paper=False):
                       headers={"X-Service":os.environ["CONTROL_SERVICE_TOKEN"]})
         assert next(x for x in legacy["routes"] if x["project"]==project)["revision"]==old
 
+        if quality:
+            from live_quality import evaluate
+            assert api()["live"]
+            evaluate(api,high,low)
+            return
         if paper:
             endpoint="http://127.0.0.1:19101/internal/v1/paper"
             headers={"X-Service":os.environ["CONTROL_SERVICE_TOKEN"]}
             prompt=call(endpoint,headers=headers)["prompt"]
             assert len(prompt.encode())<=512
             def exam(item):
-                payload=dict(model="nexus-chat",max_tokens=32,messages=[dict(role="user",content=prompt)])
+                payload=dict(model="nexus-chat",max_tokens=128 if expected=="openai" else 32,messages=[dict(role="user",content=prompt)])
                 import urllib.request
                 req=urllib.request.Request(gateway+"chat/completions",json.dumps(payload).encode(),
                     {"Authorization":"Bearer "+item["secret"],"Content-Type":"application/json"})
@@ -82,7 +88,7 @@ def run(live=False,paper=False):
             assert len(rows)==2
             for x in rows:
                 detail=json.loads(x["details"])
-                print(x["variant"],sum(detail["scores"]),"/12",detail["valid"],x["duration_ms"],x["estimated_usd"])
+                print(x["variant"],str(sum(detail["scores"]))+"/12" if detail["valid"] else "invalid format",x["duration_ms"],x["estimated_usd"])
             return
         def send(key, expected, fail=False, reason=None):
             stream = expected==rev
@@ -164,4 +170,5 @@ def run(live=False,paper=False):
 
 
 if __name__=="__main__":
-    run(sys.argv[1:] in (["--openai"],["--paper"]),sys.argv[1:]==["--paper"])
+    if sys.argv[1:] not in ([],["--openai"],["--paper"],["--quality"]):raise SystemExit("未知测试参数")
+    run(bool(sys.argv[1:]),sys.argv[1:]==["--paper"],sys.argv[1:]==["--quality"])
