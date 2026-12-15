@@ -1,3 +1,4 @@
+import {Platform,platformTabs} from "./Platform";
 import { Batch, reason } from "./Batch";
 import { Insights } from "./Insights";
 import { ChartNoAxesCombined, Wallet, ListChecks } from "lucide-react";
@@ -119,6 +120,7 @@ const tabs = [
   ["/health", "服务目标", ChartNoAxesCombined],
   ["/cost", "成本分析", Wallet],
   ["/eval", "模型评测", ListChecks],
+  ...platformTabs,
 ] as const;
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -235,6 +237,12 @@ function Workspace({
   const base = "/admin/v1/projects/" + p;
   const headers = { Authorization: auth };
   const [filter, setFilter] = useState("");
+  const search=useLocation().search;
+  useEffect(()=>{
+    const id=new URLSearchParams(search).get("trace")||"";
+    setFilter(/^[0-9a-f-]{36}$/.test(id)?id:"");
+    setPage(1);
+  },[search,p,path]);
   const trace = path === "/usage" ? filter : "";
   const offset = path === "/usage" ? page - 1 : 0;
   const q = useQuery({
@@ -381,7 +389,7 @@ function Workspace({
         {brand}
         <div className="caption">推理平台</div>
         <nav>
-          {tabs.filter(([to])=>!data.live || to!=="/lab").map(([to, label, Icon]) => (
+          {tabs.filter(([to])=>data.live ? to!=="/lab" && (data.projects.length>1 || !["/nodes","/prompts"].includes(to)) : !platformTabs.some(t=>t[0]===to)).map(([to, label, Icon]) => (
             <NavLink key={to} to={to}>
               <Icon size={18} />
               {label}
@@ -449,6 +457,7 @@ function Workspace({
           {q.isError && (
             <Alert message="更新失败，正在显示上次结果" type="warning" />
           )}
+          {data.live && platformTabs.some(t=>t[0]===path) && <Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/>}
           {["/health","/cost","/eval"].includes(path) && <Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/>}
           {path === "/" && (
             <>
@@ -822,6 +831,7 @@ function Chat({
 }) {
   const [mode, setMode] = useState("流式");
   const [auto, setAuto] = useState(false);
+  const [template,setTemplate]=useState(false);
   const [vector,setVector]=useState(false);
   const [cache, setCache] = useState(false);
   const [text, input] = useState("你好"),
@@ -844,6 +854,7 @@ function Chat({
         headers: {
           "X-Expected-Project": String(p),
           Authorization: "Bearer " + key,
+          "X-Nexus-Prompt": template?"active":"off",
           "X-Nexus-Route": auto ? "auto" : "default",
           "X-Nexus-Cache": cache && mode === "单次" ? (vector?"vector":"semantic") : "off",
           "Content-Type": "application/json",
@@ -865,7 +876,7 @@ function Chat({
         "v" +
         resp.headers.get("X-Route-Revision") +
         " · " +
-        reason(resp.headers.get("X-Route-Reason"));
+        reason(resp.headers.get("X-Route-Reason"))+(template?" · 提示词 v"+resp.headers.get("X-Prompt-Version"):"");
       if (mode === "单次") {
         const data = await resp.json();
         output(data.choices[0].message.content);
@@ -954,7 +965,8 @@ function Chat({
         >
           智能路由
         </Checkbox>
-        {mode !== "流式" && (
+        {live && <Checkbox disabled={busy} checked={template} onChange={e=>{setTemplate(e.target.checked);setCache(false)}}>使用已发布提示词（关闭缓存）</Checkbox>}
+        {mode !== "流式" && !template && (
           <Checkbox
             disabled={busy}
             checked={cache}

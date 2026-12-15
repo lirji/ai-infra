@@ -1,3 +1,4 @@
+import {why} from "./Platform";
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Input, Space, Tag, Typography } from "antd";
 
@@ -17,7 +18,7 @@ const reasons: Record<string, string> = {
   latency: "延迟优先",
 };
 export function reason(code: string | null) {
-  return code ? reasons[code] : "默认路由";
+  return code ? reasons[code] || why(code) : "默认路由";
 }
 type Item = {
   worker?:string;

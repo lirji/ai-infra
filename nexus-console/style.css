@@ -382,3 +382,10 @@ footer {
   max-width: min(840px, 75vw);
 }
 aside {overflow-y:auto}
+.platform {background:white;border:1px solid #e2e8f2;border-radius:12px;padding:clamp(12px,2vw,28px);font-variant-numeric:tabular-nums;min-width:0}
+.platform h2 {font-size:17px;margin:28px 0 16px}
+.platform h2:first-child {margin-top:0}
+.platform p {color:#526681;line-height:1.8;overflow-wrap:anywhere}
+.platform .ant-form-inline {gap:12px 0;align-items:center}
+.platform .ant-select {min-width:190px;margin-bottom:14px}
+@media(min-width:901px){nav a{padding-block:9px;margin-bottom:3px}.caption{margin-top:22px}}
