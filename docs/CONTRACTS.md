@@ -84,3 +84,11 @@ V2 增加 replica、traffic_policy、resource_quota、quota_reservation、benchm
 **部署生命周期。** 托管渠道 PENDING → VALIDATING → READY，验证失败进入 FAILED。READY 可进入 DEGRADED 或 DRAINING，排空后 STOPPED。恢复须重验，按 generation 条件更新。真实渠道验证需显式触发，保存配置不自动付费试调。自托管扩展 SCHEDULING、DOWNLOADING、LOADING、WARMING_UP、TERMINATING。路由只选 READY，最后一个副本不可用时明确拒绝。
 
 **推理与用量。** 通过准入后，网关在持久卷顺序日志写入并刷盘 STARTED，失败则释放名额且禁止出站。上游结果按 SUCCEEDED、CANCELLED、FAILED、UNKNOWN 记录，独立标记用量 CONFIRMED 或 UNKNOWN。终态落盘后按 request_id 重放，平台事务提交后才确认，确认后才能压缩日志。进程重启发现孤立 STARTED 时只报 UNKNOWN，禁止重发推理。平台以内部服务身份和历史绑定校验归属。同键异内容隔离，未知转确认通过独立审计补录。日志禁止保存正文、令牌或密钥。磁盘满拒绝新请求，卷损坏需人工核账，首版不作财务级保证。
+
+## OpenAI 缓存与费用估算
+
+网关解析 [Chat Completions 用量](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)的 `usage.prompt_tokens_details.cached_tokens`，通过内部事件的可选整数 `cached` 上报。缓存是输入的子集，不额外计入 TPM。缺失或异常的上游明细保留为空。直接提交非法缓存量返回 400，同一事件重放时修改缓存量返回 409。
+
+工作区的 usage 明细新增 cached_tokens 和 estimated_usd。totals 中 openai_requests 是本项目 OpenAI 的全部记录数，priced_requests 是能估价的条数，priced_input、cached_tokens 和 estimated_usd 只累计能估价的记录。缓存比例按累计缓存量除以累计输入量计算。没有可估价记录或分母为零时对应值展示为横线。
+
+估算采用 [GPT-4.1 mini 标准文本价](https://developers.openai.com/api/docs/models/gpt-4.1-mini)快照 v1。每百万 Token 的未缓存输入、缓存输入、输出分别为 0.40、0.10、1.60 美元。PostgreSQL 按数字类型计算至美元小数点后七位。视图根据每条记录关联的发布版本识别模型，切换当前渠道不会改写历史。仅适用于该型号普通文本请求，不含特殊服务层、合同折扣及税费。价格变化时应引入按时间生效的独立版本，不能直接重算旧记录。

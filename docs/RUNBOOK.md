@@ -73,3 +73,19 @@ check 在验证工作区生成推理记录，在研发工作区登记 mock-ui �
 | 存储错误 | 停止入口、保护卷和 .local/events。确认空间与权限，再重启恢复未知事件。不要清理未确认记录 |
 
 开发态存在单实例、单卷、固定两种本地账号和无 TLS 等限制。不能直接用于公网或财务结算。
+
+## 验证 OpenAI 费用
+
+普通回归无需真实凭证。执行下列命令验证非零折扣、未知用量和数据库约束，事务最终回滚。
+
+```sh
+source scripts/env.sh
+docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U nexus -d nexus <tests/cost.sql
+```
+
+端到端验证会临时改变研发项目路由，写入真实用量，消耗 OpenAI 额度。仅在研发工作区处于 mock 且无并发发布时运行。确保已完成构建，环境中已设置 OPENAI_API_KEY。以下命令最多发起两次固定短请求，每次最多输出 32 Token。Python 脚本结束时恢复本轮路由并撤销测试凭证，子 Shell 结束时重启为默认模式。异常中断后核对模型发布和密钥状态。
+
+```sh
+source scripts/env.sh
+(trap 'scripts/nexus restart' EXIT; scripts/nexus manual openai && python3 tests/openai_usage.py)
+```
