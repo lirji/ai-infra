@@ -6,8 +6,8 @@
 
 1. 登录控制台，进入流量管理。admin 可以修改规则，team 仅能查看本项目规则。探针和调度计数反映主网关全局物理副本，项目用量独立统计。
 2. 调整权重为 1、2、0，等网关同步。普通轮询下第三台排空，其余两台承接新流量。至少保留一台正权重副本。恢复为 1、1、1 后可以试最少在途或前缀亲和。
-3. 在性能实验页运行对比。每次对三个策略分别执行 12 个非流式请求，固定并发 3。实验使用独立路由状态，同一进程同时允许一个实验，记录保留在 PostgreSQL。统计不进入租户用量表。表格展开查看每个副本和原始延迟，最近 12 次实验可切换。
-4. 启动监控用 `scripts/nexus metrics`，会检查三个 Prometheus 目标和十条 Grafana 查询。浏览器打开 [Grafana](http://127.0.0.1:19106/d/nexus)，账号 admin，密码来自 .local/env 的 GRAFANA_PASSWORD。停止监控用 `scripts/nexus metrics-stop`。
+3. 在性能实验页运行对比。每次对四个策略分别执行 12 个非流式请求，固定并发 3。新数据集包含第三副本 40 ms 人工延迟，见[网关治理](GOVERNANCE.md)。实验使用独立路由状态，同一进程同时允许一个实验，记录保留在 PostgreSQL。统计不进入租户用量表。表格展开查看每个副本和原始延迟，最近 12 次实验可切换。
+4. 启动监控用 `scripts/nexus metrics`，会检查三个 Prometheus 目标和十四条 Grafana 查询。浏览器打开 [Grafana](http://127.0.0.1:19106/d/nexus)，账号 admin，密码来自 .local/env 的 GRAFANA_PASSWORD。停止监控用 `scripts/nexus metrics-stop`。
 
 ## 配额和失败语义
 
@@ -20,7 +20,7 @@
 | 接口 | 行为 |
 |---|---|
 | GET /admin/v1/projects/{p}/fleet | 返回规则、节点、最近实验，管理员额外可见本机集群及 Metal 实验快照 |
-| POST /admin/v1/projects/{p}/fleet | 管理员按 generation 条件更新 strategy、a/b/c、strict、rpm、tpm、parallel；并发冲突 409 |
+| POST /admin/v1/projects/{p}/fleet | 管理员按 generation 条件更新 strategy、a/b/c、strict、rpm、tpm、parallel、daily_usd；并发冲突 409 |
 | POST /admin/v1/projects/{p}/lab | 固定模拟负载，成功返回实验 ID，原始样本随项目保存 |
 | POST /internal/v1/reserve | 内部服务按请求号、项目、预算和规则版本申请，达到限制返回 429 |
 

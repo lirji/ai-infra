@@ -15,8 +15,9 @@ scripts/nexus up
 
 真实模型联调使用 OpenAI 的 `gpt-4.1-mini`。在环境中设置 OPENAI_API_KEY 后，执行 `scripts/nexus openai-probe` 将消耗额度，最多调用两次。命令独立运行，不改变控制台当前绑定。详见[验证记录](docs/FLEET_RESULTS.md#openai-联调)。
 
-进入流量管理调整三个模拟副本与共享配额。性能实验可对比加权轮询、最少在途和前缀亲和。算力中心展示本地 Kubernetes 观测。默认启动不改动 Kubernetes。
+进入流量管理调整三个模拟副本、共享配额和 OpenAI 日预算。请求记录可按链路编号定位耗时。性能实验可对比加权轮询、最少在途、前缀亲和和延迟自适应。算力中心展示本地 Kubernetes 观测。默认启动不改动 Kubernetes。
 
+- [网关治理指南](docs/GOVERNANCE.md)说明日预算、熔断、请求关联与故障演练。
 - [多副本、集群与硬件指南](docs/FLEET.md)说明实验操作与恢复方法。
 - [最新验收与测量](docs/FLEET_RESULTS.md)涵盖 OpenAI、双网关竞争、Kubernetes 伸缩、监控和 Metal 算子。NVIDIA 多卡仍待授权环境验证。
 - [V1 历史验收](docs/RESULTS.md)保留先前测试边界。未部署生产。

@@ -92,3 +92,7 @@ V2 增加 replica、traffic_policy、resource_quota、quota_reservation、benchm
 工作区的 usage 明细新增 cached_tokens 和 estimated_usd。totals 中 openai_requests 是本项目 OpenAI 的全部记录数，priced_requests 是能估价的条数，priced_input、cached_tokens 和 estimated_usd 只累计能估价的记录。缓存比例按累计缓存量除以累计输入量计算。没有可估价记录或分母为零时对应值展示为横线。
 
 估算采用 [GPT-4.1 mini 标准文本价](https://developers.openai.com/api/docs/models/gpt-4.1-mini)快照 v1。每百万 Token 的未缓存输入、缓存输入、输出分别为 0.40、0.10、1.60 美元。PostgreSQL 按数字类型计算至美元小数点后七位。视图根据每条记录关联的发布版本识别模型，切换当前渠道不会改写历史。仅适用于该型号普通文本请求，不含特殊服务层、合同折扣及税费。价格变化时应引入按时间生效的独立版本，不能直接重算旧记录。
+
+## 网关治理扩展
+
+预算、预留、策略、响应头、查询筛选与时钟定义见[网关治理指南](GOVERNANCE.md)。原有接口保留，不提供任意上游 URL、自动跨供应商重试或修改历史账单的入口。

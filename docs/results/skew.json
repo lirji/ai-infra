@@ -1,0 +1,286 @@
+{
+  "dataset": "mock-skew-v2",
+  "results": [
+    {
+      "ok": 12,
+      "p50": 0.589,
+      "p95": 43.047,
+      "p99": 43.047,
+      "rps": 71.01405856440643,
+      "samples": [
+        {
+          "ms": 0.849,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 41.932,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.844,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.589,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 42.402,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.548,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 41.279,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.561,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.52,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.521,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 43.047,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.473,
+          "ok": true,
+          "node": 1
+        }
+      ],
+      "strategy": "round"
+    },
+    {
+      "ok": 12,
+      "p50": 0.614,
+      "p95": 42.872,
+      "p99": 42.872,
+      "rps": 71.48551857981006,
+      "samples": [
+        {
+          "ms": 0.614,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 40.868,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.684,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.541,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 41.075,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.553,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 42.817,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.504,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 0.732,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 0.593,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 42.872,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.507,
+          "ok": true,
+          "node": 1
+        }
+      ],
+      "strategy": "least"
+    },
+    {
+      "ok": 12,
+      "p50": 4.031,
+      "p95": 57.443,
+      "p99": 57.443,
+      "rps": 63.1739375920464,
+      "samples": [
+        {
+          "ms": 0.541,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 44.122,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.508,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 4.031,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 3.837,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 43.395,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 4.543,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 44.034,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 4.929,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 3.078,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 2.766,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 57.443,
+          "ok": true,
+          "node": 3
+        }
+      ],
+      "strategy": "prefix"
+    },
+    {
+      "ok": 12,
+      "p50": 3.326,
+      "p95": 42.852,
+      "p99": 42.852,
+      "rps": 216.05741596194738,
+      "samples": [
+        {
+          "ms": 0.541,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 42.852,
+          "ok": true,
+          "node": 3
+        },
+        {
+          "ms": 0.604,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 3.326,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 4.512,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 3.637,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 4.343,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 4.874,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 4.446,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 1.247,
+          "ok": true,
+          "node": 2
+        },
+        {
+          "ms": 1.393,
+          "ok": true,
+          "node": 1
+        },
+        {
+          "ms": 1.742,
+          "ok": true,
+          "node": 1
+        }
+      ],
+      "strategy": "adaptive"
+    }
+  ],
+  "concurrency": 3
+}
