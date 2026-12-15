@@ -1,3 +1,4 @@
+import { Ballots, Charge, Advice } from "./Assurance";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -27,6 +28,16 @@ const money = (n: number) =>
 const time = (s: string) =>
   new Date(s).toLocaleString("zh-CN", { hour12: false });
 const labels: Row = {
+  cluster_id: "语义簇",
+  cache_task: "意图",
+  variants: "问法数",
+  hits: "命中",
+  blocked: "拦截 / 标记",
+  client_tag: "自报用户摘要",
+  usual: "历史均值",
+  tokens: "Token",
+  approved: "审批时间",
+  note: "审批依据",
   exceptions: "异常行",
   lines: "明细数",
   incomplete: "资料不全",
@@ -390,7 +401,15 @@ function Quality({ d, path }: { d: Row; path: string }) {
     list.reduce((s, r) => s + r[key], 0);
   return (
     <section>
-      <h2>万题实测 · OpenAI</h2>
+      <h2>
+        万题实测 · OpenAI · {report.suite === "field" ? "独立挑战集" : "基础集"}
+      </h2>
+      {report.suite === "field" && (
+        <p>
+          包含 1,000
+          条内部去标识推理记录。语义集沿用旧版，分数不与基础集直接比较。
+        </p>
+      )}
       <p>
         9,000 道生成题，每包 20 题。失败和格式错误均计错。另有{" "}
         {report.cache.total} 对语义样本，命中 {report.cache.hits} / 500，误命中{" "}
@@ -488,6 +507,24 @@ export default function Operations({
       return data;
     },
   });
+  async function review(body: Row) {
+    lock(true);
+    try {
+      await axios.post(
+        base + "/ops/review/" + body.kind + "/" + body.id,
+        body,
+        { headers, timeout: 6000 },
+      );
+      message.success("已记录审核结果");
+      return true;
+    } catch {
+      message.error("未确认写入，请刷新后核对状态和凭据");
+      return false;
+    } finally {
+      await q.refetch();
+      lock(false);
+    }
+  }
   async function save(body: Row) {
     lock(true);
     try {
@@ -549,6 +586,19 @@ export default function Operations({
               ? money(d.savings.gross - d.savings.embedding)
               : "待同步或待核"}
           </p>
+          <p>
+            分项计量启用后 · 缓存专用嵌入 {money(d.savings.cache_cost)} ·
+            已计价净节省{" "}
+            {d.savings.unknown_embeddings
+              ? "待核"
+              : money(d.savings.tracked - d.savings.cache_cost)}{" "}
+            · 污染拦截 {d.savings.blocked} 次
+          </p>
+          <h3>相似问法聚类 · 近 7 天</h3>
+          {grid(
+            d.clusters || [],
+            "cluster_id cache_task variants calls hits similarity threshold blocked",
+          )}
           <p>嵌入包括会话摘要，约每分钟同步一次。下表为最近 50 次向量命中。</p>
           {grid(
             d.matches,
@@ -566,6 +616,9 @@ export default function Operations({
               : undefined,
           )}
         </section>
+      )}
+      {path === "/benchmark" && admin && (
+        <Ballots rows={d.review || []} submit={review} busy={busy} />
       )}
       {area === "quality" && <Quality d={d} path={path} />}
       {area === "billing" && (
@@ -635,12 +688,20 @@ export default function Operations({
           </section>
           <section>
             <h2>待核费用 · 最近 200 条</h2>
+            <p>
+              仅允许审批已结束账期内单笔可核实的差额，其他情况继续保留冻结。
+            </p>
             {grid(
               d.pending,
               "started model outcome pending id",
               restricted
                 ? undefined
-                : (r) => <Link to={"/usage?trace=" + r.id}>定位请求</Link>,
+                : (r) => (
+                    <Space>
+                      <Link to={"/usage?trace=" + r.id}>定位请求</Link>
+                      <Charge key={r.id} r={r} busy={busy} submit={review} />
+                    </Space>
+                  ),
             )}
           </section>
           <section>
@@ -650,7 +711,26 @@ export default function Operations({
             </div>
             {grid(
               d.costs,
-              "department principal label key_id model calls amount pending unresolved",
+              "department principal client_tag label key_id model calls amount pending unresolved",
+            )}
+          </section>
+          <section>
+            <h2>审批记录</h2>
+            {grid(d.accepted || [], "approved actor id usd note")}
+          </section>
+          <Advice d={d} />
+          <section>
+            <h2>Token 异常 · 近 30 天</h2>
+            <p>
+              同模型前 100 次用量至少有 20
+              条，且本次超过均值两倍和均值加三倍标准差。最多显示最近 50 条。
+            </p>
+            {grid(
+              d.anomalies || [],
+              "created model tokens usual id",
+              restricted
+                ? undefined
+                : (r) => <Link to={"/usage?trace=" + r.id}>查看请求</Link>,
             )}
           </section>
           <section>

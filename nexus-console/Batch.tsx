@@ -1,6 +1,6 @@
 import {why} from "./Platform";
 import React, { useEffect, useRef, useState } from "react";
-import { Checkbox, Button, Input, Space, Tag, Typography } from "antd";
+import { Popconfirm, Checkbox, Button, Input, Space, Tag, Typography } from "antd";
 
 const states: Record<string, string> = {
   leased:"节点已领取",
@@ -21,6 +21,7 @@ export function reason(code: string | null) {
   return code ? reasons[code] || why(code) : "默认路由";
 }
 type Item = {
+ replayable?:boolean;
   worker?:string;
   state: string;
   attempts: number;
@@ -84,11 +85,11 @@ export function Batch({
       seq.current++;
     };
   }, [token, p]);
-  async function request(method: string, target = "") {
+  async function request(method: string, target = "", replay?:{index:number;attempt:string}) {
     const serial = ++seq.current;
     setBusy(true);
     setError("");
-    const body = JSON.stringify({
+    const body = JSON.stringify(replay||{
       prompts: lines,
       ...(urgent?{priority:1}:{}),
       max_tokens: live ? 512 : paid ? 32 : 128,
@@ -275,6 +276,7 @@ export function Batch({
                   ? "执行结果未知，请先按请求编号核对用量，避免重复计费。"
                   : t.error === "queue_expired" ? "排队超过 24 小时，任务未发送。请确认后重新提交。" : t.text || t.error}
               </div>
+              {t.replayable&&t.request_id&&t.state==="failed"&&<Popconfirm title="只重投此条出站前失败的请求，成功后按实际用量计费" onConfirm={()=>request("POST",batch.id+"/replay",{index:i,attempt:t.request_id!})}><Button disabled={busy}>重投死信</Button></Popconfirm>}
               {t.request_id && (
                 <Typography.Text type="secondary" copyable>
                   {t.request_id}

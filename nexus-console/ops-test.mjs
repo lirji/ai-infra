@@ -33,7 +33,16 @@ try {
     await page.screenshot({ path: "../.local/overview-" + width + ".png" });
     await visit("网关集群", "live");
     await visit("基准评测", "quality");
-    await page.locator(".operations summary").click();
+    const ballot = page.getByText("独立人工复核", { exact: true });
+    if (await ballot.count()) {
+      await page.getByPlaceholder("填写终评依据").fill("仅检查草稿");
+      await page.getByText("暂时跳过", { exact: true }).click();
+      assert.equal(
+        await page.getByPlaceholder("填写终评依据").inputValue(),
+        "",
+      );
+    }
+    await page.getByText("查看题型明细与题库指纹", { exact: true }).click();
     await visit("路由决策", "quality");
     const range = page.locator(".operations input[type=range]");
     await range.press("ArrowRight");

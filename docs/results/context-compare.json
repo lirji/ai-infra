@@ -1,0 +1,56 @@
+{
+  "results": [
+    {
+      "question": "会议是几点？只给出数字",
+      "baseline": true,
+      "compressed": true,
+      "before": 840,
+      "after": 228
+    },
+    {
+      "question": "预算是多少元？只给出数字",
+      "baseline": true,
+      "compressed": true,
+      "before": 842,
+      "after": 229
+    },
+    {
+      "question": "包裹编号是什么？只给编号",
+      "baseline": true,
+      "compressed": true,
+      "before": 842,
+      "after": 230
+    },
+    {
+      "question": "最终目的地？只给城市名",
+      "baseline": true,
+      "compressed": true,
+      "before": 842,
+      "after": 226
+    },
+    {
+      "question": "展览在几楼？只给阿拉伯数字",
+      "baseline": true,
+      "compressed": true,
+      "before": 846,
+      "after": 238
+    },
+    {
+      "question": "哪个队可以提交？只给队名",
+      "baseline": true,
+      "compressed": true,
+      "before": 840,
+      "after": 227
+    }
+  ],
+  "inputs": [
+    4872,
+    4486,
+    1342
+  ],
+  "costs": [
+    0.009816,
+    0.01206,
+    0.002756
+  ]
+}

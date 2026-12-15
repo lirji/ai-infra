@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { Button, Checkbox, Input, InputNumber, Popconfirm, Space } from "antd";
+import {
+  Select,
+  Button,
+  Checkbox,
+  Input,
+  InputNumber,
+  Popconfirm,
+  Space,
+} from "antd";
 type Msg = { role: string; content: string };
 type Hit = { text: string; similarity: number };
 export function AssistantTools({
@@ -17,6 +25,7 @@ export function AssistantTools({
   setPin: (s: string) => void;
   disabled: boolean;
 }) {
+  const [days, setDays] = useState(7);
   const [summary, write] = useState(""),
     [hits, matches] = useState<Hit[]>([]),
     [info, report] = useState(""),
@@ -108,7 +117,11 @@ export function AssistantTools({
           body:
             op === "delete"
               ? undefined
-              : JSON.stringify({ op, text: op === "save" ? summary : text }),
+              : JSON.stringify({
+                  op,
+                  days,
+                  text: op === "save" ? summary : text,
+                }),
         });
         if (!res.ok)
           throw Error(
@@ -174,8 +187,7 @@ export function AssistantTools({
       </div>
       <p>
         启用多轮对话后可通过 OpenAI 压缩对话。保存或检索会向 OpenAI
-        发送摘要或输入并计算嵌入费用。摘要保留 7
-        天，同一密钥的使用者均可召回。请先检查内容。
+        发送摘要或输入并计算嵌入费用。摘要最多保留到密钥到期，同一密钥的使用者均可召回。请先检查内容。
       </p>
       <Input.TextArea
         value={summary}
@@ -198,6 +210,13 @@ export function AssistantTools({
         >
           置顶到下一次普通对话
         </Checkbox>
+        <Select
+          aria-label="摘要保留期限"
+          value={days}
+          onChange={setDays}
+          disabled={busy}
+          options={[1, 7, 30].map((value) => ({ value, label: value + " 天" }))}
+        />
         <Button disabled={off || !summary.trim()} onClick={() => run("save")}>
           保存摘要
         </Button>
