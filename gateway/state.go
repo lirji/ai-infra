@@ -87,6 +87,7 @@ type Event struct {
 	Outcome  string `json:"outcome"`
 	Input    *int   `json:"input"`
 	Output   *int   `json:"output"`
+	Cached   *int   `json:"cached,omitempty"`
 	Duration int64  `json:"duration"`
 	First    *int64 `json:"first"`
 }

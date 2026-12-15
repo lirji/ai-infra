@@ -49,6 +49,10 @@ if __name__=="__main__":
     headers={"X-Service":os.environ["CONTROL_SERVICE_TOKEN"]}
     call(endpoint,record,headers)
     call(endpoint,dict(record,outcome="FAILED"),headers,409)
+    for cached in [-1, 11, 0.5, "1"]:
+        call(endpoint,dict(record,input=10,output=1,cached=cached),headers,400)
+    call(endpoint,dict(record,cached=0),headers,400)
+    call(endpoint,dict(record,input=10,output=1,cached=5),headers,409)
     assert len(observe(record))==1 and observe(record)[0]["outcome"]=="UNKNOWN"
     assert call("http://127.0.0.1:19103")["calls"]==calls
     manage("/keys/"+item["id"]+"/revoke",{})

@@ -19,13 +19,17 @@
     where r.project=#{p} order by r.revision desc limit 50
   </select>
   <select id="usage" resultType="map">
-    select u.*,d.provider,d.model from usage_record u join route_revision r using(project,revision)
-    join deployment d on d.id=r.deployment where u.project=#{p} order by u.created desc,u.id limit 20 offset #{offset}
+    select u.* from usage_estimate u where u.project=#{p} order by u.created desc,u.id limit 20 offset #{offset}
   </select>
   <select id="totals" resultType="map">
     select count(*) requests,count(*) filter(where outcome='SUCCEEDED') success,
     count(*) filter(where input_tokens is null) unknown,coalesce(sum(input_tokens+output_tokens),0) tokens,
-    round(avg(first_ms)) ttft from usage_record where project=#{p}
+    round(avg(first_ms)) ttft,
+    count(*) filter(where provider='openai') openai_requests,
+    count(estimated_usd) priced_requests, sum(estimated_usd) estimated_usd,
+    sum(cached_tokens) filter(where estimated_usd is not null) cached_tokens,
+    sum(input_tokens) filter(where estimated_usd is not null) priced_input
+    from usage_estimate where project=#{p}
   </select>
   <select id="policy" resultType="map">select version,ack,seen from policy</select>
   <insert id="register">insert into deployment(id,project,provider,model) values(#{id}::uuid,#{p},#{provider},#{model})</insert>
@@ -46,10 +50,10 @@
   </select>
   <update id="ack">update policy set ack=#{version},seen=now() where ack &lt;= #{version} and version >= #{version}</update>
   <insert id="ingest">
-    insert into usage_record as u(id,project,key_id,revision,outcome,input_tokens,output_tokens,duration_ms,first_ms)
-    values(#{id}::uuid,#{project},#{key}::uuid,#{revision},#{outcome},#{input},#{output},#{duration},#{first})
+    insert into usage_record as u(id,project,key_id,revision,outcome,input_tokens,output_tokens,duration_ms,first_ms,cached_tokens)
+    values(#{id}::uuid,#{project},#{key}::uuid,#{revision},#{outcome},#{input},#{output},#{duration},#{first},#{cached})
     on conflict(id) do update set id=excluded.id
-    where (u.project,u.key_id,u.revision,u.outcome,u.input_tokens,u.output_tokens,u.duration_ms,u.first_ms)
-    is not distinct from (excluded.project,excluded.key_id,excluded.revision,excluded.outcome,excluded.input_tokens,excluded.output_tokens,excluded.duration_ms,excluded.first_ms)
+    where (u.project,u.key_id,u.revision,u.outcome,u.input_tokens,u.output_tokens,u.duration_ms,u.first_ms,u.cached_tokens)
+    is not distinct from (excluded.project,excluded.key_id,excluded.revision,excluded.outcome,excluded.input_tokens,excluded.output_tokens,excluded.duration_ms,excluded.first_ms,excluded.cached_tokens)
   </insert>
 </mapper>

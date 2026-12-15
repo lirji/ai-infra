@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 只解析网关规范化后的帧，避免把元数据中的 OK 或截断文本当作正确回答。
@@ -67,5 +68,24 @@ data: [DONE]`
 	}
 	if validProbe(strings.Replace(ordinary, "OK", "NOT OK", 1), false) {
 		t.Fatal("错误接受不匹配的回答")
+	}
+}
+
+// 末帧可以没有正文，缓存明细不能重复计入输入。
+func TestCacheDetails(t *testing.T) {
+	var e Event
+	for _, v := range []struct {
+		detail string
+		want   string
+	}{
+		{`{"cached_tokens":100}`, "100"}, {`{"cached_tokens":0}`, "0"},
+		{`{"cached_tokens":101}`, "null"}, {`{"cached_tokens":-1}`, "null"},
+		{`{"cached_tokens":1.5}`, "null"}, {`null`, "null"}, {`{}`, "null"},
+	} {
+		_, empty, err := normalize([]byte(`{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":3,"prompt_tokens_details":`+v.detail+`}}`), &e, time.Now())
+		got, _ := json.Marshal(e.Cached)
+		if err != nil || !empty || string(got) != v.want || *e.Input != 100 || *e.Output != 3 {
+			t.Fatal(v.detail)
+		}
 	}
 }

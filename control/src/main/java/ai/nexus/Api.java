@@ -124,6 +124,11 @@ public class Api {
         service(token);
         require(Set.of("CANCELLED","FAILED","UNKNOWN","SUCCEEDED").contains(event.get("outcome"))
             && (event.get("input")==null)==(event.get("output")==null),HttpStatus.BAD_REQUEST);
+        // 缓存量是输入的子集，旧网关没有该字段时保留未知状态。
+        if(event.get("cached")!=null){
+            require(event.get("cached") instanceof Integer cached && cached>=0
+                && event.get("input") instanceof Integer input && cached<=input,HttpStatus.BAD_REQUEST);
+        }
         require(db.ingest(event)==1,HttpStatus.CONFLICT);
         // 用量事实与释放名额同事务，未知令牌仍占用原始预算。
         Integer actual=event.get("input")==null?null:Math.addExact(((Number)event.get("input")).intValue(),((Number)event.get("output")).intValue());

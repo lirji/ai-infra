@@ -65,12 +65,21 @@ func normalize(b []byte, e *Event, start time.Time) ([]byte, bool, error) {
 		e.First = &t
 	}
 	var u struct {
-		Input  *int `json:"prompt_tokens"`
-		Output *int `json:"completion_tokens"`
+		Input   *int            `json:"prompt_tokens"`
+		Output  *int            `json:"completion_tokens"`
+		Details json.RawMessage `json:"prompt_tokens_details"`
 	}
 	if json.Unmarshal(m["usage"], &u) == nil && u.Input != nil && u.Output != nil && *u.Input >= 0 && *u.Output >= 0 {
 		e.Input = u.Input
 		e.Output = u.Output
+		// 可选明细异常不能抹掉有效用量，也不能沿用上一帧缓存量。
+		e.Cached = nil
+		var details struct {
+			Cached *int `json:"cached_tokens"`
+		}
+		if json.Unmarshal(u.Details, &details) == nil && details.Cached != nil && *details.Cached >= 0 && *details.Cached <= *u.Input {
+			e.Cached = details.Cached
+		}
 	}
 	m["model"], _ = json.Marshal(alias)
 	out, err := json.Marshal(m)
