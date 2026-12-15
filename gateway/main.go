@@ -564,6 +564,7 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"merged_total":                merged.Load(),
 		"rollback_active":             rollback,
 		"workers_online":              onlineWorkers(),
+		"heartbeat_read_errors_total": heartbeatReadFailures.Load(),
 		"vector_hits_total":           vectorHits.Load(),
 		"vector_errors_total":         vectorErrors.Load(),
 		"embedding_tokens_total":      embeddingTokens.Load(),

@@ -56,25 +56,68 @@ func syncWorkers(ctx context.Context) {
 		storeErrors.Add(1)
 	}
 }
-func onlineWorkers() int64 {
-	if platform != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		defer cancel()
-		var n int64
-		if platform.QueryRow(ctx, "select count(*) from worker_heartbeat where seen>now()-interval '6 seconds'").Scan(&n) != nil {
-			return 0
-		}
-		return n
-	}
 
+// 集群查询异常时仍按原时间戳计数，绝不因为一次采集延长心跳寿命。
+var heartbeatReadFailures atomic.Int64
+var remoteHeartbeats = struct {
+	sync.Mutex
+	at map[string]time.Time
+}{}
+
+func readHeartbeats() (map[string]time.Time, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	rows, err := platform.Query(ctx, "select node,seen from worker_heartbeat where seen>now()-interval '6 seconds'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[string]time.Time)
+	for rows.Next() {
+		var name string
+		var at time.Time
+		if err := rows.Scan(&name, &at); err != nil {
+			return nil, err
+		}
+		result[name] = at
+	}
+	return result, rows.Err()
+}
+
+func activeCount(now time.Time, local, remote map[string]time.Time) int64 {
+	active := make(map[string]bool)
+	for _, group := range []map[string]time.Time{local, remote} {
+		for name, at := range group {
+			if !at.After(now) && now.Sub(at) < leaseTTL*time.Second {
+				active[name] = true
+			}
+		}
+	}
+	return int64(len(active))
+}
+
+func onlineWorkers() int64 {
+	var remote map[string]time.Time
+	if platform != nil {
+		fresh, err := readHeartbeats()
+		remoteHeartbeats.Lock()
+		if err == nil {
+			remoteHeartbeats.at = fresh
+		} else {
+			heartbeatReadFailures.Add(1)
+		}
+		remote = remoteHeartbeats.at
+		remoteHeartbeats.Unlock()
+	}
 	seen.Lock()
 	defer seen.Unlock()
-	for k, at := range seen.at {
-		if time.Since(at) > leaseTTL*time.Second {
-			delete(seen.at, k)
+	now := time.Now()
+	for name, at := range seen.at {
+		if now.Sub(at) >= leaseTTL*time.Second {
+			delete(seen.at, name)
 		}
 	}
-	return int64(len(seen.at))
+	return activeCount(now, seen.at, remote)
 }
 
 var workerName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,40}$")
