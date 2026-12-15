@@ -9,6 +9,8 @@ wait_for_stack(){
     if curl -fs --max-time 2 http://127.0.0.1:19100/actuator/health >/dev/null &&
        curl -fs --max-time 2 http://127.0.0.1:19101/actuator/health >/dev/null &&
        curl -fs --max-time 2 http://127.0.0.1:19103/ >/dev/null &&
+       curl -fs --max-time 2 http://127.0.0.1:19107/ >/dev/null &&
+       curl -fs --max-time 2 http://127.0.0.1:19108/ >/dev/null &&
        curl -fs --max-time 2 http://127.0.0.1:19104/ >/dev/null &&
        curl -fs --max-time 2 http://127.0.0.1:19102/metrics | grep -E '^nexus_policy [1-9]' >/dev/null; then
       echo 'NexusAI 已就绪 http://127.0.0.1:19104/'
@@ -31,9 +33,10 @@ case "${1:-help}" in
    if [[ $1 = restart || $1 = manual ]]; then action=restart; fi
    if [[ $1 = manual ]]; then
      case ${2:-} in
+       ollama|vllm|sglang) ;;
        openai) : "${OPENAI_API_KEY:?需要 OPENAI_API_KEY}";;
        bailian) : "${DASHSCOPE_API_KEY:?需要 DASHSCOPE_API_KEY}" "${BAILIAN_BASE_URL:?需要工作空间地址}";;
-       *) echo '仅支持 openai 或 bailian';exit 1;;
+       *) echo '支持 openai、bailian、ollama、vllm 和 sglang';exit 1;;
      esac
      export NEXUS_PROVIDER=$2
    fi
@@ -43,10 +46,15 @@ case "${1:-help}" in
    ;;
  status) wait_for_stack;;
  stop) python3 scripts/process.py stop; docker compose stop db;;
- metrics) docker compose -f monitor/compose.yaml up -d;;
+ metrics) docker compose -f monitor/compose.yaml up -d; python3 tests/monitor.py;;
  metrics-stop) docker compose -f monitor/compose.yaml stop;;
  check) wait_for_stack; python3 tests/check.py; (cd nexus-console && node browser.mjs);;
+ fleet) wait_for_stack; python3 tests/fleet.py;;
+ cluster) python3 cluster/bootstrap.py; python3 cluster/controller.py;;
+ watch) python3 scripts/process.py start operator;;
+ unwatch) python3 scripts/process.py stop operator;;
+ drill) python3 scripts/process.py stop operator; python3 cluster/drill.py;;
  bench) wait_for_stack; python3 tests/benchmark.py;;
  recovery) wait_for_stack; python3 tests/recovery.py;;
- *) echo 'scripts/nexus build | up | status | check | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian';;
+ *) echo 'scripts/nexus build | up | status | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|ollama|vllm|sglang';;
 esac

@@ -1,0 +1,60 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nexus-lab
+  labels:
+    app.kubernetes.io/managed-by: nexus-lab
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: inference-budget
+  namespace: nexus-lab
+spec:
+  hard:
+    pods: "8"
+    requests.cpu: "1"
+    requests.memory: 768Mi
+    requests.nvidia.com/gpu: "0"
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: inferenceservices.infra.nexus.ai
+  labels:
+    app.kubernetes.io/managed-by: nexus-lab
+spec:
+  group: infra.nexus.ai
+  scope: Namespaced
+  names:
+    kind: InferenceService
+    plural: inferenceservices
+    singular: inferenceservice
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [revision, min, max, target, owner]
+              x-kubernetes-validations:
+                - rule: "self.min <= self.max"
+                  message: "min must not exceed max"
+              properties:
+                revision: {type: string, pattern: '^[a-z0-9-]{1,32}$'}
+                min: {type: integer, minimum: 1, maximum: 3}
+                max: {type: integer, minimum: 1, maximum: 3}
+                target: {type: integer, minimum: 1, maximum: 100}
+                owner: {type: string, enum: [observe, operator, paused]}
+                engine: {type: string, enum: [mock, vllm, sglang], default: mock}
+                gpu: {type: integer, minimum: 0, maximum: 8, default: 0}
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true

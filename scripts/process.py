@@ -1,21 +1,25 @@
 """只管理本工作区启动并记录的本地前台服务。"""
-import os,sys,subprocess,pathlib,time
+import os,sys,subprocess,pathlib,time,shutil
 root=pathlib.Path(__file__).resolve().parents[1]
 os.chdir(root)
 commands={
   "control":["java","-Xmx256m","-jar","control/target/control-1.0-SNAPSHOT.jar"],
   "edge":["java","-Xmx192m","-jar","edge/target/edge-1.0-SNAPSHOT.jar"],
   "mock":["python3","runtime/mock.py"],
+  "mock2":["python3","runtime/mock.py","19107"],
+  "mock3":["python3","runtime/mock.py","19108"],
   "gateway":[".local/gateway"],
   "console":["node","nexus-console/node_modules/vite/bin/vite.js","preview","nexus-console","--config","nexus-console/vite.config.ts"]
 }
-for name in sys.argv[2:] or commands:
+default=list(commands)
+commands["operator"]=["python3","cluster/controller.py","--watch"]
+for name in sys.argv[2:] or default:
     command=commands[name]
     path=root/".local"/(name+".pid")
     if path.exists():
         pid=int(path.read_text())
         proc=subprocess.run(["ps","-p",str(pid),"-o","command="],capture_output=True,text=True)
-        if proc.returncode==0 and command[-1] in proc.stdout:
+        if proc.returncode==0 and ((" ".join(command[1:]) in proc.stdout if len(command)>1 else command[0] in proc.stdout) or (name in ("edge","control") and str(root/".local"/(name+".jar")) in proc.stdout)):
             if sys.argv[1]=="start":
                 continue
             os.kill(pid,15)
@@ -33,16 +37,21 @@ for name in sys.argv[2:] or commands:
         env[k]=os.environ[k]
     provider=os.getenv("NEXUS_PROVIDER","mock")
     if name in ("control","gateway") and provider!="mock":
-        if provider not in ("openai","bailian"):
+        if provider not in ("openai","bailian","ollama","vllm","sglang"):
             raise ValueError("未支持的渠道")
         env["NEXUS_PROVIDER"]=provider
-        if name=="gateway":
+        if name=="gateway" and provider in ("openai","bailian"):
             names=["OPENAI_API_KEY"] if provider=="openai" else ["DASHSCOPE_API_KEY","BAILIAN_BASE_URL"]
             for k in names:
                 env[k]=os.environ[k]
             for k in ("HTTPS_PROXY","NO_PROXY"):
                 if k in os.environ:
                     env[k]=os.environ[k]
+    if name in ("edge","control"):
+        # 运行中的 JVM 延迟读取依赖，不能让后续 Maven 打包覆盖当前 JAR。
+        target=root/".local"/(name+".jar")
+        shutil.copyfile(command[-1],target)
+        command=[*command[:-1],str(target)]
     with open(root/".local"/(name+".log"),"ab") as out:
         proc=subprocess.Popen(command,env=env,start_new_session=True,stdin=subprocess.DEVNULL,stdout=out,stderr=out)
         path.write_text(str(proc.pid))
