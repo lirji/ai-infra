@@ -28,6 +28,14 @@ type Item = {
   reason?: string;
   request_id?: string;
 };
+type Summary = {
+  id: string;
+  created: number;
+  total: number;
+  finished: number;
+  succeeded: number;
+  unknown: number;
+};
 type Result = { id: string; done: boolean; items: Item[] };
 
 export function Batch({
@@ -48,6 +56,7 @@ export function Batch({
   const [prompts, setPrompts] = useState(
     "什么是语义缓存？\n语义缓存是什么意思？",
   );
+  const [recent, setRecent] = useState<Summary[]>();
   const [batch, setBatch] = useState<Result>();
   const [id, setId] = useState("");
   const [error, setError] = useState("");
@@ -60,6 +69,8 @@ export function Batch({
     .filter(Boolean);
   useEffect(() => {
     setBatch(undefined);
+    setId("");
+    setRecent(undefined);
     setError("");
     idem.current = { body: "", key: "" };
     setBusy(false);
@@ -95,6 +106,11 @@ export function Batch({
       if (serial !== seq.current) return;
       if (!res.ok) throw Error(data.error?.code || String(res.status));
       if (method === "POST") idem.current = { body: "", key: "" };
+      if (method === "GET" && !target) {
+        setRecent(data.batches);
+        return;
+      }
+      setRecent(undefined);
       setBatch(data);
       setId(data.id);
     } catch (e) {
@@ -109,6 +125,9 @@ export function Batch({
     const timer = setTimeout(() => request("GET", batch.id), 900);
     return () => clearTimeout(timer);
   }, [batch, busy, error, token]);
+  const tooLong = lines.findIndex(
+    (line) => new TextEncoder().encode(line).length > (paid ? 512 : 2048),
+  );
   const pending = batch && !batch.done;
   return (
     <div style={{ marginTop: 18, overflowWrap: "anywhere" }}>
@@ -122,6 +141,17 @@ export function Batch({
         value={prompts}
         onChange={(e) => setPrompts(e.target.value)}
       />
+      {tooLong !== -1 && (
+        <p role="alert">
+          第 {tooLong + 1} 条超过 {paid ? 512 : 2048} 字节，请缩短后提交。
+        </p>
+      )}
+      {paid && (
+        <p>
+          OpenAI
+          调试模式每次启动最多放行两次付费请求，与单次、流式请求共享。超出限制的条目会失败。
+        </p>
+      )}
       <Space wrap style={{ margin: "14px 0" }}>
         <Button
           type="primary"
@@ -131,11 +161,18 @@ export function Batch({
             busy ||
             !!pending ||
             !lines.length ||
+            tooLong !== -1 ||
             lines.length > 16
           }
           onClick={() => request("POST")}
         >
           提交批次（{lines.length}）
+        </Button>
+        <Button
+          disabled={busy || !token || !!pending}
+          onClick={() => request("GET")}
+        >
+          最近批次
         </Button>
         {pending && (
           <Button disabled={busy} onClick={() => request("DELETE", batch.id)}>
@@ -143,6 +180,40 @@ export function Batch({
           </Button>
         )}
       </Space>
+      {recent && (
+        <div aria-label="批次历史">
+          <p>
+            {recent.length
+              ? "当前密钥的批次 · 按创建时间倒序"
+              : "当前密钥暂无保留的批次"}
+          </p>
+          {recent.map((row) => (
+            <div
+              key={row.id}
+              style={{ padding: "10px 0", borderTop: "1px solid #e5eaf2" }}
+            >
+              <Space wrap>
+                <Button
+                  size="small"
+                  disabled={busy}
+                  onClick={() => request("GET", row.id)}
+                >
+                  查看 {row.id.slice(0, 8)}
+                </Button>
+                <small>
+                  {new Date(row.created * 1000).toLocaleString("zh-CN")}
+                </small>
+                <span>
+                  进度 {row.finished}/{row.total} · 成功 {row.succeeded}
+                </span>
+                {row.unknown > 0 && (
+                  <Tag color="orange">未知 {row.unknown}</Tag>
+                )}
+              </Space>
+            </div>
+          ))}
+        </div>
+      )}
       <Space.Compact block>
         <Input
           placeholder="输入批次编号恢复查询"
@@ -188,7 +259,9 @@ export function Batch({
                 </small>
               )}
               <div style={{ whiteSpace: "pre-wrap", marginTop: 8 }}>
-                {t.text || t.error}
+                {t.state === "unknown"
+                  ? "执行结果未知，请先按请求编号核对用量，避免重复计费。"
+                  : t.text || t.error}
               </div>
               {t.request_id && (
                 <Typography.Text type="secondary" copyable>
