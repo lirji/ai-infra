@@ -4,6 +4,12 @@ from gpu_plan import plan
 import unittest
 
 class ResourcePlan(unittest.TestCase):
+    def test_hosts(self):
+        from readiness import capacity
+        def node(host,n):
+            return dict(spec={},metadata={"labels":{"kubernetes.io/hostname":host}},status=dict(conditions=[dict(type="Ready",status="True")],allocatable={"nvidia.com/gpu":n}))
+        result=capacity([node("a",2),node("a",2),node("b",1)],2)
+        self.assertEqual(result,dict(hosts=2,multiHost=True,gpuHosts=1,gpuSlots=1))
     def test_kv(self):
         from kv_capacity import capacity
         spec=dict(weights_mib=12000,workspace_mib=1800,layers=32,kv_heads=8,

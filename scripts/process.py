@@ -14,12 +14,13 @@ commands={
   "ingress":[".local/gateway","ingress"],
   "worker1":[".local/gateway","worker","node-1"],
   "worker2":[".local/gateway","worker","node-2"],
+  "quality":["python3","tests/quality_gate.py","--watch"],
   "billing":["python3","scripts/billing.py","--watch"],
   "console":["node","nexus-console/node_modules/vite/bin/vite.js","preview","nexus-console","--config","nexus-console/vite.config.ts"]
 }
 live=os.getenv("NEXUS_LIVE")=="1"
 default=list(commands)
-if not live and sys.argv[1]!="stop":default=[x for x in default if x not in ("peer","ingress","billing")]
+if not live and sys.argv[1]!="stop":default=[x for x in default if x not in ("peer","ingress","billing","quality")]
 if live and sys.argv[1]=="restart" and not sys.argv[2:]:
     # 先停入口和领取，再停止两个协调器。迁移只读取已排空的旧库。
     subprocess.run([sys.executable,__file__,"stop","ingress","worker1","worker2","peer","gateway"],check=True)
@@ -27,6 +28,8 @@ if live and sys.argv[1]=="restart" and not sys.argv[2:]:
 if os.getenv("NEXUS_LIVE")=="1" and sys.argv[1]!="stop":
     if os.getenv("NEXUS_PROVIDER")!="openai":raise RuntimeError("真实模式仅允许 OpenAI")
     default=[name for name in default if not name.startswith("mock")]
+commands["soak"]=["python3","-u","scripts/soak.py"]
+if sys.argv[1]=="stop":default.append("soak")
 commands["operator"]=["python3","cluster/controller.py","--watch"]
 for name in sys.argv[2:] or default:
     command=commands[name]
@@ -49,7 +52,7 @@ for name in sys.argv[2:] or default:
         continue
     env={k:os.environ[k] for k in ("PATH","HOME","JAVA_HOME","TMPDIR","LANG") if k in os.environ}
     role="gateway" if name=="peer" else name
-    for k in {"billing":["DB_PASSWORD"],"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(role,[]):
+    for k in {"quality":["DB_PASSWORD","ADMIN_PASSWORD","CONTROL_SERVICE_TOKEN"],"billing":["DB_PASSWORD"],"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(role,[]):
         env[k]=os.environ[k]
     if name=="billing":
         for key in ("NEXUS_INVOICE_URL","NEXUS_INVOICE_TOKEN"):

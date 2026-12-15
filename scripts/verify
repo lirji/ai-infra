@@ -27,6 +27,7 @@ if [[ ${1:-} = --live ]]; then
   python3 tests/tracing.py
   python3 tests/live.py
   python3 tests/ops.py
+  python3 tests/server_context.py
   (cd nexus-console && npm test && node live-test.mjs && node ops-test.mjs)
   exit 0
 fi

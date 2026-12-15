@@ -1,0 +1,27 @@
+#!/bin/bash
+# 仅在已启用真实模式的本机研发目录安装。任何检查失败都停止，不发起生产部署。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+test -f .local/openai-profile
+test -z "$(git status --porcelain)"
+revision=$(git rev-parse HEAD)
+scripts/ci
+. scripts/env.sh
+(cd gateway && go build -o ../.local/gateway.next .)
+test "$(git rev-parse HEAD)" = "$revision"
+test -z "$(git status --porcelain)"
+PYTHONPATH=tests python3 - <<'PY'
+from live import api
+s=api()
+if (not s["live"] or s["history"][0]["baseline"] or any(k["active"] for k in s["keys"]) or
+ any(j["state"] in ("queued","running") for j in api("/ops/lab")["jobs"]) or
+ any(r["waiting"] or r["running"] for r in api("/ops/live")["lanes"])):
+    raise SystemExit("非空闲研发环境，暂缓安装")
+PY
+mv .local/gateway.next .local/gateway
+scripts/nexus restart
+scripts/nexus metrics
+scripts/verify --live
+scripts/verify --resilience
+python3 scripts/soak.py --minutes 1 --interval 5
+printf '%s\n' "$revision" >.local/verified-local

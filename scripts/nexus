@@ -72,6 +72,8 @@ case "${1:-help}" in
    wait_for_stack
    if [[ ${NEXUS_LIVE:-} = 1 ]]; then python3 scripts/live.py; fi
    ;;
+ soak) wait_for_stack; NEXUS_PROVIDER=openai python3 scripts/process.py start soak;;
+ soak-stop) python3 scripts/process.py stop soak;;
  status) wait_for_stack;;
  stop) python3 scripts/process.py stop; docker compose stop db vectors;;
  metrics) docker compose -f monitor/compose.yaml up -d; python3 tests/monitor.py;;
@@ -84,5 +86,5 @@ case "${1:-help}" in
  drill) python3 scripts/process.py stop operator; python3 cluster/drill.py;;
  bench) wait_for_stack; python3 tests/benchmark.py;;
  recovery) wait_for_stack; python3 tests/recovery.py;;
- *) echo 'scripts/nexus openai | openai-probe | build | up | status | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|ollama|vllm|sglang';;
+ *) echo 'scripts/nexus openai | openai-probe | build | up | status | soak | soak-stop | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|ollama|vllm|sglang';;
 esac
