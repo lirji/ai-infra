@@ -1,5 +1,6 @@
 """真实工作区双网关验收。只修改临时密钥的预算，验证完立即撤销。"""
 from concurrent.futures import ThreadPoolExecutor
+from trial import active_policy
 from check import wait, manage, call
 from live import api
 
@@ -50,13 +51,8 @@ if __name__=="__main__":
 
 def evaluate(api,high,low):
     """只在临时灰度内切换策略，结束时以版本号恢复观察模式。"""
-    original=api("/platform")["policy"]
-    assert original["shadow"] and original["gap"]==2
-    api("/platform/policy",dict(original,shadow=False))
-    try:
+    with active_policy(api) as original:
         api("/platform/policy",original,409)
-        target=api()["policy"]["version"]
-        wait(lambda:len([n for n in api("/platform")["nodes"] if n["online"] and n["version"]>=target])==2)
         for key,question,expected,reason in (
             (low,"Java int 1+1 是多少？只输出数字","gpt-4.1-mini","economy"),
             (low,"分布式系统3个副本的多数派是多少？只输出数字","gpt-4.1","quality"),
@@ -68,5 +64,3 @@ def evaluate(api,high,low):
             row=api(path)["usage"][0]
             assert row["model"]==expected and row["outcome"]=="SUCCEEDED"
             print(reason,expected,row["estimated_usd"])
-    finally:
-        api("/platform/policy",dict(original,version=original["version"]+1))

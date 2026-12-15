@@ -1,0 +1,373 @@
+[
+  {
+    "category": "SQL",
+    "question": "SQL 计算 COUNT(DISTINCT n)，n 依次为 4、4、8、NULL、9、NULL。 仅输出一个十进制整数。",
+    "expected": 3,
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 0.0001932,
+      "ms": 3606,
+      "answer": "给定数据序列：4、4、8、NULL、9、NULL，计算 COUNT(DISTINCT n) ，即计算 n 的不同非 NULL 值个数。\n\n- 数值为 4 出现了两次，但 DISTINCT 只算作一个。\n- 数值 8 出现一次。\n- NULL 不计数。\n- 数值 9 出现一次。\n\n不同的非 NULL 值有：4、8、9，共 3 个。\n\n因此，结果是：\n\n```sql\n3\n```",
+      "pass": false
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000934,
+      "ms": 1374,
+      "answer": "题目给定数据为：n 依次为 4、4、8、NULL、9、NULL。\n\n我们要计算：`COUNT(DISTINCT n)`\n\n分析：\n\n1. DISTINCT 会去除重复值和忽略 NULL。\n2. 数据中的非 NULL 值是 4、4、8、9。\n3. DISTINCT 后只剩下 4、8、9。\n\n计数：\n\n4、8、9 —— 共3个。\n\n**输出：**\n```\n3\n```",
+      "pass": false
+    },
+    "auto": {
+      "model": "gpt-4.1-mini",
+      "reason": "economy",
+      "usd": 0.0001244,
+      "ms": 1579,
+      "answer": "给定数据列 n: 4, 4, 8, NULL, 9, NULL。\n\n`COUNT(DISTINCT n)` 会计算不同的非 NULL 值的数量。\n\n不同的非 NULL 值是：4、8、9，共 3 个。\n\n所以结果是：\n\n```\n3\n```",
+      "pass": false,
+      "classified": "SQL"
+    }
+  },
+  {
+    "category": "SQL",
+    "question": "A表有键1、1、2，B表有键1、1、1。按键 LEFT JOIN 后有几行？ 仅输出一个十进制整数。",
+    "expected": 7,
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 9.8e-05,
+      "ms": 1995,
+      "answer": "6",
+      "pass": false
+    },
+    "auto": {
+      "model": "gpt-4.1-mini",
+      "reason": "economy",
+      "usd": 1.96e-05,
+      "ms": 2195,
+      "answer": "6",
+      "pass": false,
+      "classified": "SQL"
+    },
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 1.96e-05,
+      "ms": 803,
+      "answer": "6",
+      "pass": false
+    }
+  },
+  {
+    "category": "Java",
+    "question": "Java 表达式 Math.floorDiv(-13, 4) 的值。 仅输出一个十进制整数。",
+    "expected": -4,
+    "auto": {
+      "model": "gpt-4.1-mini",
+      "reason": "economy",
+      "usd": 1.6e-05,
+      "ms": 4659,
+      "answer": "-4",
+      "pass": true,
+      "classified": "Java"
+    },
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 1.6e-05,
+      "ms": 1830,
+      "answer": "-4",
+      "pass": true
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 8e-05,
+      "ms": 932,
+      "answer": "-4",
+      "pass": true
+    }
+  },
+  {
+    "category": "Java",
+    "question": "Java 表达式 Integer.numberOfTrailingZeros(40) 的值。 仅输出一个十进制整数。",
+    "expected": 3,
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 1.4e-05,
+      "ms": 1188,
+      "answer": "3",
+      "pass": true
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 7e-05,
+      "ms": 766,
+      "answer": "3",
+      "pass": true
+    },
+    "auto": {
+      "model": "gpt-4.1-mini",
+      "reason": "economy",
+      "usd": 1.4e-05,
+      "ms": 1063,
+      "answer": "3",
+      "pass": true,
+      "classified": "Java"
+    }
+  },
+  {
+    "category": "分布式",
+    "question": "Raft 有9个投票节点，要保证仍能达成多数派最多能失去多少个节点？ 仅输出一个十进制整数。",
+    "expected": 4,
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 8.8e-05,
+      "ms": 986,
+      "answer": "4",
+      "pass": true
+    },
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "quality",
+      "usd": 8.8e-05,
+      "ms": 1610,
+      "answer": "4",
+      "pass": true,
+      "classified": "分布式"
+    },
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 1.76e-05,
+      "ms": 887,
+      "answer": "4",
+      "pass": true
+    }
+  },
+  {
+    "category": "分布式",
+    "question": "Kafka 单分区 offset 为 7，8，9 均已成功处理。提交的下一个待读 offset 是多少？ 仅输出一个十进制整数。",
+    "expected": 10,
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "quality",
+      "usd": 9.6e-05,
+      "ms": 963,
+      "answer": "10",
+      "pass": true,
+      "classified": "分布式"
+    },
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 1.92e-05,
+      "ms": 907,
+      "answer": "10",
+      "pass": true
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 9.6e-05,
+      "ms": 640,
+      "answer": "10",
+      "pass": true
+    }
+  },
+  {
+    "category": "数学逻辑",
+    "question": "一个袋里红球3个蓝球4个。不放回抽两个均为红球的概率，写最简分数的分母。 仅输出一个十进制整数。",
+    "expected": 7,
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 2.08e-05,
+      "ms": 1263,
+      "answer": "21",
+      "pass": false
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000104,
+      "ms": 702,
+      "answer": "7",
+      "pass": true
+    },
+    "auto": {
+      "model": "gpt-4.1-mini",
+      "reason": "economy",
+      "usd": 2.08e-05,
+      "ms": 863,
+      "answer": "21",
+      "pass": false,
+      "classified": "数学逻辑"
+    }
+  },
+  {
+    "category": "数学逻辑",
+    "question": "解 3×(x-7)=48，求 x。 仅输出一个十进制整数。",
+    "expected": 23,
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 6.8e-05,
+      "ms": 642,
+      "answer": "23",
+      "pass": true
+    },
+    "auto": {
+      "model": "gpt-4.1-mini",
+      "reason": "economy",
+      "usd": 1.36e-05,
+      "ms": 1008,
+      "answer": "23",
+      "pass": true,
+      "classified": "数学逻辑"
+    },
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 1.36e-05,
+      "ms": 1091,
+      "answer": "23",
+      "pass": true
+    }
+  },
+  {
+    "category": "摘要",
+    "question": "总结本月净变化：去年增加28，本月新增40又取消53，下月预计新增9。 仅输出一个十进制整数。",
+    "expected": -13,
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "quality",
+      "usd": 9.2e-05,
+      "ms": 677,
+      "answer": "-13",
+      "pass": true,
+      "classified": "摘要"
+    },
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 1.68e-05,
+      "ms": 988,
+      "answer": "24",
+      "pass": false
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 9.2e-05,
+      "ms": 913,
+      "answer": "-13",
+      "pass": true
+    }
+  },
+  {
+    "category": "信息提取",
+    "question": "提取字段 city、count、note：苏州共有十七箱，备注未填写。未知值用 null。 仅输出标准 JSON，不要代码块。",
+    "expected": {
+      "city": "苏州",
+      "count": 17,
+      "note": null
+    },
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 5.36e-05,
+      "ms": 1410,
+      "answer": "{\n  \"city\": \"苏州\",\n  \"count\": 17,\n  \"note\": null\n}",
+      "pass": true
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000268,
+      "ms": 1124,
+      "answer": "{\n  \"city\": \"苏州\",\n  \"count\": 17,\n  \"note\": null\n}",
+      "pass": true
+    },
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "complex",
+      "usd": 0.000268,
+      "ms": 932,
+      "answer": "{\n  \"city\": \"苏州\",\n  \"count\": 17,\n  \"note\": null\n}",
+      "pass": true,
+      "classified": "信息提取"
+    }
+  },
+  {
+    "category": "信息提取",
+    "question": "提取字段 paid、amount：发票金额240元，尚未支付。paid 用布尔值。 仅输出标准 JSON，不要代码块。",
+    "expected": {
+      "paid": false,
+      "amount": 240
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.0002,
+      "ms": 929,
+      "answer": "{\n  \"paid\": false,\n  \"amount\": 240\n}",
+      "pass": true
+    },
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "complex",
+      "usd": 0.0002,
+      "ms": 1009,
+      "answer": "{\n  \"paid\": false,\n  \"amount\": 240\n}",
+      "pass": true,
+      "classified": "信息提取"
+    },
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 3.36e-05,
+      "ms": 1190,
+      "answer": "{\"paid\": false, \"amount\": 240}",
+      "pass": true
+    }
+  },
+  {
+    "category": "信息提取",
+    "question": "按原顺序提取下列编号，保留前导零和重复，返回字符串数组：003、051、003。 仅输出标准 JSON，不要代码块。",
+    "expected": [
+      "003",
+      "051",
+      "003"
+    ],
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "complex",
+      "usd": 0.000162,
+      "ms": 856,
+      "answer": "[\"003\", \"051\", \"003\"]",
+      "pass": true,
+      "classified": "信息提取"
+    },
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 2.92e-05,
+      "ms": 1097,
+      "answer": "[\"003\",\"051\",\"003\"]",
+      "pass": true
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000162,
+      "ms": 888,
+      "answer": "[\"003\", \"051\", \"003\"]",
+      "pass": true
+    }
+  }
+]

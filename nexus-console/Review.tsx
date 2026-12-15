@@ -4,9 +4,30 @@ import cases from "./open-20261215.json";
 
 const variants = ["mini", "full", "auto"] as const;
 const names = { mini: "GPT-4.1 mini", full: "GPT-4.1", auto: "智能路由" };
+// 对明确的输出契约独立核验。缺少可判定约束的题仍留给评审人。
+function checks(index: number, answer: string): string[] {
+  if (index === 4) {
+    try {
+      const value = JSON.parse(answer);
+      if (
+        value?.team !== "蓝队" ||
+        value?.deadline !== "下周二前" ||
+        value?.owner !== null ||
+        Object.keys(value).length !== 3
+      )
+        return ["字段或类型不符"];
+    } catch {
+      return ["不是纯 JSON"];
+    }
+  }
+  if (index === 6 && Array.from(answer.trim()).length > 40)
+    return ["超过 40 字"];
+  return [];
+}
 const samples = cases.flatMap((item, i) =>
   variants.map((k) => ({
     id: i + "-" + k,
+    failures: checks(i, item[k].answer),
     question: item.question,
     rubric: item.rubric,
     category: item.category,
@@ -45,6 +66,7 @@ export function Review() {
             sample: x.id,
             model: x.model,
             strategy: x.strategy,
+            failures: x.failures,
             forward: x.a,
             reverse: x.b,
           }
@@ -65,8 +87,9 @@ export function Review() {
       <h2>开放题盲评 · 2026-12-15</h2>
       <p>
         固定公开样本，8 道题各 3 份真实回答。GPT-4.1 正序和逆序各评一次，
-        {samples.filter((x) => x.a !== x.b).length}{" "}
-        份判分不一致。人工评分仅保留在当前页，离开前请导出。
+        {samples.filter((x) => x.a !== x.b).length} 份判分不一致。JSON
+        和字数检查发现 {samples.filter((x) => x.failures.length).length}{" "}
+        份格式不符。人工评分仅保留在当前页，离开前请导出。
       </p>
       <Button onClick={() => toggle(!active)}>
         {active ? "收起盲评" : "开始盲评"}
@@ -97,6 +120,11 @@ export function Review() {
                 {row.strategy} · {row.model} · 模型评分 {row.a} / {row.b} ·{" "}
                 {row.ms} ms
               </p>
+              {row.failures.map((reason) => (
+                <Tag key={reason} color="red">
+                  {reason}
+                </Tag>
+              ))}
               {variants.map((k) => (
                 <p key={k}>
                   {names[k]}　双序总分{" "}

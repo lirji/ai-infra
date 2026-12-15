@@ -1,4 +1,5 @@
-import {Review} from "./Review";
+import { Quality } from "./Quality";
+import { Review } from "./Review";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -66,6 +67,8 @@ const reasons: Record<string, string> = {
   fixed: "固定版本",
   latency: "延迟保护",
   unpriced: "缺少定价",
+  no_evidence: "无完整评测",
+  unsupported_pair: "模型未配对评测",
 };
 export function why(s: string) {
   return (
@@ -217,7 +220,12 @@ export function Platform({ base, auth, path, version }: Props) {
           ])}
         </>
       )}
-      {path==="/benchmark" && admin && base.endsWith("/1") && <Review/>}
+      {path === "/benchmark" && admin && base.endsWith("/1") && (
+        <>
+          <Quality />
+          <Review />
+        </>
+      )}
       {path === "/benchmark" &&
         (!selected ? (
           <Alert message="本项目暂无已核验的评测" />
@@ -331,16 +339,28 @@ export function Platform({ base, auth, path, version }: Props) {
           <h2>
             路由策略 v{p.version} · {p.shadow ? "仅观察" : "已启用灰度决策"}
           </h2>
+          <Alert
+            type={p.ready ? "info" : "warning"}
+            message={
+              p.ready
+                ? "评测批次 " +
+                  p.run.slice(0, 8) +
+                  " · 8 类配对及计费完整。新批次导入后自动回到仅观察。"
+                : "评测缺失、格式错误或未完整计费。当前无法启用自动换模。"
+            }
+          />
           <p>
             仅对智能路由生效。超过正确率差值优先选择
             GPT-4.1。实际切换需要已批准的双版本灰度。缓存阈值受校准下限保护。
           </p>
           <Form
             layout="inline"
-            key={p.version}
+            key={p.version + ":" + p.run + ":" + p.ready}
             initialValues={p}
             disabled={!admin || busy || q.isError}
-            onFinish={(v) => save("policy", { ...v, version: p.version })}
+            onFinish={(v) =>
+              save("policy", { ...v, version: p.version, run: p.run })
+            }
           >
             {(
               [
@@ -364,7 +384,7 @@ export function Platform({ base, auth, path, version }: Props) {
               </Form.Item>
             ))}
             <Form.Item label="仅观察" name="shadow" valuePropName="checked">
-              <Switch />
+              <Switch disabled={!admin || busy || q.isError || !p.ready} />
             </Form.Item>
             {admin && (
               <Button type="primary" htmlType="submit">
@@ -381,6 +401,7 @@ export function Platform({ base, auth, path, version }: Props) {
             ["依据", "reason", why],
             ["网关", "node"],
             ["策略", "policy"],
+            ["评测批次", "evidence_run", (v) => v?.slice(0, 8) ?? "—"],
             ["提示词", "prompt"],
             ["状态", "status"],
             ["耗时 (ms)", "duration"],

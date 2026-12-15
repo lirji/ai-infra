@@ -24,7 +24,12 @@ try {
     await via("网关集群", "已同步");
     await via("基准评测", "Java int");
     await page.locator(".platform .ant-pagination-item-2").click();
-    const review = page.locator(".review");
+    await page.getByText("查看路由错题").click();
+    await page.locator("details summary").first().click();
+    await page.getByText("收起错题").click();
+    await page.getByText("首次独立测试").click();
+    await page.getByText("调整后同题复测").last().click();
+    const review = page.locator(".review").filter({ hasText: "开放题盲评" });
     await review.getByText("开始盲评").click();
     await review.getByText("1 部分正确").click();
     await review.getByText("下一份").click();
@@ -56,6 +61,7 @@ try {
     await page.locator(".platform textarea").fill("本地草稿");
     await via("语义缓存", "向量阈值");
     await via("路由决策", "请求详情");
+    await page.getByText(/8 类配对及计费完整/).waitFor();
     await page.locator(".platform").getByText("请求详情").first().click();
     await page.getByText("匹配 1 条").waitFor();
     assert.deepEqual(errors, []);

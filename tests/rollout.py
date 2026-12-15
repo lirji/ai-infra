@@ -13,6 +13,7 @@ def bucket(project, item):
 
 
 def run(live=False,paper=False,quality=False):
+    if not __debug__:raise RuntimeError("灰度验证必须保留断言")
     project = 1 if live else 2
     provider = "openai" if live else "mock"
     def api(path="", body=None, status=200):
@@ -27,7 +28,7 @@ def run(live=False,paper=False,quality=False):
     expected="openai" if api().get("live") else "mock"
     if original["provider"]!=expected or original["baseline"] or api()["enabled"] != provider:
         raise RuntimeError("要求初始全量发布且运行模式与测试匹配")
-    if quality in ("routing","open","suite") and any(row["active"] for row in api("/platform")["keys"]):
+    if live and any(row["active"] for row in api("/platform")["keys"]):
         raise RuntimeError("仅允许在空闲的研发项目验证换模")
     base = register("gpt-4.1-mini") if live else original
     target = register("gpt-4.1" if live else "mock-canary")
@@ -63,7 +64,11 @@ def run(live=False,paper=False,quality=False):
         assert next(x for x in legacy["routes"] if x["project"]==project)["revision"]==old
 
         if quality:
-            if quality=="open":
+            if callable(quality):
+                evaluate=quality
+            elif quality=="holdout":
+                from holdout import evaluate
+            elif quality=="open":
                 from open_eval import evaluate
             elif quality=="routing":
                 from platform_live import evaluate
@@ -179,7 +184,7 @@ def run(live=False,paper=False,quality=False):
 
 
 if __name__=="__main__":
-    modes={"--openai":False,"--paper":False,"--quality":True,"--suite":"suite","--routing":"routing","--open":"open"}
+    modes={"--holdout":"holdout","--openai":False,"--paper":False,"--quality":True,"--suite":"suite","--routing":"routing","--open":"open"}
     if len(sys.argv)>2 or (len(sys.argv)==2 and sys.argv[1] not in modes):
         raise SystemExit("未知测试参数")
     arg=sys.argv[1] if len(sys.argv)>1 else ""
