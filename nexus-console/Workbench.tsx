@@ -139,9 +139,15 @@ function Exam({ lab, send, busy }: { lab: Row; send: Send; busy: boolean }) {
             <p>
               题库指纹 {r.digest} · 提示词 v{r.promptVersion || 1}
             </p>
+            {j.state === "error" && (
+              <p>
+                请求异常，已保存 {r.rows?.length || 0}{" "}
+                道题的记录。请按任务时间和请求号查询费用，未自动补跑。
+              </p>
+            )}
             {(r.rows || [])
               .filter(
-                (x: Row) => !x.full.ok || !x.mini.ok || x.auto?.ok === false,
+                (x: Row) => !x.full?.ok || !x.mini?.ok || x.auto?.ok === false,
               )
               .map((x: Row) => (
                 <p key={x.index}>
@@ -151,7 +157,7 @@ function Exam({ lab, send, busy }: { lab: Row; send: Send; busy: boolean }) {
                     x[k] && !x[k].ok ? (
                       <span key={k}>
                         {x[k].model} · {x[k].answer || "未留存答案"} ·{" "}
-                        {x[k].rid}
+                        {x[k].rid || "无请求号"}
                         <br />
                       </span>
                     ) : null,

@@ -1,5 +1,5 @@
 """本机研发专用。一次领取一个不可重复投递的快照，先双模型逐题基线，再有限灰度。"""
-import sys,json,time,hashlib,os
+import sys,json,time,hashlib,urllib.error
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from live import api
@@ -43,7 +43,12 @@ def process():
         def measure(i,name,key):
             cat,q,expected=cases[i]
             fmt="只输出一个十进制整数，不要解释，不要对象。" if type(expected)==int else "仅输出标准 JSON "+("数组" if isinstance(expected,list) else "对象" if isinstance(expected,dict) else "标量")+"，不要代码块。"
-            r=ask(admin,key,q+" "+fmt,auto=name=="auto")
+            try:r=ask(admin,key,q+" "+fmt,auto=name=="auto")
+            except urllib.error.HTTPError as err:
+                # 出站状态未知时只保留网关凭据。不能把超时记为答错、补跑或保存响应正文。
+                return dict(ok=False,transport=True,model=name,http=err.code,rid=err.headers.get("X-Request-Id"),answer="HTTP "+str(err.code))
+            except (OSError,TimeoutError):
+                return dict(ok=False,transport=True,model=name,http=None,rid=None,answer="连接中断，需查账")
             if name!="auto":assert r["model"]==("gpt-4.1" if name=="full" else "gpt-4.1-mini")
             r["ok"]=matches(r["answer"],expected)
             if r["ok"]:del r["answer"]
@@ -53,9 +58,13 @@ def process():
             row=dict(index=i+1,category=cases[i][0],question=cases[i][1],expected=cases[i][2])
             for name,key in (("full",full),("mini",mini)):
                 row[name]=measure(i,name,key)
+                if row[name].get("transport"):break
             return row
         with ThreadPoolExecutor(3) as pool:
             for row in pool.map(one,range(len(cases))):report["rows"].append(row)
+        if any(x.get(k,{}).get("transport") for x in report["rows"] for k in ("full","mini")):
+            report.update(transport=True,reason="基线请求异常，暂停判分并核对账本")
+            return
         scores={k:sum(r[k]["ok"] for r in report["rows"]) for k in ("full","mini")}
         report.update(scores)
         if min(scores.values())<len(cases)*.9:
@@ -64,6 +73,9 @@ def process():
         with active_policy(admin):
             for i,row in enumerate(report["rows"]):
                 r=row["auto"]=measure(i,"auto",full)
+                if r.get("transport"):
+                    report.update(transport=True,reason="灰度请求异常，已回退，需核对账本")
+                    return
                 if r["reason"].startswith("shadow_") or not r["ok"] and row["full"]["ok"]:
                     report["reason"]="候选退化或未进入灰度，已触发回退"
                     return
@@ -73,7 +85,7 @@ def process():
         run(live=True,quality=evaluate)
         s=api()
         assert s["history"][0]["model"]=="gpt-4.1" and not s["history"][0]["baseline"] and api("/platform")["policy"]["shadow"]
-        state="passed" if report["reason"]=="通过" else "blocked"
+        state="error" if report.get("transport") else "passed" if report["reason"]=="通过" else "blocked"
     finally:
         payload=json.dumps(report,ensure_ascii=False).encode().hex()
         query("db",f"update quality_job set state='{state}',finished=now(),report=convert_from(decode('{payload}','hex'),'utf8')::jsonb where id={int(jid)} and state='running'")
