@@ -94,10 +94,14 @@ var categories = []struct {
 	{"Java", regexp.MustCompile("(?i)java|jvm|spring|intstream")},
 	{"摘要", regexp.MustCompile("总结|摘要|概括|归纳")},
 	{"信息提取", regexp.MustCompile("提取|抽取")},
+	{"业务场景", regexp.MustCompile("订单|库存|工单|应付|出货|仓库")},
 	{"数学逻辑", regexp.MustCompile("[×÷=]|推导|组合|倍数|概率")},
 }
 
 func classify(c Chat) string {
+	if len(c.Messages) == 1 && len(c.Messages[0].Content) > 8192 {
+		return "长上下文"
+	}
 	if len(c.Messages) > 1 {
 		return "多轮"
 	}
@@ -190,8 +194,8 @@ func recordDecision(w http.ResponseWriter, rid, trace string, k Key, route Route
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	_, e := platform.Exec(ctx, `insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,evidence_run)
- values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,'')::uuid) on conflict do nothing`, rid, k.Project, nodeName(), route.Model, d.Category, d.Proposed, d.Reason, src, saved, time.Since(start).Milliseconds(), d.Policy, d.Prompt, status, trace, d.Evidence)
+	_, e := platform.Exec(ctx, `insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,evidence_run,similarity,threshold,topic_hash)
+ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,'')::uuid,nullif($16,'')::float8,nullif($17,'')::float8,nullif($18,'')) on conflict do nothing`, rid, k.Project, nodeName(), route.Model, d.Category, d.Proposed, d.Reason, src, saved, time.Since(start).Milliseconds(), d.Policy, d.Prompt, status, trace, d.Evidence, h.Get("X-Vector-Similarity"), h.Get("X-Vector-Threshold"), h.Get("X-Vector-Cluster"))
 	if e != nil {
 		lostDecisions.Add(1)
 	}

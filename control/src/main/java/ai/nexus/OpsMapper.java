@@ -1,0 +1,29 @@
+package ai.nexus;
+import java.util.*;
+import org.apache.ibatis.annotations.Mapper;
+
+/** 运维读模型按项目隔离，写入操作与审计在同一事务完成。 */
+@Mapper
+public interface OpsMapper {
+    List<Map<String,Object>> points(int p);
+    List<Map<String,Object>> lanes(int p);
+    List<Map<String,Object>> dead(int p);
+    List<Map<String,Object>> incidents(int p);
+    List<Map<String,Object>> history(int p);
+    List<Map<String,Object>> costs(int p);
+    List<Map<String,Object>> owners(int p);
+    List<Map<String,Object>> daily(int p);
+    List<Map<String,Object>> unknown(int p);
+    List<Map<String,Object>> invoices(int p);
+    List<Map<String,Object>> patterns(int p);
+    List<Map<String,Object>> routes(int p);
+    List<Map<String,Object>> feedback(int p);
+    List<Map<String,Object>> matches(int p);
+    Map<String,Object> savings(int p);
+    int reject(int p,String id,String actor);
+    int invalidate(int p);
+    String report(int p);
+    int accept(int p,String id,String rule,String actor);
+    int close(int p,String id,String resolution);
+    int assign(int p,String id,String team,String person,int version);
+}

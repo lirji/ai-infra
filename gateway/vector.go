@@ -73,7 +73,7 @@ func initVectors() {
 		go func() {
 			for range time.Tick(time.Minute) {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-				_, err := vectors.pool.Exec(ctx, "delete from vector_answer where expires<=now()")
+				_, err := vectors.pool.Exec(ctx, "delete from vector_answer where expires<=now(); delete from conversation_memory where expires<=now()")
 				cancel()
 				if err != nil {
 					vectorErrors.Add(1)
@@ -196,6 +196,11 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 		return probe, answer{}, false
 	}
 	cutoff = max(cutoff, policy.Cutoff)
+	// 短缩写歧义大，提高阈值，不降低已校准的安全下限。
+	if len([]rune(topic)) <= 2 {
+		cutoff = max(cutoff, 0.90)
+	}
+	w.Header().Set("X-Vector-Threshold", fmt.Sprintf("%.5f", cutoff))
 	probe.digest = hashText(embeddingVersion + text)
 	e := v.pool.QueryRow(ctx, "select features::text from embedding_catalog where digest=$1", probe.digest).Scan(&probe.vec)
 	if errors.Is(e, pgx.ErrNoRows) && r.Provider == "openai" && k.Project == 1 && os.Getenv("NEXUS_EMBEDDINGS") == "1" && (c.Max <= 32 || openAIWorkspace()) {
@@ -218,6 +223,7 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 	}
 	scope, _ := json.Marshal([]any{embeddingVersion, policy.Version, k.Project, k.ID, r.Provider, r.Revision, r.Model, c.Max, topic})
 	probe.scope = hashText(string(scope))
+	w.Header().Set("X-Vector-Cluster", probe.scope[:16])
 	var encrypted []byte
 	var sim float64
 	var digest string

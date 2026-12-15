@@ -20,6 +20,12 @@ def verify(BASE):
     day=time.strftime("%Y-%m-%d",time.gmtime())
     path="/ledger?day="+day
     check.manage("/overview",user="viewer")
+    check.manage("/ops/live",user="viewer")
+    check.manage("/ops/live",user="viewer",p=1,status=403)
+    check.manage("/ops/billing",user="viewer",status=403)
+    check.manage("/ops/billing",user="finance")
+    check.manage("/ops/billing",user="finance",p=1,status=403)
+    check.manage("/ops/access",user="finance",status=403)
     check.manage("/overview",user="viewer",p=1,status=403)
     check.manage("/keys",{},user="viewer",status=403)
     check.manage(path,user="viewer",status=403)
@@ -133,6 +139,32 @@ def run():
             else:
                 raise TimeoutError("临时控制面未就绪")
             verify(BASE)
+            # 只向隔离账本写入边界金额，验证重复导入、冲突回滚以及跨项目查询。
+            import json
+            from pathlib import Path
+            def invoice(amount):
+                raw=json.dumps(dict(rows=[dict(project=2,day="2026-01-01",model="gpt-4.1",kind="chat",currency="USD",usd=amount)],vectors=[],source="0"*64))
+                sql=Path("scripts/billing.sql").read_text().replace("-- load",raw.encode().hex())
+                return subprocess.run(docker+["psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","nexus","-d",db],input=sql.encode(),capture_output=True)
+            for _ in range(2):
+                assert invoice("0.000001234").returncode==0
+            assert invoice("1").returncode!=0
+            values=check.manage("/ops/billing",user="finance")["invoices"]
+            assert len(values)==1 and values[0]["usd"]==0.000001234 and values[0]["status"]=="INCOMPLETE"
+            print("invoice duplicate, missing usage and conflicting amount OK")
+            rid=str(uuid.uuid4())
+            event=str(uuid.uuid4())
+            sql=f"""insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,similarity)
+                values('{rid}',1,'A','gpt-4.1','测试','gpt-4.1','fixed','pgvector',0,1,1,0,200,'',0.98);
+                insert into incident(id,project,rule,stage,actor) values('{event}',1,'offline','ACK','admin');"""
+            subprocess.run(docker+["psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","nexus","-d",db],input=sql.encode(),check=True)
+            for endpoint,body in [("/ops/reject/"+rid,{}),("/ops/incident",dict(id=event,resolution="恢复验证"))]:
+                check.manage(endpoint,body,409,p=2,user="admin")
+                check.manage(endpoint,body,p=1,user="admin")
+                check.manage(endpoint,body,409,p=1,user="admin")
+            assert check.manage("/ops/live",p=1,user="admin")["matches"][0]["rejected_by"]=="admin"
+            assert check.manage("/ops/incidents",p=1,user="admin")["incidents"][0]["stage"]=="CLOSED"
+            print("cache rejection, incident closure, cross-project and duplicate guards OK")
         finally:
             service.terminate()
             service.wait(timeout=30)

@@ -292,6 +292,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		}
 		w.Header().Set("X-Prompt-Version", fmt.Sprint(d.Prompt))
 	}
+	w.Header().Set("X-Nexus-Model", route.Model)
 	w.Header().Set("X-Route-Revision", fmt.Sprint(route.Revision))
 	queued := time.Now()
 	if !gate.enter(r.Context(), k.Project) {
@@ -338,7 +339,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		held = true
 		return true
 	}
-	if cacheable {
+	if cacheable && !volatileQuestion.MatchString(c.Messages[0].Content) {
 		ck = keyVersion(policy, d, fingerprint(k, route, c))
 		if a, ok := lookup(ck); ok {
 			w.Header().Set("X-Cache-Source", "memory")
@@ -513,7 +514,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		outcome = healthy
 		e.Outcome = "SUCCEEDED"
 		observe(route, c.Stream, time.Since(sentAt).Milliseconds())
-		if cacheable {
+		if cacheable && !volatileQuestion.MatchString(c.Messages[0].Content) {
 			a := remember(ck, route, e, capture)
 			rememberShared(deadline, ck, a)
 			if probe.scope != "" {
@@ -652,6 +653,8 @@ func main() {
 	}
 	mux.HandleFunc("GET /metrics", metrics)
 	mux.HandleFunc("GET /v1/models", infer)
+	mux.HandleFunc("POST /v1/memory", memory)
+	mux.HandleFunc("DELETE /v1/memory", memory)
 	mux.HandleFunc("POST /v1/chat/completions", infer)
 	server := http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Fatal(server.ListenAndServe())

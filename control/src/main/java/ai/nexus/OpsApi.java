@@ -1,0 +1,83 @@
+package ai.nexus;
+
+import java.security.Principal;
+import java.util.*;
+import org.springframework.transaction.annotation.*;
+import org.springframework.web.bind.annotation.*;
+import static org.springframework.http.HttpStatus.*;
+
+/** 将高频吞吐采样与低频管理报表分离，避免轮询重复加载账本。 */
+@RestController
+@RequestMapping("/admin/v1/projects/{p}/ops")
+public class OpsApi {
+    private final Api api;
+    private final OpsMapper data;
+    private final Store store;
+    private final PlatformMapper platform;
+    private final InsightsApi insights;
+    public OpsApi(Api api,OpsMapper data,Store store,PlatformMapper platform,InsightsApi insights) {
+        this.api=api;this.data=data;this.store=store;this.platform=platform;this.insights=insights;
+    }
+    private void admin(Principal user,int p){
+        api.access(user,p);
+        Api.require("admin".equals(user.getName()),FORBIDDEN);
+    }
+    /** 分钟聚合不包含正文、令牌或凭证。 */
+    @GetMapping("/live")
+    public Map<String,Object> live(Principal user,@PathVariable int p) {
+        api.access(user,p);
+        return Map.of("points",data.points(p),"lanes",data.lanes(p),"patterns",data.patterns(p),
+          "matches",data.matches(p),"savings",data.savings(p),"nodes","admin".equals(user.getName())?platform.nodes():List.of());
+    }
+    /** 仅管理账号能读取责任人、审计、异常费用与批次明细。 */
+    @GetMapping("/{area}")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> report(Principal user,@PathVariable int p,@PathVariable String area){
+        api.access(user,p);
+        if("quality".equals(area))return Map.of("result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
+        if (!("billing".equals(area)&&"finance".equals(user.getName())))admin(user,p);
+        return switch(area){
+          case "billing" -> Map.of("costs",data.costs(p),"daily",data.daily(p),"pending",data.unknown(p),"invoices",data.invoices(p));
+          case "access" -> Map.of("owners",data.owners(p),"history",data.history(p));
+          case "incidents" -> Map.of("incidents",data.incidents(p),"dead",data.dead(p));
+          default -> throw new org.springframework.web.server.ResponseStatusException(NOT_FOUND);
+        };
+    }
+    /** 确认误命中后递增项目缓存版本，旧记录自然过期，拒绝重复提交。 */
+    @PostMapping(value="/reject/{id}",headers="X-Nexus=console")
+    @Transactional
+    public void reject(Principal user,@PathVariable int p,@PathVariable UUID id){
+        admin(user,p);
+        Api.require(data.reject(p,id.toString(),user.getName())==1 && data.invalidate(p)==1,CONFLICT);
+        store.change(p,user.getName(),"CACHE_REJECT",id.toString());
+    }
+    public record Change(String team,String person,int version){}
+    /** 归属采用乐观锁，禁止跨项目更新。 */
+    @PostMapping(value="/owner/{id}",headers="X-Nexus=console")
+    @Transactional
+    public void owner(Principal user,@PathVariable int p,@PathVariable UUID id,@RequestBody Change c){
+        admin(user,p);
+        Api.require(valid(c.team,60)&&valid(c.person,60)&&c.version>=0,BAD_REQUEST);
+        Api.require(data.assign(p,id.toString(),c.team.strip(),c.person.strip(),c.version)==1,CONFLICT);
+        store.change(p,user.getName(),"COST_OWNER",id.toString());
+    }
+    private boolean valid(String s,int n){return s!=null&&!s.isBlank()&&s.length()<=n&&s.chars().noneMatch(Character::isISOControl);}
+    public record Event(UUID id,String rule,String resolution){}
+    /** 只接受已注册监控规则，项目和规则共同限定当前未关闭事件。 */
+    @PostMapping(value="/incident",headers="X-Nexus=console")
+    @Transactional
+    public void incident(Principal user,@PathVariable int p,@RequestBody Event event){
+        admin(user,p);
+        Api.require(event.id!=null,BAD_REQUEST);
+        String id=event.id.toString();
+        if(event.resolution==null){
+            Api.require(valid(event.rule,100)&&insights.alerts(user,p).stream().anyMatch(r->event.rule.equals(r.get("name"))&&!"inactive".equals(r.get("state"))),CONFLICT);
+            Api.require(data.accept(p,id,event.rule,user.getName())==1,CONFLICT);
+            store.change(p,user.getName(),"INCIDENT_ACK",id);
+        }else{
+            Api.require(valid(event.resolution,300),BAD_REQUEST);
+            Api.require(data.close(p,id,event.resolution.strip())==1,CONFLICT);
+            store.change(p,user.getName(),"INCIDENT_CLOSE",id);
+        }
+    }
+}

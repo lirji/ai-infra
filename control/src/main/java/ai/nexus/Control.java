@@ -33,6 +33,8 @@ public class Control {
           .authorizeHttpRequests(a->a.dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll().requestMatchers("/internal/**","/actuator/**").permitAll()
           .requestMatchers(org.springframework.http.HttpMethod.GET,"/admin/v1/projects/*/ledger").hasAnyRole("ADMIN","FINANCE")
           .requestMatchers(org.springframework.http.HttpMethod.GET,"/admin/v1/projects/*/overview").hasAnyRole("ADMIN","TEAM","VIEWER")
+          .requestMatchers(org.springframework.http.HttpMethod.GET,"/admin/v1/projects/*/ops/billing").hasAnyRole("ADMIN","FINANCE")
+          .requestMatchers(org.springframework.http.HttpMethod.GET,"/admin/v1/projects/*/ops/live").hasAnyRole("ADMIN","TEAM","VIEWER")
           .anyRequest().hasAnyRole("ADMIN","TEAM")).httpBasic(withDefaults()).build();
     }
 }

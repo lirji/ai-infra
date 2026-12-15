@@ -34,3 +34,13 @@ comment on column embedding_usage.project is '项目编号，零代表校准';
 comment on column embedding_usage.started is '预留时间';
 comment on column embedding_usage.tokens is '上游返回的实际输入量';
 comment on column embedding_usage.reserved is '按字节保守预留的输入量';
+create table if not exists conversation_memory (
+ id uuid primary key, scope text not null, features vector(512) not null, payload bytea not null, expires timestamptz not null default now()+interval '7 days'
+);
+create index if not exists memory_scope on conversation_memory(scope,expires);
+comment on table conversation_memory is '用户明确保存的七天会话摘要';
+comment on column conversation_memory.id is '随机记录编号';
+comment on column conversation_memory.scope is '项目、密钥及向量版本的摘要';
+comment on column conversation_memory.features is '检索向量';
+comment on column conversation_memory.payload is '绑定范围与编号的认证密文';
+comment on column conversation_memory.expires is '失效时间';

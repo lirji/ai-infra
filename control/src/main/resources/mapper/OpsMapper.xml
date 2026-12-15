@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.OpsMapper">
+ <select id="matches" resultType="map">
+ select id,created,model,topic_hash,round(similarity::numeric,4) similarity,threshold,rejected_by
+ from decision_log where project=#{p} and similarity is not null order by created desc limit 50
+ </select>
+ <select id="savings" resultType="map">
+ select coalesce(sum(saved),0)/1000000000.0 gross,
+ (select tokens*0.00000002 from embedding_day where project=#{p} and billed=(now() at time zone 'UTC')::date) embedding,
+ (select unresolved from embedding_day where project=#{p} and billed=(now() at time zone 'UTC')::date) unresolved
+ from decision_log where project=#{p} and created>=date_trunc('day',now(),'UTC')
+ </select>
+ <update id="reject">update decision_log set rejected_by=#{actor} where id=#{id}::uuid and project=#{p} and similarity is not null and rejected_by is null</update>
+ <update id="invalidate">update routing_policy set version=version+1 where project=#{p}</update>
+ <select id="points" resultType="map">
+ with series as (select generate_series(date_trunc('minute',now())-interval '59 minutes',date_trunc('minute',now()),interval '1 minute') bucket),
+ usage as (
+ select date_trunc('minute',created) bucket,count(*) calls,sum(input_tokens+output_tokens) tokens,
+ count(*) filter(where outcome!='SUCCEEDED') errors,percentile_disc(.95) within group(order by duration_ms) p95,
+ percentile_disc(.5) within group(order by first_ms) ttft
+ from usage_record where project=#{p} and created>=now()-interval '1 hour' group by 1)
+ select s.bucket,coalesce(calls,0) calls,coalesce(tokens,0) tokens,coalesce(errors,0) errors,p95,ttft
+ from series s left join usage using(bucket) order by 1
+ </select>
+ <select id="lanes" resultType="map">
+ select priority,count(*) batches,sum(waiting) waiting,count(worker) running,sum(failed) failed,sum(uncertain) uncertain,
+ greatest(0,extract(epoch from now())::bigint-min(birth) filter(where waiting>0)) age
+ from batch_cipher where project=#{p} group by priority order by priority desc
+ </select>
+ <select id="dead" resultType="map">
+ select id,birth,failed,uncertain,expires from batch_cipher where project=#{p} and failed+uncertain>0 order by birth desc limit 50
+ </select>
+ <select id="incidents" resultType="map">
+ select *,extract(epoch from closed-opened)::bigint seconds from incident where project=#{p} order by closed nulls first,opened desc limit 100
+ </select>
+ <select id="history" resultType="map">select version,actor,action,target,created from audit where project=#{p} order by version desc limit 100</select>
+ <select id="costs" resultType="map">
+ select model,key_id,k.label,coalesce(o.department,'未分配') department,coalesce(o.principal,'未分配') principal,
+ count(*) calls,sum(estimated_usd) amount,sum(pending) pending,count(*) filter(where estimated_usd is null) unresolved
+ from spend_line s left join cost_owner o using(project,key_id) left join api_key k on k.project=s.project and k.id=s.key_id
+ where s.project=#{p} and s.started>=now()-interval '30 days' group by model,key_id,k.label,o.department,o.principal order by amount desc nulls last
+ </select>
+ <select id="owners" resultType="map">
+ select k.id,k.label,o.department,o.principal,coalesce(o.version,0) version,k.revoked,k.expires
+ from api_key k left join cost_owner o on o.key_id=k.id and o.project=k.project where k.project=#{p} order by k.revoked,k.expires desc
+ </select>
+ <select id="daily" resultType="map">
+ with dates as (select (now() at time zone 'UTC')::date-i billed from generate_series(0,30)i),
+ costs as(select billed,sum(estimated_usd) amount,count(*) filter(where estimated_usd is null) unresolved from spend_line where project=#{p} group by billed)
+ select billed,coalesce(amount,0) amount,coalesce(unresolved,0) unresolved,
+ avg(coalesce(amount,0)) over(order by billed rows between 7 preceding and 1 preceding) baseline,
+ count(amount) over(order by billed rows between 7 preceding and 1 preceding) days
+ from dates left join costs using(billed) order by billed desc
+ </select>
+ <select id="unknown" resultType="map">
+ select id,started,model,pending,outcome from spend_line where project=#{p} and estimated_usd is null order by started desc limit 200
+ </select>
+ <select id="invoices" resultType="map">select * from billing_compare where project=#{p} order by billed desc,model limit 200</select>
+ <select id="patterns" resultType="map">
+ select node,source,count(*) calls,count(*) filter(where status>=400) errors,round(avg(duration)) ms,
+ sum(saved)/1000000000.0 saved from decision_log where project=#{p} and created>now()-interval '24 hours' group by node,source order by node,calls desc
+ </select>
+ <select id="routes" resultType="map">
+ select category,model,proposed,reason,count(*) calls,round(avg(duration)) ms,round(avg(estimated_usd),9) usd,
+ count(*) filter(where d.status>=400) errors
+ from decision_log d left join (select id,project,estimated_usd from usage_estimate)u using(id,project)
+ where project=#{p} and d.created>now()-interval '24 hours' group by category,model,proposed,reason order by calls desc
+ </select>
+ <select id="feedback" resultType="map">
+ select prompt,model,count(*) calls,round(avg(duration)) ms,sum(estimated_usd) usd,count(*) filter(where d.status>=400) errors
+ from decision_log d left join (select id,project,estimated_usd from usage_estimate)u using(id,project)
+ where project=#{p} and prompt>0 group by prompt,model
+ </select>
+ <select id="report" resultType="string">select report::text from scale_result where project=#{p} order by created desc limit 1</select>
+ <insert id="accept">insert into incident(id,project,rule,stage,actor) values(#{id}::uuid,#{p},#{rule},'ACK',#{actor}) on conflict do nothing</insert>
+ <update id="close">update incident set stage='CLOSED',closed=now(),resolution=#{resolution} where project=#{p} and id=#{id}::uuid and stage='ACK'</update>
+ <insert id="assign">
+ insert into cost_owner(project,key_id,department,principal,version)
+ select #{p},id,#{team},#{person},1 from api_key where project=#{p} and id=#{id}::uuid
+ and (#{version}=0 or exists(select 1 from cost_owner where project=#{p} and key_id=#{id}::uuid and version=#{version}))
+ on conflict(project,key_id) do update set department=excluded.department,principal=excluded.principal,version=cost_owner.version+1
+ where cost_owner.version=#{version}
+ </insert>
+</mapper>

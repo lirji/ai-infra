@@ -14,11 +14,12 @@ commands={
   "ingress":[".local/gateway","ingress"],
   "worker1":[".local/gateway","worker","node-1"],
   "worker2":[".local/gateway","worker","node-2"],
+  "billing":["python3","scripts/billing.py","--watch"],
   "console":["node","nexus-console/node_modules/vite/bin/vite.js","preview","nexus-console","--config","nexus-console/vite.config.ts"]
 }
 live=os.getenv("NEXUS_LIVE")=="1"
 default=list(commands)
-if not live and sys.argv[1]!="stop":default=[x for x in default if x not in ("peer","ingress")]
+if not live and sys.argv[1]!="stop":default=[x for x in default if x not in ("peer","ingress","billing")]
 if live and sys.argv[1]=="restart" and not sys.argv[2:]:
     # 先停入口和领取，再停止两个协调器。迁移只读取已排空的旧库。
     subprocess.run([sys.executable,__file__,"stop","ingress","worker1","worker2","peer","gateway"],check=True)
@@ -48,7 +49,7 @@ for name in sys.argv[2:] or default:
         continue
     env={k:os.environ[k] for k in ("PATH","HOME","JAVA_HOME","TMPDIR","LANG") if k in os.environ}
     role="gateway" if name=="peer" else name
-    for k in {"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(role,[]):
+    for k in {"billing":["DB_PASSWORD"],"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(role,[]):
         env[k]=os.environ[k]
     if name in ("control","edge"):
         for key in ("VIEWER_PASSWORD","FINANCE_PASSWORD"):
