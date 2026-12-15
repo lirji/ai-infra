@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"net/http"
 	"time"
 )
 
@@ -46,6 +47,16 @@ func (q *jobs) persist(id string, j batch, data []byte) error {
  birth=excluded.birth,expires=excluded.expires,priority=excluded.priority,eligible=excluded.eligible,worker=excluded.worker,
  lease_end=excluded.lease_end,waiting=excluded.waiting,failed=excluded.failed,uncertain=excluded.uncertain`,
 		id, data, j.Owner.Project, ownerHash(j.Owner.Key), j.Created, max(j.RetainUntil, j.Created+int64(lifetime/time.Second)), j.Input.Priority, next, node, lease, waiting, failures, unknown)
+	if e == nil && failures+unknown > 0 {
+		for i, t := range j.Items {
+			if t.State != jobFailed && t.State != uncertain {
+				continue
+			}
+			if _, e = q.tx.Exec(q.ctx, "insert into dead_letter(batch_id,item,attempt,project,reason) values($1,$2,$3,$4,$5) on conflict do nothing", id, i, t.ID, j.Owner.Project, t.Error); e != nil {
+				return e
+			}
+		}
+	}
 	return e
 }
 
@@ -96,9 +107,9 @@ func (q *jobs) scoped(op, id string, k Key, fn func(*jobs) error) error {
 			}
 			if !busy {
 				e = v.load(`with lane as (select l.project from batch_lane l where exists(
-     select from batch_cipher b where b.project=l.project and b.eligible<=$1 and b.expires>$1)
+     select from batch_ready b where b.project=l.project and b.eligible<=$1 and b.expires>$1)
      order by l.served,l.project limit 1 for update skip locked)
-     select b.id,b.payload from batch_cipher b join lane using(project)
+     select b.id,b.payload from lane join batch_ready r using(project) join batch_cipher b on b.id=r.id and b.project=r.project
      where b.eligible<=$1 and b.expires>$1 order by (b.priority=1 or b.birth<=$1-30) desc,b.birth,b.id limit 1 for update of b skip locked`, now)
 			}
 		case "POST":
@@ -154,4 +165,50 @@ func (q *jobs) scoped(op, id string, k Key, fn func(*jobs) error) error {
 		}
 		return e
 	})
+}
+
+// 同一密钥、同一发布版本且尚未重投的死信才可恢复。未知出站结果永不自动放行。
+func (q *jobs) replay(w http.ResponseWriter, r *http.Request, id string, k Key, route Route) {
+	var in struct {
+		Index   int
+		Attempt string
+	}
+	if q.pool == nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in) != nil || in.Index < 0 || in.Attempt == "" {
+		fail(w, 400, "invalid_replay")
+		return
+	}
+	status := 409
+	var data any
+	err := q.scoped("item", id, k, func(v *jobs) error {
+		j, ok := v.all[id]
+		if !ok || j.Owner.Project != k.Project || j.Owner.Key != k.ID {
+			status = 404
+			return nil
+		}
+		if j.Owner.Revision != route.Revision || in.Index >= len(j.Items) || time.Now().Unix() >= j.Created+int64(lifetime/time.Second) {
+			return nil
+		}
+		item := j.Items[in.Index]
+		if item.ID != in.Attempt || item.State != jobFailed || !item.Replay || !retryable(item.Error) {
+			return nil
+		}
+		tag, e := v.tx.Exec(v.ctx, "update dead_letter set replayed=now() where batch_id=$1 and item=$2 and attempt=$3 and project=$4 and replayed is null", id, in.Index, item.ID, k.Project)
+		if e != nil || tag.RowsAffected() != 1 {
+			return e
+		}
+		j = j.copy()
+		j.Items[in.Index] = itemResult{State: queued}
+		status = 202
+		data = j.result(id)
+		return v.save(id, j)
+	})
+	if err != nil {
+		fail(w, 503, "storage_unavailable")
+		return
+	}
+	if status != 202 {
+		fail(w, status, "replay_denied")
+		return
+	}
+	writeJSON(w, status, data)
 }

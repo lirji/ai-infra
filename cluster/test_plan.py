@@ -25,6 +25,14 @@ class ResourcePlan(unittest.TestCase):
             self.assertEqual(pod["containers"][0]["resources"]["limits"]["nvidia.com/gpu"],"2")
             self.assertTrue(pod["volumes"][0]["persistentVolumeClaim"]["readOnly"])
 
+    def test_workers(self):
+        from worker_pool import target,manifest
+        self.assertEqual([target(2,2,0),target(0,2,5),target(0,2,6),target(120,1,0)],[2,2,1,12])
+        image="internal/worker@sha256:"+"a"*64
+        self.assertEqual(manifest(image,"https://coordinator.test")["spec"]["replicas"],2)
+        for bad in ("http://site","https://u:p@site","https://site/path"):
+            with self.assertRaises(ValueError):manifest(image,bad)
+        with self.assertRaises(ValueError):target(None,1,0)
     def test_hysteresis(self):
         spec={"min":1,"max":3,"target":2}
         self.assertEqual(desired(spec,100,1,0,9),3)

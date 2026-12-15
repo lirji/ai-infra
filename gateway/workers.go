@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"regexp"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -200,6 +202,8 @@ func (q *jobs) transition(op string, a assignment) (int, any) {
 		case uncertain:
 			jobUnknown.Add(1)
 		case succeeded, jobFailed:
+			// 只接受协调器已记录的出站前失败作为人工重投凭据。
+			x.Replay = x.State == jobFailed && retryable(t.Error) && t.Error == x.Error
 		default:
 			return 409, nil
 		}
@@ -236,6 +240,36 @@ func (q *jobs) workerAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := r.PathValue("op")
+	if op == "claim-set" {
+		// 多槽一次领取，仍为每个条目保留独立的密钥、租约、用量和错误结果。
+		tasks := []assignment{}
+		names := []string{a.Node}
+		if len(a.Node) <= 37 {
+			for i, limit := range []int64{4, 12} {
+				if batchQueued.Load() >= limit {
+					names = append(names, a.Node+[]string{"-s1", "-s2"}[i])
+				}
+			}
+		}
+		seen.Lock()
+		for _, name := range names {
+			if len(seen.at) < 128 {
+				seen.at[name] = time.Now()
+			}
+		}
+		seen.Unlock()
+		for _, name := range names {
+			if r.Context().Err() != nil || (a.Index > 0 && len(tasks) >= a.Index) {
+				break
+			}
+			status, value := q.transition("claim", assignment{Node: name})
+			if status == 200 {
+				tasks = append(tasks, value.(assignment))
+			}
+		}
+		json.NewEncoder(w).Encode(tasks)
+		return
+	}
 	if op == "load" {
 		json.NewEncoder(w).Encode(batchQueued.Load())
 		return
@@ -305,38 +339,39 @@ func runWorker(node string) {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Path != "" || !(u.Scheme == "https" || u.Scheme == "http" && u.Hostname() == "127.0.0.1") || !workerName.MatchString(node) || os.Getenv("NEXUS_WORKER_TOKEN") == "" {
 		log.Fatal("节点参数错误")
 	}
-	// 负载下降后附加槽不再领取新租约，进行中的任务仍正常提交。
-	if len(node) <= 37 {
-		for _, suffix := range []string{"-s1", "-s2"} {
-			threshold := int64(4)
-			if suffix == "-s2" {
-				threshold = 12
+	// 租约所在节点槽仍在执行时不会重复领取。组内并行出站，不将不同租户的提示词拼接。
+	slots := make(chan struct{}, 3)
+	stop, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer release()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop.Done():
+			// 停止领取并等待已有调用完成，避免缩容触发未知出站状态。
+			for range cap(slots) {
+				slots <- struct{}{}
 			}
-			go workerLoop(base, node+suffix, threshold)
+			return
+		case <-ticker.C:
 		}
-	}
-	workerLoop(base, node, 0)
-}
-func workerLoop(base, node string, threshold int64) {
-	for range time.Tick(250 * time.Millisecond) {
-		if threshold > 0 {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			var queued int64
-			status := rpc(ctx, base, "load", assignment{Node: node}, &queued)
-			cancel()
-			if status != 200 || queued < threshold {
-				time.Sleep(750 * time.Millisecond)
-				continue
-			}
-		}
-		a := assignment{Node: node}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		code := rpc(ctx, base, "claim", a, &a)
-		cancel()
-		if code != 200 {
+		if len(slots) == cap(slots) {
 			continue
 		}
-		workOne(base, a)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		var tasks []assignment
+		status := rpc(ctx, base, "claim-set", assignment{Node: node, Index: cap(slots) - len(slots)}, &tasks)
+		cancel()
+		if status != 200 {
+			continue
+		}
+		for _, task := range tasks {
+			select {
+			case slots <- struct{}{}:
+				go func(t assignment) { defer func() { <-slots }(); workOne(base, t) }(task)
+			default: // 槽位变化时未出站的领取可由租约回收。
+			}
+		}
 	}
 }
 func workOne(base string, a assignment) {

@@ -150,4 +150,27 @@ func TestSharedCoordinators(t *testing.T) {
 	if !got[fmt.Sprintf("%064x", 159)] || !got[fmt.Sprintf("%064x", 160)] {
 		t.Fatal("轮转或优先级错误", got)
 	}
+
+	// 仅原密钥和同一版本可以重投出站前失败。重复请求和未知结果均拒绝。
+	if err := left.scoped("item", id, Key{}, func(v *jobs) error {
+		j := v.all[id]
+		j.Items = append(j.Items, itemResult{ID: "preflight", State: jobFailed, Replay: true, Error: "circuit_open"})
+		j.Input.Prompts = append(j.Input.Prompts, "extra")
+		return v.save(id, j)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		key     string
+		index   int
+		attempt string
+		want    int
+	}{{"other", 1, "preflight", 404}, {"test", 0, next.ID, 409}, {"test", 1, "preflight", 202}, {"test", 1, "preflight", 409}} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/", strings.NewReader(fmt.Sprintf(`{"index":%d,"attempt":"%s"}`, test.index, test.attempt)))
+		left.replay(w, r, id, Key{Project: 1, ID: test.key}, Route{Revision: 1})
+		if w.Code != test.want {
+			t.Fatal("重投状态错误", w.Code, test.want)
+		}
+	}
 }

@@ -8,4 +8,5 @@ docker compose exec -T db createdb -U nexus "$NEXUS_TEST_BATCH_DB"
 trap 'docker compose exec -T db dropdb -U nexus "$NEXUS_TEST_BATCH_DB"' EXIT
 docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U nexus -d "$NEXUS_TEST_BATCH_DB" < control/src/main/resources/db/migration/V9__coordinator.sql
 docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U nexus -d "$NEXUS_TEST_BATCH_DB" < control/src/main/resources/db/migration/V13__schedule.sql
+docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U nexus -d "$NEXUS_TEST_BATCH_DB" < control/src/main/resources/db/migration/V17__dispatch.sql
 (cd gateway && go test -race -count=1 -v -run '^TestSharedCoordinators$')

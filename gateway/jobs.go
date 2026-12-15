@@ -45,6 +45,7 @@ type batchInput struct {
 	Cache    bool     `json:"cache"`
 }
 type itemResult struct {
+	Replay   bool   `json:"replayable,omitempty"`
 	Worker   string `json:"worker,omitempty"`
 	Until    int64  `json:"lease_until,omitempty"`
 	State    string `json:"state"`
@@ -251,6 +252,10 @@ func (q *jobs) handle(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var in batchInput
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodPost && id != "" {
+		q.replay(w, r, id, k, route)
+		return
+	}
 	if r.Method == http.MethodPost {
 		idem := r.Header.Get("Idempotency-Key")
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -606,6 +611,7 @@ func registerJobs(mux *http.ServeMux) error {
 		go pulse()
 	}
 	mux.HandleFunc("POST /v1/batches", q.handle)
+	mux.HandleFunc("POST /v1/batches/{id}/replay", q.handle)
 	mux.HandleFunc("GET /v1/batches", q.handle)
 	mux.HandleFunc("GET /v1/batches/{id}", q.handle)
 	mux.HandleFunc("DELETE /v1/batches/{id}", q.handle)
