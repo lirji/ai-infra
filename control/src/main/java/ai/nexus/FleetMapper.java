@@ -13,7 +13,7 @@ public interface FleetMapper {
     /** 命中仅占用一次分钟请求名额。 */
     int releaseUnused(String id,int p);
     int cacheHit(String id,int p,long generation);
-    int acquire(String id,int p,int budget,long generation,int revision,int output);
+    int acquire(String id,int p,int budget,long generation,int revision,int output,String owner);
     int settle(String id,int p,Integer actual);
     int save(String id,int p,String actor,String result);
     List<Map<String,Object>> runs(int p);

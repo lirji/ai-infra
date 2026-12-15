@@ -1,0 +1,225 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var platform *pgxpool.Pool
+
+type strategy struct {
+	Version, Gap, Prompt, Percent, Base int
+	Cutoff                              float64
+	Shadow                              bool
+	Body, Previous                      string
+	Scores                              map[string]float64
+}
+
+var lostDecisions atomic.Int64
+
+func nodeName() string {
+	if os.Getenv("NEXUS_SECONDARY") == "1" {
+		return "B"
+	}
+	return "A"
+}
+
+// 网关只读取已发布配置。项目策略与最新一次完整评测一起作为决策快照。
+func loadStrategies(s *Snapshot) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	rows, e := platform.Query(ctx, `select p.project,p.version,p.gap,p.cutoff,p.shadow,
+ coalesce(t.version,0),coalesce(t.body,''),coalesce(t.percent,0),coalesce(b.version,0),coalesce(b.body,''),
+ coalesce((select jsonb_object_agg(category,delta) from
+ (select category,100*(max(correct::numeric/total) filter(where model='gpt-4.1')-max(correct::numeric/total) filter(where model='gpt-4.1-mini')) delta
+ from suite_summary where id=(select id from suite_run where project=p.project order by created desc limit 1)
+ group by category) s),'{}')
+ from routing_policy p left join lateral(select * from prompt_revision where project=p.project order by version desc limit 1)t on true
+ left join prompt_revision b on b.project=p.project and b.version=t.baseline where (select version from policy)=$1`, s.Version)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	result := map[int]strategy{}
+	for rows.Next() {
+		var p int
+		var v strategy
+		if e = rows.Scan(&p, &v.Version, &v.Gap, &v.Cutoff, &v.Shadow, &v.Prompt, &v.Body, &v.Percent, &v.Base, &v.Previous, &v.Scores); e != nil {
+			return e
+		}
+		result[p] = v
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	if len(result) == 0 {
+		return fmt.Errorf("控制面版本已更新")
+	}
+	s.strategies = result
+	return nil
+}
+func pulse() {
+	for {
+		if s := current.Load(); s != nil && s.Until > time.Now().Unix() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			syncWorkers(ctx)
+			_, e := platform.Exec(ctx, `insert into gateway_node values($1,$2,$3,$4,$5,now())
+ on conflict(node) do update set version=excluded.version,workers=excluded.workers,queued=excluded.queued,backlog=excluded.backlog,seen=now()`,
+				nodeName(), s.Version, onlineWorkers(), batchQueued.Load(), backlog.Load())
+			if e != nil {
+				storeErrors.Add(1)
+			}
+			cancel()
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+var categories = []struct {
+	name    string
+	pattern *regexp.Regexp
+}{
+	{"分布式", regexp.MustCompile("(?i)分布式|共识|副本|仲裁|kafka|选举|节点|任务均分|raft")},
+	{"SQL", regexp.MustCompile("(?i)sql|select |join |count[(]|limit |索引")},
+	{"Java", regexp.MustCompile("(?i)java|jvm|spring|intstream")},
+	{"摘要", regexp.MustCompile("总结|摘要|概括|归纳")},
+	{"信息提取", regexp.MustCompile("提取|抽取")},
+	{"数学逻辑", regexp.MustCompile("[×÷=]|推导|组合|倍数|概率")},
+}
+
+func classify(c Chat) string {
+	if len(c.Messages) > 1 {
+		return "多轮"
+	}
+	for _, v := range categories {
+		if v.pattern.MatchString(c.Messages[0].Content) {
+			return v.name
+		}
+	}
+	return "日常问答"
+}
+func (v strategy) template(key string) (int, string) {
+	bucket := sha256.Sum256([]byte("prompt/" + key))
+	if int(binary.BigEndian.Uint32(bucket[:4])%100) < v.Percent {
+		return v.Prompt, v.Body
+	}
+	return v.Base, v.Previous
+}
+
+type decision struct {
+	Category, Proposed, Reason string
+	Policy, Prompt             int
+}
+
+func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
+	d := decision{Category: classify(c), Policy: v.Version, Proposed: r.Model, Reason: "fixed"}
+	if !auto {
+		return r, d
+	}
+	if v.Version == 0 || r.Provider != "openai" {
+		out, reason := choose(r, c)
+		d.Reason = reason
+		d.Proposed = out.Model
+		return out, d
+	}
+	d.Proposed = "gpt-4.1-mini"
+	d.Reason = "economy"
+	if gap, ok := v.Scores[d.Category]; ok && gap > float64(v.Gap) {
+		d.Proposed = "gpt-4.1"
+		d.Reason = "quality"
+	} else if needsReasoning(c) {
+		d.Proposed = "gpt-4.1"
+		d.Reason = "complex"
+	}
+	// 灰度外不给候选增量。只有已批准的双版本可实际换模。
+	if r.Baseline == 0 || r.Baseline == r.Revision || v.Shadow {
+		d.Reason = "shadow_" + d.Reason
+		return r, d
+	}
+	base := r.stableRoute()
+	if r.Price.Input == 0 || base.Price.Input == 0 {
+		d.Reason = "unpriced"
+		return r, d
+	}
+	if a, b := latency(r, c.Stream), latency(base, c.Stream); d.Reason != "quality" && a > 0 && b > 0 && a > 2*b+500 {
+		d.Proposed = base.Model
+		d.Reason = "latency"
+	}
+	if base.Model == d.Proposed {
+		return base, d
+	}
+	return r, d
+}
+func recordDecision(w http.ResponseWriter, rid, trace string, k Key, route Route, d *decision, start time.Time) {
+	if platform == nil {
+		return
+	}
+	h := w.Header()
+	src := h.Get("X-Cache-Source")
+	if h.Get("X-Nexus-Cache") != "hit" {
+		src = "generation"
+	}
+	saved, _ := strconv.ParseInt(h.Get("X-Saved-Nanousd"), 10, 64)
+	status := 200
+	if a, ok := w.(*trackedWriter); ok {
+		status = a.status
+	}
+	if status >= 400 {
+		src = "rejected"
+		saved = 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, e := platform.Exec(ctx, `insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace)
+ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) on conflict do nothing`, rid, k.Project, nodeName(), route.Model, d.Category, d.Proposed, d.Reason, src, saved, time.Since(start).Milliseconds(), d.Policy, d.Prompt, status, trace)
+	if e != nil {
+		lostDecisions.Add(1)
+	}
+}
+
+type trackedWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *trackedWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+func (w *trackedWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+func (w *trackedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// 只处理显式选择的模板。客户端原始消息不落决策日志。
+func applyPrompt(c *Chat, v strategy, k Key, d *decision) bool {
+	version, body := v.template(k.ID)
+	if version == 0 || strings.TrimSpace(body) == "" {
+		return false
+	}
+	d.Prompt = version
+	c.Messages = append([]Message{{Role: "system", Content: body}}, c.Messages...)
+	return len(c.Messages) <= 32 && withinInputLimit(*c)
+}
+func keyVersion(v strategy, d decision, k cacheKey) cacheKey {
+	b, _ := json.Marshal([]any{k, v.Version, d.Prompt})
+	return sha256.Sum256(b)
+}
+func bindNode(w http.ResponseWriter, s *Snapshot) {
+	w.Header().Set("X-Nexus-Gateway", nodeName())
+	w.Header().Set("X-Nexus-Policy", fmt.Sprint(s.Version))
+}

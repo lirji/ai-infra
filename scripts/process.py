@@ -1,4 +1,5 @@
 """只管理本工作区启动并记录的本地前台服务。"""
+import urllib.request,shlex
 import os,sys,subprocess,pathlib,time,shutil
 root=pathlib.Path(__file__).resolve().parents[1]
 os.chdir(root)
@@ -9,11 +10,19 @@ commands={
   "mock2":["python3","runtime/mock.py","19107"],
   "mock3":["python3","runtime/mock.py","19108"],
   "gateway":[".local/gateway"],
+  "peer":[".local/gateway"],
+  "ingress":[".local/gateway","ingress"],
   "worker1":[".local/gateway","worker","node-1"],
   "worker2":[".local/gateway","worker","node-2"],
   "console":["node","nexus-console/node_modules/vite/bin/vite.js","preview","nexus-console","--config","nexus-console/vite.config.ts"]
 }
+live=os.getenv("NEXUS_LIVE")=="1"
 default=list(commands)
+if not live and sys.argv[1]!="stop":default=[x for x in default if x not in ("peer","ingress")]
+if live and sys.argv[1]=="restart" and not sys.argv[2:]:
+    # 先停入口和领取，再停止两个协调器。迁移只读取已排空的旧库。
+    subprocess.run([sys.executable,__file__,"stop","ingress","worker1","worker2","peer","gateway"],check=True)
+
 if os.getenv("NEXUS_LIVE")=="1" and sys.argv[1]!="stop":
     if os.getenv("NEXUS_PROVIDER")!="openai":raise RuntimeError("真实模式仅允许 OpenAI")
     default=[name for name in default if not name.startswith("mock")]
@@ -38,26 +47,47 @@ for name in sys.argv[2:] or default:
     if sys.argv[1]=="stop":
         continue
     env={k:os.environ[k] for k in ("PATH","HOME","JAVA_HOME","TMPDIR","LANG") if k in os.environ}
-    for k in {"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(name,[]):
+    role="gateway" if name=="peer" else name
+    for k in {"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(role,[]):
         env[k]=os.environ[k]
     if name in ("control","edge"):
         for key in ("VIEWER_PASSWORD","FINANCE_PASSWORD"):
             if os.getenv(key):env[key]=os.environ[key]
-    if name=="gateway":env["NEXUS_BATCH_STORE"]=os.getenv("NEXUS_BATCH_STORE","local")
-    if name=="gateway" and os.getenv("NEXUS_EMBEDDINGS")=="1":env["NEXUS_EMBEDDINGS"]="1"
-    if name in ("control","gateway") and os.getenv("NEXUS_LIVE")=="1":env["NEXUS_LIVE"]="1"
+    if role=="gateway":env["NEXUS_BATCH_STORE"]=os.getenv("NEXUS_BATCH_STORE","local")
+    if role=="gateway" and os.getenv("NEXUS_EMBEDDINGS")=="1":env["NEXUS_EMBEDDINGS"]="1"
+    if role in ("control","gateway") and os.getenv("NEXUS_LIVE")=="1":env["NEXUS_LIVE"]="1"
     provider=os.getenv("NEXUS_PROVIDER","mock")
-    if name in ("control","gateway") and provider!="mock":
+    if role in ("control","gateway") and provider!="mock":
         if provider not in ("openai","bailian","ollama","vllm","sglang"):
             raise ValueError("未支持的渠道")
         env["NEXUS_PROVIDER"]=provider
-        if name=="gateway" and provider in ("openai","bailian"):
+        if role=="gateway" and provider in ("openai","bailian"):
             names=["OPENAI_API_KEY"] if provider=="openai" else ["DASHSCOPE_API_KEY","BAILIAN_BASE_URL"]
             for k in names:
                 env[k]=os.environ[k]
             for k in ("HTTPS_PROXY","NO_PROXY"):
                 if k in os.environ:
                     env[k]=os.environ[k]
+    if live and role=="gateway":
+        env["NEXUS_BATCH_STORE"]="postgres"
+        if name=="peer":env["NEXUS_SECONDARY"]="1"
+        # 只传网关所需的共享缓存口令，配置缺失时仅使用 L1 与向量层。
+        config=root.parent/"LLM/dev-infra/.env"
+        if os.getenv("NEXUS_REDIS_PASSWORD"):env["NEXUS_REDIS_PASSWORD"]=os.environ["NEXUS_REDIS_PASSWORD"]
+        elif config.exists():
+            for line in config.read_text().splitlines():
+                if line.startswith("REDIS7_PASSWORD="):
+                    value=shlex.split(line.split("=",1)[1],comments=True)
+                    if len(value)==1:env["NEXUS_REDIS_PASSWORD"]=value[0]
+        for _ in range(100):
+            try:
+                urllib.request.urlopen("http://127.0.0.1:19101/actuator/health",timeout=1).close()
+                break
+            except OSError:time.sleep(.3)
+        else:raise RuntimeError("控制面迁移未就绪")
+        if name=="gateway":subprocess.run([".local/gateway","transfer"],env=env,check=True)
+    if live and name.startswith("worker"):env["NEXUS_COORDINATOR"]="http://127.0.0.1:19120"
+    if live and name=="console":env["NEXUS_LIVE"]="1"
     if name in ("edge","control"):
         # 运行中的 JVM 延迟读取依赖，不能让后续 Maven 打包覆盖当前 JAR。
         target=root/".local"/(name+".jar")

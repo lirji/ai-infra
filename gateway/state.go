@@ -30,6 +30,7 @@ type Key struct {
 	Expires    time.Time
 }
 type Snapshot struct {
+	strategies     map[int]strategy
 	Version, Until int64
 	Routes         []Route
 	Rules          []Rules
@@ -90,6 +91,10 @@ func refresh() {
 		if r.Project <= 0 || r.Revision <= 0 || r.Model == "" || !r.validRollout() {
 			return
 		}
+	}
+	// 发布之前核对数据库版本，避免新授权搭配旧提示词或旧缓存阈值。
+	if platform != nil && loadStrategies(&s) != nil {
+		return
 	}
 	current.Store(&s)
 	internal(fmt.Sprintf("snapshots/acks?version=%d", s.Version), []byte{}, nil)

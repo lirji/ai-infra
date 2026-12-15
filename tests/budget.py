@@ -8,13 +8,12 @@ import time
 import uuid
 import check
 
-PORT = 19119
-BASE = f"http://127.0.0.1:{PORT}"
+
 TOKEN = uuid.uuid4().hex
 HEADERS = {"X-Service": TOKEN}
 
 
-def verify():
+def verify(BASE):
     check.admin = BASE + "/admin/v1/projects/"
     def admin(path="", body=None, status=200):
         return check.manage(path, body, status, p=1, user="admin")
@@ -35,10 +34,18 @@ def verify():
     admin("/fleet", dict(rule, daily_usd=0.00000001), 400)
     rule = admin("/fleet", dict(rule, daily_usd=0.0000600))
     assert not rule["strict"]
+    prompt=dict(body="第一版",version=0,percent=100)
+    admin("/platform/prompt",dict(prompt,percent=20),409)
+    admin("/platform/prompt",prompt)
+    admin("/platform/prompt",prompt,409)
+    admin("/platform/prompt",dict(prompt,body="灰度",version=1,percent=20))
+    admin("/platform/prompt",dict(prompt,version=2,percent=20),409)
+    admin("/platform/prompt",dict(prompt,version=2))
+    assert [x["body"] for x in admin("/platform")["prompts"]]==["第一版","灰度","第一版"]
     # (100 输入 * 0.4 + 10 输出 * 1.6) / 百万 = 0.000056 美元。
     def hold():
         return dict(id=str(uuid.uuid4()), project=1, revision=2, budget=110,
-                    output=10, generation=rule["generation"])
+                    output=10, key=key["id"], generation=rule["generation"])
     reserve = BASE + "/internal/v1/reserve"
     usage = BASE + "/internal/v1/usage"
     early=hold()
@@ -63,6 +70,13 @@ def verify():
         winners = list(filter(None, pool.map(contend, range(8))))
     assert len(winners) == 1
     assert admin("/fleet")["settings"]["pending_usd"] == 0.000056
+    check.call(release,dict(id=winners[0],project=1),HEADERS)
+    # 放宽项目预算，单独验证密钥的并发抢占与未知费用。
+    rule = admin("/fleet", dict(rule,daily_usd=1))
+    admin("/platform/cap",dict(id=key["id"],previous=0,amount=0.0000600))
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        winners = list(filter(None, pool.map(contend, range(8))))
+    assert len(winners) == 1
     event = dict(id=winners[0], project=1, revision=2, key=key["id"],
                  outcome="SUCCEEDED", input=10, cached=10, output=1, duration=15, first=10)
     check.call(usage, event, HEADERS)
@@ -79,12 +93,16 @@ def verify():
     check.call(reserve, hold(), HEADERS, 429)
     assert admin("/fleet")["settings"]["pending_usd"] == 0.000056
     assert check.manage("/fleet")["settings"]["pending_usd"] == 0
+    other=admin("/keys",dict(label="独立密钥",hours=1))
+    check.call(reserve,dict(hold(),key=other["id"]),HEADERS)
     print("8 contenders, one grant; cached settlement, replay, unknown and isolation OK")
 
 
 def run():
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", PORT))
+        sock.bind(("127.0.0.1", 0))
+        PORT=sock.getsockname()[1]
+    BASE=f"http://127.0.0.1:{PORT}"
     db = "nexus_budget_" + uuid.uuid4().hex
     docker = ["docker", "compose", "exec", "-T", "db"]
     env = {k: os.environ[k] for k in ("PATH","HOME","DB_PASSWORD","ADMIN_PASSWORD","TEAM_PASSWORD")}
@@ -108,7 +126,7 @@ def run():
                     time.sleep(.2)
             else:
                 raise TimeoutError("临时控制面未就绪")
-            verify()
+            verify(BASE)
         finally:
             service.terminate()
             service.wait(timeout=30)

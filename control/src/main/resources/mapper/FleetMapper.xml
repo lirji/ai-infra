@@ -34,14 +34,18 @@
       where v.project=#{p} and v.revision=coalesce(nullif(#{revision},0),(select revision from project where id=#{p}))
         and (d.provider!='openai' or (rate.model is not null and #{revision}>0 and #{output} between 1 and 2048 and #{budget}>#{output}))
     )
-    insert into reservation(id,project,budget,held_usd)
-    select #{id}::uuid,#{p},#{budget},price.held from fleet f cross join price
+    insert into reservation(id,project,budget,held_usd,owner_key)
+    select #{id}::uuid,#{p},#{budget},price.held,#{owner}::uuid from fleet f cross join price
     left join openai_daily day on day.project=f.project
     cross join lateral (
       select count(*) calls,coalesce(sum(coalesce(used,budget)),0) tokens,
       count(*) filter(where not closed and started>statement_timestamp()-interval '40 seconds') running
       from reservation where project=f.project and started>statement_timestamp()-interval '60 seconds'
     ) r where f.project=#{p} and generation=#{generation}
+    and (#{owner}::uuid is null or exists(
+      select 1 from api_key k left join key_day m on m.project=k.project and m.owner_key=k.id
+      where k.project=f.project and k.id=#{owner}::uuid and not k.revoked and k.expires>statement_timestamp()
+        and (price.held is null or k.cap_usd=0 or coalesce(m.spent+m.pending,0)+price.held &lt;= k.cap_usd)))
     and (f.strict or price.held is not null)
     and (not f.strict or (r.calls &lt; f.rpm and r.tokens+#{budget} &lt;= f.tpm and r.running &lt; f.parallel))
     and (price.held is null or f.daily_usd=0 or

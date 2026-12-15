@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"sync/atomic"
+	"time"
+)
+
+// 入口仅转发推理与工作节点协议。失败发生在出站后时不能重放 POST。
+func runIngress() {
+	var nodes [2]*httputil.ReverseProxy
+	var alive [2]atomic.Bool
+	for i, port := range []int{19102, 19109} {
+		u, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
+		p := httputil.NewSingleHostReverseProxy(u)
+		p.FlushInterval = -1
+		p.Transport = &http.Transport{MaxConnsPerHost: 64, IdleConnTimeout: 20 * time.Second, ResponseHeaderTimeout: 33 * time.Second}
+		p.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+			alive[i].Store(false)
+			fail(w, 502, "gateway_outcome_unknown")
+		}
+		nodes[i] = p
+		go func() {
+			client := http.Client{Timeout: 350 * time.Millisecond}
+			for {
+				resp, err := client.Get(u.String() + "/ready")
+				alive[i].Store(err == nil && resp.StatusCode == 204)
+				if resp != nil {
+					resp.Body.Close()
+				}
+				time.Sleep(350 * time.Millisecond)
+			}
+		}()
+	}
+	var cursor atomic.Uint64
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+		n := 0
+		for i := range alive {
+			if alive[i].Load() {
+				n++
+			}
+		}
+		if n == 0 {
+			w.WriteHeader(503)
+		}
+		fmt.Fprintln(w, n)
+	})
+	route := func(w http.ResponseWriter, r *http.Request) {
+		first := int(cursor.Add(1) % 2)
+		for j := range 2 {
+			i := (first + j) % 2
+			if alive[i].Load() {
+				nodes[i].ServeHTTP(w, r)
+				return
+			}
+		}
+		fail(w, 503, "no_healthy_gateway")
+	}
+	mux.HandleFunc("/v1/", route)
+	mux.HandleFunc("/internal/batch/", route)
+	server := http.Server{Addr: "127.0.0.1:19120", Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 30 * time.Second}
+	log.Fatal(server.ListenAndServe())
+}
+
+func ready(w http.ResponseWriter, r *http.Request) {
+	s := current.Load()
+	if s == nil || s.Until <= time.Now().Unix() {
+		w.WriteHeader(503)
+		return
+	}
+	if platform != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
+		defer cancel()
+		if platform.Ping(ctx) != nil {
+			w.WriteHeader(503)
+			return
+		}
+	}
+	w.WriteHeader(204)
+}

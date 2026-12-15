@@ -262,11 +262,24 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		fail(w, 403, "provider_disabled")
 		return
 	}
-	if r.Header.Get("X-Nexus-Route") == "auto" {
-		var reason string
-		route, reason = choose(route, c)
+	bindNode(w, s)
+	auto := r.Header.Get("X-Nexus-Route") == "auto"
+	policy := s.strategies[k.Project]
+	route, d := plan(policy, route, c, auto)
+	if auto {
 		smartCalls.Add(1)
-		w.Header().Set("X-Route-Reason", reason)
+		w.Header().Set("X-Route-Reason", d.Reason)
+	}
+	if platform != nil {
+		w = &trackedWriter{w, 200}
+		defer recordDecision(w, rid, trace, k, route, &d, start)
+	}
+	if r.Header.Get("X-Nexus-Prompt") == "active" {
+		if !applyPrompt(&c, policy, k, &d) {
+			fail(w, 400, "prompt_unavailable")
+			return
+		}
+		w.Header().Set("X-Prompt-Version", fmt.Sprint(d.Prompt))
 	}
 	w.Header().Set("X-Route-Revision", fmt.Sprint(route.Revision))
 	queued := time.Now()
@@ -300,7 +313,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 			denied = true
 			return false
 		}
-		status := reserve(rules, c, route, rid, parent)
+		status := reserve(rules, c, route, rid, parent, k.ID)
 		if status != 200 {
 			if status == 429 {
 				quotaDenied.Add(1)
@@ -315,16 +328,31 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		return true
 	}
 	if cacheable {
-		ck = fingerprint(k, route, c)
+		ck = keyVersion(policy, d, fingerprint(k, route, c))
 		if a, ok := lookup(ck); ok {
 			w.Header().Set("X-Cache-Source", "memory")
 			serveHit(w, a, rules, rid, parent)
 			return
 		}
+		shared, source, unlock := coalesce(deadline, ck, rid)
+		defer unlock()
+		if source == "busy" {
+			fail(w, 503, "cache_fill_unavailable")
+			return
+		}
+		if current.Load().Version != s.Version || s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) {
+			fail(w, 503, "policy_unavailable")
+			return
+		}
+		if source != "" {
+			w.Header().Set("X-Cache-Source", source)
+			serveHit(w, shared, rules, rid, parent)
+			return
+		}
 		if mode == "vector" && vectors != nil {
 			var a answer
 			var ok bool
-			probe, a, ok = vectors.search(r.Context(), k, route, c, rid, w, admitEmbedding)
+			probe, a, ok = vectors.search(r.Context(), k, route, c, rid, w, policy, admitEmbedding)
 			if denied {
 				return
 			}
@@ -333,6 +361,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 				return
 			}
 			if ok {
+				rememberShared(deadline, ck, a)
 				w.Header().Set("X-Cache-Source", "pgvector")
 				if held {
 					rules.Strict = false
@@ -376,7 +405,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	admit := time.Now()
 	status := 200
 	if !held {
-		status = reserve(rules, c, route, rid, parent)
+		status = reserve(rules, c, route, rid, parent, k.ID)
 	}
 	if status != 200 {
 		os.Remove(dir + "/" + rid + ".started")
@@ -475,6 +504,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		observe(route, c.Stream, time.Since(sentAt).Milliseconds())
 		if cacheable {
 			a := remember(ck, route, e, capture)
+			rememberShared(deadline, ck, a)
 			if probe.scope != "" {
 				vectors.store(probe, a)
 			}
@@ -495,6 +525,9 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for name, value := range map[string]int64{
+		"decision_errors_total":     lostDecisions.Load(),
+		"redis_errors_total":        cacheFaults.Load(),
+		"merged_total":              merged.Load(),
 		"rollback_active":           rollback,
 		"workers_online":            onlineWorkers(),
 		"vector_hits_total":         vectorHits.Load(),
@@ -535,6 +568,16 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "ingress" {
+		runIngress()
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "transfer" {
+		if err := transfer(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "calibrate" {
 		if e := calibrate(); e != nil {
 			log.Fatal(e)
@@ -567,12 +610,6 @@ func main() {
 	}
 	go func() {
 		for {
-			refresh()
-			time.Sleep(2 * time.Second)
-		}
-	}()
-	go func() {
-		for {
 			replay()
 			time.Sleep(400 * time.Millisecond)
 		}
@@ -589,6 +626,13 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	go func() {
+		for {
+			refresh()
+			time.Sleep(2 * time.Second)
+		}
+	}()
+	mux.HandleFunc("GET /ready", ready)
 	mux.HandleFunc("GET /internal/nodes", nodes)
 	mux.HandleFunc("GET /internal/vectors", vectorStatus)
 	if !openAIWorkspace() {

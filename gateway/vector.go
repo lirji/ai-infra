@@ -179,7 +179,7 @@ func vectorTopic(text string) string {
 	}
 	return m[1]
 }
-func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid string, w http.ResponseWriter, admit func() bool) (probeVector, answer, bool) {
+func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid string, w http.ResponseWriter, policy strategy, admit func() bool) (probeVector, answer, bool) {
 	var probe probeVector
 	text := c.Messages[0].Content
 	topic := vectorTopic(text)
@@ -195,6 +195,7 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 		}
 		return probe, answer{}, false
 	}
+	cutoff = max(cutoff, policy.Cutoff)
 	probe.digest = hashText(embeddingVersion + text)
 	e := v.pool.QueryRow(ctx, "select features::text from embedding_catalog where digest=$1", probe.digest).Scan(&probe.vec)
 	if errors.Is(e, pgx.ErrNoRows) && r.Provider == "openai" && k.Project == 1 && os.Getenv("NEXUS_EMBEDDINGS") == "1" && (c.Max <= 32 || openAIWorkspace()) {
@@ -215,12 +216,13 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 		}
 		return probeVector{}, answer{}, false
 	}
-	scope, _ := json.Marshal([]any{embeddingVersion, k.Project, k.ID, r.Provider, r.Revision, r.Model, c.Max, topic})
+	scope, _ := json.Marshal([]any{embeddingVersion, policy.Version, k.Project, k.ID, r.Provider, r.Revision, r.Model, c.Max, topic})
 	probe.scope = hashText(string(scope))
 	var encrypted []byte
 	var sim float64
 	var digest string
-	e = v.pool.QueryRow(ctx, `select digest,payload,1-(features <=> $2::vector) from vector_answer where scope=$1 and expires>now() order by features <=> $2::vector,digest limit 1`, probe.scope, probe.vec).Scan(&digest, &encrypted, &sim)
+	e = v.pool.QueryRow(ctx, `with candidates as (select digest,payload,expires,1-(features <=> $2::vector) sim from vector_answer where scope=$1 and expires>now() order by features <=> $2::vector,digest limit 5)
+ select digest,payload,sim from candidates where sim >= $3 order by (digest=$4) desc,round(sim::numeric,3) desc,expires desc,digest limit 1`, probe.scope, probe.vec, cutoff, probe.digest).Scan(&digest, &encrypted, &sim)
 	if e != nil || sim < cutoff || math.IsNaN(sim) {
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) || math.IsNaN(sim) {
 			vectorErrors.Add(1)

@@ -9,7 +9,7 @@ if [[ -f .local/openai-profile || "${1:-}" = openai || ( ( "${1:-}" = up || "${1
  case "${1:-}" in check|fleet|bench|recovery|drill) echo '真实工作区禁止模拟实验，请运行 scripts/verify --live';exit 1;; esac
 fi
 check_engines(){
- if [[ ${NEXUS_LIVE:-} = 1 ]]; then return 0; fi
+ if [[ ${NEXUS_LIVE:-} = 1 ]]; then curl -fs --max-time 2 http://127.0.0.1:19120/ready | grep -qx 2; return; fi
  for port in 19103 19107 19108; do curl -fs --max-time 2 "http://127.0.0.1:$port/" >/dev/null || return 1; done
 }
 wait_for_stack(){

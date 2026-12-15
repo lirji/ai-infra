@@ -24,7 +24,37 @@ var seen = struct {
 	at map[string]time.Time
 }{at: map[string]time.Time{}}
 
+// 两个入口可能分别只见到一台工作节点，汇总时按节点去重，旧心跳不可覆盖新时间。
+func syncWorkers(ctx context.Context) {
+	seen.Lock()
+	names := []string{}
+	times := []time.Time{}
+	for k, t := range seen.at {
+		if time.Since(t) > leaseTTL*time.Second {
+			delete(seen.at, k)
+			continue
+		}
+		names = append(names, k)
+		times = append(times, t)
+	}
+	seen.Unlock()
+	_, err := platform.Exec(ctx, `insert into worker_heartbeat select * from unnest($1::text[],$2::timestamptz[]) order by 1
+ on conflict(node) do update set seen=greatest(worker_heartbeat.seen,excluded.seen)`, names, times)
+	if err != nil {
+		storeErrors.Add(1)
+	}
+}
 func onlineWorkers() int64 {
+	if platform != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		var n int64
+		if platform.QueryRow(ctx, "select count(*) from worker_heartbeat where seen>now()-interval '6 seconds'").Scan(&n) != nil {
+			return 0
+		}
+		return n
+	}
+
 	seen.Lock()
 	defer seen.Unlock()
 	for k, at := range seen.at {

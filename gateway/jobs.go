@@ -597,6 +597,11 @@ func registerJobs(mux *http.ServeMux) error {
 	if e != nil {
 		return errors.New("无法解密或打开批任务存储，请检查服务令牌和文件锁")
 	}
+	if q.pool != nil {
+		platform = q.pool
+		initLayer()
+		go pulse()
+	}
 	mux.HandleFunc("POST /v1/batches", q.handle)
 	mux.HandleFunc("GET /v1/batches", q.handle)
 	mux.HandleFunc("GET /v1/batches/{id}", q.handle)

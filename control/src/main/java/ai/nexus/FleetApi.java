@@ -30,7 +30,7 @@ public class FleetApi {
     }
 
     public record Rules(String strategy,int a,int b,int c,int rpm,int tpm,int parallel,boolean strict,long generation,BigDecimal daily_usd){}
-    public record Hold(UUID id,int project,int budget,long generation,int revision,int output){}
+    public record Hold(UUID id,int project,int budget,long generation,int revision,int output,UUID key){}
 
     /** 查询可选向量库状态，向量库离线不影响其它成本报表。 */
     @GetMapping("/admin/v1/projects/{p}/vectors")
@@ -113,7 +113,8 @@ public class FleetApi {
     public void reserve(@RequestHeader("X-Service") String token,@RequestBody Hold h) {
         Api.service(token);
         Api.require(h.id()!=null && h.budget()>0 && h.output()>=0 && h.output()<=h.budget() && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
-        Api.require(fleet.acquire(h.id().toString(),h.project(),h.budget(),h.generation(),h.revision(),h.output())==1,HttpStatus.TOO_MANY_REQUESTS);
+        Api.require(!"1".equals(System.getenv("NEXUS_LIVE"))||h.key()!=null,HttpStatus.BAD_REQUEST);
+        Api.require(fleet.acquire(h.id().toString(),h.project(),h.budget(),h.generation(),h.revision(),h.output(),h.key()==null?null:h.key().toString())==1,HttpStatus.TOO_MANY_REQUESTS);
     }
 
     /** 仅释放未调用生成模型的预留，保留一分钟请求计数。 */
