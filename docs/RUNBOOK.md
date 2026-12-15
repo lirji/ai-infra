@@ -1,5 +1,7 @@
 # 单机开发与恢复手册
 
+[最新本机验收与接入准备](RESILIENCE.md) · 隔离主备演练、5 个监控目标、18 条规则、开放题盲评与多轮窗口。
+
 [四阶段升级与真实验收](PLATFORM_V2.md) · 双网关入口 19120、共享批次、真实评测、路由、缓存与预算。旧版单节点说明以此为准。
 
 > 当前研发工作区使用 [OpenAI 真实模式](OPENAI.md)。下文涉及 mock、模拟副本和两次调用限制的步骤仅适用于独立测试环境或旧版冒烟。真实工作区使用 scripts/verify --live。
@@ -52,7 +54,7 @@ scripts/nexus metrics-stop
 
 check 在验证工作区生成推理记录，在研发工作区登记 mock-ui 系列模型、发布后切回 mock-chat 并测试密钥。仅在专用测试数据上执行。recovery 会短暂停止控制面并重启推理网关，不能与其他用例并行。bench 只允许模拟渠道，将短测原始样本写入 .local/bench.json。
 
-监控在 19105 的 targets 页面核对三个采集目标，在 19106 使用 admin 和 GRAFANA_PASSWORD 登录，查看 /d/nexus。Docker Desktop 需能经 host.docker.internal 访问宿主服务。若采集不通，先直接查看 19100 和 19101 的 /actuator/prometheus 与 19102 的 /metrics。不要为监控把管理接口公开到外网。计数器随进程重启归零，累计用量以数据库为准。
+监控在 19105 的 targets 页面核对真实工作区五个采集目标，在 19106 使用 admin 和 GRAFANA_PASSWORD 登录，查看 /d/nexus。Docker Desktop 需能经 host.docker.internal 访问宿主服务。若采集不通，先直接查看 19100 和 19101 的 /actuator/prometheus 与 19102 的 /metrics。不要为监控把管理接口公开到外网。计数器随进程重启归零，累计用量以数据库为准。
 
 ## 真实渠道
 

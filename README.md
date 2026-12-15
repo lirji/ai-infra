@@ -1,5 +1,7 @@
 # Ai-Infra · NexusAI
 
+[最新本机验收与接入准备](docs/RESILIENCE.md) · 隔离主备演练、5 个监控目标、18 条规则、开放题盲评与多轮窗口。
+
 [四阶段升级与真实验收](docs/PLATFORM_V2.md) · 双网关入口 19120、共享批次、真实评测、路由、缓存与预算。旧版单节点说明以此为准。
 
 [全项目优化方案与验收标准](docs/OPTIMIZATION.md) · [执行记录](CODEX_PROGRESS.md)
