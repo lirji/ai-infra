@@ -85,3 +85,16 @@ func TestRoundRobinAdmission(t *testing.T) {
 		t.Fatal("timeout")
 	}
 }
+
+func TestThreeProjectsRotate(t *testing.T) {
+	g := scheduler{active: 8}
+	for _, p := range []int{1, 1, 2, 2, 3, 3} {
+		g.pending = append(g.pending, &ticket{project: p, ready: make(chan struct{})})
+	}
+	for _, want := range []int{1, 2, 3, 1, 2, 3} {
+		g.release()
+		if g.last != want {
+			t.Fatalf("want %d got %d", want, g.last)
+		}
+	}
+}

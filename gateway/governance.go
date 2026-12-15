@@ -10,10 +10,11 @@ import (
 
 // 熔断按物理上游隔离。仅下一条业务请求能试探，不发后台付费请求。
 type breaker struct {
-	failures int
-	until    time.Time
-	probing  bool
-	epoch    uint64
+	failures                  int
+	active, window, successes int
+	until                     time.Time
+	probing                   bool
+	epoch                     uint64
 }
 
 type result int
@@ -69,7 +70,30 @@ var cloud = struct {
 	states map[string]*breaker
 }{states: make(map[string]*breaker)}
 
-func permit(provider string) func(result) {
+// 上游按模型独立退让。失败减半，成功完成一个窗口后再加一，取消不计入。
+func (b *breaker) capacity() int {
+	if b.window == 0 {
+		return 8
+	}
+	return b.window
+}
+func (b *breaker) adjust(r result) {
+	switch r {
+	case fault, limited:
+		b.window = max(1, b.capacity()/2)
+		b.successes = 0
+	case healthy:
+		b.successes++
+		if b.successes >= b.capacity() {
+			b.window = min(8, b.capacity()+1)
+			b.successes = 0
+		}
+	}
+}
+
+var modelPressure atomic.Int64
+
+func permit(provider string) (func(result), bool) {
 	cloud.Lock()
 	defer cloud.Unlock()
 	b := cloud.states[provider]
@@ -78,14 +102,23 @@ func permit(provider string) func(result) {
 		cloud.states[provider] = b
 	}
 	if !b.ready(time.Now()) {
-		return nil
+		return nil, false
 	}
+	if b.active >= b.capacity() {
+		modelPressure.Add(1)
+		return nil, true
+	}
+	b.active++
 	epoch := b.begin()
 	return func(r result) {
 		cloud.Lock()
 		defer cloud.Unlock()
+		b.active--
+		if b.epoch == epoch {
+			b.adjust(r)
+		}
 		b.complete(epoch, r, time.Now())
-	}
+	}, false
 }
 
 // 仅接续格式有效的 v00 链路，始终重新生成出站跨度。请求编号仍独立生成。

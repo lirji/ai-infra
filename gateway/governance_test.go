@@ -120,3 +120,34 @@ func TestRollout(t *testing.T) {
 		t.Fatal("缺少基线")
 	}
 }
+
+func TestModelWindowRecovery(t *testing.T) {
+	const key = "test/window"
+	cloud.Lock()
+	delete(cloud.states, key)
+	cloud.Unlock()
+	done, _ := permit(key)
+	done(fault)
+	var pending []func(result)
+	for range 4 {
+		release, busy := permit(key)
+		if busy || release == nil {
+			t.Fatal("提前拒绝")
+		}
+		pending = append(pending, release)
+	}
+	if r, busy := permit(key); r != nil || !busy {
+		t.Fatal("未限制")
+	}
+	other, busy := permit(key + "2")
+	if busy || other == nil {
+		t.Fatal("跨模型影响")
+	}
+	other(healthy)
+	for _, r := range pending {
+		r(healthy)
+	}
+	if cloud.states[key].capacity() != 5 {
+		t.Fatal("窗口未恢复")
+	}
+}

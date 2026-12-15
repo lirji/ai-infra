@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -28,6 +29,34 @@ func TestSharedCoordinators(t *testing.T) {
 		return q
 	}
 	left, right := open(), open()
+	t.Run("调度连接耗尽仍能汇总心跳", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		cfg := left.pool.Config()
+		cfg.MaxConns = 1
+		db, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for range left.pool.Config().MaxConns {
+			conn, err := left.pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Release()
+		}
+		seen.Lock()
+		seen.at["test-heartbeat"] = time.Now()
+		seen.Unlock()
+		refreshHeartbeats(ctx, db)
+		seen.Lock()
+		delete(seen.at, "test-heartbeat")
+		seen.Unlock()
+		if onlineWorkers() < 1 {
+			t.Fatal("跨节点读取失败")
+		}
+	})
 	id := strings.Repeat("a", 64)
 	result := make(chan int, 2)
 	for _, q := range []*jobs{left, right} {

@@ -261,11 +261,24 @@ func (g *scheduler) release() {
 		g.interactive = min(3, g.interactive+1)
 	}
 	g.pending = append(g.pending[:chosen], g.pending[chosen+1:]...)
+	// 把刚服务的项目移到队尾，项目内保持原顺序，避免前两家独占。
+	rest := make([]*ticket, 0, len(g.pending))
+	for _, same := range []bool{false, true} {
+		for _, q := range g.pending {
+			if (q.project == project) == same {
+				rest = append(rest, q)
+			}
+		}
+	}
+	g.pending = rest
 	g.last = t.project
 	close(t.ready)
 }
 func (g *scheduler) count() int { g.Lock(); defer g.Unlock(); return g.active }
 func (g *scheduler) enter(ctx context.Context, p int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	g.Lock()
 	if g.active < 8 {
 		g.active++

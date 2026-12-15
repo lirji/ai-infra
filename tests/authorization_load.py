@@ -27,10 +27,12 @@ def exercise(base):
     healthy()
     start=time.monotonic()
     print("started",time.strftime("%F %T"),"workers",args.workers,"target",args.rate,flush=True)
+    # 在同一进程内升压、回落，避免用重启掩盖积压和连接泄漏。
+    rates=[args.rate, min(500,args.rate*3),args.rate] if args.ramp else [args.rate]
     def worker(i):
         out=collections.defaultdict(list)
         n=0
-        while not stopped.is_set() and time.monotonic()-start<args.seconds:
+        while not stopped.is_set() and time.monotonic()-start<args.seconds*len(rates):
             h,path,status=requests[(n+i)%len(requests)]
             if i<2:h,path,status=user,"/projects/"+str(p if n%2 else 1)+"/overview",200 if n%2 else 403
             before=time.monotonic()
@@ -45,10 +47,11 @@ def exercise(base):
                 elif actual>=500:ok="failed"
                 else:raise
             except OSError:ok="failed"
+            phase=int((before-start)//args.seconds)
             out[int((before-start)//60)].append((round((time.monotonic()-before)*1000),ok))
             if ok=="limited":time.sleep(1)
             n+=1
-            stopped.wait(max(0,args.workers/args.rate-(time.monotonic()-before)))
+            stopped.wait(max(0,args.workers/rates[min(phase,len(rates)-1)]-(time.monotonic()-before)))
         return out
     windows=collections.defaultdict(list)
     with concurrent.futures.ThreadPoolExecutor(args.workers) as pool:
@@ -85,7 +88,9 @@ if __name__=="__main__":
     parser.add_argument("--seconds",type=int,default=300)
     parser.add_argument("--workers",type=int,default=16)
     parser.add_argument("--rate",type=int,default=80)
+    parser.add_argument("--ramp",action="store_true")
     args=parser.parse_args()
+    if args.ramp and (args.seconds%60 or args.seconds>28800):parser.error("每段需整分钟且总时长不超过一天")
     assert 1<=args.rate<=500
     assert 1<=args.seconds<=86400 and 4<=args.workers<=64
     if os.getenv("NEXUS_TEST_PG_BIN"):

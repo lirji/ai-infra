@@ -73,12 +73,13 @@ func loadStrategies(s *Snapshot) error {
 	s.strategies = result
 	return nil
 }
-func pulse() {
+func pulse(db *pgxpool.Pool) {
+	defer db.Close()
 	for {
 		if s := current.Load(); s != nil && s.Until > time.Now().Unix() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			syncWorkers(ctx)
-			_, e := platform.Exec(ctx, `insert into gateway_node values($1,$2,$3,$4,$5,now())
+			refreshHeartbeats(ctx, db)
+			_, e := db.Exec(ctx, `insert into gateway_node values($1,$2,$3,$4,$5,now())
  on conflict(node) do update set version=excluded.version,workers=excluded.workers,queued=excluded.queued,backlog=excluded.backlog,seen=now()`,
 				nodeName(), s.Version, onlineWorkers(), batchQueued.Load(), backlog.Load())
 			if e != nil {

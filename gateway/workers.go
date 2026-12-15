@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"io"
 	"log"
 	"net/http"
@@ -37,7 +38,7 @@ var seen = struct {
 }{at: map[string]time.Time{}}
 
 // 两个入口可能分别只见到一台工作节点，汇总时按节点去重，旧心跳不可覆盖新时间。
-func syncWorkers(ctx context.Context) {
+func syncWorkers(ctx context.Context, db *pgxpool.Pool) {
 	seen.Lock()
 	names := []string{}
 	times := []time.Time{}
@@ -50,7 +51,7 @@ func syncWorkers(ctx context.Context) {
 		times = append(times, t)
 	}
 	seen.Unlock()
-	_, err := platform.Exec(ctx, `insert into worker_heartbeat select * from unnest($1::text[],$2::timestamptz[]) order by 1
+	_, err := db.Exec(ctx, `insert into worker_heartbeat select * from unnest($1::text[],$2::timestamptz[]) order by 1
  on conflict(node) do update set seen=greatest(worker_heartbeat.seen,excluded.seen)`, names, times)
 	if err != nil {
 		storeErrors.Add(1)
@@ -64,10 +65,9 @@ var remoteHeartbeats = struct {
 	at map[string]time.Time
 }{}
 
-func readHeartbeats() (map[string]time.Time, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	rows, err := platform.Query(ctx, "select node,seen from worker_heartbeat where seen>now()-interval '6 seconds'")
+func readHeartbeats(ctx context.Context, db *pgxpool.Pool) (map[string]time.Time, error) {
+
+	rows, err := db.Query(ctx, "select node,seen from worker_heartbeat where seen>now()-interval '6 seconds'")
 	if err != nil {
 		return nil, err
 	}
@@ -96,19 +96,22 @@ func activeCount(now time.Time, local, remote map[string]time.Time) int64 {
 	return int64(len(active))
 }
 
-func onlineWorkers() int64 {
-	var remote map[string]time.Time
-	if platform != nil {
-		fresh, err := readHeartbeats()
-		remoteHeartbeats.Lock()
-		if err == nil {
-			remoteHeartbeats.at = fresh
-		} else {
-			heartbeatReadFailures.Add(1)
-		}
-		remote = remoteHeartbeats.at
-		remoteHeartbeats.Unlock()
+// 由单一后台循环刷新，监控抓取不会抢占批次连接或触发额外读库。
+func refreshHeartbeats(ctx context.Context, db *pgxpool.Pool) {
+	syncWorkers(ctx, db)
+	fresh, err := readHeartbeats(ctx, db)
+	if err != nil {
+		heartbeatReadFailures.Add(1)
+		return
 	}
+	remoteHeartbeats.Lock()
+	remoteHeartbeats.at = fresh
+	remoteHeartbeats.Unlock()
+}
+func onlineWorkers() int64 {
+	remoteHeartbeats.Lock()
+	remote := remoteHeartbeats.at
+	remoteHeartbeats.Unlock()
 	seen.Lock()
 	defer seen.Unlock()
 	now := time.Now()

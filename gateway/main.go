@@ -412,7 +412,12 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	ctx := r.Context()
 	outcome := neutral
 	if route.Provider != "mock" {
-		release := permit(route.Provider + "/" + route.Model)
+		release, busy := permit(route.Provider + "/" + route.Model)
+		if busy {
+			w.Header().Set("Retry-After", "1")
+			fail(w, 429, "gateway_concurrency_limit")
+			return
+		}
 		if release == nil {
 			blocked.Add(1)
 			w.Header().Set("Retry-After", "15")
@@ -583,6 +588,7 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"circuit_blocked_total":       blocked.Load(),
 		"quota_denied_total":          quotaDenied.Load(),
 		"active":                      int64(gate.count()),
+		"model_pressure_total":        modelPressure.Load(),
 		"completed_total":             completed.Load(),
 		"rejected_total":              rejected.Load(),
 		"cancelled_total":             cancelled.Load(),

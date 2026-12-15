@@ -608,7 +608,14 @@ func registerJobs(mux *http.ServeMux) error {
 	if q.pool != nil {
 		platform = q.pool
 		initLayer()
-		go pulse()
+		// 每个共享网关另留一个心跳连接，调度事务饱和时仍可发布存活状态。
+		cfg := q.pool.Config()
+		cfg.MaxConns = 1
+		db, err := pgxpool.NewWithConfig(context.Background(), cfg)
+		if err != nil {
+			return err
+		}
+		go pulse(db)
 	}
 	mux.HandleFunc("POST /v1/batches", q.handle)
 	mux.HandleFunc("POST /v1/batches/{id}/replay", q.handle)
