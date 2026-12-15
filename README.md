@@ -1,5 +1,6 @@
 # Ai-Infra · NexusAI
 
+[全项目优化方案与验收标准](docs/OPTIMIZATION.md) · [执行记录](CODEX_PROGRESS.md)
 多租户推理平台与 Kubernetes 实验环境。Java 管理面维护项目、密钥和模型版本，Go 网关负责准入、SSE、取消及用量恢复，React 提供操作界面，Python 模拟引擎用于可重复测试。默认使用本地模型模拟服务，不调用收费接口。
 
 ## 快速开始
