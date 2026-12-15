@@ -64,10 +64,9 @@
   <insert id="register">insert into deployment(id,project,provider,model) values(#{id}::uuid,#{p},#{provider},#{model})</insert>
   <insert id="issue">
     insert into api_key(id,project,digest,label,expires,issued_by)
-    select #{id}::uuid,p.id,#{digest},#{label},least(statement_timestamp()+#{hours}*interval '1 hour',m.expires),#{actor}
-    from project p join tenant t on t.code=p.tenant left join tenant_member m on m.tenant=t.code and m.login=#{actor}
-    where t.enabled and p.id=#{p} and (#{actor}='admin' or (m.role in ('OWNER','OPERATOR','MAINTAINER')
-      and (m.project_id is null or m.project_id=p.id) and (m.expires is null or m.expires>statement_timestamp())))
+    select #{id}::uuid,p.id,#{digest},#{label},least(statement_timestamp()+least(#{hours},m.hours)*interval '1 hour',m.expires),#{actor}
+    from project p join tenant t on t.code=p.tenant left join effective_member m on m.project=p.id and m.login=#{actor}
+    where t.enabled and p.id=#{p} and (#{actor}='admin' or m.role in ('OWNER','OPERATOR','MAINTAINER') or 'KEYS'=any(m.actions))
   </insert>
   <update id="revoke">update api_key set revoked=true where project=#{p} and id=#{id}::uuid and not revoked <if test="issuer!=null">and issued_by=#{issuer}</if></update>
   <update id="cas">update project set revision=revision+1 where id=#{p} and revision=#{expected}</update>

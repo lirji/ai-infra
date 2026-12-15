@@ -62,7 +62,7 @@ for name in targets:
         for key in ("NEXUS_INVOICE_URL","NEXUS_INVOICE_TOKEN"):
             if os.getenv(key):env[key]=os.environ[key]
     if name=="control":
-        for key in ("VIEWER_PASSWORD","FINANCE_PASSWORD"):
+        for key in ("VIEWER_PASSWORD","FINANCE_PASSWORD","NEXUS_OIDC_ISSUER","NEXUS_OIDC_CLIENT","NEXUS_OIDC_AUDIENCE","NEXUS_OIDC_GROUP","NEXUS_OIDC_SCOPE"):
             if os.getenv(key):env[key]=os.environ[key]
     if role=="gateway":env["NEXUS_BATCH_STORE"]=os.getenv("NEXUS_BATCH_STORE","local")
     if role=="gateway" and os.getenv("NEXUS_EMBEDDINGS")=="1":env["NEXUS_EMBEDDINGS"]="1"

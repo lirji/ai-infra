@@ -110,7 +110,7 @@ def verify(BASE):
     print("8 contenders, one grant; cached settlement, replay, unknown and isolation OK")
 
 
-def run():
+def run(experiment=None,extra=None,private=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         PORT=sock.getsockname()[1]
@@ -121,11 +121,17 @@ def run():
     for role in ("VIEWER","FINANCE"):
         env[role+"_PASSWORD"]=os.environ[role+"_PASSWORD"]=uuid.uuid4().hex
     env.update(CONTROL_SERVICE_TOKEN=TOKEN, NEXUS_PROVIDER="openai")
-    subprocess.run(docker+["createdb","-U","nexus",db], check=True)
+    if extra:env.update(extra)
+    port=19432
+    if private:
+        assert experiment
+        port,env["DB_PASSWORD"]=private
+        db="postgres"
+    else:subprocess.run(docker+["createdb","-U","nexus",db], check=True)
     try:
-        with open(".local/budget.log","w") as log:
+        with open(".local/"+(experiment.__name__ if experiment else "budget")+".log","w") as log:
             service = subprocess.Popen(["java","-Xmx192m","-jar","control/target/control-1.0-SNAPSHOT.jar",
-                f"--server.port={PORT}",f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:19432/{db}"],
+                f"--server.port={PORT}",f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:{port}/{db}"],
                 env=env, stdout=log, stderr=log)
         try:
             for _ in range(150):
@@ -138,6 +144,7 @@ def run():
                     time.sleep(.2)
             else:
                 raise TimeoutError("临时控制面未就绪")
+            if experiment:return experiment(BASE)
             verify(BASE)
             from tenancy import verify_tenants
             verify_tenants(BASE)
@@ -276,7 +283,7 @@ def run():
             service.terminate()
             service.wait(timeout=30)
     finally:
-        subprocess.run(docker+["dropdb","-U","nexus",db], check=True)
+        if not private:subprocess.run(docker+["dropdb","-U","nexus",db], check=True)
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ class IdentityPlan(unittest.TestCase):
             with self.assertRaises(ValueError):preview(groups,membership)
 
     def test_denied(self):
-        for change in (dict(client_secret="invalid"),dict(redirect_uri="https://other.invalid/"),
+        for change in (dict(audience=plan["client_id"]),dict(client_secret="invalid"),dict(redirect_uri="https://other.invalid/"),
                        dict(bindings=plan["bindings"]*2),dict(bindings=[dict(group="ops",role="admin",project=1)])):
             with self.assertRaises(ValueError):validate({**plan,**change},metadata)
         for change in (dict(issuer=issuer+"/"),dict(jwks_uri="https://other.invalid/keys"),

@@ -26,9 +26,9 @@ public class Api {
     String permit(Principal user,int p,String action,boolean lock){
         // 先等并发撤权事务结束，再使用新语句的快照读取成员权限。
         if(lock)require(tenants.lockScope(p)!=null,HttpStatus.FORBIDDEN);
-        String role=tenants.role(user.getName(),p);
-        require(TenantApi.permissions(role,true).contains(action),HttpStatus.FORBIDDEN);
-        return role;
+        var scope=tenants.role(user.getName(),p);
+        require(scope!=null && TenantApi.permissions(scope).contains(action),HttpStatus.FORBIDDEN);
+        return (String)scope.get("role");
     }
     static void service(String value) {
         require(MessageDigest.isEqual(value.getBytes(UTF_8),System.getenv("CONTROL_SERVICE_TOKEN").getBytes(UTF_8)),HttpStatus.FORBIDDEN);
@@ -42,7 +42,9 @@ public class Api {
     @GetMapping("/admin/v1/projects/{p}")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> workspace(Principal user,@PathVariable int p,@RequestParam(defaultValue="0") int page,@RequestParam(required=false) String trace){
-        access(user,p);
+        var scope=tenants.role(user.getName(),p);
+        var actions=scope==null?Set.<String>of():TenantApi.permissions(scope);
+        require(actions.contains("WORKSPACE"),HttpStatus.FORBIDDEN);
         require(trace==null || trace.matches("[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"),HttpStatus.BAD_REQUEST);
         require(page>=0 && page<=1000000,HttpStatus.BAD_REQUEST);
         var history=db.history(p);
@@ -51,7 +53,7 @@ public class Api {
             live.put("window",db.window(p,((Number)live.get("revision")).longValue()));
         }
         return Map.of("live","1".equals(System.getenv("NEXUS_LIVE")),"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",tenants.scopes(user.getName()),
-          "models",db.models(p),"keys",db.keys(p),"history",history,"policy",visiblePolicy(),
+          "models",db.models(p),"keys",actions.contains("KEYS")?db.keys(p):List.of(),"history",history,"policy",visiblePolicy(),
           "usage",db.usage(p,page*20,trace),"totals",db.totals(p));
     }
 
@@ -73,7 +75,7 @@ public class Api {
     @Transactional
     public Map<String,Object> revoke(Principal user,@PathVariable int p,@PathVariable UUID key){
         var role=permit(user,p,"KEYS",true);
-        String issuer=role.equals("OPERATOR")?user.getName():null;
+        String issuer=(role.equals("OPERATOR")||role.startsWith("C_"))?user.getName():null;
         if(issuer!=null)require(tenants.owns(p,key.toString(),issuer),HttpStatus.FORBIDDEN);
         if(db.revoke(p,key.toString(),issuer)==1) audit(p,user,"REVOKE",key.toString());
         return visiblePolicy();

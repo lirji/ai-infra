@@ -81,3 +81,38 @@ def verify_tenants(base):
     assert not any(k["active"] for k in get(west,login="admin")["keys"])
     assert request("/tenancy",login="worker")["projects"]==[]
     print("RBAC + ABAC scope, finance, expiration, credential ownership, concurrent changes and suspension OK")
+
+    # 自定义角色、跨项目集合和角色修订必须共同约束签发与实际访问。
+    custom=dict(role="C_AUDIT",name="审计运营",hours=2,actions=["KEYS","BILLING"])
+    change("east",9,"ROLE","leader",400,**dict(custom,actions=["SYSTEM"]))
+    change("east",9,"ROLE","leader",**custom)
+    third=change("east",10,"PROJECT",name="第三项目",budget=1)["project"]
+    attrs=dict(login="worker",role="C_AUDIT")
+    for ids,status in (([],400),([east,east],400),([east,west],409)):
+        change("east",11,"ASSIGN","leader",status,projects=ids,**attrs)
+    future=(datetime.now(timezone.utc)+timedelta(days=1)).isoformat()
+    change("east",11,"ASSIGN","leader",projects=[third,east],starts=future,**attrs)
+    get(east,status=403)
+    change("east",12,"ASSIGN","leader",projects=[third,east],**attrs)
+    change("east",13,"DELETE_ROLE","leader",409,role="C_AUDIT")
+    scopes=request("/tenancy",login="worker")["projects"]
+    assert {p["id"] for p in scopes}=={east,third}
+    assert set(scopes[0]["permissions"])=={"WORKSPACE","MONITOR","KEYS","BILLING"}
+    get(sub,status=403)
+    get(third,"/ops/billing")
+    get(third,"/models",dict(provider="openai",model="gpt-4.1-mini"),403)
+    issued=get(east,"/keys",dict(hours=720,label="上限"))
+    item=next(k for k in get(east)["keys"] if k["id"]==issued["id"])
+    assert 0<(datetime.fromisoformat(item["expires"])-datetime.now(timezone.utc)).total_seconds()<=7201
+    change("east",13,"ROLE","leader",**dict(custom,actions=["MONITOR"]))
+    get(east,status=403)
+    get(third,"/ops/live")
+    get(third,"/ops/billing",status=403)
+    assert next(k for k in get(east,login="leader")["keys"] if k["id"]==issued["id"])["revoked"]
+    change("east",14,"ROLE","leader",**dict(custom,actions=["WORKSPACE"]))
+    assert not get(east)["keys"]
+    get(east,"/keys",dict(label="只读",hours=1),403)
+    change("east",15,"REMOVE","leader",login="worker")
+    change("east",16,"DELETE_ROLE","leader",role="C_AUDIT")
+    assert not request("/tenancy/east")["roles"]
+    print("Custom role, explicit project set, time attributes, key cap and revision revocation OK")

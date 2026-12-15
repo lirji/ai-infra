@@ -20,7 +20,8 @@ def validate(plan,metadata):
     origin=endpoint(plan["issuer"])
     require(isinstance(metadata,dict) and metadata.get("issuer")==plan["issuer"],"签发方不匹配")
     require(all(text(plan[k]) for k in ("client_id","audience","groups_claim")),"缺少客户端、受众或组声明")
-    require(plan["redirect_uri"]=="http://127.0.0.1:19100/login/oauth2/code/nexus","仅准备本机回调")
+    require(plan["client_id"]!=plan["audience"],"客户端与资源受众必须不同")
+    require(plan["redirect_uri"]=="http://127.0.0.1:19104/","仅准备本机回调")
     for k in ("authorization_endpoint","token_endpoint","jwks_uri"):
         require(endpoint(metadata.get(k))==origin,"当前接入计划仅接受同源端点")
     for k,v in (("response_types_supported","code"),("code_challenge_methods_supported","S256"),("scopes_supported","openid")):

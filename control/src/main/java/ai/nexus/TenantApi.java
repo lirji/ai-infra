@@ -26,11 +26,16 @@ public class TenantApi {
     @GetMapping("/tenancy")
     public Map<String,Object> tenancy(Principal user){
         var scopes=tenants.scopes(user.getName());
-        for(var s:scopes)s.put("permissions",permissions((String)s.get("role"),Boolean.TRUE.equals(s.get("enabled"))));
+        for(var s:scopes)s.put("permissions",permissions(s));
         return Map.of("login",user.getName(),"platform","admin".equals(user.getName()),"projects",scopes);
     }
 
-    static Set<String> permissions(String role,boolean enabled){
+    /** 自定义角色仅能组合明确允许委派的项目动作。 */
+    static Set<String> permissions(Map<String,Object> scope){
+        var role=(String)scope.get("role");
+        boolean enabled=!Boolean.FALSE.equals(scope.get("enabled"));
+        if(enabled && role!=null && role.startsWith("C_") && scope.get("actions") instanceof String actions)
+            return Set.copyOf(Arrays.asList(actions.split(",")));
         if(!enabled)return "PLATFORM".equals(role)?Set.of("TENANT"):Set.of();
         if(role==null)return Set.of();
         return switch(role){
@@ -58,7 +63,7 @@ public class TenantApi {
     @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String,Object> detail(Principal user,@PathVariable String code){
         var scope=managed(user,code);
-        return Map.of("scope",scope,"members",tenants.members(code),"events",tenants.events(code));
+        return Map.of("scope",scope,"members",tenants.members(code),"roles",tenants.roles(code),"enterprise",Enterprise.enabled(),"events",tenants.events(code));
     }
 
     public record Provision(String code,String title,String project,BigDecimal budget){}
@@ -85,7 +90,27 @@ public class TenantApi {
         return Map.of("project",p,"version",audit(body.code,p,user.getName(),"TENANT_CREATE",body.project));
     }
 
-    public record Grant(long version,String action,String login,String role,Integer project,Instant expires,String name,BigDecimal budget){}
+    public record Grant(long version,String action,String login,String role,Integer project,Instant expires,String name,BigDecimal budget,
+                        List<Integer> projects,Instant starts,List<String> actions,Integer hours,String subject){}
+
+    /** 不允许通过角色组合委派系统权限、负责人权限或跨项目权限。 */
+    private String actions(Grant g){
+        Api.require(valid(g.name,60)&&g.hours!=null&&g.hours>=1&&g.hours<=720&&g.actions!=null&&!g.actions.isEmpty(),BAD_REQUEST);
+        var allowed=Set.of("WORKSPACE","MONITOR","BILLING","KEYS","RELEASE");
+        var a=new TreeSet<String>();
+        for(String item:g.actions)Api.require(item!=null&&allowed.contains(item)&&a.add(item),BAD_REQUEST);
+        if(a.contains("KEYS")||a.contains("RELEASE"))a.add("WORKSPACE");
+        if(a.contains("WORKSPACE"))a.add("MONITOR");
+        return String.join(",",a);
+    }
+    /** 空值表示全租户，空数组、重复 ID 和歧义输入均拒绝。 */
+    private String projects(Grant g){
+        if(g.projects==null)return g.project==null?null:g.project.toString();
+        Api.require(g.project==null&&!g.projects.isEmpty()&&g.projects.size()<=500,BAD_REQUEST);
+        var ids=new TreeSet<Integer>();
+        for(Integer id:g.projects)Api.require(id!=null&&id>0&&ids.add(id),BAD_REQUEST);
+        return String.join(",",ids.stream().map(Object::toString).toList());
+    }
     /** 所有成员及生命周期修改先锁住租户版本。撤权和密钥撤销在一个事务里提交。 */
     @PostMapping(value="/tenancy/{code}",headers="X-Nexus=console")
     @Transactional
@@ -113,7 +138,20 @@ public class TenantApi {
                 Api.require(tenants.disable(code,enable)==1,CONFLICT);
                 if(!enable)revoked=tenants.revoke(code,null);
             }
-            case "CREATE","ASSIGN","REMOVE" -> {
+            case "ROLE","DELETE_ROLE" -> {
+                Api.require(Boolean.TRUE.equals(scope.get("enabled")),FORBIDDEN);
+                Api.require(g.role!=null&&g.role.matches("C_[A-Z][A-Z0-9_]{0,29}"),BAD_REQUEST);
+                if("ROLE".equals(action)){
+                    String grants=actions(g);
+                    Api.require(tenants.saveRole(code,g.role,g.name.strip(),grants,g.hours)==1,CONFLICT);
+                    revoked=tenants.revokeRole(code,g.role);
+                    subject=g.role+" "+grants+" "+g.hours+"h";
+                }else{
+                    Api.require(tenants.deleteRole(code,g.role)==1,CONFLICT);
+                    subject=g.role;
+                }
+            }
+            case "CREATE","ASSIGN","REMOVE","FEDERATE" -> {
                 Api.require(Boolean.TRUE.equals(scope.get("enabled")),FORBIDDEN);
                 Api.require(g.login!=null&&g.login.matches("[a-z][a-z0-9_.-]{2,39}"),BAD_REQUEST);
                 Api.require(!Set.of("admin","team","viewer","finance").contains(g.login)&&!actor.equals(g.login),FORBIDDEN);
@@ -122,16 +160,22 @@ public class TenantApi {
                 if("REMOVE".equals(action)){
                     Api.require(tenants.remove(code,g.login)==1,CONFLICT);
                 }else{
-                    Api.require(g.role!=null&&Set.of("OWNER","OPERATOR","VIEWER","FINANCE").contains(g.role),BAD_REQUEST);
-                    Api.require(!"OWNER".equals(g.role)||(g.project==null&&g.expires==null),BAD_REQUEST);
+                    Api.require(g.role!=null&&(Set.of("OWNER","OPERATOR","VIEWER","FINANCE").contains(g.role)||tenants.roles(code).stream().anyMatch(x->g.role.equals(x.get("code")))),BAD_REQUEST);
+                    Api.require(!"OWNER".equals(g.role)||(g.project==null&&g.projects==null&&g.starts==null&&g.expires==null),BAD_REQUEST);
                     Api.require(g.expires==null||g.expires.isAfter(Instant.now()),BAD_REQUEST);
-                    if("CREATE".equals(action)){
+                    Api.require(g.starts==null||g.expires==null||g.expires.isAfter(g.starts),BAD_REQUEST);
+                    var ids=projects(g);
+                    if("CREATE".equals(action)||"FEDERATE".equals(action)){
                         byte[] bytes=new byte[24];random.nextBytes(bytes);
                         String secret=Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
                         Api.require(tenants.account(g.login,new BCryptPasswordEncoder().encode(secret))==1,CONFLICT);
-                        result.put("password",secret);
+                        if("FEDERATE".equals(action)){
+                            Api.require(root&&Enterprise.enabled(),FORBIDDEN);
+                            Api.require(valid(g.subject,255),BAD_REQUEST);
+                            Api.require(tenants.bind(Enterprise.issuer(),g.subject,g.login)==1,CONFLICT);
+                        }else result.put("password",secret);
                     }
-                    Api.require(tenants.assign(code,g.login,g.role,g.project,g.expires==null?null:g.expires.toString())==1,CONFLICT);
+                    Api.require(tenants.assign(code,g.login,g.role,ids,g.starts==null?null:g.starts.toString(),g.expires==null?null:g.expires.toString())==1,CONFLICT);
                     action+="_"+g.role;
                 }
                 if(existing.isPresent())revoked=tenants.revoke(code,g.login);

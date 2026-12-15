@@ -1,31 +1,47 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.TenantMapper">
-  <select id="digest" resultType="string">select digest from console_account where login=#{login}</select>
+  <select id="digest" resultType="string">select digest from console_account where login=#{login} and not exists(select from enterprise_identity where login=#{login})</select>
   <select id="lockScope" resultType="int">
     select p.id from project p join tenant t on t.code=p.tenant where p.id=#{p} for share of t
   </select>
   <select id="owns" resultType="boolean">
     select exists(select from api_key where project=#{p} and id=#{key}::uuid and issued_by=#{login})
   </select>
-  <select id="role" resultType="string">
-    select case when #{login}='admin' then 'PLATFORM' when t.enabled then m.role end
+  <select id="role" resultType="map">
+    select case when #{login}='admin' then 'PLATFORM' else m.role end as role,array_to_string(m.actions,',') actions
     from project p join tenant t on t.code=p.tenant
-    left join tenant_member m on m.tenant=t.code and m.login=#{login} and (m.project_id is null or m.project_id=p.id) and (m.expires is null or m.expires>statement_timestamp())
+    left join effective_member m on m.project=p.id and m.login=#{login}
     where p.id=#{p} and t.enabled
-
   </select>
   <select id="scopes" resultType="map">
-    select p.id,p.name,t.code tenant,t.title,t.version,t.enabled,
+    select p.id,p.name,t.code tenant,t.title,t.version,t.enabled,m.title role_title,array_to_string(m.actions,',') actions,m.hours,
       case when #{login}='admin' then 'PLATFORM' else m.role end as role
     from project p join tenant t on t.code=p.tenant
-    left join tenant_member m on m.tenant=t.code and m.login=#{login} and (m.project_id is null or m.project_id=p.id) and (m.expires is null or m.expires>statement_timestamp())
-    where #{login}='admin' or (t.enabled and m.role is not null)
-    order by p.id
+    left join effective_member m on m.project=p.id and m.login=#{login}
+    where #{login}='admin' or m.role is not null order by p.id
   </select>
   <select id="members" resultType="map">
-    select login,role,project_id,expires from tenant_member where tenant=#{tenant} order by login
+    select login,role,project_id,starts,expires,array_to_string(projects,',') projects from tenant_member where tenant=#{tenant} order by login
   </select>
+  <select id="roles" resultType="map">
+    select code,title,array_to_string(actions,',') actions,hours from tenant_role where tenant=#{tenant} order by code
+  </select>
+  <insert id="saveRole">
+    insert into tenant_role(tenant,code,title,actions,hours) values(#{tenant},#{role},#{name},string_to_array(#{actions},','),#{hours})
+    on conflict(tenant,code) do update set title=excluded.title,actions=excluded.actions,hours=excluded.hours
+    where (tenant_role.title,tenant_role.actions,tenant_role.hours) is distinct from (excluded.title,excluded.actions,excluded.hours)
+  </insert>
+  <delete id="deleteRole">
+    delete from tenant_role where tenant=#{tenant} and code=#{role}
+    and not exists(select from tenant_member where tenant=#{tenant} and role=#{role})
+  </delete>
+  <update id="revokeRole">
+    update api_key k set revoked=true from project p join tenant_member m on m.tenant=p.tenant
+    where k.project=p.id and m.tenant=#{tenant} and m.role=#{role} and k.issued_by=m.login and not k.revoked
+  </update>
+  <insert id="bind">insert into enterprise_identity values(#{issuer},#{subject},#{login}) on conflict do nothing</insert>
+  <select id="resolve" resultType="string">select login from enterprise_identity where issuer=#{issuer} and subject=#{subject}</select>
   <select id="events" resultType="map">
     select actor,action,subject,created from tenant_event where tenant=#{tenant} order by created desc limit 100
   </select>
@@ -46,12 +62,14 @@
   </update>
   <insert id="account">insert into console_account values(#{login},#{digest}) on conflict do nothing</insert>
   <insert id="assign">
-    insert into tenant_member(tenant,login,role,project_id,expires)
-    select #{tenant},login,#{role},#{project}::int,#{expires}::timestamptz from console_account
+    with scope as (select string_to_array(#{projects},',')::integer[] ids)
+    insert into tenant_member(tenant,login,role,project_id,projects,starts,expires)
+    select #{tenant},login,#{role},case when cardinality(ids)=1 then ids[1] end,ids,#{starts}::timestamptz,#{expires}::timestamptz from console_account,scope
     where login=#{login} and digest is not null
-      and (#{project}::int is null or exists(select from project where tenant=#{tenant} and id=#{project}))
+      and (ids is null or cardinality(ids)=(select count(*) from project where tenant=#{tenant} and id=any(ids)))
       and (#{expires}::timestamptz is null or #{expires}::timestamptz>statement_timestamp())
-    on conflict(tenant,login) do update set role=excluded.role,project_id=excluded.project_id,expires=excluded.expires where (tenant_member.role,tenant_member.project_id,tenant_member.expires) is distinct from (excluded.role,excluded.project_id,excluded.expires)
+    on conflict(tenant,login) do update set role=excluded.role,project_id=excluded.project_id,projects=excluded.projects,starts=excluded.starts,expires=excluded.expires
+    where (tenant_member.role,tenant_member.projects,tenant_member.starts,tenant_member.expires) is distinct from (excluded.role,excluded.projects,excluded.starts,excluded.expires)
   </insert>
   <delete id="remove">delete from tenant_member where tenant=#{tenant} and login=#{login}</delete>
   <update id="disable">update tenant set enabled=#{enabled} where code=#{tenant} and enabled!=#{enabled}</update>

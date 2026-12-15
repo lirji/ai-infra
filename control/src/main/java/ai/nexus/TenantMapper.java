@@ -10,7 +10,13 @@ public interface TenantMapper {
     String digest(String login);
     Integer lockScope(int p);
     boolean owns(int p,String key,String login);
-    String role(String login,int p);
+    Map<String,Object> role(String login,int p);
+    List<Map<String,Object>> roles(String tenant);
+    int saveRole(String tenant,String role,String name,String actions,int hours);
+    int deleteRole(String tenant,String role);
+    int revokeRole(String tenant,String role);
+    int bind(String issuer,String subject,String login);
+    String resolve(String issuer,String subject);
     List<Map<String,Object>> scopes(String login);
     List<Map<String,Object>> members(String tenant);
     List<Map<String,Object>> events(String tenant);
@@ -18,7 +24,7 @@ public interface TenantMapper {
     int createProject(String tenant,String name,BigDecimal budget);
     int advance(String tenant,long version);
     int account(String login,String digest);
-    int assign(String tenant,String login,String role,Integer project,String expires);
+    int assign(String tenant,String login,String role,String projects,String starts,String expires);
     int remove(String tenant,String login);
     int disable(String tenant,boolean enabled);
     int revoke(String tenant,String login);
