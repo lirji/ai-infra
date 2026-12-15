@@ -27,6 +27,14 @@ try {
   await row(name).getByRole("button").click();
   await confirm();
   await row(name).getByText("当前版本").waitFor();
+  // 新登记的模型排在最前，重复回归后原模型可能在后续页。
+  const next = page.locator("section").first().locator(".ant-pagination-next:not(.ant-pagination-disabled)");
+  while (!(await row("mock-chat").count()) && await next.count()) {
+    const first = page.locator("section").first().locator("tbody tr[data-row-key]").first();
+    const previous = await first.getAttribute("data-row-key");
+    await next.click();
+    await page.locator("section").first().locator('tr[data-row-key="' + previous + '"]').waitFor({ state: "detached" });
+  }
   await row("mock-chat").getByRole("button").click();
   await confirm();
   await row("mock-chat").getByText("当前版本").waitFor();
@@ -71,6 +79,9 @@ try {
     390,
   );
   await via("请求记录");
+  await page.getByText("OpenAI 用量与费用").waitFor();
+  assert.equal(await page.locator(".cost strong").count(), 4);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.locator("button.ant-table-row-expand-icon").first().click();
   await page.locator(".ant-table-expanded-row").first().waitFor();
   await button("退出登录").click();

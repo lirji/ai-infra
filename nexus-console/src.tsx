@@ -56,6 +56,8 @@ type Usage = {
   model: string;
   input_tokens: number | null;
   output_tokens: number | null;
+  cached_tokens: number | null;
+  estimated_usd: number | null;
   first_ms: number | null;
   duration_ms: number;
   outcome: string;
@@ -71,6 +73,11 @@ type Data = {
   policy: { ack: number; version: number; seen: string };
   totals: {
     requests: number;
+    openai_requests: number;
+    priced_requests: number;
+    priced_input: number | null;
+    cached_tokens: number | null;
+    estimated_usd: number | null;
     tokens: number;
     success: number;
     unknown: number;
@@ -96,6 +103,7 @@ const stamp = (s: string) =>
     timeZone: "Asia/Shanghai",
     hour12: false,
   });
+const usd = (n: number | null) => n == null ? "—" : "$" + n.toFixed(7);
 const num = (n: number | null) => (n == null ? "—" : n.toLocaleString("zh-CN"));
 const brand = (
   <div className="brand">
@@ -261,7 +269,7 @@ function Workspace({
     <Table
       size="middle"
       pagination={false}
-      scroll={{ x: 780 }}
+      scroll={{ x: path === "/usage" ? 1050 : 780 }}
       rowKey="id"
       dataSource={rows}
       locale={{ emptyText: "暂无请求，前往在线调试发送第一条消息" }}
@@ -285,6 +293,10 @@ function Workspace({
         },
         { title: "输入", dataIndex: "input_tokens", render: num },
         { title: "输出", dataIndex: "output_tokens", render: num },
+        ...(path === "/usage" ? [
+          { title: "缓存输入", dataIndex: "cached_tokens", render: num },
+          { title: "预估 USD", dataIndex: "estimated_usd", render: usd },
+        ] : []),
         { title: "首字 ms", dataIndex: "first_ms", render: num },
         { title: "总耗时 ms", dataIndex: "duration_ms", render: num },
       ]}
@@ -558,6 +570,19 @@ function Workspace({
             <Fleet key={path} path={path} base={base} auth={auth} />
           )}
           {path === "/usage" && (
+            <>
+            <section className="cost">
+              <h2>OpenAI 用量与费用</h2>
+              <div className="stats">
+                <div>预估费用 · USD<strong>{usd(t.estimated_usd)}</strong></div>
+                <div>缓存输入 Token<strong>{num(t.cached_tokens)}</strong></div>
+                <div>缓存占输入比例<strong>{t.priced_input && t.cached_tokens != null
+                  ? (100 * t.cached_tokens / t.priced_input).toFixed(1) + "%" : "—"}</strong></div>
+                <div>已估算 / 总请求<strong>{num(t.priced_requests)} / {num(t.openai_requests)}</strong></div>
+              </div>
+              <footer>本项目累计 · 按 GPT-4.1 mini 标准文本价估算，仅统计明细完整的请求。
+                {t.openai_requests - t.priced_requests} 条未估算。实际费用以 OpenAI 账单为准。</footer>
+            </section>
             <section>
               <h2>请求明细</h2>
               <p>
@@ -573,6 +598,7 @@ function Workspace({
                 onChange={setPage}
               />
             </section>
+            </>
           )}
           {path === "/chat" && (
             <Chat

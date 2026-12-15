@@ -363,3 +363,14 @@ footer {
     padding: 0 8px;
   }
 }
+.cost .stats div {
+  padding: 0 10px;
+  min-width: 0;
+}
+.cost strong {
+  font-size: clamp(16px, 2vw, 24px);
+  overflow-wrap: anywhere;
+}
+.cost footer {
+  line-height: 1.7;
+}
