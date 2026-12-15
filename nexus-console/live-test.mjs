@@ -36,10 +36,14 @@ try{
     await fit();
     await via("在线调试");
     await page.getByPlaceholder("项目密钥",{exact:false}).fill(item.secret);
+    await page.getByText("多轮窗口").click();
     await page.locator("textarea").fill("Only reply OK.");
     await page.getByRole("button",{name:"发送请求"}).click();
     await page.locator(".result").getByText("已完成").waitFor();
     assert.match(await page.locator(".result").innerText(),/OK/);
+    await page.getByText("已保留 1 轮",{exact:false}).waitFor();
+    await page.getByText("清空历史").click();
+    await page.getByText("已保留 0 轮",{exact:false}).waitFor();
     await page.getByText("批量",{exact:true}).click();
     await page.getByLabel("批量提示词").fill("中".repeat(683));
     await page.getByText(/第 1 条超过/).waitFor();

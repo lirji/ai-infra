@@ -1,3 +1,4 @@
+import {Review} from "./Review";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -216,6 +217,7 @@ export function Platform({ base, auth, path, version }: Props) {
           ])}
         </>
       )}
+      {path==="/benchmark" && admin && base.endsWith("/1") && <Review/>}
       {path === "/benchmark" &&
         (!selected ? (
           <Alert message="本项目暂无已核验的评测" />

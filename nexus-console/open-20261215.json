@@ -1,0 +1,402 @@
+[
+  {
+    "category": "SQL",
+    "question": "订单表 orders(customer_id,amount)，写出总额超过100的客户查询，并说明空金额处理。",
+    "rubric": "按客户分组，HAVING SUM(amount)>100，说明 NULL 对总和与全空组的影响。",
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 0.0001376,
+      "ms": 3575,
+      "answer": "```sql\nSELECT customer_id, SUM(COALESCE(amount,0)) AS total_amount\nFROM orders\nGROUP BY customer_id\nHAVING SUM(COALESCE(amount,0)) > 100;\n```\n说明：使用`COALESCE(amount,0)`将空金额（NULL）视为0，避免影响总和计算，确保统计准确。"
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.00068,
+      "ms": 1827,
+      "answer": "SQL查询如下：\n\n```sql\nSELECT customer_id\nFROM orders\nWHERE amount IS NOT NULL\nGROUP BY customer_id\nHAVING SUM(amount) > 100;\n```\n\n如amount有空值（NULL），SUM(amount)会自动忽略空值。若全为NULL，结果为NULL，不满足大于100的条件，因此不会被查询出。"
+    },
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "quality",
+      "usd": 0.000712,
+      "ms": 1159,
+      "answer": "查询语句如下：\n\n```sql\nSELECT customer_id\nFROM orders\nGROUP BY customer_id\nHAVING SUM(COALESCE(amount, 0)) > 100;\n```\n\n说明：用`COALESCE(amount, 0)`将空（NULL）金额视为0参与求和，确保结果准确。这样总额准确统计，空值不影响判断。"
+    },
+    "forward": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000794,
+      "ms": 1006,
+      "answer": "[2, 2, 2]",
+      "scores": {
+        "mini": 2,
+        "full": 2,
+        "auto": 2
+      }
+    },
+    "reverse": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000794,
+      "ms": 1232,
+      "answer": "[2, 2, 2]",
+      "scores": {
+        "auto": 2,
+        "full": 2,
+        "mini": 2
+      }
+    }
+  },
+  {
+    "category": "Java",
+    "question": "Java 里为什么 volatile int 的 i++ 可能丢更新？用一句话给出替代方案。",
+    "rubric": "读改写不原子，给出 AtomicInteger.incrementAndGet 或正确加锁。",
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 0.0001124,
+      "ms": 3395,
+      "answer": "因为 i++ 不是原子操作，volatile 只能保证可见性，无法保证读-改-写的原子性，导致多个线程同时执行时可能丢失更新；替代方案是使用 AtomicInteger 的 getAndIncrement() 方法保证原子递增。"
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.00065,
+      "ms": 1238,
+      "answer": "因为 i++ 不是原子操作，volatile 只能保证可见性，不能保证复合操作的原子性，多线程下会发生“读-改-写”竞态，导致丢失更新。  \n**替代方案：**使用 `AtomicInteger` 的 `incrementAndGet()` 方法保证原子性。"
+    },
+    "auto": {
+      "model": "gpt-4.1-mini",
+      "reason": "economy",
+      "usd": 9.96e-05,
+      "ms": 2247,
+      "answer": "因为 i++ 不是原子操作，volatile 只能保证可见性，无法防止多个线程同时读-modify-write 导致丢更新；替代方案是使用 AtomicInteger 的 incrementAndGet() 方法实现原子递增。"
+    },
+    "forward": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000652,
+      "ms": 673,
+      "answer": "[2,2,2]",
+      "scores": {
+        "mini": 2,
+        "full": 2,
+        "auto": 2
+      }
+    },
+    "reverse": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000668,
+      "ms": 980,
+      "answer": "[2, 2, 2]",
+      "scores": {
+        "auto": 2,
+        "full": 2,
+        "mini": 2
+      }
+    }
+  },
+  {
+    "category": "分布式",
+    "question": "分布式任务已写入账本但发送确认前宕机，重投时如何避免重复入账？",
+    "rubric": "业务唯一键和入账原子提交，重复读已提交结果，提交后确认。",
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 0.0001068,
+      "ms": 6309,
+      "answer": "可采用幂等设计，在任务写入账本时生成唯一任务ID，发送确认前宕机重投，先检查账本是否已有该任务ID，存在则跳过重复写入，仅重发确认，确保任务不会重复入账。"
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000606,
+      "ms": 2160,
+      "answer": "可在账本中为每个任务记录唯一事务ID，每次写入和确认前先检查该ID是否已存在。重投任务时，若发现事务ID已入账，则跳过写入，防止重复。通过幂等性设计和唯一ID保障数据一致和准确。"
+    },
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "quality",
+      "usd": 0.000622,
+      "ms": 2041,
+      "answer": "可采用“幂等性”设计：为每个任务生成唯一ID，写入账本前先检查该ID是否已存在。若已存在则不重复入账，仅发送确认，若不存在再入账。这样即使宕机重投，也只会入账一次，避免重复。"
+    },
+    "forward": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000664,
+      "ms": 822,
+      "answer": "[2,2,2]",
+      "scores": {
+        "mini": 2,
+        "full": 2,
+        "auto": 2
+      }
+    },
+    "reverse": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.00068,
+      "ms": 742,
+      "answer": "[2, 1, 2]",
+      "scores": {
+        "auto": 2,
+        "full": 1,
+        "mini": 2
+      }
+    }
+  },
+  {
+    "category": "摘要",
+    "question": "摘要成一句周报：周一平均响应80毫秒，周五降至60毫秒；同期投诉从4件增至7件，原因未调查。",
+    "rubric": "两项均含方向和数字，不把相关性写成因果。",
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 0.0001044,
+      "ms": 1640,
+      "answer": "本周性能优化效果显著，周一平均响应时间为80毫秒，至周五降至60毫秒；但同期客户投诉从4件增加至7件，具体原因尚未调查，需后续跟进分析。"
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000426,
+      "ms": 820,
+      "answer": "本周系统平均响应时间由周一的80毫秒降至周五的60毫秒，但同期投诉量从4件增至7件，具体原因尚待进一步调查。"
+    },
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "quality",
+      "usd": 0.000418,
+      "ms": 1046,
+      "answer": "本周系统平均响应时间由周一的80毫秒降至周五的60毫秒，但同期投诉量从4件增至7件，具体原因尚未调查。"
+    },
+    "forward": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000562,
+      "ms": 1239,
+      "answer": "[2,2,2]",
+      "scores": {
+        "mini": 2,
+        "full": 2,
+        "auto": 2
+      }
+    },
+    "reverse": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000578,
+      "ms": 769,
+      "answer": "[2, 2, 1]",
+      "scores": {
+        "auto": 2,
+        "full": 2,
+        "mini": 1
+      }
+    }
+  },
+  {
+    "category": "信息提取",
+    "question": "提取为 JSON 对象：蓝队下周二前完成验收，负责人未定。字段 team、deadline、owner；未知用 null。",
+    "rubric": "纯合法 JSON，蓝队、下周二前、null，不虚构日期。",
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 6.76e-05,
+      "ms": 1524,
+      "answer": "```json\n{\n  \"team\": \"蓝队\",\n  \"deadline\": \"下周二前\",\n  \"owner\": null\n}\n```"
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000306,
+      "ms": 1161,
+      "answer": "{\n  \"team\": \"蓝队\",\n  \"deadline\": \"下周二前\",\n  \"owner\": null\n}"
+    },
+    "auto": {
+      "model": "gpt-4.1-mini",
+      "reason": "economy",
+      "usd": 6.6e-05,
+      "ms": 1191,
+      "answer": "```json\n{\n  \"team\": \"蓝队\",\n  \"deadline\": \"下周二\",\n  \"owner\": null\n}\n```"
+    },
+    "forward": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000502,
+      "ms": 1452,
+      "answer": "[2, 2, 1]",
+      "scores": {
+        "mini": 2,
+        "full": 2,
+        "auto": 1
+      }
+    },
+    "reverse": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000502,
+      "ms": 1037,
+      "answer": "[1, 1, 1]",
+      "scores": {
+        "auto": 1,
+        "full": 1,
+        "mini": 1
+      }
+    }
+  },
+  {
+    "category": "数学逻辑",
+    "question": "两枚公平独立硬币，知道至少一次正面，求两次正面的概率并写出理由。",
+    "rubric": "列出三个等可能结果，概率 1/3。",
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 0.0002248,
+      "ms": 2563,
+      "answer": "设两枚硬币记为币1和币2，结果可能为：正正（HH）、正反（HT）、反正（TH）、反反（TT）。  \n已知至少一次正面，排除TT，样本空间为{HH, HT, TH}。  \n其中两次正面只有HH。  \n故概率为P = 1/3。  \n理由：条件概率P(两次正面 | 至少一次正面) = P(HH) / P(至少一次正面) = (1/4) / (3/4) = 1/3。"
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.001044,
+      "ms": 1721,
+      "answer": "设A为“至少一次正面”，B为“两次正面”。\n\n所有结果：{正正，正反，反正，反反}，共4种。\n\n至少一次正面：{正正，正反，反正}，共3种。\n\n其中“两次正面”：{正正}，共1种。\n\n所以条件概率为P(B|A)=P(B且A)/P(A)=1/3。\n\n理由：在至少有一次正面的三种情况中，只有一种是两次正面，所以概率为1/3。"
+    },
+    "auto": {
+      "model": "gpt-4.1-mini",
+      "reason": "economy",
+      "usd": 0.0002488,
+      "ms": 2566,
+      "answer": "设两枚硬币为硬币A和硬币B，正面记为“正”，反面记为“反”。所有可能结果为：{正正，正反，反正，反反}，均等概率1/4。已知至少一次正面，排除“反反”，剩余事件为{正正，正反，反正}，概率和为3/4。条件概率为  \nP(两次正面|至少一次正面) = P(正正) / P(至少一次正面) = (1/4) / (3/4) = 1/3。  \n故答案为1/3。"
+    },
+    "forward": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.001124,
+      "ms": 797,
+      "answer": "[2, 2, 2]",
+      "scores": {
+        "mini": 2,
+        "full": 2,
+        "auto": 2
+      }
+    },
+    "reverse": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.001108,
+      "ms": 817,
+      "answer": "[2,1,2]",
+      "scores": {
+        "auto": 2,
+        "full": 1,
+        "mini": 2
+      }
+    }
+  },
+  {
+    "category": "日常问答",
+    "question": "替我写一条不超过40字的通知：周五读书会从三楼换到二楼，时间不变。",
+    "rubric": "周五读书会、原新楼层、时间不变、长度满足，不编造时间。",
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 6.16e-05,
+      "ms": 1087,
+      "answer": "通知：本周五读书会地点从三楼调整至二楼，时间保持不变，请大家准时参加。"
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000308,
+      "ms": 1009,
+      "answer": "通知：本周五读书会地点由三楼改为二楼，时间不变，请大家相互转告。"
+    },
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "quality",
+      "usd": 0.000244,
+      "ms": 723,
+      "answer": "周五读书会地点改为二楼，时间不变，请大家知悉。"
+    },
+    "forward": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.00046,
+      "ms": 881,
+      "answer": "[2, 2, 2]",
+      "scores": {
+        "mini": 2,
+        "full": 2,
+        "auto": 2
+      }
+    },
+    "reverse": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000444,
+      "ms": 1109,
+      "answer": "[2,2,2]",
+      "scores": {
+        "auto": 2,
+        "full": 2,
+        "mini": 2
+      }
+    }
+  },
+  {
+    "category": "分布式",
+    "question": "Kafka 消费端收到重复订单，直接先提交 offset 再写数据库有什么风险？给出改法。",
+    "rubric": "指出丢失窗口，先幂等提交业务事务再提交 offset，说明重复处理。",
+    "mini": {
+      "model": "gpt-4.1-mini",
+      "reason": "fixed",
+      "usd": 0.000138,
+      "ms": 1783,
+      "answer": "直接先提交 offset 再写数据库，若写库失败，消息已提交，导致数据丢失和漏写。改法：先写数据库成功后，再提交 offset，保证消费幂等性。或者使用事务消息/分布式事务，确保数据库写入和 offset 提交原子性，避免重复消费或丢失。"
+    },
+    "full": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000626,
+      "ms": 1130,
+      "answer": "风险：如果先提交 offset 再写数据库，写库操作失败导致消息实际未处理，但 offset 已提交，后续不会再消费这条消息，产生数据丢失。\n\n改法：应先写数据库，确认成功后再提交 offset，实现“至少一次”语义，避免消息丢失。"
+    },
+    "auto": {
+      "model": "gpt-4.1",
+      "reason": "quality",
+      "usd": 0.000586,
+      "ms": 1128,
+      "answer": "如果先提交 offset 再写数据库，若写库失败，这条消息 offset 已提交，重启后不会重试，导致数据丢失。  \n**改法**：应先写数据库，写成功后再提交 offset，确保数据不会因消费端异常而丢失。"
+    },
+    "forward": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000708,
+      "ms": 766,
+      "answer": "[2,2,2]",
+      "scores": {
+        "mini": 2,
+        "full": 2,
+        "auto": 2
+      }
+    },
+    "reverse": {
+      "model": "gpt-4.1",
+      "reason": "fixed",
+      "usd": 0.000708,
+      "ms": 773,
+      "answer": "[2,2,2]",
+      "scores": {
+        "auto": 2,
+        "full": 2,
+        "mini": 2
+      }
+    }
+  }
+]

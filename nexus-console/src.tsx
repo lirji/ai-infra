@@ -831,6 +831,8 @@ function Chat({
 }) {
   const [mode, setMode] = useState("流式");
   const [auto, setAuto] = useState(false);
+  const [multi,setMulti]=useState(false);
+  const [turns,setTurns]=useState<{role:string;content:string}[]>([]);
   const [template,setTemplate]=useState(false);
   const [vector,setVector]=useState(false);
   const [cache, setCache] = useState(false);
@@ -839,6 +841,12 @@ function Chat({
     [out, output] = useState(""),
     [info, setInfo] = useState(""),
     [busy, setBusy] = useState(false);
+  const messages=[...(multi?turns:[]),{role:"user",content:text}];
+  const retained=messages.length>9?[...messages.slice(0,2),...messages.slice(-7)]:messages;
+  const tooLong=live&&retained.reduce((n,m)=>n+new TextEncoder().encode(m.content).length,0)>16384;
+  function remember(answer:string){
+    if(multi&&answer)setTurns([...retained,{role:"assistant",content:answer}]);
+  }
   const ref = useRef<AbortController | null>(null);
   useEffect(() => () => ref.current?.abort(), []);
   async function run() {
@@ -854,6 +862,7 @@ function Chat({
         headers: {
           "X-Expected-Project": String(p),
           Authorization: "Bearer " + key,
+          "X-Nexus-Context": multi?"window":"off",
           "X-Nexus-Prompt": template?"active":"off",
           "X-Nexus-Route": auto ? "auto" : "default",
           "X-Nexus-Cache": cache && mode === "单次" ? (vector?"vector":"semantic") : "off",
@@ -863,7 +872,7 @@ function Chat({
           model: "nexus-chat",
           stream: mode === "流式",
           max_tokens: live ? 1024 : ["openai", "bailian"].includes(route.provider) ? 32 : 128,
-          messages: [{ role: "user", content: text }],
+          messages,
         }),
       });
       if (!resp.ok || !resp.body)
@@ -876,10 +885,11 @@ function Chat({
         "v" +
         resp.headers.get("X-Route-Revision") +
         " · " +
-        reason(resp.headers.get("X-Route-Reason"))+(template?" · 提示词 v"+resp.headers.get("X-Prompt-Version"):"");
+        reason(resp.headers.get("X-Route-Reason"))+(multi?" · 裁剪 "+resp.headers.get("X-Context-Dropped-Bytes")+" 字节":"")+(template?" · 提示词 v"+resp.headers.get("X-Prompt-Version"):"");
       if (mode === "单次") {
         const data = await resp.json();
         output(data.choices[0].message.content);
+        if(data.choices[0].finish_reason==="stop")remember(data.choices[0].message.content);
         const sim=resp.headers.get("X-Vector-Similarity");
         const tokens=resp.headers.get("X-Embedding-Tokens");
         const saved = resp.headers.get("X-Saved-Nanousd");
@@ -897,6 +907,7 @@ function Chat({
         return;
       }
       const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
+      let answer="",complete=false;
       let pending = "",
         done = false;
       setInfo("生成中");
@@ -909,11 +920,15 @@ function Chat({
           const data = block.slice(6);
           if (data === "[DONE]") done = true;
           else {
-            const value = JSON.parse(data).choices[0]?.delta.content || "";
+            const choice=JSON.parse(data).choices[0];
+            const value = choice?.delta.content || "";
+            answer+=value;
+            if(choice?.finish_reason==="stop")complete=true;
             output((old) => old + value);
           }
         }
       }
+      if(done&&complete)remember(answer);
       setInfo(done ? "已完成 · " + routeInfo : "上游中断");
     } catch (e) {
       setInfo(a.signal.aborted ? "已取消" : (e as Error).message);
@@ -938,7 +953,8 @@ function Chat({
       <Input.Password
         placeholder="项目密钥 nx_…"
         value={key}
-        onChange={(e) => setKey(e.target.value)}
+        disabled={busy}
+        onChange={(e) => {setTurns([]);setKey(e.target.value)}}
         autoComplete="off"
       />
       <Space wrap style={{ marginTop: 16 }}>
@@ -953,7 +969,7 @@ function Chat({
           ]}
           value={mode}
           onChange={(v) => {
-            setMode(String(v));
+            setTurns([]);setMulti(false);setMode(String(v));
             output("");
             setInfo("");
           }}
@@ -965,8 +981,9 @@ function Chat({
         >
           智能路由
         </Checkbox>
-        {live && <Checkbox disabled={busy} checked={template} onChange={e=>{setTemplate(e.target.checked);setCache(false)}}>使用已发布提示词（关闭缓存）</Checkbox>}
-        {mode !== "流式" && !template && (
+        {live&&mode!=="批量"&&<Checkbox disabled={busy} checked={multi} onChange={e=>{setTurns([]);setCache(false);setMulti(e.target.checked)}}>多轮窗口</Checkbox>}
+        {live && mode!=="批量" && <Checkbox disabled={busy} checked={template} onChange={e=>{setTurns([]);setTemplate(e.target.checked);setCache(false)}}>使用已发布提示词（关闭缓存）</Checkbox>}
+        {mode !== "流式" && !template && !multi && (
           <Checkbox
             disabled={busy}
             checked={cache}
@@ -978,6 +995,7 @@ function Chat({
         {mode==="单次"&&cache&&<Checkbox checked={vector} disabled={busy} onChange={e=>setVector(e.target.checked)}>向量匹配</Checkbox>}
       </Space>
       {mode==="单次"&&cache&&vector&&<p>试发“什么是连续批处理？”和“连续批处理是什么？”。启用在线嵌入时，符合条件的定义问句会发往 OpenAI 并单独计费。</p>}
+      {multi&&<p>已保留 {turns.length/2} 轮。发送时保留首轮和最近三轮，较早的中间信息会丢失。更换密钥、模式或提示词会清空历史。<Button disabled={busy} size="small" onClick={()=>setTurns([])}>清空历史</Button></p>}
       {auto && (
         <p>
           仅灰度候选组可按复杂度、成本与近期延迟选模。其他请求沿用固定版本。
@@ -1001,7 +1019,7 @@ function Chat({
         />
       ) : (
         <>
-          {live && new TextEncoder().encode(text).length>16384 && <p role="alert">消息超过 16 KiB，请缩短后发送。</p>}
+          {tooLong && <p role="alert">消息超过 16 KiB，请缩短后发送。</p>}
           <Input.TextArea
             style={{ margin: "16px 0" }}
             rows={4}
@@ -1014,7 +1032,7 @@ function Chat({
             <Button
               type="primary"
               icon={<Send size={15} />}
-              disabled={!ready || !key || !text.trim() || (live && new TextEncoder().encode(text).length>16384)}
+              disabled={!ready || !key || !text.trim() || (tooLong)}
               onClick={run}
             >
               发送请求

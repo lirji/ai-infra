@@ -2,6 +2,18 @@
 # --live 在已有真实工作区执行计费验收；无参数仅供隔离回归。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ ${1:-} = --resilience ]]; then
+  test -f .local/openai-profile
+  . scripts/env.sh
+  scripts/nexus status
+  python3 tests/test_identity_plan.py
+  tests/ha-drill.sh
+  docker run --rm --network none -v "$PWD/monitor:/test:ro" -w /test --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules-test.yml
+  python3 tests/monitor.py
+  python3 tests/context_live.py
+  (cd nexus-console && node platform-test.mjs)
+  exit 0
+fi
 if [[ ${1:-} = --live ]]; then
   test -f .local/openai-profile
   . scripts/env.sh

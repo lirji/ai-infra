@@ -389,3 +389,6 @@ aside {overflow-y:auto}
 .platform .ant-form-inline {gap:12px 0;align-items:center}
 .platform .ant-select {min-width:190px;margin-bottom:14px}
 @media(min-width:901px){nav a{padding-block:9px;margin-bottom:3px}.caption{margin-top:22px}}
+.review {padding-bottom:20px;border-bottom:1px solid #e2e8f2}
+.review pre {white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f8fc;padding:14px;font:inherit;line-height:1.7}
+.review .ant-radio-group {margin-bottom:16px}
