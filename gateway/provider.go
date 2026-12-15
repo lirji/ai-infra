@@ -1,0 +1,87 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"sync/atomic"
+	"time"
+)
+
+const alias = "nexus-chat"
+
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+type Chat struct {
+	Model    string    `json:"model"`
+	Messages []Message `json:"messages"`
+	Max      int       `json:"max_tokens"`
+	Stream   bool      `json:"stream"`
+	Options  struct {
+		Include bool `json:"include_usage"`
+	} `json:"stream_options"`
+}
+
+var upstream = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, MaxConnsPerHost: 16, ResponseHeaderTimeout: 3 * time.Second, IdleConnTimeout: 30 * time.Second}, CheckRedirect: noRedirect}
+var mockURL = "http://127.0.0.1:19103/v1/chat/completions"
+var paid atomic.Int64
+var bailianHost = regexp.MustCompile("^[a-zA-Z0-9-]+[.][a-z0-9-]+[.]maas[.]aliyuncs[.]com$")
+
+// 真实出口仅面向显式开启的渠道，自动冒烟限制固定短句，手动调试限制单条短消息。默认启动不注入真实凭证。
+func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
+	body := map[string]any{"messages": c.Messages, "model": r.Model, "stream": c.Stream, "max_tokens": c.Max}
+	if c.Stream {
+		body["stream_options"] = map[string]bool{"include_usage": true}
+	}
+	endpoint, key := mockURL, ""
+	denied := errors.New("真实渠道未开启或超出冒烟范围")
+	if r.Provider != "mock" {
+		smoke := os.Getenv("NEXUS_SMOKE") == r.Provider && len(c.Messages) == 1 && c.Messages[0] == (Message{"user", "请只回复 OK"})
+		manual := os.Getenv("NEXUS_PROVIDER") == r.Provider && len(c.Messages) == 1 && c.Messages[0].Role == "user" && len(c.Messages[0].Content) <= 512
+		if r.Project != 1 || c.Max > 32 || (!smoke && !manual) {
+			return nil, denied
+		}
+		switch r.Provider {
+		case "openai":
+			if r.Model != "gpt-4.1-mini" {
+				return nil, denied
+			}
+			endpoint = "https://api.openai.com/v1/chat/completions"
+			key = os.Getenv("OPENAI_API_KEY")
+			delete(body, "max_tokens")
+			body["max_completion_tokens"] = c.Max
+		case "bailian":
+			u, err := url.Parse(os.Getenv("BAILIAN_BASE_URL"))
+			if r.Model != "qwen-plus" || err != nil || u.Scheme != "https" || u.User != nil || u.Path != "/compatible-mode/v1" || u.Host != u.Hostname() || !bailianHost.MatchString(u.Host) {
+				return nil, denied
+			}
+			endpoint = "https://" + u.Host + "/compatible-mode/v1/chat/completions"
+			key = os.Getenv("DASHSCOPE_API_KEY")
+		default:
+			return nil, denied
+		}
+		if key == "" || paid.Add(1) > 2 {
+			return nil, denied
+		}
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	return req, nil
+}

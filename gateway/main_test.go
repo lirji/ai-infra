@@ -1,0 +1,120 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fixture(t *testing.T, provider, model string) {
+	dir = t.TempDir()
+	paid.Store(0)
+	current.Store(&Snapshot{Version: 5, Until: time.Now().Unix() + 100, Routes: []Route{{1, 1, provider, model}}, Keys: []Key{{ID: "test", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte("test"))), Project: 1, Expires: time.Now().Add(time.Hour)}}})
+}
+func simulate(stream bool) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":"nexus-chat","stream":%v,"max_tokens":32,"messages":[{"role":"user","content":"请只回复 OK"}]}`, stream)))
+	r.Header.Set("Authorization", "Bearer test")
+	w := httptest.NewRecorder()
+	infer(w, r)
+	return w
+}
+func TestExpiry(t *testing.T) {
+	fixture(t, "mock", "mock-chat")
+	current.Load().Until = 0
+	if simulate(false).Code != 503 {
+		t.Fatal("expired snapshot")
+	}
+}
+func TestRecovery(t *testing.T) {
+	fixture(t, "mock", "mock-chat")
+	e := Event{ID: "one", Outcome: "UNKNOWN"}
+	if save(e, ".started") != nil {
+		t.Fatal("write")
+	}
+	e.ID = "two"
+	e.Outcome = "SUCCEEDED"
+	if finish(e) != nil || recoverEvents() != nil {
+		t.Fatal("recover")
+	}
+	seen := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var x Event
+		json.NewDecoder(r.Body).Decode(&x)
+		seen[x.ID] = x.Outcome
+	}))
+	defer srv.Close()
+	old := control
+	control = srv.URL + "/"
+	defer func() { control = old }()
+	replay()
+	replay()
+	if seen["one"] != "UNKNOWN" || seen["two"] != "SUCCEEDED" {
+		t.Fatal(seen)
+	}
+	dir = filepath.Join(dir, "missing")
+	if simulate(false).Code != 503 {
+		t.Fatal("storage must fail closed")
+	}
+}
+func TestProviders(t *testing.T) {
+	for _, v := range []struct{ p, m, k, limit string }{{"openai", "gpt-4.1-mini", "OPENAI_API_KEY", "max_completion_tokens"}, {"bailian", "qwen-plus", "DASHSCOPE_API_KEY", "max_tokens"}} {
+		fixture(t, v.p, v.m)
+		t.Setenv("NEXUS_PROVIDER", "")
+		t.Setenv("NEXUS_SMOKE", "")
+		if simulate(true).Code != 503 {
+			t.Fatal("disabled")
+		}
+		t.Setenv("NEXUS_SMOKE", v.p)
+		t.Setenv(v.k, "fixture")
+		t.Setenv("BAILIAN_BASE_URL", "https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")
+		c := Chat{Max: 32, Stream: true, Messages: []Message{{"user", "请只回复 OK"}}}
+		for i := 0; i < 3; i++ {
+			req, err := request(context.Background(), current.Load().Routes[0], c)
+			if i == 2 {
+				if err == nil {
+					t.Fatal("budget")
+				}
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(req.Body)
+			if !bytes.Contains(body, []byte(v.limit)) || req.URL.Scheme != "https" || req.Header.Get("Authorization") != "Bearer fixture" {
+				t.Fatal(v.p)
+			}
+		}
+	}
+}
+
+// 独立进程中的真实冒烟。只有显式选择渠道后才允许固定两条测试请求。
+func TestLive(t *testing.T) {
+	p := os.Getenv("NEXUS_SMOKE")
+	model := map[string]string{"openai": "gpt-4.1-mini", "bailian": "qwen-plus"}[p]
+	if model == "" {
+		t.Skip("offline")
+	}
+	fixture(t, p, model)
+	upstream.Transport.(*http.Transport).ResponseHeaderTimeout = 20 * time.Second
+	modes := []bool{false, true}
+	if os.Getenv("NEXUS_STREAM_ONLY") == "1" {
+		modes = []bool{true}
+	}
+	for _, stream := range modes {
+		w := simulate(stream)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), alias) || stream && !strings.Contains(w.Body.String(), "[DONE]") {
+			t.Fatalf("provider=%s stream=%v status=%d", p, stream, w.Code)
+		}
+		t.Logf("provider=%s model=%s stream=%v status=%d", p, model, stream, w.Code)
+	}
+}

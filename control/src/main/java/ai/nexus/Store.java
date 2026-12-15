@@ -1,0 +1,28 @@
+package ai.nexus;
+import java.util.*;
+import org.apache.ibatis.annotations.Mapper;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.annotation.*;
+
+/** 对所有写入显式传入项目范围，避免通用更新绕过版本检查。 */
+@Mapper
+public interface Store extends BaseMapper<Store.Project> {
+    @TableName("project")
+    class Project { @TableId public Integer id; public String tenant,name; public Long revision; }
+    List<Map<String,Object>> routes();
+    List<Map<String,Object>> keys(int p);
+    List<Map<String,Object>> models(int p);
+    List<Map<String,Object>> history(int p);
+    List<Map<String,Object>> usage(int p,int offset);
+    Map<String,Object> totals(int p);
+    Map<String,Object> policy();
+    int register(int p,String provider,String model,String id);
+    int issue(int p,String digest,String label,String id,int hours);
+    int revoke(int p,String id);
+    int cas(int p,long expected);
+    int publish(int p,long rev,String id,String idem);
+    Map<String,Object> previous(int p,String idem);
+    long change(int p,String actor,String action,String target);
+    int ack(long version);
+    int ingest(Map<String,Object> event);
+}

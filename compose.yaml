@@ -1,0 +1,22 @@
+name: nexusai
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: nexus
+      POSTGRES_USER: nexus
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?required}
+    ports: ["127.0.0.1:19432:5432"]
+    volumes: ["pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U nexus -d nexus"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  pg: {}
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${NEXUS_SUBNET:-10.219.93.0/24}

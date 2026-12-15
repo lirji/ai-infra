@@ -1,0 +1,320 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+var slots = make(chan struct{}, 8)
+var rejected, completed, cancelled, failed, unknown, storeErrors atomic.Int64
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+func fail(w http.ResponseWriter, status int, code string) {
+	rejected.Add(1)
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": http.StatusText(status), "type": "gateway_error"}})
+}
+
+func resolve(s *Snapshot, h string) (Key, Route, bool) {
+	if strings.HasPrefix(h, "Bearer ") {
+		sum := sha256.Sum256([]byte(h[7:]))
+		for _, k := range s.Keys {
+			if k.Digest == hex.EncodeToString(sum[:]) && k.Expires.After(time.Now()) {
+				for _, r := range s.Routes {
+					if r.Project == k.Project {
+						return k, r, true
+					}
+				}
+			}
+		}
+	}
+	return Key{}, Route{}, false
+}
+
+// 解析上游独立用量帧，缺少计数时保留未知。
+func normalize(b []byte, e *Event, start time.Time) ([]byte, bool, error) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(b, &m) != nil || m["choices"] == nil {
+		return nil, false, errors.New("非法响应")
+	}
+	var choices []struct {
+		Delta   Message
+		Message Message
+	}
+	if json.Unmarshal(m["choices"], &choices) != nil {
+		return nil, false, errors.New("非法选项")
+	}
+	if len(choices) > 0 && (choices[0].Delta.Content != "" || choices[0].Message.Content != "") && e.First == nil {
+		t := time.Since(start).Milliseconds()
+		e.First = &t
+	}
+	var u struct {
+		Input  *int `json:"prompt_tokens"`
+		Output *int `json:"completion_tokens"`
+	}
+	if json.Unmarshal(m["usage"], &u) == nil && u.Input != nil && u.Output != nil && *u.Input >= 0 && *u.Output >= 0 {
+		e.Input = u.Input
+		e.Output = u.Output
+	}
+	m["model"], _ = json.Marshal(alias)
+	out, err := json.Marshal(m)
+	return out, len(choices) == 0, err
+}
+
+// SSE 按空行分帧，直到真正收到结束标志才写成功。
+func proxy(w http.ResponseWriter, resp *http.Response, c Chat, e *Event, start time.Time) (bool, bool) {
+	if !c.Stream {
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		if err != nil {
+			return false, false
+		}
+		out, empty, err := normalize(b, e, start)
+		if err != nil || empty {
+			return false, false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, err = w.Write(out)
+		return true, err == nil
+	}
+	s := bufio.NewScanner(resp.Body)
+	s.Buffer(make([]byte, 4096), 1<<20)
+	var data []byte
+	sent := false
+	for s.Scan() {
+		line := s.Bytes()
+		if bytes.HasPrefix(line, []byte("data:")) {
+			if len(data) > 0 {
+				data = append(data, '\n')
+			}
+			data = append(data, bytes.TrimSpace(line[5:])...)
+			if len(data) > 1<<20 {
+				return sent, false
+			}
+		}
+		if len(line) != 0 || len(data) == 0 {
+			continue
+		}
+		done := string(data) == "[DONE]"
+		if !done {
+			out, empty, err := normalize(data, e, start)
+			if err != nil {
+				return sent, false
+			}
+			if empty && !c.Options.Include {
+				data = nil
+				continue
+			}
+			data = out
+		}
+		if !sent {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		sent = true
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			return true, false
+		}
+		if http.NewResponseController(w).Flush() != nil {
+			return true, false
+		}
+		if done {
+			return true, true
+		}
+		data = nil
+	}
+	return sent, false
+}
+func infer(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	id := make([]byte, 16)
+	rand.Read(id)
+	rid := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+	w.Header().Set("X-Request-Id", rid)
+	s := current.Load()
+	if s == nil || s.Until <= start.Unix() {
+		fail(w, 503, "policy_unavailable")
+		return
+	}
+	k, route, ok := resolve(s, r.Header.Get("Authorization"))
+	if !ok {
+		fail(w, 401, "invalid_key")
+		return
+	}
+	if hint := r.Header.Get("X-Expected-Project"); hint != "" && hint != fmt.Sprint(k.Project) {
+		fail(w, 403, "scope_denied")
+		return
+	}
+	if r.URL.Path == "/v1/models" {
+		writeJSON(w, 200, map[string]any{"object": "list", "data": []any{map[string]string{"id": alias, "object": "model"}}})
+		return
+	}
+	var c Chat
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		fail(w, 413, "payload_too_large")
+		return
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&c) != nil || dec.Decode(new(any)) != io.EOF || len(c.Messages) == 0 || c.Max < 0 || c.Max > 2048 {
+		fail(w, 400, "invalid_request")
+		return
+	}
+	for _, m := range c.Messages {
+		if (m.Role != "user" && m.Role != "assistant" && m.Role != "system") || m.Content == "" {
+			fail(w, 400, "invalid_request")
+			return
+		}
+	}
+	if c.Model != alias {
+		fail(w, 404, "model_not_found")
+		return
+	}
+	if c.Max == 0 {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || fields["max_tokens"] != nil {
+			fail(w, 400, "invalid_request")
+			return
+		}
+		c.Max = 128
+	}
+	// 读取慢请求体后重新取授权，避免跨越吊销窗口。
+	s = current.Load()
+	if s.Until <= time.Now().Unix() {
+		fail(w, 503, "policy_unavailable")
+		return
+	}
+	k, route, ok = resolve(s, r.Header.Get("Authorization"))
+	if !ok {
+		fail(w, 401, "invalid_key")
+		return
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	default:
+		fail(w, 429, "gateway_concurrency_limit")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	req, err := request(ctx, route, c)
+	if err != nil {
+		fail(w, 503, "provider_disabled")
+		return
+	}
+	e := Event{ID: rid, Key: k.ID, Project: k.Project, Revision: route.Revision, Outcome: "UNKNOWN"}
+	if backlog.Load() > 10000 || save(e, ".started") != nil {
+		storeErrors.Add(1)
+		fail(w, 503, "storage_unavailable")
+		return
+	}
+	e.Outcome = "FAILED"
+	defer func() {
+		if e.Outcome != "SUCCEEDED" && r.Context().Err() != nil {
+			e.Outcome = "CANCELLED"
+		}
+		switch e.Outcome {
+		case "SUCCEEDED":
+			completed.Add(1)
+		case "CANCELLED":
+			cancelled.Add(1)
+		default:
+			failed.Add(1)
+		}
+		if e.Input == nil {
+			unknown.Add(1)
+		}
+		e.Duration = time.Since(start).Milliseconds()
+		if err := finish(e); err != nil {
+			storeErrors.Add(1)
+			log.Print("终态待恢复 ", rid)
+		}
+		log.Printf("request=%s provider=%s result=%s duration_ms=%d", rid, route.Provider, e.Outcome, e.Duration)
+	}()
+	resp, err := upstream.Do(req)
+	if err != nil {
+		log.Printf("provider=%s transport=%T", route.Provider, err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			fail(w, 504, "upstream_timeout")
+		} else {
+			fail(w, 502, "upstream_error")
+		}
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		log.Printf("provider=%s upstream_status=%d", route.Provider, resp.StatusCode)
+		if resp.StatusCode == 429 {
+			fail(w, 429, "upstream_rate_limited")
+		} else {
+			fail(w, 502, "upstream_error")
+		}
+		return
+	}
+	sent, success := proxy(w, resp, c, &e, start)
+	if success {
+		e.Outcome = "SUCCEEDED"
+	} else if !sent {
+		fail(w, 502, "upstream_error")
+	}
+}
+func metrics(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	v := int64(0)
+	if s := current.Load(); s != nil && s.Until > time.Now().Unix() {
+		v = s.Version
+	}
+	for name, value := range map[string]int64{"active": int64(len(slots)), "completed_total": completed.Load(), "rejected_total": rejected.Load(), "cancelled_total": cancelled.Load(), "failed_total": failed.Load(), "unknown_total": unknown.Load(), "pending": backlog.Load(), "policy": v, "storage_errors_total": storeErrors.Load(), "conflicts_total": conflicts.Load()} {
+		fmt.Fprintf(w, "nexus_%s %d\n", name, value)
+	}
+}
+func main() {
+	if os.Getenv("NEXUS_PROVIDER") != "" {
+		upstream.Transport.(*http.Transport).ResponseHeaderTimeout = 20 * time.Second
+	}
+	if os.Getenv("CONTROL_SERVICE_TOKEN") == "" {
+		log.Fatal("缺少服务令牌")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		log.Fatal(err)
+	}
+	if err := recoverEvents(); err != nil {
+		log.Fatal(err)
+	}
+	go func() {
+		for {
+			refresh()
+			time.Sleep(2 * time.Second)
+		}
+	}()
+	go func() {
+		for {
+			replay()
+			time.Sleep(400 * time.Millisecond)
+		}
+	}()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", metrics)
+	mux.HandleFunc("GET /v1/models", infer)
+	mux.HandleFunc("POST /v1/chat/completions", infer)
+	server := http.Server{Addr: "127.0.0.1:19102", Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second}
+	log.Fatal(server.ListenAndServe())
+}

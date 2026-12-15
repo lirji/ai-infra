@@ -1,0 +1,185 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+type Route struct {
+	Project, Revision int
+	Provider, Model   string
+}
+type Key struct {
+	ID, Digest string
+	Project    int
+	Expires    time.Time
+}
+type Snapshot struct {
+	Version, Until int64
+	Routes         []Route
+	Keys           []Key
+}
+
+var current atomic.Pointer[Snapshot]
+var control = "http://127.0.0.1:19101/internal/v1/"
+var dir = ".local/events"
+var client = &http.Client{Timeout: 2 * time.Second, CheckRedirect: noRedirect}
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// 服务通道只访问本机控制面，不转发调用方身份。
+func internal(path string, body []byte, result any) int {
+	method := "GET"
+	if body != nil {
+		method = "POST"
+	}
+	req, err := http.NewRequest(method, control+path, bytes.NewReader(body))
+	if err != nil {
+		return 0
+	}
+	req.Header.Set("X-Service", os.Getenv("CONTROL_SERVICE_TOKEN"))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	if result != nil && resp.StatusCode == 200 {
+		if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(result) != nil {
+			return 0
+		}
+	}
+	return resp.StatusCode
+}
+func refresh() {
+	var s Snapshot
+	if internal("snapshots/current", nil, &s) != 200 || s.Until <= time.Now().Unix() || s.Version < 1 {
+		return
+	}
+	if old := current.Load(); old != nil && s.Version < old.Version {
+		return
+	}
+	for _, r := range s.Routes {
+		if r.Project <= 0 || r.Revision <= 0 || r.Model == "" {
+			return
+		}
+	}
+	current.Store(&s)
+	internal(fmt.Sprintf("snapshots/acks?version=%d", s.Version), []byte{}, nil)
+}
+
+type Event struct {
+	ID       string `json:"id"`
+	Key      string `json:"key"`
+	Project  int    `json:"project"`
+	Revision int    `json:"revision"`
+	Outcome  string `json:"outcome"`
+	Input    *int   `json:"input"`
+	Output   *int   `json:"output"`
+	Duration int64  `json:"duration"`
+	First    *int64 `json:"first"`
+}
+
+// 每次替换先同步文件再同步目录，避免读到半条记录。
+func save(e Event, ext string) error {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(dir, e.ID+ext)
+	f, err := os.OpenFile(dst+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(dst + ".tmp")
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(dst+".tmp", dst); err != nil {
+		return err
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// 终态覆盖原文件后原子改名。重启只补报未知结果，绝不重发推理。
+func finish(e Event) error {
+	if err := save(e, ".started"); err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(dir, e.ID+".started"), filepath.Join(dir, e.ID+".ready"))
+}
+func recoverEvents() error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, f := range entries {
+		if strings.HasSuffix(f.Name(), ".started") {
+			path := filepath.Join(dir, f.Name())
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			var e Event
+			if json.Unmarshal(b, &e) != nil || e.ID+".started" != f.Name() {
+				return errors.New("损坏的请求记录")
+			}
+			if err = finish(e); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var backlog, conflicts atomic.Int64
+
+func replay() {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	backlog.Store(int64(len(files)))
+	for _, f := range files {
+		if !strings.HasSuffix(f.Name(), ".ready") {
+			continue
+		}
+		path := filepath.Join(dir, f.Name())
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		switch internal("usage", b, nil) {
+		case 200:
+			os.Remove(path)
+		case 409:
+			conflicts.Add(1)
+			os.Rename(path, path+".conflict")
+			log.Print("用量冲突 ", f.Name())
+		default:
+			return
+		}
+	}
+}
