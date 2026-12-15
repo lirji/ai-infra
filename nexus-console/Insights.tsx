@@ -10,6 +10,7 @@ type Cost = {
   usd: number | null; saved: number | null;
 };
 type Sample = {
+  details?: string | null;
   run_id: string; variant: string; title: string; passed: boolean;
   dataset: string; created: string; duration_ms: number;
   estimated_usd: number | null; request_id: string | null; revision: number | null;
@@ -136,6 +137,8 @@ export function Insights({base,auth,path}:{base:string;auth:string;path:string})
   const headers={Authorization:auth,"X-Nexus":"console"};
   const q=useQuery({queryKey:["insights",base,days],refetchInterval:15000,
     queryFn:async ({signal})=>(await axios.get<Data>(base+"/insights",{params:{days},signal,headers,timeout:6000})).data});
+  const vector=useQuery({queryKey:["vector",base],enabled:path==="/cost",refetchInterval:15000,
+    queryFn:async ({signal})=>(await axios.get(base+"/vectors",{signal,headers,timeout:4000})).data});
   async function evaluate(){
     setBusy(true);
     try{
@@ -149,12 +152,21 @@ export function Insights({base,auth,path}:{base:string;auth:string;path:string})
   if(q.isError)return <Alert type="error" message="分析数据暂不可用" action={<Button onClick={()=>q.refetch()}>重试</Button>}/>;
   if(!q.data)return <Spin/>;
   const data=q.data;
-  if(path==="/cost")return <CostView data={data} days={days} change={setDays}/>;
+  if(path==="/cost")return <><CostView data={data} days={days} change={setDays}/>
+    <section><h2>向量缓存 · 独立计量</h2>
+    {vector.data?<><p>{vector.data.model} · {vector.data.online?"允许在线嵌入":"仅本地向量"} · 今日 {vector.data.tokens} Token · {usd(vector.data.nano/1e9)} · 待确认 {vector.data.reserved} Token</p>
+      <p>{vector.data.policy?"阈值 "+vector.data.policy.cutoff+" · 留出集命中 "+vector.data.policy.holdout.Hits+" / "+vector.data.policy.holdout.Pairs+" · 误命中 "+vector.data.policy.holdout.FalseHits:"未校准，回退到普通缓存"}</p>
+      <p>按 UTC 日单独限制 20,000 Token，不计入上方聊天费用。公开校准语料单独记账。</p></>:vector.isError?"向量服务暂不可用":"读取中…"}
+    </section></>;
   if(path==="/health")return <Health data={data} base={base} auth={auth}/>;
   const runs=Array.from(new Set(data.samples.map(s=>s.run_id)));
   const id=runs.includes(selected)?selected:runs[0];
   const rows=data.samples.filter(s=>s.run_id===id);
-  const real=rows[0]?.dataset==="openai-ok-v1";
+  const paper=rows[0]?.dataset==="infra-holdout-v1";
+  const real=paper||rows[0]?.dataset==="openai-ok-v1";
+  const grades=rows.map(s=>s.details?JSON.parse(s.details) as {valid:boolean;scores:boolean[]}:null);
+  const topics=["乘法","质数","集合传递","量词逻辑","进制转换","子集数量","抛币概率","小数比较","HTTP 状态","缓存新鲜度","幂等语义","租约过期"];
+
   return <>
     <section>
       <h2>评测任务 {data.admin && <Button type="primary" loading={busy} onClick={evaluate}>运行模拟评测</Button>}</h2>
@@ -165,7 +177,22 @@ export function Insights({base,auth,path}:{base:string;auth:string;path:string})
           return {value:run,label:row.dataset+" · "+new Date(row.created).toLocaleString("zh-CN")+" · "+run.slice(0,6)};
         })}/>}
     </section>
-    {!!id && <section>
+    {paper && <section>
+      <h2>独立判断题 · 质量与成本 <Tag>12 题</Tag></h2>
+      <p>每个模型一次普通请求，整卷格式不合格计零分。费用和耗时取自实际账本。单次小样本仅用于回归。</p>
+      <div className={css.compare}>
+       {rows.map((s,i)=>{
+         const score=grades[i]?.scores.filter(Boolean).length??0;
+         return <div key={s.variant}><b>{s.variant}</b><strong>{grades[i]?.valid?score+" / 12 · "+Math.round(score/12*100)+"%":"格式不合格 · 0 分"}</strong>
+          <small>{grades[i]?.valid?"格式通过":"内容无法判分"} · {s.duration_ms} ms · {usd(s.estimated_usd)}</small>
+          <small>每答对一题 {score&&s.estimated_usd!=null?usd(s.estimated_usd/score):"—"}</small>
+          <small style={{overflowWrap:"anywhere"}}>请求 {s.request_id}</small></div>
+       })}
+      </div>
+      <Table className={css.paper} pagination={false} size="small" rowKey="title" dataSource={topics.map((title,n)=>({title,n}))}
+        columns={[{title:"题目",dataIndex:"title"},...rows.map((s,i)=>({title:s.variant,render:(_:unknown,row:{n:number})=>!grades[i]?.valid?<Tag>无法判分</Tag>:grades[i]?.scores[row.n]?<Tag color="green">正确</Tag>:<Tag color="orange">未通过</Tag>}))]}/>
+    </section>}
+    {!!id && !paper && <section>
       <h2>{real?"OpenAI 固定短句":"输出长度对照"}<Tag>{rows[0].dataset}</Tag></h2>
       <p>{real?"两种模型各一条，分别为普通与流式请求。仅验证完整回复 OK，无法据此比较模型质量。":"短输出可能遗漏名称或句末标点。下表按同一套规则逐项核对。"}</p>
       <div className={css.compare}>

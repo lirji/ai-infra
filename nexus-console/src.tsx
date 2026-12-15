@@ -818,6 +818,7 @@ function Chat({
 }) {
   const [mode, setMode] = useState("流式");
   const [auto, setAuto] = useState(false);
+  const [vector,setVector]=useState(false);
   const [cache, setCache] = useState(false);
   const [text, input] = useState("你好"),
     [key, setKey] = useState(""),
@@ -840,7 +841,7 @@ function Chat({
           "X-Expected-Project": String(p),
           Authorization: "Bearer " + key,
           "X-Nexus-Route": auto ? "auto" : "default",
-          "X-Nexus-Cache": cache && mode === "单次" ? "semantic" : "off",
+          "X-Nexus-Cache": cache && mode === "单次" ? (vector?"vector":"semantic") : "off",
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -864,9 +865,11 @@ function Chat({
       if (mode === "单次") {
         const data = await resp.json();
         output(data.choices[0].message.content);
+        const sim=resp.headers.get("X-Vector-Similarity");
+        const tokens=resp.headers.get("X-Embedding-Tokens");
         const saved = resp.headers.get("X-Saved-Nanousd");
         setInfo(
-          routeInfo +
+          routeInfo + (sim?" · 向量相似度 "+sim:"")+(tokens?" · 嵌入 "+tokens+" Token":"")+(resp.headers.get("X-Cache-Source")==="fallback"?" · 向量未启用或不匹配":"") +
             (resp.headers.get("X-Nexus-Cache") === "hit"
               ? " · 缓存命中 · 节省 " +
                 resp.headers.get("X-Saved-Tokens") +
@@ -956,7 +959,9 @@ function Chat({
             语义缓存
           </Checkbox>
         )}
+        {mode==="单次"&&cache&&<Checkbox checked={vector} disabled={busy} onChange={e=>setVector(e.target.checked)}>向量匹配</Checkbox>}
       </Space>
+      {mode==="单次"&&cache&&vector&&<p>模拟模式仅用已校准的公开样本。试发“什么是连续批处理？”和“连续批处理是什么？”。启用在线嵌入时，符合条件的定义问句会发往 OpenAI 并单独计费。</p>}
       {auto && (
         <p>
           仅灰度候选组可按复杂度、成本与近期延迟选模。其他请求沿用固定版本。

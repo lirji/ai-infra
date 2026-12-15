@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Button, Input, Space, Tag, Typography } from "antd";
 
 const states: Record<string, string> = {
+  leased:"节点已领取",
   queued: "排队中",
   running: "推理中",
   succeeded: "已完成",
@@ -19,6 +20,7 @@ export function reason(code: string | null) {
   return code ? reasons[code] : "默认路由";
 }
 type Item = {
+  worker?:string;
   state: string;
   attempts: number;
   text?: string;
@@ -252,6 +254,7 @@ export function Batch({
               >
                 {i + 1} · {states[t.state]}
               </Tag>
+              {t.worker&&<Tag>{t.worker}</Tag>}
               {t.revision && (
                 <small>
                   v{t.revision} · {reason(t.reason || null)} · 第 {t.attempts}{" "}
