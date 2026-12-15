@@ -11,5 +11,9 @@ public interface InsightsMapper {
     List<Map<String,Object>> cases();
     List<Map<String,Object>> samples(int p);
     void save(int p,String run,String code,String variant,boolean passed,long duration);
+    /** 试卷和答案由版本化题库提供。 */
+    Map<String,String> paper();
+    /** 成本、时延和模型只取项目账本。 */
+    int grade(String run,String request,String model,boolean passed,String details);
     int record(String run,String request,String model,boolean passed);
 }

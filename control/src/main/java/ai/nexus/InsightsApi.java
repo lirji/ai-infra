@@ -126,4 +126,36 @@ public class InsightsApi {
         Api.require(data.record(run,c.mini().toString(),"gpt-4.1-mini",c.miniPass())==1 &&
             data.record(run,c.full().toString(),"gpt-4.1",c.fullPass())==1,HttpStatus.CONFLICT);
     }
+
+    /** 固定题库只下发问题，防止把答案拼进提示词。 */
+    @GetMapping("/internal/v1/paper")
+    public Map<String,String> paper(@RequestHeader("X-Service") String token){
+        Api.service(token);
+        return Map.of("prompt",data.paper().get("prompt"));
+    }
+
+    public record Sheet(UUID id,String answer,boolean stopped){}
+    public record Pair(Sheet mini,Sheet full){}
+
+    /** 两份答卷在同一事务中写入，错误模型、重复导入或跨项目请求均回滚。 */
+    @PostMapping("/internal/v1/paper")
+    @Transactional
+    public void comparePaper(@RequestHeader("X-Service") String token,@RequestBody Pair pair){
+        Api.service(token);
+        String run=UUID.randomUUID().toString();
+        String expected=data.paper().get("expected");
+        grade(run,pair.mini(),"gpt-4.1-mini",expected);
+        grade(run,pair.full(),"gpt-4.1",expected);
+    }
+
+    private void grade(String run,Sheet sheet,String model,String expected){
+        Api.require(sheet!=null && sheet.id()!=null && sheet.answer()!=null && sheet.answer().length()<=512,HttpStatus.BAD_REQUEST);
+        String answer=sheet.answer().strip();
+        boolean valid=sheet.stopped() && answer.matches("[TF]{"+expected.length()+"}");
+        var scores=json.createArrayNode();
+        for(int i=0;i<expected.length();i++)scores.add(valid && answer.charAt(i)==expected.charAt(i));
+        var detail=json.createObjectNode().put("valid",valid);
+        detail.set("scores",scores);
+        Api.require(data.grade(run,sheet.id().toString(),model,valid && answer.equals(expected),detail.toString())==1,HttpStatus.CONFLICT);
+    }
 }

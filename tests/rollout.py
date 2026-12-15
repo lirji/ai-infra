@@ -12,7 +12,7 @@ def bucket(project, item):
     return int.from_bytes(digest[:4], "big") % 100
 
 
-def run(live=False):
+def run(live=False,paper=False):
     project = 1 if live else 2
     provider = "openai" if live else "mock"
     def api(path="", body=None, status=200):
@@ -42,7 +42,7 @@ def run(live=False):
         return rev
     try:
         for _ in range(6):
-            issued.append(api("/keys",dict(label="灰度路由验证",hours=1)))
+            issued.append(api("/keys",dict(label="独立试卷验证" if paper else "灰度路由验证",hours=1)))
             if bucket(project,issued[0]) != bucket(project,issued[-1]):
                 break
         low,high = sorted([issued[0],issued[-1]],key=lambda k:bucket(project,k))
@@ -59,6 +59,31 @@ def run(live=False):
                       headers={"X-Service":os.environ["CONTROL_SERVICE_TOKEN"]})
         assert next(x for x in legacy["routes"] if x["project"]==project)["revision"]==old
 
+        if paper:
+            endpoint="http://127.0.0.1:19101/internal/v1/paper"
+            headers={"X-Service":os.environ["CONTROL_SERVICE_TOKEN"]}
+            prompt=call(endpoint,headers=headers)["prompt"]
+            assert len(prompt.encode())<=512
+            def exam(item):
+                payload=dict(model="nexus-chat",max_tokens=32,messages=[dict(role="user",content=prompt)])
+                import urllib.request
+                req=urllib.request.Request(gateway+"chat/completions",json.dumps(payload).encode(),
+                    {"Authorization":"Bearer "+item["secret"],"Content-Type":"application/json"})
+                with urllib.request.urlopen(req,timeout=35) as res:
+                    choice=json.load(res)["choices"][0]
+                    rid=res.headers["X-Request-Id"]
+                wait(lambda:api("?trace="+rid)["usage"])
+                return dict(id=rid,answer=choice["message"]["content"],stopped=choice["finish_reason"]=="stop")
+            pair=dict(mini=exam(high),full=exam(low))
+            call(endpoint,dict(pair,full=pair["mini"]),headers,409)
+            call(endpoint,pair,headers)
+            call(endpoint,pair,headers,409)
+            rows=[x for x in api("/insights")["samples"] if x["request_id"] in [pair["mini"]["id"],pair["full"]["id"]]]
+            assert len(rows)==2
+            for x in rows:
+                detail=json.loads(x["details"])
+                print(x["variant"],sum(detail["scores"]),"/12",detail["valid"],x["duration_ms"],x["estimated_usd"])
+            return
         def send(key, expected, fail=False, reason=None):
             stream = expected==rev
             payload = dict(model="nexus-chat",stream=stream,max_tokens=32,
@@ -139,4 +164,4 @@ def run(live=False):
 
 
 if __name__=="__main__":
-    run(sys.argv[1:]==["--openai"])
+    run(sys.argv[1:] in (["--openai"],["--paper"]),sys.argv[1:]==["--paper"])

@@ -27,7 +27,7 @@
     select * from evaluation_case where dataset='mock-format-v1' order by code
   </select>
   <select id="samples" resultType="map">
-    select e.run_id,e.dataset,e.code,c.title,e.variant,e.passed,e.duration_ms,e.created,e.request_id,
+    select e.run_id,e.dataset,e.code,c.title,e.variant,e.passed,e.details::text as details,e.duration_ms,e.created,e.request_id,
       u.estimated_usd,u.revision
     from evaluation_sample e join evaluation_case c using(dataset,code)
     left join usage_estimate u on u.id=e.request_id and u.project=e.project
@@ -46,6 +46,17 @@
     from usage_estimate u join api_key k on k.id=u.key_id and k.project=u.project
     where u.project=1 and u.id=#{request}::uuid and u.provider='openai' and u.model=#{model}
       and u.outcome='SUCCEEDED' and k.label='灰度路由验证' and u.created>now()-interval '10 minutes'
+    on conflict do nothing
+  </insert>
+  <select id="paper" resultType="map">
+    select prompt,expected from evaluation_case where dataset='infra-holdout-v1' and code='paper'
+  </select>
+  <insert id="grade">
+    insert into evaluation_sample(project,run_id,dataset,code,variant,passed,duration_ms,request_id,details)
+    select u.project,#{run}::uuid,'infra-holdout-v1','paper',u.model,#{passed},u.duration_ms,u.id,#{details}::jsonb
+    from usage_estimate u join api_key k on k.id=u.key_id and k.project=u.project
+    where u.project=1 and u.id=#{request}::uuid and u.provider='openai' and u.model=#{model}
+      and u.outcome='SUCCEEDED' and k.label='独立试卷验证' and u.created>now()-interval '10 minutes'
     on conflict do nothing
   </insert>
 </mapper>
