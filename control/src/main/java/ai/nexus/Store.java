@@ -13,7 +13,7 @@ public interface Store extends BaseMapper<Store.Project> {
     List<Map<String,Object>> keys(int p);
     List<Map<String,Object>> models(int p);
     List<Map<String,Object>> history(int p);
-    List<Map<String,Object>> usage(int p,int offset);
+    List<Map<String,Object>> usage(int p,int offset,String trace);
     Map<String,Object> totals(int p);
     Map<String,Object> policy();
     int register(int p,String provider,String model,String id);

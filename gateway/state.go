@@ -80,16 +80,23 @@ func refresh() {
 }
 
 type Event struct {
-	ID       string `json:"id"`
-	Key      string `json:"key"`
-	Project  int    `json:"project"`
-	Revision int    `json:"revision"`
-	Outcome  string `json:"outcome"`
-	Input    *int   `json:"input"`
-	Output   *int   `json:"output"`
-	Cached   *int   `json:"cached,omitempty"`
-	Duration int64  `json:"duration"`
-	First    *int64 `json:"first"`
+	Trace     string `json:"trace_id,omitempty"`
+	Strategy  string `json:"strategy,omitempty"`
+	Replica   int    `json:"replica,omitempty"`
+	Queue     *int64 `json:"queue_ms,omitempty"`
+	Admission *int64 `json:"admission_ms,omitempty"`
+	Header    *int64 `json:"header_ms,omitempty"`
+	Status    int    `json:"upstream_status,omitempty"`
+	ID        string `json:"id"`
+	Key       string `json:"key"`
+	Project   int    `json:"project"`
+	Revision  int    `json:"revision"`
+	Outcome   string `json:"outcome"`
+	Input     *int   `json:"input"`
+	Output    *int   `json:"output"`
+	Cached    *int   `json:"cached,omitempty"`
+	Duration  int64  `json:"duration"`
+	First     *int64 `json:"first"`
 }
 
 // 每次替换先同步文件再同步目录，避免读到半条记录。

@@ -39,6 +39,9 @@ def run():
             assert row["outcome"] == "SUCCEEDED" and row["provider"] == "openai"
             inp, cached, out = row["input_tokens"], row["cached_tokens"], row["output_tokens"]
             assert 0 <= cached <= inp
+            assert row["strategy"]=="direct" and row["upstream_status"]==200
+            assert len(row["trace_id"])==32 and row["admission_ms"]>=0
+            assert row["header_ms"]>=0 and row["queue_ms"]>=0
             expected = Decimal(4*inp - 3*cached + 16*out) / 10000000
             assert Decimal(str(row["estimated_usd"])) == expected
             print("stream", stream, "input/cache/output", inp, cached, out, "USD", expected, flush=True)

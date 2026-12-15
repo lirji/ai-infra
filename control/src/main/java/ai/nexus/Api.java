@@ -35,12 +35,13 @@ public class Api {
     /** 工作区数据在同一快照内读取，不下发验证摘要。 */
     @GetMapping("/admin/v1/projects/{p}")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public Map<String,Object> workspace(Principal user,@PathVariable int p,@RequestParam(defaultValue="0") int page){
+    public Map<String,Object> workspace(Principal user,@PathVariable int p,@RequestParam(defaultValue="0") int page,@RequestParam(required=false) String trace){
         access(user,p);
+        require(trace==null || trace.matches("[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"),HttpStatus.BAD_REQUEST);
         require(page>=0 && page<=1000000,HttpStatus.BAD_REQUEST);
         return Map.of("enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",db.selectList(null).stream().filter(x->x.id==2 || user.getName().equals("admin")).toList(),
           "models",db.models(p),"keys",db.keys(p),"history",db.history(p),"policy",db.policy(),
-          "usage",db.usage(p,page*20),"totals",db.totals(p));
+          "usage",db.usage(p,page*20,trace),"totals",db.totals(p));
     }
 
     record Issue(String label,int hours){}

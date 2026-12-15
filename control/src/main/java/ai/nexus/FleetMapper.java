@@ -8,9 +8,9 @@ import org.apache.ibatis.annotations.Mapper;
 public interface FleetMapper {
     Map<String,Object> settings(int p);
     List<Map<String,Object>> policies();
-    int update(int p,String strategy,int a,int b,int c,int rpm,int tpm,int parallel,boolean strict,long generation);
+    int update(int p,String strategy,int a,int b,int c,int rpm,int tpm,int parallel,boolean strict,long generation,java.math.BigDecimal cap);
     Integer lock(int p);
-    int acquire(String id,int p,int budget,long generation);
+    int acquire(String id,int p,int budget,long generation,int revision,int output);
     int settle(String id,int p,Integer actual);
     int save(String id,int p,String actor,String result);
     List<Map<String,Object>> runs(int p);

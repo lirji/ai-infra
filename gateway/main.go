@@ -155,6 +155,8 @@ func infer(w http.ResponseWriter, r *http.Request) {
 	rand.Read(id)
 	rid := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 	w.Header().Set("X-Request-Id", rid)
+	trace, parent := traceContext(r.Header.Get("traceparent"))
+	w.Header().Set("X-Trace-Id", trace)
 	s := current.Load()
 	if s == nil || s.Until <= start.Unix() {
 		fail(w, 503, "policy_unavailable")
@@ -214,11 +216,13 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid_key")
 		return
 	}
+	queued := time.Now()
 	if !gate.enter(r.Context(), k.Project) {
 		fail(w, 429, "gateway_concurrency_limit")
 		return
 	}
 	defer gate.release()
+	queueMS := time.Since(queued).Milliseconds()
 	if s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) {
 		fail(w, 503, "policy_unavailable")
 		return
@@ -229,26 +233,42 @@ func infer(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	outcome := neutral
+	if route.Provider != "mock" {
+		release := permit(route.Provider)
+		if release == nil {
+			blocked.Add(1)
+			w.Header().Set("Retry-After", "15")
+			fail(w, 503, "circuit_open")
+			return
+		}
+		defer func() { release(outcome) }()
+	}
 	req, err := request(ctx, route, c)
 	if err != nil {
 		fail(w, 503, "provider_disabled")
 		return
 	}
-	e := Event{ID: rid, Key: k.ID, Project: k.Project, Revision: route.Revision, Outcome: "UNKNOWN"}
+	req.Header.Set("traceparent", parent)
+	e := Event{Trace: trace, Queue: &queueMS, Strategy: "direct", ID: rid, Key: k.ID, Project: k.Project, Revision: route.Revision, Outcome: "UNKNOWN"}
 	if backlog.Load() > 10000 || save(e, ".started") != nil {
 		storeErrors.Add(1)
 		fail(w, 503, "storage_unavailable")
 		return
 	}
+	admit := time.Now()
 	if status := reserve(rules, c, route, rid); status != 200 {
 		os.Remove(dir + "/" + rid + ".started")
 		if status == 429 {
+			quotaDenied.Add(1)
 			fail(w, 429, "quota_exhausted")
 		} else {
 			fail(w, 503, "quota_unavailable")
 		}
 		return
 	}
+	ms := time.Since(admit).Milliseconds()
+	e.Admission = &ms
 	e.Outcome = "FAILED"
 	defer func() {
 		if e.Outcome != "SUCCEEDED" && r.Context().Err() != nil {
@@ -270,20 +290,30 @@ func infer(w http.ResponseWriter, r *http.Request) {
 			storeErrors.Add(1)
 			log.Print("终态待恢复 ", rid)
 		}
-		log.Printf("request=%s provider=%s result=%s duration_ms=%d", rid, route.Provider, e.Outcome, e.Duration)
+		log.Printf("request=%s trace=%s provider=%s result=%s duration_ms=%d", rid, trace, route.Provider, e.Outcome, e.Duration)
 	}()
 	if route.Provider == "mock" && len(s.Rules) > 0 {
-		i, done := pool.pick(rules, c)
+		e.Strategy = rules.Strategy
+		i, done := pool.selectNode(rules, c)
 		if i < 0 {
+			noReplica.Add(1)
 			fail(w, 503, "no_replica")
 			return
 		}
-		defer func() { done(e.Outcome == "SUCCEEDED") }()
+		e.Replica = i + 1
+		defer func() { done(outcome) }()
 		req.URL, _ = req.URL.Parse(urls[i])
 		w.Header().Set("X-Replica", fmt.Sprint(i+1))
 	}
+	sentAt := time.Now()
+	defer func() {
+		if r.Context().Err() != nil && outcome != healthy {
+			outcome = neutral
+		}
+	}()
 	resp, err := upstream.Do(req)
 	if err != nil {
+		outcome = fault
 		log.Printf("provider=%s transport=%T", route.Provider, err)
 		if errors.Is(err, context.DeadlineExceeded) {
 			fail(w, 504, "upstream_timeout")
@@ -293,6 +323,15 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	headerMS := time.Since(sentAt).Milliseconds()
+	e.Header = &headerMS
+	e.Status = resp.StatusCode
+	if resp.StatusCode >= 500 {
+		outcome = fault
+	}
+	if resp.StatusCode == 429 {
+		outcome = limited
+	}
 	if resp.StatusCode != 200 {
 		log.Printf("provider=%s upstream_status=%d", route.Provider, resp.StatusCode)
 		if resp.StatusCode == 429 {
@@ -303,7 +342,9 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sent, success := proxy(w, resp, c, &e, start)
+	outcome = fault
 	if success {
+		outcome = healthy
 		e.Outcome = "SUCCEEDED"
 	} else if !sent {
 		fail(w, 502, "upstream_error")
@@ -315,7 +356,22 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 	if s := current.Load(); s != nil && s.Until > time.Now().Unix() {
 		v = s.Version
 	}
-	for name, value := range map[string]int64{"active": int64(gate.count()), "completed_total": completed.Load(), "rejected_total": rejected.Load(), "cancelled_total": cancelled.Load(), "failed_total": failed.Load(), "unknown_total": unknown.Load(), "pending": backlog.Load(), "policy": v, "storage_errors_total": storeErrors.Load(), "conflicts_total": conflicts.Load()} {
+	for name, value := range map[string]int64{
+		"no_replica_total":      noReplica.Load(),
+		"circuit_open_total":    opens.Load(),
+		"circuit_blocked_total": blocked.Load(),
+		"quota_denied_total":    quotaDenied.Load(),
+		"active":                int64(gate.count()),
+		"completed_total":       completed.Load(),
+		"rejected_total":        rejected.Load(),
+		"cancelled_total":       cancelled.Load(),
+		"failed_total":          failed.Load(),
+		"unknown_total":         unknown.Load(),
+		"pending":               backlog.Load(),
+		"policy":                v,
+		"storage_errors_total":  storeErrors.Load(),
+		"conflicts_total":       conflicts.Load(),
+	} {
 		fmt.Fprintf(w, "nexus_%s %d\n", name, value)
 	}
 }

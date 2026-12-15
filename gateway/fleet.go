@@ -33,10 +33,13 @@ func (s *Snapshot) rules(p int) Rules {
 }
 
 type Node struct {
-	ID      int    `json:"id"`
-	Healthy bool   `json:"healthy"`
-	Active  int    `json:"active"`
-	Calls   uint64 `json:"calls"`
+	Circuit  string  `json:"circuit"`
+	Latency  float64 `json:"latency_ms"`
+	Failures int     `json:"failures"`
+	ID       int     `json:"id"`
+	Healthy  bool    `json:"healthy"`
+	Active   int     `json:"active"`
+	Calls    uint64  `json:"calls"`
 }
 type affinity struct {
 	index int
@@ -44,9 +47,10 @@ type affinity struct {
 }
 type Pool struct {
 	sync.Mutex
-	nodes   [3]Node
-	cursors map[int][3]int
-	cache   map[[32]byte]affinity
+	nodes    [3]Node
+	breakers [3]breaker
+	cursors  map[int][3]int
+	cache    map[[32]byte]affinity
 }
 
 var pool = newPool()
@@ -61,7 +65,16 @@ func newPool() *Pool {
 
 var urls = [3]string{mockURL, "http://127.0.0.1:19107/v1/chat/completions", "http://127.0.0.1:19108/v1/chat/completions"}
 
-func (p *Pool) view() [3]Node        { p.Lock(); defer p.Unlock(); return p.nodes }
+func (p *Pool) view() [3]Node {
+	p.Lock()
+	defer p.Unlock()
+	nodes := p.nodes
+	for i := range nodes {
+		nodes[i].Circuit = p.breakers[i].state(time.Now())
+		nodes[i].Failures = p.breakers[i].failures
+	}
+	return nodes
+}
 func (p *Pool) health(i int, h bool) { p.Lock(); p.nodes[i].Healthy = h; p.Unlock() }
 func probe(i int) {
 	client := http.Client{Timeout: 500 * time.Millisecond, CheckRedirect: noRedirect}
@@ -78,14 +91,31 @@ func probe(i int) {
 
 // 平滑加权轮询打破同负载平局。亲和只用项目内短期摘要，远端排队时主动放弃。
 func (p *Pool) pick(r Rules, c Chat) (int, func(bool)) {
+	i, end := p.selectNode(r, c)
+	if i < 0 {
+		return -1, nil
+	}
+	return i, func(ok bool) {
+		if ok {
+			end(healthy)
+		} else {
+			end(fault)
+		}
+	}
+}
+
+// 自适应得分结合平滑响应耗时、权重和在途量，未采样实例使用统一先验。
+func (p *Pool) selectNode(r Rules, c Chat) (int, func(result)) {
 	p.Lock()
 	defer p.Unlock()
+	now := time.Now()
 	weights := [3]int{r.A, r.B, r.C}
 	score := p.cursors[r.Project]
 	best, total := -1, 0
 	for i, n := range p.nodes {
 		w := weights[i]
-		if !n.Healthy || w <= 0 {
+		if !n.Healthy || w <= 0 || !p.breakers[i].ready(now) {
+			weights[i] = 0
 			score[i] = 0
 			continue
 		}
@@ -100,7 +130,24 @@ func (p *Pool) pick(r Rules, c Chat) (int, func(bool)) {
 	}
 	score[best] -= total
 	p.cursors[r.Project] = score
-	if r.Strategy != "round" {
+	if r.Strategy == "adaptive" {
+		cost := func(i int) float64 {
+			n := p.nodes[i]
+			latency := n.Latency
+			if latency == 0 {
+				latency = 10
+			}
+			return float64(n.Active+1) * max(1, latency) / float64(weights[i])
+		}
+		// 每个副本定期获得一个观测机会，避免一次慢请求永久饿死。
+		if (p.nodes[0].Calls+p.nodes[1].Calls+p.nodes[2].Calls)%10 != 0 {
+			for i, w := range weights {
+				if w > 0 && cost(i) < cost(best) {
+					best = i
+				}
+			}
+		}
+	} else if r.Strategy != "round" {
 		for i, n := range p.nodes {
 			if n.Healthy && weights[i] > 0 && n.Active*weights[best] < p.nodes[best].Active*weights[i] {
 				best = i
@@ -123,11 +170,22 @@ func (p *Pool) pick(r Rules, c Chat) (int, func(bool)) {
 	}
 	p.nodes[best].Active++
 	p.nodes[best].Calls++
-	return best, func(success bool) {
+	epoch := p.breakers[best].begin()
+	return best, func(outcome result) {
 		p.Lock()
 		defer p.Unlock()
 		p.nodes[best].Active--
-		if success && r.Strategy == "prefix" {
+		p.breakers[best].complete(epoch, outcome, time.Now())
+		if outcome == healthy {
+			elapsed := float64(time.Since(now).Microseconds()) / 1000
+			n := &p.nodes[best]
+			if n.Latency == 0 {
+				n.Latency = elapsed
+			} else {
+				n.Latency = 0.8*n.Latency + 0.2*elapsed
+			}
+		}
+		if outcome == healthy && r.Strategy == "prefix" {
 			if len(p.cache) >= 1024 {
 				clear(p.cache)
 			}
@@ -138,8 +196,11 @@ func (p *Pool) pick(r Rules, c Chat) (int, func(bool)) {
 
 // 共享准入先按消息字节上界和输出预算预留。模拟引擎输入固定为 8。
 func reserve(r Rules, c Chat, route Route, id string) int {
-	if !r.Strict {
+	if !r.Strict && route.Provider != "openai" {
 		return 200
+	}
+	if route.Provider == "openai" && r.Generation == 0 {
+		return 503
 	}
 	budget := c.Max + 8
 	if route.Provider != "mock" {
@@ -147,7 +208,7 @@ func reserve(r Rules, c Chat, route Route, id string) int {
 			budget += len(m.Content) + 16
 		}
 	}
-	b, _ := json.Marshal(map[string]any{"project": r.Project, "id": id, "budget": budget, "generation": r.Generation})
+	b, _ := json.Marshal(map[string]any{"project": r.Project, "id": id, "budget": budget, "generation": r.Generation, "revision": route.Revision, "output": c.Max})
 	return internal("reserve", b, nil)
 }
 
@@ -264,7 +325,7 @@ func experiment(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3500*time.Millisecond)
 	defer cancel()
 	results := []any{}
-	for _, strategy := range []string{"round", "least", "prefix"} {
+	for _, strategy := range []string{"round", "least", "prefix", "adaptive"} {
 		local := newPool()
 		for i, n := range pool.view() {
 			local.health(i, n.Healthy)
@@ -290,6 +351,14 @@ func experiment(w http.ResponseWriter, r *http.Request) {
 					}
 					req.URL, _ = req.URL.Parse(urls[i])
 					before := time.Now()
+					// 仅在隔离实验中模拟第三条链路额外延迟，不影响实际副本和探针。
+					if i == 2 {
+						select {
+						case <-time.After(40 * time.Millisecond):
+						case <-ctx.Done():
+							return
+						}
+					}
 					resp, err := upstream.Do(req)
 					if err == nil {
 						defer resp.Body.Close()
@@ -310,5 +379,5 @@ func experiment(w http.ResponseWriter, r *http.Request) {
 		}
 		results = append(results, map[string]any{"strategy": strategy, "samples": rows, "ok": len(values), "p50": quantile(values, 50), "p95": quantile(values, 95), "p99": quantile(values, 99), "rps": float64(len(values)) / elapsed})
 	}
-	writeJSON(w, 200, map[string]any{"dataset": "mock-prefix-v1", "concurrency": 3, "results": results})
+	writeJSON(w, 200, map[string]any{"dataset": "mock-skew-v2", "concurrency": 3, "results": results})
 }

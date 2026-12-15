@@ -1,6 +1,7 @@
 package ai.nexus;
 
 import java.util.*;
+import java.math.BigDecimal;
 import java.security.Principal;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,8 +29,8 @@ public class FleetApi {
             .requestFactory(factory).defaultHeader("X-Service",System.getenv("CONTROL_SERVICE_TOKEN")).build();
     }
 
-    public record Rules(String strategy,int a,int b,int c,int rpm,int tpm,int parallel,boolean strict,long generation){}
-    public record Hold(UUID id,int project,int budget,long generation){}
+    public record Rules(String strategy,int a,int b,int c,int rpm,int tpm,int parallel,boolean strict,long generation,BigDecimal daily_usd){}
+    public record Hold(UUID id,int project,int budget,long generation,int revision,int output){}
 
     /** 一次读取项目设置和真实探针结果。网关故障不影响配置查询。 */
     @GetMapping("/admin/v1/projects/{p}/fleet")
@@ -73,11 +74,15 @@ public class FleetApi {
     public Map<String,Object> change(Principal user,@PathVariable int p,@RequestBody Rules r){
         api.access(user,p);
         Api.require(user.getName().equals("admin"),HttpStatus.FORBIDDEN);
-        Api.require(r.strategy()!=null && Set.of("round","least","prefix").contains(r.strategy())
+        Api.require(r.strategy()!=null && Set.of("round","least","prefix","adaptive").contains(r.strategy())
             && List.of(r.a(),r.b(),r.c()).stream().allMatch(x->x>=0&&x<=100)
             && r.a()+r.b()+r.c()>0 && r.rpm()>0 && r.rpm()<=100000 && r.tpm()>0 && r.tpm()<=100000000
             && r.parallel()>0 && r.parallel()<=16,HttpStatus.BAD_REQUEST);
-        Api.require(fleet.update(p,r.strategy(),r.a(),r.b(),r.c(),r.rpm(),r.tpm(),r.parallel(),r.strict(),r.generation())==1,HttpStatus.CONFLICT);
+        // 旧客户端未提供上限时保留已保存的值，不能隐式关闭预算。
+        var cap=r.daily_usd();
+        Api.require(cap==null || (cap.signum()>=0 && cap.stripTrailingZeros().scale()<=7
+            && cap.compareTo(new BigDecimal("99999.9999999"))<=0),HttpStatus.BAD_REQUEST);
+        Api.require(fleet.update(p,r.strategy(),r.a(),r.b(),r.c(),r.rpm(),r.tpm(),r.parallel(),r.strict(),r.generation(),cap)==1,HttpStatus.CONFLICT);
         db.change(p,user.getName(),"FLEET",UUID.randomUUID().toString());
         return fleet.settings(p);
     }
@@ -87,8 +92,8 @@ public class FleetApi {
     @Transactional(timeout=2)
     public void reserve(@RequestHeader("X-Service") String token,@RequestBody Hold h) {
         Api.service(token);
-        Api.require(h.id()!=null && h.budget()>0 && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
-        Api.require(fleet.acquire(h.id().toString(),h.project(),h.budget(),h.generation())==1,HttpStatus.TOO_MANY_REQUESTS);
+        Api.require(h.id()!=null && h.budget()>0 && h.output()>=0 && h.output()<=h.budget() && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
+        Api.require(fleet.acquire(h.id().toString(),h.project(),h.budget(),h.generation(),h.revision(),h.output())==1,HttpStatus.TOO_MANY_REQUESTS);
     }
 
     /** 仅运行固定规模的本地模拟实验，不接受外部地址和任意提示词。 */

@@ -105,6 +105,18 @@ func TestLive(t *testing.T) {
 		t.Skip("offline")
 	}
 	fixture(t, p, model)
+	// 独立冒烟使用临时控制面，避免将两次固定短句写入实际工作区。
+	if p == "openai" {
+		current.Load().Rules = []Rules{{Project: 1, Generation: 1}}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/reserve" {
+				w.WriteHeader(404)
+			}
+		}))
+		old := control
+		control = srv.URL + "/"
+		defer func() { control = old; srv.Close() }()
+	}
 	upstream.Transport.(*http.Transport).ResponseHeaderTimeout = 20 * time.Second
 	modes := []bool{false, true}
 	if os.Getenv("NEXUS_JSON_ONLY") == "1" {

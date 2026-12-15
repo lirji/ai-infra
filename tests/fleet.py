@@ -66,8 +66,8 @@ def run():
         print("P11 two gateways one outbound, unknown retained, RPM and TPM OK")
         manage("/lab",{})
         report=json.loads(status()["runs"][0]["payload"])
-        assert len(report["results"])==3 and all(r["ok"]==12 for r in report["results"])
-        print("P13 persisted 36 measured requests OK")
+        assert report["dataset"]=="mock-skew-v2" and {r["strategy"] for r in report["results"]}=={"round","least","prefix","adaptive"} and all(r["ok"]==12 for r in report["results"])
+        print("P13 persisted 48 measured requests OK")
     finally:
         process("start")
         try:

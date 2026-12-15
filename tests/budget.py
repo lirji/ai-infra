@@ -1,0 +1,99 @@
+"""临时数据库和独立控制面验证美元预留。无推理网关与真实出站凭据。"""
+import concurrent.futures
+import os
+import socket
+import subprocess
+import threading
+import time
+import uuid
+import check
+
+PORT = 19119
+BASE = f"http://127.0.0.1:{PORT}"
+TOKEN = uuid.uuid4().hex
+HEADERS = {"X-Service": TOKEN}
+
+
+def verify():
+    check.admin = BASE + "/admin/v1/projects/"
+    def admin(path="", body=None, status=200):
+        return check.manage(path, body, status, p=1, user="admin")
+    model = admin("/models", dict(provider="openai", model="gpt-4.1-mini"))
+    admin("/revisions", check.publish(model["id"], 1))
+    key = admin("/keys", dict(label="预算验证", hours=1))
+    rule = admin("/fleet")["settings"]
+    admin("/fleet", dict(rule, daily_usd=-1), 400)
+    admin("/fleet", dict(rule, daily_usd=0.00000001), 400)
+    rule = admin("/fleet", dict(rule, daily_usd=0.0000600))
+    assert not rule["strict"]
+    # (100 输入 * 0.4 + 10 输出 * 1.6) / 百万 = 0.000056 美元。
+    def hold():
+        return dict(id=str(uuid.uuid4()), project=1, revision=2, budget=110,
+                    output=10, generation=rule["generation"])
+    reserve = BASE + "/internal/v1/reserve"
+    usage = BASE + "/internal/v1/usage"
+    barrier = threading.Barrier(8)
+    def contend(_):
+        body = hold()
+        barrier.wait(timeout=10)
+        try:
+            check.call(reserve, body, HEADERS)
+            return body["id"]
+        except AssertionError as error:
+            if error.args[0] != (reserve, 429, 200):
+                raise
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        winners = list(filter(None, pool.map(contend, range(8))))
+    assert len(winners) == 1
+    assert admin("/fleet")["settings"]["pending_usd"] == 0.000056
+    event = dict(id=winners[0], project=1, revision=2, key=key["id"],
+                 outcome="SUCCEEDED", input=10, cached=10, output=1, duration=15, first=10)
+    check.call(usage, event, HEADERS)
+    check.call(usage, event, HEADERS)
+    check.call(usage, dict(event, cached=0), HEADERS, 409)
+    after = admin("/fleet")["settings"]
+    assert after["settled_usd"] == 0.0000026 and after["pending_calls"] == 0
+    unknown = hold()
+    check.call(reserve, unknown, HEADERS)
+    check.call(usage, dict(event, id=unknown["id"], outcome="UNKNOWN",
+                           input=None, cached=None, output=None), HEADERS)
+    check.call(reserve, hold(), HEADERS, 429)
+    assert admin("/fleet")["settings"]["pending_usd"] == 0.000056
+    assert check.manage("/fleet")["settings"]["pending_usd"] == 0
+    print("8 contenders, one grant; cached settlement, replay, unknown and isolation OK")
+
+
+def run():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", PORT))
+    db = "nexus_budget_" + uuid.uuid4().hex
+    docker = ["docker", "compose", "exec", "-T", "db"]
+    env = {k: os.environ[k] for k in ("PATH","HOME","DB_PASSWORD","ADMIN_PASSWORD","TEAM_PASSWORD")}
+    env.update(CONTROL_SERVICE_TOKEN=TOKEN, NEXUS_PROVIDER="openai")
+    subprocess.run(docker+["createdb","-U","nexus",db], check=True)
+    try:
+        with open(".local/budget.log","w") as log:
+            service = subprocess.Popen(["java","-Xmx192m","-jar",".local/control.jar",
+                f"--server.port={PORT}",f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:19432/{db}"],
+                env=env, stdout=log, stderr=log)
+        try:
+            for _ in range(150):
+                if service.poll() is not None:
+                    raise RuntimeError("临时控制面启动失败，检查 .local/budget.log")
+                try:
+                    check.call(BASE+"/actuator/health")
+                    break
+                except OSError:
+                    time.sleep(.2)
+            else:
+                raise TimeoutError("临时控制面未就绪")
+            verify()
+        finally:
+            service.terminate()
+            service.wait(timeout=30)
+    finally:
+        subprocess.run(docker+["dropdb","-U","nexus",db], check=True)
+
+
+if __name__ == "__main__":
+    run()

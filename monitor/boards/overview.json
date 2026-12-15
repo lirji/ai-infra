@@ -213,6 +213,90 @@
           "expr": "nexus_conflicts_total"
         }
       ]
+    },
+    {
+      "type": "timeseries",
+      "title": "上游熔断次数",
+      "id": 11,
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nexus_circuit_open_total"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "直连渠道熔断拒绝",
+      "id": 12,
+      "gridPos": {
+        "x": 12,
+        "y": 35,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nexus_circuit_blocked_total"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "共享配额或预算拒绝",
+      "id": 13,
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nexus_quota_denied_total"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "无可用副本",
+      "id": 14,
+      "gridPos": {
+        "x": 12,
+        "y": 42,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "nexus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nexus_no_replica_total"
+        }
+      ]
     }
   ]
 }
