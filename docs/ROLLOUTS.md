@@ -47,3 +47,7 @@ source scripts/env.sh
 ## 本地自动验收
 
 在专用开发环境运行 `scripts/verify`。该命令清除供应商环境变量，构建并重启本项目本地服务，创建测试密钥，执行临时数据库预算竞争、价格校验、灰度回退、故障演练、双网关竞争、浏览器和重启恢复。结束后保留本地模拟栈。需要 Docker Compose、Chrome 和[构建依赖](RUNBOOK.md)，无需真实模型、Kubernetes 或 GPU。请勿与人工调试或其他测试同时运行。
+
+## GitHub Actions
+
+[工作流模板](ci/verify.yml)使用只读仓库权限，在 Ubuntu 上执行同一套 scripts/verify，不需要注入供应商密钥，不包含部署任务。当前 OAuth 凭据缺少 workflow 权限，GitHub 拒绝创建工作流，因此模板尚未启用。获得对应仓库工作流写权限后，将模板安装为 `.github/workflows/verify.yml`，先在 feat/verify-ci 分支验证。托管运行器的工具链、Chrome、Docker 和公网依赖下载仍须实跑。模板不会在 docs 目录执行。
