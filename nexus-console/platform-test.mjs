@@ -25,7 +25,7 @@ try {
     await via("基准评测", "Java int");
     await page.locator(".platform .ant-pagination-item-2").click();
     await page.getByText("查看路由错题").click();
-    await page.locator("details summary").first().click();
+    await page.locator(".platform details summary").first().click();
     await page.getByText("收起错题").click();
     await page.getByText("首次独立测试").click();
     await page.getByText("调整后同题复测").last().click();

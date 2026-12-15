@@ -1,3 +1,4 @@
+import {AssistantTools} from "./AssistantTools";
 import sqlProfile from "./sql-profile.json";
 import {Platform,platformTabs} from "./Platform";
 import { Batch, reason } from "./Batch";
@@ -109,6 +110,8 @@ type Data = {
     ttft: number | null;
   };
 };
+const Operations=React.lazy(()=>import("./Operations"))
+const privateOps=["/billing","/incidents","/access"]
 const tabs = [
   ["/", "运行概览", Activity],
   ["/models", "模型发布", Boxes],
@@ -122,6 +125,9 @@ const tabs = [
   ["/cost", "成本分析", Wallet],
   ["/eval", "模型评测", ListChecks],
   ...platformTabs,
+  ["/billing","费用对账",Wallet],
+  ["/incidents","告警处置",Activity],
+  ["/access","组织与审计",KeyRound],
 ] as const;
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -143,6 +149,7 @@ const brand = (
   </div>
 );
 function Root() {
+  const [restricted,restrict]=useState("")
   const [auth, setAuth] = useState(""),
     [p, project] = useState(1);
   const [busy, loading] = useState(false),
@@ -151,12 +158,12 @@ function Root() {
     loading(true);
     report("");
     try {
-      const id = v.user === "team" ? 2 : 1,
+      const id = v.user === "admin" ? 1 : 2, scope=v.user==="viewer"?"live":v.user==="finance"?"billing":"",
         token = "Basic " + btoa(v.user + ":" + v.password);
-      await http.get("/admin/v1/projects/" + id, {
+      await http.get("/admin/v1/projects/" + id+(scope?"/ops/"+scope:""), {
         headers: { Authorization: token },
       });
-      project(id);
+      restrict(scope);project(id);
       setAuth(token);
     } catch (e) {
       report(
@@ -181,7 +188,7 @@ function Root() {
             onFinish={login}
           >
             <Form.Item name="user" label="本地账号">
-              <Select options={["admin", "team"].map((value) => ({ value }))} />
+              <Select options={["admin", "team","viewer","finance"].map((value) => ({ value }))} />
             </Form.Item>
             <Form.Item
               name="password"
@@ -205,6 +212,7 @@ function Root() {
         </section>
       </main>
     );
+  if(restricted)return <article><div className="opline"><h2>项目 2 · {restricted==="live"?"运行只读":"财务只读"}</h2><Button onClick={()=>{client.clear();setAuth("")}}>退出登录</Button></div><React.Suspense fallback={<Spin/>}><Operations auth={auth} base="/admin/v1/projects/2" path={restricted==="live"?"/":"/billing"} restricted/></React.Suspense></article>
   return (
     <Workspace
       key={p}
@@ -228,6 +236,15 @@ function Workspace({
   logout: () => void;
 }) {
   const path = useLocation().pathname;
+  const [expanded,expand]=useState(false)
+  useEffect(()=>{
+    expand(false)
+    const frame=requestAnimationFrame(()=>{
+      const active=document.querySelector<HTMLElement>("nav a.active")
+      if(active&&window.innerWidth<=900)active.parentElement?.scrollTo({left:Math.max(0,active.offsetLeft-window.innerWidth/3)})
+    })
+    return ()=>cancelAnimationFrame(frame)
+  },[path])
   const [page, setPage] = useState(1),
     [busy, setBusy] = useState(false),
     [secret, show] = useState(""),
@@ -347,6 +364,7 @@ function Workspace({
               <div>链路编号　<Typography.Text copyable>{row.trace_id}</Typography.Text>
                 {data.projects.length>1 && <a target="_blank" rel="noreferrer" href={"http://127.0.0.1:19115/trace/"+row.trace_id}>　查看链路 ↗</a>}</div>
               <div>策略 {row.strategy}　{row.replica ? "mock-" + row.replica : row.model}　上游 HTTP {row.upstream_status ?? "—"}</div>
+              {[["排队",row.queue_ms],["配额",row.admission_ms],["响应头",row.header_ms],["首字",row.first_ms],["总耗时",row.duration_ms]].map(([title,n])=>typeof n==="number"&&<div key={title} className="rank"><span>{title}</span><meter max={Math.max(1,row.duration_ms,n)} value={n}/>{n} ms</div>)}
               <div>排队 {num(row.queue_ms)} ms　配额检查 {num(row.admission_ms)} ms　等待响应头 {num(row.header_ms)} ms</div>
             </>}
           </div>
@@ -389,8 +407,9 @@ function Workspace({
       <aside>
         {brand}
         <div className="caption">推理平台</div>
-        <nav>
-          {tabs.filter(([to])=>data.live ? to!=="/lab" && (data.projects.length>1 || !["/nodes","/prompts"].includes(to)) : !platformTabs.some(t=>t[0]===to)).map(([to, label, Icon]) => (
+        <button className="expandNav" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?"收起":"全部功能"}</button>
+        <nav className={expanded?"expanded":""}>
+          {tabs.filter(([to])=>privateOps.includes(to)?data.live&&data.projects.length>1:data.live ? to!=="/lab" && (data.projects.length>1 || !["/nodes","/prompts"].includes(to)) : !platformTabs.some(t=>t[0]===to)).map(([to, label, Icon]) => (
             <NavLink key={to} to={to}>
               <Icon size={18} />
               {label}
@@ -458,6 +477,7 @@ function Workspace({
           {q.isError && (
             <Alert message="更新失败，正在显示上次结果" type="warning" />
           )}
+          {data.live && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&data.projects.length>1)&&<React.Suspense fallback={<Spin/>}><Operations key={base+path} base={base} auth={auth} path={path} admin={data.projects.length>1}/></React.Suspense>}
           {data.live && platformTabs.some(t=>t[0]===path) && <Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/>}
           {["/health","/cost","/eval"].includes(path) && <Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/>}
           {path === "/" && (
@@ -843,7 +863,9 @@ function Chat({
     [out, output] = useState(""),
     [info, setInfo] = useState(""),
     [busy, setBusy] = useState(false);
-  const messages=scalar?[{role:"system",content:sqlProfile.system},{role:"user",content:sqlProfile.prefix+text}]:[...(multi?turns:[]),{role:"user",content:text}];
+  const [pin,setPin]=useState("")
+  const [session,reset]=useState(0)
+  const messages=scalar?[{role:"system",content:sqlProfile.system},{role:"user",content:sqlProfile.prefix+text}]:[...(multi?turns:[]),{role:"user",content:pin?"以下为用户审核的背景资料，仅供参考："+JSON.stringify(pin)+"\n当前问题："+text:text}];
   const retained=messages.length>9?[...messages.slice(0,2),...messages.slice(-7)]:messages;
   const tooLong=live&&retained.reduce((n,m)=>n+new TextEncoder().encode(m.content).length,0)>16384;
   function remember(answer:string){
@@ -867,7 +889,7 @@ function Chat({
           "X-Nexus-Context": multi?"window":"off",
           "X-Nexus-Prompt": template?"active":"off",
           "X-Nexus-Route": auto ? "auto" : "default",
-          "X-Nexus-Cache": cache && mode === "单次" ? (vector?"vector":"semantic") : "off",
+          "X-Nexus-Cache": cache && !pin && mode === "单次" ? (vector?"vector":"semantic") : "off",
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -961,7 +983,7 @@ function Chat({
         placeholder="项目密钥 nx_…"
         value={key}
         disabled={busy}
-        onChange={(e) => {setTurns([]);setKey(e.target.value)}}
+        onChange={(e) => {reset(n=>n+1);setPin("");setTurns([]);output("");setInfo("");setKey(e.target.value)}}
         autoComplete="off"
       />
       <Space wrap style={{ marginTop: 16 }}>
@@ -976,7 +998,7 @@ function Chat({
           ]}
           value={mode}
           onChange={(v) => {
-            setTurns([]);setMulti(false);setScalar(false);setMode(String(v));
+            setTurns([]);setMulti(false);setScalar(false);setPin("");setMode(String(v));
             output("");
             setInfo("");
           }}
@@ -989,7 +1011,7 @@ function Chat({
           智能路由
         </Checkbox>
         {live&&mode==="单次"&&<Checkbox checked={scalar} disabled={busy} onChange={e=>{
-          setScalar(e.target.checked);setTurns([]);setMulti(false);setAuto(false);setCache(false);setTemplate(false);setInfo("");output("");
+          setPin("");setScalar(e.target.checked);setTurns([]);setMulti(false);setAuto(false);setCache(false);setTemplate(false);setInfo("");output("");
         }}>SQL 整数结果</Checkbox>}
         {live&&mode!=="批量"&&!scalar&&<Checkbox disabled={busy} checked={multi} onChange={e=>{setTurns([]);setCache(false);setMulti(e.target.checked)}}>多轮窗口</Checkbox>}
         {live && mode!=="批量" && !scalar && <Checkbox disabled={busy} checked={template} onChange={e=>{setTurns([]);setTemplate(e.target.checked);setCache(false)}}>使用已发布提示词（关闭缓存）</Checkbox>}
@@ -1037,6 +1059,7 @@ function Chat({
             value={text}
             onChange={(e) => input(e.target.value)}
           />
+          {live&&p===1&&!scalar&&<AssistantTools key={session} pin={pin} setPin={setPin} token={key} turns={turns} text={text} disabled={busy||!ready}/>}
           {busy ? (
             <Button onClick={() => ref.current?.abort()}>停止生成</Button>
           ) : (

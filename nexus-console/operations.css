@@ -1,0 +1,150 @@
+.operations {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.opline,
+.pulse,
+.minute,
+.gatewayMap,
+.pairs,
+.rank,
+.heat {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.opline {
+  justify-content: space-between;
+  color: #596b83;
+  font-size: 13px;
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.opline h2 {
+  margin: 0;
+  color: #182941;
+}
+.pulse,
+.pairs,
+.gatewayMap {
+  align-items: stretch;
+  flex-wrap: wrap;
+  margin: 18px 0;
+}
+.pulse button {
+  flex: 1 1 110px;
+  border: 0;
+  border-bottom: 2px solid #e6edf6;
+  background: white;
+  padding: 10px;
+  text-align: left;
+  color: #546882;
+  cursor: pointer;
+}
+.pulse button[aria-pressed="true"] {
+  color: #135ec9;
+  border-color: #246ee3;
+  background: #f2f7ff;
+}
+.pulse strong {
+  display: block;
+  font-size: 23px;
+  margin-top: 6px;
+}
+.minute {
+  height: 108px;
+  align-items: stretch;
+  gap: 2px;
+  background: repeating-linear-gradient(
+    to top,
+    #eef2f8 0 1px,
+    transparent 1px 33.33%
+  );
+}
+.minute button {
+  height: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  display: flex;
+  flex: 1;
+  align-items: end;
+  cursor: crosshair;
+}
+.minute i,
+.heat i {
+  display: block;
+  flex: none;
+  width: 100%;
+  border-radius: 2px;
+}
+.gatewayMap > b {
+  align-self: center;
+  color: #285fa2;
+  line-height: 1.7;
+}
+.gatewayMap > div,
+.pairs > div {
+  flex: 1 1 260px;
+  min-width: 0;
+  border-left: 3px solid #d6e4f9;
+  padding: 8px 14px;
+  overflow-wrap: anywhere;
+}
+.heat {
+  gap: 0;
+}
+.heat i {
+  height: 6px;
+}
+.rank {
+  margin: 8px 0;
+  font-size: 13px;
+}
+.rank span:first-child {
+  width: 64px;
+}
+.rank meter {
+  flex: 1;
+  min-width: 0;
+}
+.rank meter::-webkit-meter-optimum-value {
+  background: #2270db;
+}
+.pairs > div + div meter::-webkit-meter-optimum-value {
+  background: #078572;
+}
+.pairs pre {
+  white-space: pre-wrap;
+  max-height: 340px;
+  overflow: auto;
+  color: inherit;
+  background: transparent;
+}
+.operations summary {
+  color: #175bad;
+  cursor: pointer;
+}
+.operations small {
+  color: #51637b;
+}
+@media (max-width: 650px) {
+  .pulse {
+    gap: 5px;
+  }
+  .pulse button {
+    flex-basis: 90px;
+  }
+  .pulse strong {
+    font-size: 18px;
+  }
+  .minute {
+    gap: 1px;
+  }
+  .opline {
+    gap: 4px;
+  }
+  .gatewayMap > b br {
+    display: none;
+  }
+}

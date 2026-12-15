@@ -1,6 +1,6 @@
 import {why} from "./Platform";
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Input, Space, Tag, Typography } from "antd";
+import { Checkbox, Button, Input, Space, Tag, Typography } from "antd";
 
 const states: Record<string, string> = {
   leased:"节点已领取",
@@ -66,6 +66,7 @@ export function Batch({
   const [id, setId] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [urgent,prioritize]=useState(false);
   const idem = useRef({ body: "", key: "" });
   const seq = useRef(0);
   const lines = prompts
@@ -89,6 +90,7 @@ export function Batch({
     setError("");
     const body = JSON.stringify({
       prompts: lines,
+      ...(urgent?{priority:1}:{}),
       max_tokens: live ? 512 : paid ? 32 : 128,
       auto,
       cache,
@@ -158,6 +160,7 @@ export function Batch({
           调试模式每次启动最多放行两次付费请求，与单次、流式请求共享。超出限制的条目会失败。
         </p>
       )}
+      {live&&<Checkbox disabled={busy} checked={urgent} onChange={e=>prioritize(e.target.checked)}>优先调度</Checkbox>}
       <Space wrap style={{ margin: "14px 0" }}>
         <Button
           type="primary"

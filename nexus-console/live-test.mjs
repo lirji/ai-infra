@@ -37,16 +37,25 @@ try{
     await via("在线调试");
     await page.getByPlaceholder("项目密钥",{exact:false}).fill(item.secret);
     await page.getByText("多轮窗口").click();
-    await page.locator("textarea").fill("Only reply OK.");
+    await page.locator("textarea:visible").fill("Only reply OK.");
     await page.getByRole("button",{name:"发送请求"}).click();
     await page.locator(".result").getByText("已完成").waitFor();
     assert.match(await page.locator(".result").innerText(),/OK/);
     await page.getByText("已保留 1 轮",{exact:false}).waitFor();
+    if(width>900){
+      await page.getByText(/双路对比与会话记忆/).click()
+      await page.getByText("同时对比").click()
+      await page.getByText(/两路均按实际策略/).waitFor()
+      assert.equal(await page.locator(".pairs pre").filter({hasText:/gpt-4.1.*ms[\s\S]*OK/}).count(),2)
+      await page.getByRole("button",{name:"压缩对话"}).click()
+      await page.waitForFunction(()=>document.querySelector("details textarea")?.value.length>0)
+      await page.getByText(/双路对比与会话记忆/).click()
+    }
     await page.getByText("清空历史").click();
     await page.getByText("已保留 0 轮",{exact:false}).waitFor();
     await page.getByText("单次",{exact:true}).click();
     await page.getByText("SQL 整数结果",{exact:true}).click();
-    await page.locator("textarea").fill("SELECT COUNT(*) FROM (VALUES (1),(2),(3)) t(k)");
+    await page.locator("textarea:visible").fill("SELECT COUNT(*) FROM (VALUES (1),(2),(3)) t(k)");
     await page.getByRole("button",{name:"发送请求"}).click();
     await page.locator(".result").getByText("整数格式通过",{exact:false}).waitFor();
     assert.equal((await page.locator(".result p").innerText()).trim(),"3");

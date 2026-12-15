@@ -26,7 +26,8 @@ if [[ ${1:-} = --live ]]; then
   python3 tests/monitor.py
   python3 tests/tracing.py
   python3 tests/live.py
-  (cd nexus-console && npm test && node live-test.mjs)
+  python3 tests/ops.py
+  (cd nexus-console && npm test && node live-test.mjs && node ops-test.mjs)
   exit 0
 fi
 [[ $# -eq 0 ]] || exit 2

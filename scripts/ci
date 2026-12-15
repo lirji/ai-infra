@@ -1,0 +1,14 @@
+#!/bin/bash
+# 在已有依赖的工作区运行无供应商凭据的门禁。独立 CI 检出先执行 npm ci。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+unset OPENAI_API_KEY DASHSCOPE_API_KEY NEXUS_LIVE NEXUS_VECTOR_SUITE NEXUS_SCALE
+if [[ -x .local/go/bin/go ]]; then export PATH="$PWD/.local/go/bin:$PATH"; fi
+mvn -B -q package
+(cd gateway && go vet ./... && go test -race ./...)
+python3 cluster/test_plan.py
+python3 tests/test_identity_plan.py
+python3 tests/reconcile.py
+python3 tests/scale_contract.py
+(cd nexus-console && npm run build)
+docker run --rm --network none -v "$PWD/monitor:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules-test.yml

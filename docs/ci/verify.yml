@@ -2,7 +2,7 @@ name: Verify NexusAI
 on:
   pull_request:
   push:
-    branches: [main, improve/openai-ci]
+    branches: [main, feat/infra-scale]
   workflow_dispatch:
 
 permissions:
@@ -33,9 +33,5 @@ jobs:
           node-version: '24'
       - name: Build and test without external model credentials
         run: |
-          mvn -B package
-          (cd gateway && go vet ./... && go test -race ./...)
-          python3 cluster/test_plan.py
-          python3 tests/reconcile.py
-          (cd nexus-console && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
-          docker run --rm -v "$PWD/monitor:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /rules/rules-test.yml
+          (cd nexus-console && npm ci --ignore-scripts --no-audit --no-fund)
+          scripts/ci
