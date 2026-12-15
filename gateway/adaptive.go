@@ -1,0 +1,194 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+)
+
+// 控制面下发每 Token 的纳美元单价，避免浮点误差。
+type Rate struct{ Input, Cached, Output int64 }
+type performance struct {
+	ms int64
+	n  int
+	at time.Time
+}
+
+var history = struct {
+	sync.Mutex
+	data map[string]performance
+}{data: map[string]performance{}}
+
+func modelKey(r Route) string { return fmt.Sprintf("%d/%s/%d", r.Project, r.Provider, r.Revision) }
+func observe(r Route, ms int64) {
+	history.Lock()
+	defer history.Unlock()
+	if len(history.data) >= 128 {
+		for k := range history.data {
+			delete(history.data, k)
+			break
+		}
+	}
+	k := modelKey(r)
+	p := history.data[k]
+	if time.Since(p.at) > 5*time.Minute {
+		p = performance{}
+	}
+	if p.n > 0 {
+		ms = (3*p.ms + ms) / 4
+	}
+	history.data[k] = performance{ms, p.n + 1, time.Now()}
+}
+func latency(r Route) int64 {
+	history.Lock()
+	defer history.Unlock()
+	p := history.data[modelKey(r)]
+	if p.n < 3 || time.Since(p.at) > 5*time.Minute {
+		return 0
+	}
+	return p.ms
+}
+func (r Route) stableRoute() Route {
+	r.Revision, r.Model, r.Price = r.Baseline, r.Stable, r.BasePrice
+	return r
+}
+
+var complexTask = regexp.MustCompile("(?i)推理|分析|证明|代码|比较|设计|调试|解释原因|对比|debug|reason|compare|implement|analy[sz]e|prove")
+
+// 只允许候选桶退回已发布的稳定版，绝不扩大灰度流量。
+func choose(r Route, c Chat) (Route, string) {
+	if r.Baseline == 0 || r.Revision == r.Baseline || (r.Provider != "openai" && r.Provider != "mock") {
+		return r, "fixed"
+	}
+	base := r.stableRoute()
+	fast, strong := base, r
+	if r.Provider == "openai" {
+		if r.Price.Input == 0 || base.Price.Input == 0 {
+			return r, "fixed"
+		}
+		if r.Price.Input+r.Price.Output < base.Price.Input+base.Price.Output {
+			fast, strong = r, base
+		}
+	}
+	a, b := latency(fast), latency(strong)
+	if a > 0 && b > 0 && b > 2*a+500 {
+		return fast, "latency"
+	}
+	if len(c.Messages) > 1 || utf8.RuneCountInString(c.Messages[0].Content) > 80 || complexTask.MatchString(c.Messages[0].Content) {
+		return strong, "complex"
+	}
+	return fast, "economy"
+}
+
+// 封闭的 FAQ 意图语法保留主题与操作。未识别文本仅允许逐字复用。
+var definition = regexp.MustCompile("^(?:请问)?(请介绍一下|请解释一下|解释一下|介绍一下|什么是|啥是)?(语义缓存|语义缓存机制|模型路由|智能路由|异步推理|推理网关|大语言模型|大模型|向量数据库|限流|熔断|微服务|人工智能|机器学习|深度学习|负载均衡|分布式追踪|RAG|LLM|AI)(是什么|是什么东西|是什么意思|的定义|是啥|有什么含义)?[？?。]?$")
+
+func intent(text string) string {
+	m := definition.FindStringSubmatch(text)
+	if m == nil || (m[1] == "" && m[3] == "") {
+		return "exact:" + text
+	}
+	topic := m[2]
+	switch topic {
+	case "LLM":
+		topic = "大语言模型"
+	case "AI":
+		topic = "人工智能"
+	case "语义缓存机制":
+		topic = "语义缓存"
+	}
+	return "definition:" + topic
+}
+
+type cacheKey [32]byte
+
+func fingerprint(k Key, r Route, c Chat) cacheKey {
+	b, _ := json.Marshal([]any{k.Project, k.ID, r.Provider, r.Model, r.Revision, c.Max, intent(c.Messages[0].Content)})
+	return sha256.Sum256(b)
+}
+
+type answer struct {
+	Choices      json.RawMessage
+	Until        time.Time
+	Tokens, Nano int64
+	Priced       bool
+}
+
+var answers = struct {
+	sync.Mutex
+	data map[cacheKey]answer
+}{data: map[cacheKey]answer{}}
+var hits, misses, savedTokens, savedNano, evicted, unpriced, smartCalls atomic.Int64
+
+func lookup(id cacheKey) (answer, bool) {
+	answers.Lock()
+	defer answers.Unlock()
+	a, ok := answers.data[id]
+	if ok && time.Now().Before(a.Until) {
+		return a, true
+	}
+	delete(answers.data, id)
+	misses.Add(1)
+	return answer{}, false
+}
+func remember(id cacheKey, r Route, e Event, body []byte) {
+	if len(body) > 32768 || e.Input == nil || e.Output == nil {
+		return
+	}
+	var v struct{ Choices json.RawMessage }
+	var options []struct {
+		Message Message
+		Finish  string `json:"finish_reason"`
+	}
+	if json.Unmarshal(body, &v) != nil || json.Unmarshal(v.Choices, &options) != nil || len(options) != 1 || options[0].Finish != "stop" || options[0].Message.Role != "assistant" || options[0].Message.Content == "" {
+		return
+	}
+	a := answer{Choices: v.Choices, Tokens: int64(*e.Input + *e.Output), Until: time.Now().Add(5 * time.Minute)}
+	if r.Provider == "openai" && r.Price.Input > 0 && e.Cached != nil {
+		a.Priced = true
+		a.Nano = int64(*e.Input-*e.Cached)*r.Price.Input + int64(*e.Cached)*r.Price.Cached + int64(*e.Output)*r.Price.Output
+	}
+	answers.Lock()
+	defer answers.Unlock()
+	if len(answers.data) >= 256 {
+		for k := range answers.data {
+			delete(answers.data, k)
+			evicted.Add(1)
+			break
+		}
+	}
+	answers.data[id] = a
+}
+
+// 缓存命中也消耗严格模式的 RPM，但没有新的上游用量和美元预留。
+func serveHit(w http.ResponseWriter, a answer, rules Rules, rid, parent string) {
+	if rules.Strict {
+		b, _ := json.Marshal(map[string]any{"id": rid, "project": rules.Project, "generation": rules.Generation})
+		status := internal("cache-hit", b, nil, parent)
+		if status == 429 {
+			fail(w, 429, "quota_exhausted")
+			return
+		}
+		if status != 200 {
+			fail(w, 503, "quota_unavailable")
+			return
+		}
+	}
+	hits.Add(1)
+	savedTokens.Add(a.Tokens)
+	w.Header().Set("X-Nexus-Cache", "hit")
+	w.Header().Set("X-Saved-Tokens", fmt.Sprint(a.Tokens))
+	if a.Priced {
+		savedNano.Add(a.Nano)
+		w.Header().Set("X-Saved-Nanousd", fmt.Sprint(a.Nano))
+	} else {
+		unpriced.Add(1)
+	}
+	writeJSON(w, 200, map[string]any{"id": "chatcmpl-" + rid, "object": "chat.completion", "created": time.Now().Unix(), "model": alias, "choices": a.Choices, "usage": map[string]int{"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}})
+}

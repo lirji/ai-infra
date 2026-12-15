@@ -87,6 +87,15 @@ public class FleetApi {
         return fleet.settings(p);
     }
 
+    /** 复用项目锁，将缓存命中与普通预留串行计入分钟窗口。 */
+    @PostMapping("/internal/v1/cache-hit")
+    @Transactional(timeout=2)
+    public void cacheHit(@RequestHeader("X-Service") String token,@RequestBody Hold h) {
+        Api.service(token);
+        Api.require(h.id()!=null && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
+        Api.require(fleet.cacheHit(h.id().toString(),h.project(),h.generation())==1,HttpStatus.TOO_MANY_REQUESTS);
+    }
+
     /** 在短事务内锁定单个项目，禁止重复授予同一个请求。 */
     @PostMapping("/internal/v1/reserve")
     @Transactional(timeout=2)

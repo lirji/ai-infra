@@ -1,0 +1,87 @@
+package main
+
+import (
+	"context"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestAdaptive(t *testing.T) {
+	r := Route{Provider: "openai", Project: 31, Revision: 18, Baseline: 17, Stable: "gpt-4.1-mini", Model: "gpt-4.1", Price: Rate{2000, 500, 8000}, BasePrice: Rate{400, 100, 1600}}
+	simple := Chat{Messages: []Message{{"user", "什么是语义缓存？"}}, Max: 32}
+	hard := Chat{Messages: []Message{{"user", "分析代码并证明结论"}}, Max: 32}
+	if v, why := choose(r, simple); v.Model != r.Stable || why != "economy" || v.Price != r.BasePrice {
+		t.Fatal(v, why)
+	}
+	if v, why := choose(r, hard); v.Model != r.Model || why != "complex" {
+		t.Fatal(v, why)
+	}
+	if v, why := choose(r.stableRoute(), hard); v.Model != r.Stable || why != "fixed" {
+		t.Fatal("越过灰度分组")
+	}
+	for range 3 {
+		observe(r, 2500)
+		observe(r.stableRoute(), 400)
+	}
+	if v, why := choose(r, hard); v.Model != r.Stable || why != "latency" {
+		t.Fatal(v, why)
+	}
+	history.Lock()
+	delete(history.data, modelKey(r))
+	delete(history.data, modelKey(r.stableRoute()))
+	history.Unlock()
+	k := Key{Project: 31, ID: "test"}
+	id := fingerprint(k, r, simple)
+	if id == fingerprint(k, r.stableRoute(), simple) {
+		t.Fatal("版本串用")
+	}
+	for _, txt := range []string{"什么不是语义缓存？", "语义缓存 2.0 是什么", "什么是限流", "语义缓存如何配置"} {
+		if intent(txt) == intent(simple.Messages[0].Content) {
+			t.Fatal(txt)
+		}
+	}
+	if intent("请问什么是AI？") != intent("人工智能是啥") {
+		t.Fatal("同义主题")
+	}
+	input, out, cached := 20, 2, 10
+	remember(id, r, Event{Input: &input, Output: &out, Cached: &cached}, []byte(`{"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}`))
+	a, ok := lookup(id)
+	if !ok || !a.Priced || a.Nano != 41000 || a.Tokens != 22 {
+		t.Fatal(a)
+	}
+	a.Until = time.Now().Add(-time.Second)
+	answers.Lock()
+	answers.data[id] = a
+	answers.Unlock()
+	if _, ok := lookup(id); ok {
+		t.Fatal("过期仍命中")
+	}
+}
+
+func TestWorkerSafety(t *testing.T) {
+	fixture(t, "mock", "mock-chat")
+	j := batch{Owner: ticketOwner{"test", 1, 1, "mock"}, Input: batchInput{Prompts: []string{"private"}, Max: 32}, Items: []itemResult{{State: running, Attempts: 1}}}
+	s := current.Load()
+	s.Until = 0
+	first := execute(j, 0)
+	if first.State != queued || first.Next <= time.Now().Unix() {
+		t.Fatal(first)
+	}
+	j.Items[0].Attempts = 3
+	if execute(j, 0).State != jobFailed {
+		t.Fatal("突破重试上限")
+	}
+	s.Until = time.Now().Unix() + 10
+	ctx := context.WithValue(context.Background(), ownerContext{}, j.Owner)
+	req := httptest.NewRequestWithContext(ctx, "POST", "/", nil)
+	s.Routes[0].Revision++
+	if _, _, ok := authorize(req, s); ok {
+		t.Fatal("排队期间路由被替换")
+	}
+	s.Routes[0].Revision--
+	s.Keys = nil
+	if _, _, ok := authorize(req, s); ok {
+		t.Fatal("队列密钥已撤销")
+	}
+}

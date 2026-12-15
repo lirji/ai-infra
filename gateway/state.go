@@ -16,10 +16,12 @@ import (
 )
 
 type Route struct {
-	Project, Revision int
-	Provider, Model   string
-	Percent, Baseline int
-	Stable            string
+	PriceJSON, BaseJSON string
+	Price, BasePrice    Rate
+	Project, Revision   int
+	Provider, Model     string
+	Percent, Baseline   int
+	Stable              string
 }
 type Key struct {
 	ID, Digest string
@@ -77,7 +79,13 @@ func refresh() {
 	if old := current.Load(); old != nil && s.Version < old.Version {
 		return
 	}
-	for _, r := range s.Routes {
+	for i := range s.Routes {
+		r := &s.Routes[i]
+		if r.Provider == "openai" && r.PriceJSON != "" {
+			if json.Unmarshal([]byte(r.PriceJSON), &r.Price) != nil || json.Unmarshal([]byte(r.BaseJSON), &r.BasePrice) != nil {
+				return
+			}
+		}
 		if r.Project <= 0 || r.Revision <= 0 || r.Model == "" || !r.validRollout() {
 			return
 		}

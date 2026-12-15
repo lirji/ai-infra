@@ -59,11 +59,17 @@ def run(live=False):
                       headers={"X-Service":os.environ["CONTROL_SERVICE_TOKEN"]})
         assert next(x for x in legacy["routes"] if x["project"]==project)["revision"]==old
 
-        def send(key, expected, fail=False):
+        def send(key, expected, fail=False, reason=None):
             stream = expected==rev
             payload = dict(model="nexus-chat",stream=stream,max_tokens=32,
                 messages=[dict(role="user",content="!eof" if fail else "请只回复 OK")])
-            with call(gateway+"chat/completions",payload,{"Authorization":"Bearer "+key["secret"]},raw=True) as res:
+            request_headers={"Authorization":"Bearer "+key["secret"]}
+            if reason:
+                request_headers["X-Nexus-Route"]="auto"
+                if reason!="economy":
+                    payload["messages"][0]["content"]="分析代码并解释原因"
+            with call(gateway+"chat/completions",payload,request_headers,raw=True) as res:
+                if reason:assert res.headers["X-Route-Reason"]==reason
                 body = res.read()
                 assert int(res.headers["X-Route-Revision"])==expected
                 if stream:
@@ -101,7 +107,9 @@ def run(live=False):
             call(endpoint,pair,headers,409)
             print("OpenAI exact OK",pair["miniPass"],pair["fullPass"])
             return
-        send(low,rev)
+        send(low,old,reason="economy")
+        send(high,old,reason="fixed")
+        send(low,rev,reason="complex")
         for _ in range(2):
             send(low,rev,True)
         assert api()["history"][0]["window"]==dict(samples=4,failures=2)

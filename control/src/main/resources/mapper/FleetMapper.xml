@@ -19,6 +19,13 @@
   </update>
   <select id="lock" resultType="int">select project from fleet where project=#{p} for update</select>
   <!-- 独立语句在项目锁授予后重新读取已提交的预留。超长租约只释放并发，分钟预算仍保留。 -->
+  <insert id="cacheHit">
+    insert into reservation(id,project,budget,used,closed)
+    select #{id}::uuid,#{p},1,0,true from fleet f
+    where f.project=#{p} and generation=#{generation} and f.strict and
+      (select count(*) from reservation where project=#{p} and started>statement_timestamp()-interval '60 seconds') &lt; f.rpm
+    on conflict do nothing
+  </insert>
   <insert id="acquire">
     with price as (
       select round(((#{budget}-#{output})*rate.input_usd+#{output}*rate.output_usd)/1000000,7) held

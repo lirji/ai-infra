@@ -1,0 +1,432 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+)
+
+const (
+	queued    = "queued"
+	running   = "running"
+	succeeded = "succeeded"
+	jobFailed = "failed"
+	uncertain = "unknown"
+	stopped   = "cancelled"
+	lifetime  = 24 * time.Hour
+)
+
+type batchInput struct {
+	Prompts []string `json:"prompts"`
+	Max     int      `json:"max_tokens"`
+	Auto    bool     `json:"auto"`
+	Cache   bool     `json:"cache"`
+}
+type itemResult struct {
+	State    string `json:"state"`
+	Attempts int    `json:"attempts"`
+	Text     string `json:"text,omitempty"`
+	Error    string `json:"error,omitempty"`
+	ID       string `json:"request_id,omitempty"`
+	Revision string `json:"revision,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Cache    string `json:"cache,omitempty"`
+	Next     int64  `json:"next,omitempty"`
+}
+type ticketOwner struct {
+	Key               string
+	Project, Revision int
+	Provider          string
+}
+type batch struct {
+	Owner   ticketOwner
+	Input   batchInput
+	Hash    [32]byte
+	Created int64
+	Items   []itemResult
+}
+type jobs struct {
+	sync.Mutex
+	db  *bolt.DB
+	box cipher.AEAD
+	all map[string]batch
+}
+
+var jobBucket = []byte("inference-v1")
+var jobRetries, jobUnknown atomic.Int64
+var idemPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{8,96}$")
+
+// 每条记录以批次编号作为附加认证数据。文件只存密文，不保存用户密钥。
+func openJobs(path, secret string) (*jobs, error) {
+	key := sha256.Sum256([]byte("nexus/batches/v1/" + secret))
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, err
+	}
+	box, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		return nil, err
+	}
+	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
+	if err != nil {
+		return nil, err
+	}
+	q := &jobs{db: db, box: box, all: map[string]batch{}}
+	err = db.Update(func(tx *bolt.Tx) error {
+		b, e := tx.CreateBucketIfNotExists(jobBucket)
+		if e != nil {
+			return e
+		}
+		return b.ForEach(func(k, v []byte) error {
+			raw, e := box.Open(nil, nil, v, k)
+			if e != nil {
+				return e
+			}
+			var j batch
+			if e = json.Unmarshal(raw, &j); e != nil {
+				return e
+			}
+			q.all[string(k)] = j
+			return nil
+		})
+	})
+	if err == nil {
+		for id, j := range q.all {
+			for i, t := range j.Items {
+				// 崩溃可能发生在上游已接收后，不能猜测计费状态。
+				if t.State == running {
+					j.Items[i].State = uncertain
+					j.Items[i].Error = "worker_interrupted"
+					jobUnknown.Add(1)
+				}
+			}
+			if err = q.save(id, j); err != nil {
+				break
+			}
+		}
+	}
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return q, nil
+}
+
+// 持锁写入，提交成功后才对读者发布新状态。
+func (q *jobs) save(id string, j batch) error {
+	raw, e := json.Marshal(j)
+	if e != nil {
+		return e
+	}
+	data := q.box.Seal(nil, nil, raw, []byte(id))
+	e = q.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(jobBucket).Put([]byte(id), data) })
+	if e == nil {
+		q.all[id] = j
+	}
+	return e
+}
+func (q *jobs) prune(now int64) error {
+	for id, j := range q.all {
+		if now-j.Created < int64(lifetime/time.Second) {
+			continue
+		}
+		active := false
+		for _, t := range j.Items {
+			active = active || t.State == running
+		}
+		if active {
+			continue
+		}
+		if e := q.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(jobBucket).Delete([]byte(id)) }); e != nil {
+			return e
+		}
+		delete(q.all, id)
+	}
+	return nil
+}
+func (j batch) copy() batch { j.Items = append([]itemResult(nil), j.Items...); return j }
+func (j batch) result(id string) any {
+	done := true
+	for _, t := range j.Items {
+		if t.State == queued || t.State == running {
+			done = false
+		}
+	}
+	return map[string]any{"id": id, "items": j.Items, "done": done, "created": j.Created}
+}
+func validInput(in batchInput, r Route) bool {
+	if len(in.Prompts) < 1 || len(in.Prompts) > 16 || in.Max < 1 || in.Max > 2048 {
+		return false
+	}
+	if r.Provider != "mock" && (r.Provider != "openai" || in.Max > 32 || os.Getenv("NEXUS_PROVIDER") != "openai") {
+		return false
+	}
+	for _, v := range in.Prompts {
+		if len(v) < 1 || len(v) > 2048 || r.Provider == "openai" && len(v) > 512 {
+			return false
+		}
+	}
+	return true
+}
+func (q *jobs) handle(w http.ResponseWriter, r *http.Request) {
+	s := current.Load()
+	if s == nil || s.Until <= time.Now().Unix() {
+		fail(w, 503, "policy_unavailable")
+		return
+	}
+	k, route, ok := resolve(s, r.Header.Get("Authorization"))
+	if !ok {
+		fail(w, 401, "invalid_key")
+		return
+	}
+	if p := r.Header.Get("X-Expected-Project"); p != "" && p != fmt.Sprint(k.Project) {
+		fail(w, 403, "scope_denied")
+		return
+	}
+	id := r.PathValue("id")
+	var in batchInput
+	if id == "" {
+		idem := r.Header.Get("Idempotency-Key")
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if !idemPattern.MatchString(idem) || dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || !validInput(in, route) {
+			fail(w, 400, "invalid_batch")
+			return
+		}
+		id = fmt.Sprintf("%x", sha256.Sum256([]byte(k.ID+"/"+idem)))
+	}
+	if current.Load().Version != s.Version || !k.Expires.After(time.Now()) || s.Until <= time.Now().Unix() {
+		fail(w, 503, "policy_unavailable")
+		return
+	}
+	status, code, data := q.apply(r, id, in, k, route)
+	if code != "" {
+		fail(w, status, code)
+		return
+	}
+	writeJSON(w, status, data)
+}
+
+// 锁内只处理本地状态，慢客户端不会阻塞任务保存。
+func (q *jobs) apply(r *http.Request, id string, in batchInput, k Key, route Route) (int, string, any) {
+	q.Lock()
+	defer q.Unlock()
+	if q.prune(time.Now().Unix()) != nil {
+		return 503, "storage_unavailable", nil
+	}
+	j, found := q.all[id]
+	if found && (j.Owner.Key != k.ID || j.Owner.Project != k.Project) {
+		return 404, "batch_not_found", nil
+	}
+	if r.PathValue("id") == "" {
+		raw, _ := json.Marshal(in)
+		hash := sha256.Sum256(raw)
+		if found && hash != j.Hash {
+			return 409, "idempotency_conflict", nil
+		}
+		if !found {
+			count := 0
+			for _, b := range q.all {
+				if b.Owner.Key == k.ID {
+					count++
+				}
+			}
+			if len(q.all) >= 128 || count >= 16 {
+				return 429, "batch_limit", nil
+			}
+			j = batch{Owner: ticketOwner{k.ID, k.Project, route.Revision, route.Provider}, Hash: hash, Input: in, Created: time.Now().Unix()}
+			for range in.Prompts {
+				j.Items = append(j.Items, itemResult{State: queued})
+			}
+			if q.save(id, j) != nil {
+				return 503, "storage_unavailable", nil
+			}
+		}
+		return 202, "", j.result(id)
+	}
+	if !found {
+		return 404, "batch_not_found", nil
+	}
+	if r.Method == "DELETE" {
+		j = j.copy()
+		for i, t := range j.Items {
+			if t.State == queued {
+				j.Items[i].State = stopped
+			}
+		}
+		if q.save(id, j) != nil {
+			return 503, "storage_unavailable", nil
+		}
+	}
+	return 200, "", j.result(id)
+}
+
+// 只有进程内工作器能构造身份。执行时重新检查密钥、分桶及渠道，禁止排队期间切换付费目标。
+type ownerContext struct{}
+
+func authorize(r *http.Request, s *Snapshot) (Key, Route, bool) {
+	owner, internal := r.Context().Value(ownerContext{}).(ticketOwner)
+	if !internal {
+		return resolve(s, r.Header.Get("Authorization"))
+	}
+	for _, k := range s.Keys {
+		if k.ID != owner.Key || k.Project != owner.Project || !k.Expires.After(time.Now()) {
+			continue
+		}
+		for _, route := range s.Routes {
+			if route.Project != k.Project {
+				continue
+			}
+			target := route.forKey(k.ID)
+			if target.Revision == owner.Revision && target.Provider == owner.Provider {
+				return k, target, true
+			}
+		}
+	}
+	return Key{}, Route{}, false
+}
+
+// 非流式内部调用沿用网关校验、计量与错误契约，不经外部 HTTP 端口。
+type jobResponse struct {
+	headers http.Header
+	Code    int
+	Body    bytes.Buffer
+}
+
+func (w *jobResponse) Header() http.Header         { return w.headers }
+func (w *jobResponse) WriteHeader(status int)      { w.Code = status }
+func (w *jobResponse) Write(b []byte) (int, error) { return w.Body.Write(b) }
+func execute(j batch, i int) itemResult {
+	t := j.Items[i]
+	in := j.Input
+	raw, _ := json.Marshal(Chat{Model: alias, Max: in.Max, Messages: []Message{{"user", in.Prompts[i]}}})
+	ctx := context.WithValue(context.Background(), ownerContext{}, j.Owner)
+	r, err := http.NewRequestWithContext(ctx, "POST", "/v1/chat/completions", bytes.NewReader(raw))
+	if err != nil {
+		t.State = jobFailed
+		t.Error = "invalid_request"
+		return t
+	}
+	if in.Auto {
+		r.Header.Set("X-Nexus-Route", "auto")
+	}
+	if in.Cache {
+		r.Header.Set("X-Nexus-Cache", "semantic")
+	}
+	w := &jobResponse{Code: 200, headers: make(http.Header)}
+	infer(w, r)
+	t.ID = w.Header().Get("X-Request-Id")
+	t.Revision = w.Header().Get("X-Route-Revision")
+	t.Reason = w.Header().Get("X-Route-Reason")
+	t.Cache = w.Header().Get("X-Nexus-Cache")
+	var res struct {
+		Choices []struct{ Message Message }
+		Error   struct{ Code string }
+	}
+	t.State = jobFailed
+	t.Error = "invalid_response"
+	if json.Unmarshal(w.Body.Bytes(), &res) != nil {
+		return t
+	}
+	if w.Code == 200 && len(res.Choices) > 0 {
+		if len(res.Choices[0].Message.Content) > 32768 {
+			t.Error = "result_too_large"
+			return t
+		}
+		t.State = succeeded
+		t.Error = ""
+		t.Text = res.Choices[0].Message.Content
+		return t
+	}
+	t.Error = res.Error.Code
+	switch t.Error {
+	case "policy_unavailable", "gateway_concurrency_limit", "circuit_open", "no_replica", "storage_unavailable":
+		if t.Attempts < 3 {
+			t.State = queued
+			t.Next = time.Now().Unix() + int64(1<<t.Attempts)
+			jobRetries.Add(1)
+		}
+	case "upstream_error", "upstream_timeout":
+		t.State = uncertain
+		jobUnknown.Add(1)
+	}
+	return t
+}
+func (q *jobs) claim() (string, batch, int, error) {
+	q.Lock()
+	defer q.Unlock()
+	now := time.Now().Unix()
+	if e := q.prune(now); e != nil {
+		return "", batch{}, 0, e
+	}
+	for id, b := range q.all {
+		for i, t := range b.Items {
+			if t.State != queued || t.Next > now {
+				continue
+			}
+			j := b.copy()
+			t.Attempts++
+			t.State = running
+			t.Next = 0
+			j.Items[i] = t
+			return id, j, i, q.save(id, j)
+		}
+	}
+	return "", batch{}, 0, nil
+}
+func (q *jobs) work() {
+	for range time.Tick(200 * time.Millisecond) {
+		if s := current.Load(); s == nil || s.Until <= time.Now().Unix() {
+			continue
+		}
+		id, j, i, e := q.claim()
+		if e != nil {
+			log.Print("队列领取失败")
+			continue
+		}
+		if id == "" {
+			continue
+		}
+		t := execute(j, i)
+		// 与并发取消合并。落盘失败只重试保存，不再次执行推理。
+		for {
+			q.Lock()
+			latest := q.all[id].copy()
+			latest.Items[i] = t
+			e = q.save(id, latest)
+			q.Unlock()
+			if e == nil {
+				break
+			}
+			log.Print("队列终态待保存")
+			time.Sleep(time.Second)
+		}
+	}
+}
+func registerJobs(mux *http.ServeMux) error {
+	q, e := openJobs(filepath.Join(dir, "batches.db"), os.Getenv("CONTROL_SERVICE_TOKEN"))
+	if e != nil {
+		return errors.New("无法解密或打开批任务存储，请检查服务令牌和文件锁")
+	}
+	mux.HandleFunc("POST /v1/batches", q.handle)
+	mux.HandleFunc("GET /v1/batches/{id}", q.handle)
+	mux.HandleFunc("DELETE /v1/batches/{id}", q.handle)
+	go q.work()
+	return nil
+}

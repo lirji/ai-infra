@@ -45,7 +45,7 @@ func (r Route) forKey(key string) Route {
 	if r.Baseline != 0 {
 		sum := sha256.Sum256([]byte(fmt.Sprintf("%d/%s", r.Project, key)))
 		if int(binary.BigEndian.Uint32(sum[:4])%100) >= r.Percent {
-			r.Model, r.Revision = r.Stable, r.Baseline
+			r = r.stableRoute()
 		}
 	}
 	return r
@@ -107,7 +107,7 @@ func normalize(b []byte, e *Event, start time.Time) ([]byte, bool, error) {
 }
 
 // SSE 按空行分帧，直到真正收到结束标志才写成功。
-func proxy(w http.ResponseWriter, resp *http.Response, c Chat, e *Event, start time.Time) (bool, bool) {
+func proxy(w http.ResponseWriter, resp *http.Response, c Chat, e *Event, start time.Time, capture *[]byte) (bool, bool) {
 	if !c.Stream {
 		b, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 		if err != nil {
@@ -118,6 +118,7 @@ func proxy(w http.ResponseWriter, resp *http.Response, c Chat, e *Event, start t
 			return false, false
 		}
 		w.Header().Set("Content-Type", "application/json")
+		*capture = out
 		_, err = w.Write(out)
 		return true, err == nil
 	}
@@ -184,7 +185,7 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "policy_unavailable")
 		return
 	}
-	k, route, ok := resolve(s, r.Header.Get("Authorization"))
+	k, route, ok := authorize(r, s)
 	if !ok {
 		fail(w, 401, "invalid_key")
 		return
@@ -233,10 +234,16 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "policy_unavailable")
 		return
 	}
-	k, route, ok = resolve(s, r.Header.Get("Authorization"))
+	k, route, ok = authorize(r, s)
 	if !ok {
 		fail(w, 401, "invalid_key")
 		return
+	}
+	if r.Header.Get("X-Nexus-Route") == "auto" {
+		var reason string
+		route, reason = choose(route, c)
+		smartCalls.Add(1)
+		w.Header().Set("X-Route-Reason", reason)
 	}
 	w.Header().Set("X-Route-Revision", fmt.Sprint(route.Revision))
 	queued := time.Now()
@@ -251,6 +258,16 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rules := s.rules(k.Project)
+	cacheable := r.Header.Get("X-Nexus-Cache") == "semantic" && !c.Stream && len(c.Messages) == 1 && c.Messages[0].Role == "user" && (route.Provider == "mock" || route.Provider == "openai")
+	var ck cacheKey
+	if cacheable {
+		ck = fingerprint(k, route, c)
+		if a, ok := lookup(ck); ok {
+			serveHit(w, a, rules, rid, parent)
+			return
+		}
+		w.Header().Set("X-Nexus-Cache", "miss")
+	}
 	if route.Provider == "mock" && len(s.Rules) > 0 {
 		c.Model = route.Model
 	}
@@ -366,11 +383,16 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	sent, success := proxy(w, resp, c, &e, start)
+	var capture []byte
+	sent, success := proxy(w, resp, c, &e, start, &capture)
 	outcome = fault
 	if success {
 		outcome = healthy
 		e.Outcome = "SUCCEEDED"
+		observe(route, time.Since(sentAt).Milliseconds())
+		if cacheable {
+			remember(ck, route, e, capture)
+		}
 	} else if !sent {
 		fail(w, 502, "upstream_error")
 	}
@@ -382,20 +404,29 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		v = s.Version
 	}
 	for name, value := range map[string]int64{
-		"no_replica_total":      noReplica.Load(),
-		"circuit_open_total":    opens.Load(),
-		"circuit_blocked_total": blocked.Load(),
-		"quota_denied_total":    quotaDenied.Load(),
-		"active":                int64(gate.count()),
-		"completed_total":       completed.Load(),
-		"rejected_total":        rejected.Load(),
-		"cancelled_total":       cancelled.Load(),
-		"failed_total":          failed.Load(),
-		"unknown_total":         unknown.Load(),
-		"pending":               backlog.Load(),
-		"policy":                v,
-		"storage_errors_total":  storeErrors.Load(),
-		"conflicts_total":       conflicts.Load(),
+		"batch_retries_total":       jobRetries.Load(),
+		"batch_unknown_total":       jobUnknown.Load(),
+		"cache_hits_total":          hits.Load(),
+		"cache_misses_total":        misses.Load(),
+		"cache_evictions_total":     evicted.Load(),
+		"cache_saved_tokens_total":  savedTokens.Load(),
+		"cache_saved_nanousd_total": savedNano.Load(),
+		"cache_unpriced_hits_total": unpriced.Load(),
+		"smart_routes_total":        smartCalls.Load(),
+		"no_replica_total":          noReplica.Load(),
+		"circuit_open_total":        opens.Load(),
+		"circuit_blocked_total":     blocked.Load(),
+		"quota_denied_total":        quotaDenied.Load(),
+		"active":                    int64(gate.count()),
+		"completed_total":           completed.Load(),
+		"rejected_total":            rejected.Load(),
+		"cancelled_total":           cancelled.Load(),
+		"failed_total":              failed.Load(),
+		"unknown_total":             unknown.Load(),
+		"pending":                   backlog.Load(),
+		"policy":                    v,
+		"storage_errors_total":      storeErrors.Load(),
+		"conflicts_total":           conflicts.Load(),
 	} {
 		fmt.Fprintf(w, "nexus_%s %d\n", name, value)
 	}
@@ -437,6 +468,11 @@ func main() {
 		go probe(i)
 	}
 	mux := http.NewServeMux()
+	if os.Getenv("NEXUS_SECONDARY") != "1" {
+		if err := registerJobs(mux); err != nil {
+			log.Fatal(err)
+		}
+	}
 	mux.HandleFunc("GET /internal/nodes", nodes)
 	mux.HandleFunc("POST /internal/experiment", experiment)
 	mux.HandleFunc("GET /metrics", metrics)

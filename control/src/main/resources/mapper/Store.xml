@@ -4,13 +4,17 @@
   <select id="routes" resultType="map">
     select r.project,d.provider,
     <choose>
-      <when test="rollouts">r.revision,d.model,d.id,r.percent,r.baseline,b.model as stable</when>
+      <when test="rollouts">r.revision,d.model,d.id,r.percent,r.baseline,b.model as stable,
+        json_build_object('input',(a.input_usd*1000)::int,'cached',(a.cached_usd*1000)::int,'output',(a.output_usd*1000)::int)::text as "priceJSON",
+        json_build_object('input',(z.input_usd*1000)::int,'cached',(z.cached_usd*1000)::int,'output',(z.output_usd*1000)::int)::text as "baseJSON"</when>
       <otherwise>coalesce(r.baseline,r.revision) revision,coalesce(b.model,d.model) model,coalesce(b.id,d.id) id</otherwise>
     </choose>
     from project p
     join route_revision r on p.id=r.project and r.revision=p.revision join deployment d on d.id=r.deployment
     left join route_revision old on old.project=r.project and old.revision=r.baseline
-    left join deployment b on b.id=old.deployment order by p.id
+    left join deployment b on b.id=old.deployment
+    left join openai_text_rate a on d.provider='openai' and a.model=d.model
+    left join openai_text_rate z on b.provider='openai' and z.model=b.model order by p.id
   </select>
   <select id="keys" resultType="map">
     select id,project,label,expires,revoked,
