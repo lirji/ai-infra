@@ -17,6 +17,7 @@ scripts/nexus up
 
 进入流量管理调整三个模拟副本、共享配额和 OpenAI 日预算。请求记录可按链路编号定位耗时。性能实验可对比加权轮询、最少在途、前缀亲和和延迟自适应。算力中心展示本地 Kubernetes 观测。默认启动不改动 Kubernetes。
 
+- [模型灰度与回退](docs/ROLLOUTS.md)涵盖 OpenAI 双模型分流、失败阈值、兼容行为和自动验收。
 - [网关治理指南](docs/GOVERNANCE.md)说明日预算、熔断、请求关联与故障演练。
 - [多副本、集群与硬件指南](docs/FLEET.md)说明实验操作与恢复方法。
 - [最新验收与测量](docs/FLEET_RESULTS.md)涵盖 OpenAI、双网关竞争、Kubernetes 伸缩、监控和 Metal 算子。NVIDIA 多卡仍待授权环境验证。

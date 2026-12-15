@@ -12,7 +12,7 @@
 | POST /admin/v1/projects/{p}/keys | label、hours，1–720 小时。返回 id、secret、version，仅展示一次 |
 | POST /admin/v1/projects/{p}/keys/{id}/revoke | 空对象，重复撤销无副作用 |
 | POST /admin/v1/projects/{p}/models | provider、model，创建不可变的部署绑定，当前以绑定 ID 作为版本标识 |
-| POST /admin/v1/projects/{p}/revisions | deployment、expected、idem。后两者为当前整数版本、客户端 UUID。冲突 409，成功返回 revision、deployment |
+| POST /admin/v1/projects/{p}/revisions | deployment、expected、idem、可选 percent。详见[灰度契约](ROLLOUTS.md)。冲突 409，成功返回 revision、deployment |
 | GET /internal/v1/snapshots/current | version、until、routes、keys，全量拉取 |
 | POST /internal/v1/snapshots/acks?version=1 | 版本回执和心跳 |
 | POST /internal/v1/usage | 事件字段见 gateway/state.go。统一由请求编号去重，同键异参 409 |
@@ -91,7 +91,7 @@ V2 增加 replica、traffic_policy、resource_quota、quota_reservation、benchm
 
 工作区的 usage 明细新增 cached_tokens 和 estimated_usd。totals 中 openai_requests 是本项目 OpenAI 的全部记录数，priced_requests 是能估价的条数，priced_input、cached_tokens 和 estimated_usd 只累计能估价的记录。缓存比例按累计缓存量除以累计输入量计算。没有可估价记录或分母为零时对应值展示为横线。
 
-估算采用 [GPT-4.1 mini 标准文本价](https://developers.openai.com/api/docs/models/gpt-4.1-mini)快照 v1。每百万 Token 的未缓存输入、缓存输入、输出分别为 0.40、0.10、1.60 美元。PostgreSQL 按数字类型计算至美元小数点后七位。视图根据每条记录关联的发布版本识别模型，切换当前渠道不会改写历史。仅适用于该型号普通文本请求，不含特殊服务层、合同折扣及税费。价格变化时应引入按时间生效的独立版本，不能直接重算旧记录。
+估算采用 [GPT-4.1 mini 标准文本价](https://developers.openai.com/api/docs/models/gpt-4.1-mini)快照 v1。每百万 Token 的未缓存输入、缓存输入、输出分别为 0.40、0.10、1.60 美元。PostgreSQL 按数字类型计算至美元小数点后七位。视图根据每条记录关联的发布版本识别模型，切换当前渠道不会改写历史。新增 GPT-4.1 价格和双模型规则见[灰度说明](ROLLOUTS.md)。估价仅适用于普通文本请求，不含特殊服务层、合同折扣及税费。价格变化时应引入按时间生效的独立版本，不能直接重算旧记录。
 
 ## 网关治理扩展
 

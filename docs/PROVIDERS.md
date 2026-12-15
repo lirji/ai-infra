@@ -8,7 +8,7 @@
 
 | 渠道 | 远端模型候选 | 服务端配置 | 约束 |
 |---|---|---|---|
-| openai | [gpt-4.1-mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini) | OPENAI_API_KEY、OPENAI_MODEL，官方基址 `https://api.openai.com/v1` | 核对实际账号模型访问权与项目限额。只用指定官方出口 |
+| openai | [gpt-4.1-mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini) 、[gpt-4.1](https://developers.openai.com/api/docs/models/gpt-4.1) | OPENAI_API_KEY，官方基址 `https://api.openai.com/v1` | 核对实际账号模型访问权与项目限额。只用指定官方出口 |
 | bailian | qwen-plus | DASHSCOPE_API_KEY、BAILIAN_BASE_URL、BAILIAN_MODEL | 依[百炼兼容说明](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)核对地域、工作空间及 Key，基址止于 /compatible-mode/v1，不推断地域 |
 | mock | mock-chat | MOCK_BASE_URL | 可控分片、超时、限流、断流和缺失用量，不访问公网 |
 

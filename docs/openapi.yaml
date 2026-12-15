@@ -46,6 +46,11 @@ paths:
         '200':
           description: 普通响应或 SSE，正常流以 [DONE] 结束
           headers:
+            X-Route-Revision:
+              description: 实际使用的发布版本
+              schema: {type: integer, format: int64}
+            X-Trace-Id:
+              schema: {type: string, pattern: '^[0-9a-f]{32}$'}
             X-Request-Id:
               schema: {type: string, format: uuid}
           content:

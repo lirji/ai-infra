@@ -56,7 +56,7 @@ check 在验证工作区生成推理记录，在研发工作区登记 mock-ui �
 
 | 操作 | 需要预置 | 研发工作区登记 |
 |---|---|---|
-| `scripts/nexus manual openai` | OPENAI_API_KEY，按需使用 HTTPS_PROXY | openai / gpt-4.1-mini |
+| `scripts/nexus manual openai` | OPENAI_API_KEY，按需使用 HTTPS_PROXY | openai / gpt-4.1-mini 或 gpt-4.1，见[模型灰度](ROLLOUTS.md) |
 | `scripts/nexus manual bailian` | DASHSCOPE_API_KEY、BAILIAN_BASE_URL | bailian / qwen-plus |
 
 切换模式会重启本项目业务进程。手动发布后，每次网关启动最多接受两次真实尝试，限 1 条 user 消息、512 字节、最多输出 32 Token。所有获授权的研发项目 Key 共用此额度。仅使用合成内容。额度按进程计数，重启会重置，不能作为长期预算控制。凭证不进浏览器。完成后先在模型发布页重新发布 mock-chat，等 ACK，再执行 `scripts/nexus restart` 清除真实进程配置。若已切到本地模式但旧绑定仍指向云渠道，先重新发布 mock-chat。自动冒烟与人工模式分开，见[供应商说明](PROVIDERS.md)。
