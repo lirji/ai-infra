@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: NexusAI 文本推理子集
-  version: 1.1.0
+  version: 1.2.0
 servers:
   - url: http://127.0.0.1:19102
 security:
@@ -76,6 +76,32 @@ paths:
         default:
           $ref: '#/components/responses/Error'
   /v1/batches:
+    get:
+      summary: 查看当前密钥保留的批次进度，按创建时间倒序
+      responses:
+        '200':
+          description: 仅返回摘要，不包含提示词、响应正文和密钥
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [batches]
+                properties:
+                  batches:
+                    type: array
+                    maxItems: 16
+                    items:
+                      type: object
+                      required: [id, created, total, finished, succeeded, unknown]
+                      properties:
+                        id: {type: string, pattern: '^[0-9a-f]{64}$'}
+                        created: {type: integer, format: int64}
+                        total: {type: integer}
+                        finished: {type: integer, description: 已进入终态的条目数，包含失败、取消和未知}
+                        succeeded: {type: integer}
+                        unknown: {type: integer}
+        default:
+          $ref: '#/components/responses/Error'
     post:
       summary: 在主网关创建或重放批次
       parameters:

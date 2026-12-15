@@ -106,3 +106,9 @@ V2 增加 replica、traffic_policy、resource_quota、quota_reservation、benchm
 聊天接口新增 X-Nexus-Route 和 X-Nexus-Cache 请求头。默认继续按密钥分桶并直连模型。灰度快照的 priceJSON 与 baseJSON 是候选和基线的每 Token 纳美元价格，旧控制面未提供价格时禁用双档 OpenAI 选择和缓存金额估算。严格模式下命中使用内部 POST /internal/v1/cache-hit，携带服务令牌与 id、project、generation，在项目锁内插入已关闭的零消耗记录。
 
 主网关提供 /v1/batches 的提交和按编号查询、取消。请求格式和状态见[接口定义](openapi.yaml)，隔离、恢复、保留与计价规则见[推理指南](INFERENCE.md)。批次仅保存推理密钥编号，输入与结果在独立加密库中保留，不进入用量日志。
+
+## 批次历史与尝试编号
+
+GET /v1/batches 返回当前项目和密钥可读取的批次摘要，最多 16 条。按 created 倒序、id 升序排列。finished 包括所有终态，unknown 是其中无法确定执行结果的数量。列表和详情都设置 Cache-Control 为 no-store。历史只在本机保留期内可用，跨密钥查列表返回各自数据，查询他人的具体批次返回 404。
+
+工作器在领取事务内为每次尝试生成新的 request_id。发生进程中断时保留该编号，重启不会重新执行 running 项。已写出站日志的记录可与请求查询关联。仅领取但尚未写出站日志的尝试、缓存命中、准入拒绝都可能没有供应商用量。没有用量记录不能作为安全重发的依据。
