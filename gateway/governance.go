@@ -123,3 +123,11 @@ func permit(provider string) (func(result), bool) {
 
 // 仅接续格式有效的 v00 链路，始终重新生成出站跨度。请求编号仍独立生成。
 var parentPattern = regexp.MustCompile("^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
+
+// 仅作选路提示，最终准入仍由 permit 在锁内确认。
+func congested(r Route) bool {
+	cloud.Lock()
+	defer cloud.Unlock()
+	b := cloud.states[r.Provider+"/"+r.Model]
+	return b != nil && (b.active >= b.capacity() || !b.ready(time.Now()))
+}

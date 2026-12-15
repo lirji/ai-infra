@@ -35,14 +35,24 @@ start "$a"
 await_sql "$a" "select pg_is_in_recovery()" f
 docker exec -u postgres "$a" sh -ec 'echo "host replication postgres samenet scram-sha-256" >> "$PGDATA/pg_hba.conf"; pg_ctl reload'
 sql "$a" "create table marker(id int primary key); insert into marker values (1)"
-start "$b" sh -ec "su-exec postgres pg_basebackup -h $a -U postgres -D /var/lib/postgresql/data -R -X stream; exec docker-entrypoint.sh postgres"
+start "$b" sh -ec "su-exec postgres pg_basebackup -h $a -U postgres -D /var/lib/postgresql/data -R -X stream; exec docker-entrypoint.sh postgres -c wal_receiver_timeout=3s -c wal_retrieve_retry_interval=1s"
 await_sql "$b" "select pg_is_in_recovery()" t
+# 断开隔离副本，主库继续提交。不能在落后期间开放副本写入。
+docker network disconnect "$prefix" "$b"
+await_sql "$b" "select count(*) from pg_stat_wal_receiver" 0
 sql "$a" "insert into marker values(2)"
+[[ "$(sql "$b" 'select count(*) from marker')" == 1 ]]
+if sql "$b" "insert into marker values(9)" 2>/dev/null; then exit 1; fi
+docker network connect "$prefix" "$b"
 await_sql "$b" "select count(*) from marker" 2
 if sql "$b" "insert into marker values(3)" 2>/dev/null; then exit 1; fi
+echo "partition, stale standby rejection and replication catch-up OK"
 # 先隔离旧主，确认停止且副本已追平测试标记才允许提升。
 docker stop -t 10 "$a" >/dev/null
 [[ "$(docker inspect -f '{{.State.Running}}' "$a")" == false ]]
+# 只移除本次演练的匿名主库卷，验证提升及重建无需旧盘。
+[[ "$(docker inspect -f '{{index .Config.Labels "nexus.drill"}}' "$a")" == "$prefix" ]]
+docker rm -v "$a" >/dev/null
 [[ "$(sql "$b" 'select pg_promote(true,15)')" == t ]]
 sql "$b" "insert into marker values(3)"
 [[ "$(sql "$b" 'select sum(id) from marker')" == 6 ]]

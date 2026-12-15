@@ -96,12 +96,12 @@ var categories = []struct {
 	pattern *regexp.Regexp
 }{
 	{"分布式", regexp.MustCompile("(?i)分布式|共识|副本|仲裁|kafka|选举|节点|任务均分|raft")},
-	{"SQL", regexp.MustCompile("(?i)sql|select |join |count[(]|limit |索引|表.{0,50}查询|group by|having ")},
+	{"SQL", regexp.MustCompile("(?i)sql|\bwhere\b|select |join |count[(]|limit |索引|表.{0,50}查询|group by|having ")},
 	{"Java", regexp.MustCompile("(?i)java|jvm|spring|intstream")},
 	{"摘要", regexp.MustCompile("总结|摘要|概括|归纳")},
 	{"信息提取", regexp.MustCompile("提取|抽取")},
 	{"业务场景", regexp.MustCompile("订单|库存|工单|应付|出货|仓库")},
-	{"数学逻辑", regexp.MustCompile("[×÷=]|推导|组合|倍数|概率")},
+	{"数学逻辑", regexp.MustCompile("[×÷=]|推导|组合|倍数|整除|概率")},
 }
 
 func classify(c Chat) string {
@@ -142,9 +142,14 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 		d.Proposed = out.Model
 		return out, d
 	}
-	// 没有成对评测或模型不在评测范围时，保留原始路由并明确解释原因。
+	// 缺证据时不让自动路由将未覆盖的题型交给轻量候选。观察模式和固定路由保持原样。
 	if _, ok := v.Scores[d.Category]; !ok {
 		d.Reason = "no_evidence"
+		if !v.Shadow && r.Baseline != 0 && r.Revision != r.Baseline && r.Model == "gpt-4.1-mini" && r.Stable == "gpt-4.1" && r.BasePrice.Input > 0 {
+			d.Proposed = r.Stable
+			d.Reason = "baseline_unscored"
+			return r.stableRoute(), d
+		}
 		return r, d
 	}
 	d.Evidence = v.Evidence
@@ -171,9 +176,24 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 		d.Reason = "unpriced"
 		return r, d
 	}
-	if a, b := latency(r, c.Stream), latency(base, c.Stream); d.Reason != "quality" && a > 0 && b > 0 && a > 2*b+500 {
-		d.Proposed = base.Model
-		d.Reason = "latency"
+	// 只有经济型提案可因负载退回强模型，保护复杂任务，禁止越过灰度桶。
+	if d.Reason == "economy" && d.Proposed == base.Model && (base.Price.Input >= r.Price.Input || base.Price.Output > r.Price.Output) {
+		d.Proposed = r.Model
+		d.Reason = "price"
+	}
+	if d.Reason == "economy" && d.Proposed == r.Model {
+		a, b := latency(r, c.Stream), latency(base, c.Stream)
+		switch {
+		case r.Price.Input >= base.Price.Input || r.Price.Output > base.Price.Output:
+			d.Proposed = base.Model
+			d.Reason = "price"
+		case congested(r) && !congested(base):
+			d.Proposed = base.Model
+			d.Reason = "pressure"
+		case a > 0 && b > 0 && a > 2*b+500:
+			d.Proposed = base.Model
+			d.Reason = "latency"
+		}
 	}
 	if base.Model == d.Proposed {
 		return base, d

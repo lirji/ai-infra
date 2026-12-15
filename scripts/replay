@@ -1,0 +1,9 @@
+#!/bin/bash
+# 只读最近一个完整批次，按项目隔离，不导出答案或密钥。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. scripts/env.sh
+export NEXUS_REPLAY_FILE="$(mktemp "$PWD/.local/replay.XXXXXXXX")"
+trap 'rm -f "$NEXUS_REPLAY_FILE"' EXIT
+docker compose exec -T db psql -XqAt -v ON_ERROR_STOP=1 -U nexus < scripts/replay.sql > "$NEXUS_REPLAY_FILE"
+(cd gateway && go test -count=1 -run '^TestOfflineReplay$' -v)

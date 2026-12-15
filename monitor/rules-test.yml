@@ -206,3 +206,16 @@ tests:
       - eval_time: 45s
         alertname: NexusGatewayDegraded
         exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_heartbeat_read_errors_total{job="gateway"}'
+        values: '0+0x20 3+0x24'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: NexusHeartbeatReadErrors
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "心跳读取连续异常，核对数据库连接与工作节点存活"}
+      - eval_time: 11m
+        alertname: NexusHeartbeatReadErrors
+        exp_alerts: []

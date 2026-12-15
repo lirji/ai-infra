@@ -95,3 +95,13 @@ groups:
         for: 15s
         labels: {severity: warning}
         annotations: {summary: "路由决策丢失，核对数据库和用量账本"}
+      - alert: NexusHeartbeatReadErrors
+        expr: increase(nexus_heartbeat_read_errors_total[5m]) >= 2
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "心跳读取连续异常，核对数据库连接与工作节点存活"}
+      - alert: NexusModelPressure
+        expr: increase(nexus_model_pressure_total[5m]) >= 5
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "模型并发收缩后持续拒绝请求，检查上游限流和延迟"}

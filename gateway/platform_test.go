@@ -75,3 +75,28 @@ func TestProbabilityRoute(t *testing.T) {
 		t.Fatal("越过灰度边界")
 	}
 }
+
+func TestGuardedRouting(t *testing.T) {
+	r := Route{Provider: "openai", Model: "gpt-4.1-mini", Stable: "gpt-4.1", Revision: 3, Baseline: 2, Price: Rate{400, 100, 1600}, BasePrice: Rate{2000, 500, 8000}}
+	v := strategy{Version: 2, Gap: 2, Scores: map[string]float64{"SQL": 0, "数学逻辑": 0, "日常问答": 0}}
+	for _, q := range []string{"WHERE x NOT IN (2,NULL)", "哪个数能被九整除", "周一净变化是多少"} {
+		c := Chat{Messages: []Message{{"user", q}}}
+		if got, d := plan(v, r, c, true); got.Model != r.Stable || d.Reason != "complex" {
+			t.Fatal(q, d)
+		}
+	}
+	key := "openai/gpt-4.1-mini"
+	cloud.Lock()
+	old := cloud.states[key]
+	cloud.states[key] = &breaker{active: 2, window: 2}
+	cloud.Unlock()
+	defer func() { cloud.Lock(); defer cloud.Unlock(); cloud.states[key] = old }()
+	c := Chat{Messages: []Message{{"user", "你好"}}}
+	if got, d := plan(v, r, c, true); got.Model != r.Stable || d.Reason != "pressure" {
+		t.Fatal(d)
+	}
+	v.Shadow = true
+	if got, _ := plan(v, r, c, true); got.Model != r.Model {
+		t.Fatal("观察模式改写路由")
+	}
+}
