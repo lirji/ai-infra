@@ -1,0 +1,9 @@
+#!/bin/bash
+# 只读复核既有批次。缺失向量、输入包或账本证据均不重试外部请求。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $# == 1 && -f .local/env ]] || { echo 'scripts/audit-scale .local/scale-<批次号>' >&2; exit 2; }
+. scripts/env.sh
+unset OPENAI_API_KEY
+(cd gateway && NEXUS_SCALE=1 NEXUS_VECTOR_SUITE=audit go test -count=1 -run '^TestEmbeddingSuite$' -v)
+python3 scripts/import_scale.py --verify "$1"

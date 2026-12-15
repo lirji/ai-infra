@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"math"
 	"os"
 	"strings"
@@ -15,7 +16,8 @@ import (
 
 // 付费评测只读取固定摘要的公开题库。分片写入公开向量目录，重跑跳过已有向量。
 func TestEmbeddingSuite(t *testing.T) {
-	if os.Getenv("NEXUS_VECTOR_SUITE") != "run" {
+	audit := os.Getenv("NEXUS_VECTOR_SUITE") == "audit"
+	if !audit && os.Getenv("NEXUS_VECTOR_SUITE") != "run" {
 		t.Skip("显式运行真实向量验收")
 	}
 	path, report, offset, size, digest := "corpus.json", "vector-suite.json", 1200, 500, "76bee1d96e719b8c9dea0edc7932cb21eb08b1b7678ade86ebb6b8ef5db56706"
@@ -37,7 +39,20 @@ func TestEmbeddingSuite(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	v, e := vectorDB(ctx)
+	var v *vectorStore
+	// 核验模式不跑建表脚本，也不允许回源补齐向量。
+	if audit {
+		cfg, err := pgxpool.ParseConfig("postgres://nexus@127.0.0.1:19433/nexus_vectors?sslmode=disable")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ConnConfig.Password = os.Getenv("DB_PASSWORD")
+		cfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+		v = &vectorStore{}
+		v.pool, e = pgxpool.NewWithConfig(ctx, cfg)
+	} else {
+		v, e = vectorDB(ctx)
+	}
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -84,6 +99,9 @@ func TestEmbeddingSuite(t *testing.T) {
 		}
 		features[q] = f
 	}
+	if audit && len(missing) > 0 {
+		t.Fatalf("缺失 %d 条向量，拒绝付费补齐", len(missing))
+	}
 	for len(missing) > 0 {
 		chunk := missing[:min(64, len(missing))]
 		vecs, n, e := v.embed(ctx, newRequestID(), 0, chunk)
@@ -129,7 +147,21 @@ func TestEmbeddingSuite(t *testing.T) {
 		results = append(results, map[string]any{"id": offset + i, "sim": sim, "cutoff": cutoff, "accepted": pass, "correct": expected == pass})
 	}
 	data, _ := json.Marshal(results)
-	if e = os.WriteFile("../.local/"+report, data, 0600); e != nil {
+	if audit {
+		var recorded []map[string]any
+		old, err := os.ReadFile("../.local/" + report)
+		if err != nil || json.Unmarshal(old, &recorded) != nil || len(recorded) != len(results) {
+			t.Fatal("原始向量报告缺失或格式不符")
+		}
+		for i, r := range results {
+			x := recorded[i]
+			sim, ok := x["sim"].(float64)
+			// 嵌入初次返回和向量库 float32 读回存在舍入误差，但判定必须完全相同。
+			if !ok || math.Abs(sim-r["sim"].(float64)) > 1e-6 || x["id"] != float64(offset+i) || x["cutoff"] != r["cutoff"] || x["accepted"] != r["accepted"] || x["correct"] != r["correct"] {
+				t.Fatalf("样本 %d 与现有向量或阈值不符", offset+i)
+			}
+		}
+	} else if e = os.WriteFile("../.local/"+report, data, 0600); e != nil {
 		t.Fatal(e)
 	}
 	t.Log("pairs", len(results), "hits", hits, "false hits", fp, "raw false hits", rawFP)
