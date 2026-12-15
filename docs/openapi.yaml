@@ -1,8 +1,10 @@
 openapi: 3.0.3
 info:
   title: NexusAI 文本推理子集
-  version: 1.3.0
+  version: 2.0.0
 servers:
+  - url: http://127.0.0.1:19120
+    description: OpenAI 双网关入口
   - url: http://127.0.0.1:19102
 security:
   - projectKey: []
@@ -20,6 +22,9 @@ paths:
         - name: X-Nexus-Route
           in: header
           schema: {type: string, enum: [default, auto]}
+        - name: X-Nexus-Prompt
+          in: header
+          schema: {type: string, enum: ['off', active]}
         - name: X-Nexus-Cache
           in: header
           schema: {type: string, enum: ['off', semantic, vector]}
@@ -53,14 +58,20 @@ paths:
         '200':
           description: 普通响应或 SSE，正常流以 [DONE] 结束
           headers:
+            X-Nexus-Gateway:
+              schema: {type: string, enum: [A, B]}
+            X-Nexus-Policy:
+              schema: {type: integer}
+            X-Prompt-Version:
+              schema: {type: integer}
             X-Cache-Source:
-              schema: {type: string, enum: [memory, pgvector, fallback]}
+              schema: {type: string, enum: [memory, redis, merged, pgvector, fallback]}
             X-Vector-Similarity:
               schema: {type: number}
             X-Embedding-Tokens:
               schema: {type: integer}
             X-Route-Reason:
-              schema: {type: string, enum: [fixed, economy, complex, latency]}
+              schema: {type: string, enum: [fixed, economy, complex, latency, quality, unpriced, shadow_economy, shadow_complex, shadow_quality]}
             X-Nexus-Cache:
               schema: {type: string, enum: [hit, miss]}
             X-Saved-Tokens:

@@ -1,5 +1,7 @@
 # Ai-Infra · NexusAI
 
+[四阶段升级与真实验收](docs/PLATFORM_V2.md) · 双网关入口 19120、共享批次、真实评测、路由、缓存与预算。旧版单节点说明以此为准。
+
 [全项目优化方案与验收标准](docs/OPTIMIZATION.md) · [执行记录](CODEX_PROGRESS.md)
 
 多租户推理平台与 Kubernetes 实验环境。研发工作区使用真实 OpenAI 模型。Java 管理项目、版本和账本，Go 负责推理、缓存与批处理，React 提供操作界面。

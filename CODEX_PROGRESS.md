@@ -1,5 +1,7 @@
 # Ai-Infra 进度
 
+2026-12-15｜平台升级 1–4。根仓库 a1c00de，控制台 c9997de，feat/platform-v2。[四阶段升级和验收](docs/PLATFORM_V2.md)。9de3a6d 双网关与治理，9b03b1c 真实评测和验证，fb20969 控制台（独立前端 e6abca0）。240 组真实调用与 500 对语义样本已导入。综合回归、灰度、双节点准入与合并、单节点接管和两种屏宽通过。项目 1 已恢复 GPT-4.1 全量、仅观察，模板 v1 按需启用。无剩余测试密钥。保留两笔历史待结算。下一步为跨机容灾、监控和开放题留出集。未部署生产。
+
 2026-12-15｜全项目优化与 OpenAI 真实工作区
 
 - [优化方案](docs/OPTIMIZATION.md) · [运行入口](docs/OPENAI.md) · [实测与未验项](docs/FLEET_RESULTS.md)。根仓库从 4b8c897 到 ddbaeaa，任务分支 improve/reliability；独立前端本地 main 从 0aaa137 到 c9997de，无单独远程，源码由根仓库交付。
