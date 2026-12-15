@@ -19,7 +19,7 @@ import (
 func fixture(t *testing.T, provider, model string) {
 	dir = t.TempDir()
 	paid.Store(0)
-	current.Store(&Snapshot{Version: 5, Until: time.Now().Unix() + 100, Routes: []Route{{1, 1, provider, model}}, Keys: []Key{{ID: "test", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte("test"))), Project: 1, Expires: time.Now().Add(time.Hour)}}})
+	current.Store(&Snapshot{Version: 5, Until: time.Now().Unix() + 100, Routes: []Route{{Project: 1, Revision: 1, Provider: provider, Model: model}}, Keys: []Key{{ID: "test", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte("test"))), Project: 1, Expires: time.Now().Add(time.Hour)}}})
 }
 func simulate(stream bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":"nexus-chat","stream":%v,"max_tokens":32,"messages":[{"role":"user","content":"请只回复 OK"}]}`, stream)))
@@ -67,7 +67,7 @@ func TestRecovery(t *testing.T) {
 	}
 }
 func TestProviders(t *testing.T) {
-	for _, v := range []struct{ p, m, k, limit string }{{"openai", "gpt-4.1-mini", "OPENAI_API_KEY", "max_completion_tokens"}, {"bailian", "qwen-plus", "DASHSCOPE_API_KEY", "max_tokens"}} {
+	for _, v := range []struct{ p, m, k, limit string }{{"openai", "gpt-4.1-mini", "OPENAI_API_KEY", "max_completion_tokens"}, {"openai", "gpt-4.1", "OPENAI_API_KEY", "max_completion_tokens"}, {"bailian", "qwen-plus", "DASHSCOPE_API_KEY", "max_tokens"}} {
 		fixture(t, v.p, v.m)
 		t.Setenv("NEXUS_PROVIDER", "")
 		t.Setenv("NEXUS_SMOKE", "")

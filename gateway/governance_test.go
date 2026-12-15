@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -79,5 +80,37 @@ func TestTraceContext(t *testing.T) {
 		if id == trace || strings.Trim(id, "0") == "" || !parentPattern.MatchString(next) {
 			t.Fatal("非法上下文未隔离")
 		}
+	}
+}
+
+func TestRollout(t *testing.T) {
+	r := Route{Project: 1, Revision: 8, Baseline: 7, Provider: "openai", Model: "gpt-4.1", Stable: "gpt-4.1-mini", Percent: 20}
+	if !r.validRollout() {
+		t.Fatal("合法灰度未通过")
+	}
+	hits := 0
+	for i := range 10000 {
+		key := strconv.Itoa(i)
+		actual := r.forKey(key)
+		if r.forKey(key) != actual {
+			t.Fatal("同一密钥路由不稳定")
+		}
+		if actual.Revision == 8 && actual.Model == r.Model {
+			hits++
+		} else if actual.Revision != 7 || actual.Model != r.Stable {
+			t.Fatal("模型与版本不一致")
+		}
+	}
+	if hits < 1800 || hits > 2200 {
+		t.Fatal(hits)
+	}
+	r.Percent = 100
+	if r.validRollout() {
+		t.Fatal("非法双版本")
+	}
+	r.Percent = 50
+	r.Stable = ""
+	if r.validRollout() {
+		t.Fatal("缺少基线")
 	}
 }

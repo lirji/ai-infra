@@ -21,11 +21,11 @@
   <!-- 独立语句在项目锁授予后重新读取已提交的预留。超长租约只释放并发，分钟预算仍保留。 -->
   <insert id="acquire">
     with price as (
-      select case when d.provider='openai' and d.model='gpt-4.1-mini'
-        then round(((#{budget}-#{output})*0.40+#{output}*1.60)/1000000,7) end held
+      select round(((#{budget}-#{output})*rate.input_usd+#{output}*rate.output_usd)/1000000,7) held
       from route_revision v join deployment d on d.id=v.deployment
+      left join openai_text_rate rate on d.provider='openai' and rate.model=d.model
       where v.project=#{p} and v.revision=coalesce(nullif(#{revision},0),(select revision from project where id=#{p}))
-        and (d.provider!='openai' or (#{revision}>0 and #{output} between 1 and 32 and #{budget}>#{output}))
+        and (d.provider!='openai' or (rate.model is not null and #{revision}>0 and #{output} between 1 and 32 and #{budget}>#{output}))
     )
     insert into reservation(id,project,budget,held_usd)
     select #{id}::uuid,#{p},#{budget},price.held from fleet f cross join price

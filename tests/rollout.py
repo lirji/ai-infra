@@ -1,0 +1,114 @@
+"""使用同一套灰度逻辑测试本地故障回退与显式 OpenAI 双模型联调。"""
+from decimal import Decimal
+import hashlib
+import os
+import sys
+from check import call, gateway, manage, publish, wait
+
+
+def bucket(project, item):
+    digest = hashlib.sha256(f"{project}/{item['id']}".encode()).digest()
+    return int.from_bytes(digest[:4], "big") % 100
+
+
+def run(live=False):
+    project = 1 if live else 2
+    provider = "openai" if live else "mock"
+    def api(path="", body=None, status=200):
+        return manage(path, body, status, p=project, user="admin" if live else "team")
+    def synced():
+        policy = api()["policy"]
+        return policy["version"] == policy["ack"]
+    def register(name):
+        return next((x for x in api()["models"] if x["model"] == name and x["provider"] == provider), None) or api(
+            "/models", dict(provider=provider, model=name))
+    original = api()["history"][0]
+    if original["provider"]!="mock" or original["baseline"] or api()["enabled"] != provider:
+        raise RuntimeError("要求初始全量 mock 且调试模式与测试匹配")
+    base = register("gpt-4.1-mini") if live else original
+    target = register("gpt-4.1" if live else "mock-canary")
+    if base["id"] == target["id"]:
+        raise RuntimeError("候选模型与基线相同")
+    issued = []
+    owned = {}
+    def release(model, previous, percent=100):
+        body = dict(publish(model["id"],previous),percent=percent)
+        rev = api("/revisions",body)["revision"]
+        owned[rev] = model["id"]
+        assert api("/revisions",body)["revision"]==rev
+        api("/revisions",dict(body,percent=1 if percent!=1 else 2),409)
+        wait(synced)
+        return rev
+    try:
+        for _ in range(6):
+            issued.append(api("/keys",dict(label="灰度路由验证",hours=1)))
+            if bucket(project,issued[0]) != bucket(project,issued[-1]):
+                break
+        low,high = sorted([issued[0],issued[-1]],key=lambda k:bucket(project,k))
+        pct = bucket(project,high)
+        assert 0<=bucket(project,low)<pct
+        old = original["revision"]
+        if live:
+            old = release(base,old)
+        api("/revisions",dict(publish(target["id"],old),percent=0),400)
+        api("/revisions",dict(publish(base["id"],old),percent=pct),409)
+        rev = release(target,old,pct)
+        api("/revisions",dict(publish(base["id"],rev),percent=50),409)
+        legacy = call("http://127.0.0.1:19101/internal/v1/snapshots/current",
+                      headers={"X-Service":os.environ["CONTROL_SERVICE_TOKEN"]})
+        assert next(x for x in legacy["routes"] if x["project"]==project)["revision"]==old
+
+        def send(key, expected, fail=False):
+            stream = expected==rev
+            payload = dict(model="nexus-chat",stream=stream,max_tokens=32,
+                messages=[dict(role="user",content="!eof" if fail else "请只回复 OK")])
+            with call(gateway+"chat/completions",payload,{"Authorization":"Bearer "+key["secret"]},raw=True) as res:
+                body = res.read()
+                assert int(res.headers["X-Route-Revision"])==expected
+                if stream:
+                    assert (b"[DONE]" in body) != fail
+                path = "?trace="+res.headers["X-Request-Id"]
+            wait(lambda:api(path)["usage"])
+            row = api(path)["usage"][0]
+            assert row["revision"]==expected and row["outcome"]==("FAILED" if fail else "SUCCEEDED")
+            if live:
+                assert row["model"]==("gpt-4.1-mini" if expected==old else "gpt-4.1")
+                cost = Decimal(4*row["input_tokens"]-3*row["cached_tokens"]+16*row["output_tokens"])/10000000
+                assert Decimal(str(row["estimated_usd"])) == (cost if expected==old else cost*5)
+                print(row["model"], row["input_tokens"],row["output_tokens"],row["estimated_usd"])
+            return row
+        send(high,old)
+        send(low,rev)
+        if live:
+            return
+        send(low,rev)
+        for _ in range(2):
+            send(low,rev,True)
+        assert api()["history"][0]["window"]==dict(samples=4,failures=2)
+        failed = send(low,rev,True)
+        wait(synced)
+        after = api()["history"][0]
+        assert after["automatic"] and after["revision"]==rev+1 and after["id"]==base["id"]
+        # 重放已回滚版本的最后一个失败事件，不能再推进版本或重复计数。
+        event=dict(id=failed["id"],key=low["id"],project=project,revision=rev,outcome="FAILED",
+                   input=failed["input_tokens"],output=failed["output_tokens"],duration=failed["duration_ms"],
+                   first=failed["first_ms"],cached=failed["cached_tokens"])
+        for field in ("trace_id","strategy","queue_ms","admission_ms","header_ms","upstream_status","replica"):
+            event[field]=failed[field]
+        call("http://127.0.0.1:19101/internal/v1/usage",event,{"X-Service":os.environ["CONTROL_SERVICE_TOKEN"]})
+        assert api()["history"][0]["revision"]==rev+1
+        send(low,rev+1)
+        print("Stable cohorts, legacy snapshots, conflict checks and automatic rollback OK")
+    finally:
+        try:
+            active=api()["history"][0]
+            if owned.get(active["revision"])==active["id"]:
+                api("/revisions",publish(original["id"],active["revision"]))
+        finally:
+            for item in issued:
+                api("/keys/"+item["id"]+"/revoke",{})
+            wait(synced)
+
+
+if __name__=="__main__":
+    run(sys.argv[1:]==["--openai"])

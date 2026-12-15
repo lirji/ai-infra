@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,25 @@ func fail(w http.ResponseWriter, status int, code string) {
 	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": http.StatusText(status), "type": "gateway_error"}})
 }
 
+// 缺少灰度字段的旧快照仍为全量。双版本必须来自同一项目的相邻发布。
+func (r Route) validRollout() bool {
+	if r.Baseline == 0 {
+		return (r.Percent == 0 || r.Percent == 100) && r.Stable == ""
+	}
+	return r.Percent > 0 && r.Percent < 100 && r.Baseline > 0 && r.Baseline == r.Revision-1 && r.Stable != "" && r.Stable != r.Model
+}
+
+// 对密钥编号稳定分桶，不信任客户端提供的分流头，也不改变快照原件。
+func (r Route) forKey(key string) Route {
+	if r.Baseline != 0 {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%d/%s", r.Project, key)))
+		if int(binary.BigEndian.Uint32(sum[:4])%100) >= r.Percent {
+			r.Model, r.Revision = r.Stable, r.Baseline
+		}
+	}
+	return r
+}
+
 func resolve(s *Snapshot, h string) (Key, Route, bool) {
 	if strings.HasPrefix(h, "Bearer ") {
 		sum := sha256.Sum256([]byte(h[7:]))
@@ -38,7 +58,7 @@ func resolve(s *Snapshot, h string) (Key, Route, bool) {
 			if k.Digest == hex.EncodeToString(sum[:]) && k.Expires.After(time.Now()) {
 				for _, r := range s.Routes {
 					if r.Project == k.Project {
-						return k, r, true
+						return k, r.forKey(k.ID), true
 					}
 				}
 			}
@@ -216,6 +236,7 @@ func infer(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid_key")
 		return
 	}
+	w.Header().Set("X-Route-Revision", fmt.Sprint(route.Revision))
 	queued := time.Now()
 	if !gate.enter(r.Context(), k.Project) {
 		fail(w, 429, "gateway_concurrency_limit")
@@ -235,7 +256,7 @@ func infer(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	outcome := neutral
 	if route.Provider != "mock" {
-		release := permit(route.Provider)
+		release := permit(route.Provider + "/" + route.Model)
 		if release == nil {
 			blocked.Add(1)
 			w.Header().Set("Retry-After", "15")

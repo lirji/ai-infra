@@ -18,6 +18,8 @@ import (
 type Route struct {
 	Project, Revision int
 	Provider, Model   string
+	Percent, Baseline int
+	Stable            string
 }
 type Key struct {
 	ID, Digest string
@@ -64,14 +66,14 @@ func internal(path string, body []byte, result any) int {
 }
 func refresh() {
 	var s Snapshot
-	if internal("snapshots/current", nil, &s) != 200 || s.Until <= time.Now().Unix() || s.Version < 1 {
+	if internal("snapshots/current?rollouts=true", nil, &s) != 200 || s.Until <= time.Now().Unix() || s.Version < 1 {
 		return
 	}
 	if old := current.Load(); old != nil && s.Version < old.Version {
 		return
 	}
 	for _, r := range s.Routes {
-		if r.Project <= 0 || r.Revision <= 0 || r.Model == "" {
+		if r.Project <= 0 || r.Revision <= 0 || r.Model == "" || !r.validRollout() {
 			return
 		}
 	}

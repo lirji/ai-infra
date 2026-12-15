@@ -2,8 +2,15 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.Store">
   <select id="routes" resultType="map">
-    select r.project,r.revision,d.provider,d.model,d.id from project p
-    join route_revision r on p.id=r.project and r.revision=p.revision join deployment d on d.id=r.deployment order by p.id
+    select r.project,d.provider,
+    <choose>
+      <when test="rollouts">r.revision,d.model,d.id,r.percent,r.baseline,b.model as stable</when>
+      <otherwise>coalesce(r.baseline,r.revision) revision,coalesce(b.model,d.model) model,coalesce(b.id,d.id) id</otherwise>
+    </choose>
+    from project p
+    join route_revision r on p.id=r.project and r.revision=p.revision join deployment d on d.id=r.deployment
+    left join route_revision old on old.project=r.project and old.revision=r.baseline
+    left join deployment b on b.id=old.deployment order by p.id
   </select>
   <select id="keys" resultType="map">
     select id,project,label,expires,revoked,
@@ -15,7 +22,11 @@
   </select>
   <select id="models" resultType="map">select * from deployment where project=#{p} order by created desc</select>
   <select id="history" resultType="map">
-    select r.revision,r.created,d.provider,d.model,d.id from route_revision r join deployment d on r.deployment=d.id
+    select r.revision,r.created,d.provider,d.model,d.id,r.percent,r.baseline,r.automatic,
+           b.model stable,b.id stable_id
+    from route_revision r join deployment d on r.deployment=d.id
+    left join route_revision old on old.project=r.project and old.revision=r.baseline
+    left join deployment b on b.id=old.deployment
     where r.project=#{p} order by r.revision desc limit 50
   </select>
   <select id="usage" resultType="map">
@@ -45,10 +56,27 @@
   <update id="revoke">update api_key set revoked=true where project=#{p} and id=#{id}::uuid and not revoked</update>
   <update id="cas">update project set revision=revision+1 where id=#{p} and revision=#{expected}</update>
   <insert id="publish">
-    insert into route_revision(project,revision,deployment,idem)
-    select project,#{rev},id,#{idem}::uuid from deployment where project=#{p} and id=#{id}::uuid
+    insert into route_revision(project,revision,deployment,idem,percent,baseline,automatic)
+    select d.project,#{rev},d.id,#{idem}::uuid,#{percent},case when #{percent}&lt;100 then #{rev}-1 end,#{automatic}
+    from deployment d join route_revision old on old.project=d.project and old.revision=#{rev}-1
+    join deployment stable on stable.id=old.deployment
+    where d.project=#{p} and d.id=#{id}::uuid
+    and (#{percent}=100 or (old.percent=100 and stable.provider=d.provider and stable.id!=d.id))
   </insert>
-  <select id="previous" resultType="map">select deployment::text,revision from route_revision where project=#{p} and idem=#{idem}::uuid</select>
+  <select id="previous" resultType="map">select deployment::text,revision,percent from route_revision where project=#{p} and idem=#{idem}::uuid</select>
+  <!-- 只为活动灰度的候选结果加锁。等待并发结算后，再用新语句读取最新窗口。 -->
+  <select id="lockCanary" resultType="string">
+    select b.deployment::text from project p
+    join route_revision r on r.project=p.id and r.revision=p.revision
+    join route_revision b on b.project=r.project and b.revision=r.baseline
+    where p.id=#{p} and p.revision=#{revision} for no key update of p
+  </select>
+  <select id="window" resultType="map">
+    select count(*) samples,count(*) filter(where outcome='FAILED') failures from (
+      select outcome from usage_record where project=#{p} and revision=#{revision}
+      and outcome in ('SUCCEEDED','FAILED') order by created desc,id limit 5
+    ) recent
+  </select>
   <select id="change" resultType="long" affectData="true" flushCache="true">
     with bumped as (update policy set version=version+1 returning version)
     insert into audit(version,project,actor,action,target)

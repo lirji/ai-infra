@@ -1,0 +1,18 @@
+#!/bin/bash
+# 在隔离的本地开发栈或临时 CI 主机上运行，不请求真实供应商。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+unset NEXUS_PROVIDER NEXUS_SMOKE OPENAI_API_KEY DASHSCOPE_API_KEY BAILIAN_BASE_URL
+. scripts/env.sh
+(cd gateway && go vet ./...)
+python3 cluster/test_plan.py
+scripts/nexus build
+scripts/nexus restart
+python3 tests/budget.py
+docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U nexus -d nexus <tests/cost.sql
+python3 tests/rollout.py
+python3 tests/governance.py
+scripts/nexus fleet
+scripts/nexus check
+scripts/nexus recovery
+scripts/nexus status

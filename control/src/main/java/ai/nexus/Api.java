@@ -39,8 +39,13 @@ public class Api {
         access(user,p);
         require(trace==null || trace.matches("[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"),HttpStatus.BAD_REQUEST);
         require(page>=0 && page<=1000000,HttpStatus.BAD_REQUEST);
+        var history=db.history(p);
+        var live=history.getFirst();
+        if(live.get("baseline")!=null){
+            live.put("window",db.window(p,((Number)live.get("revision")).longValue()));
+        }
         return Map.of("enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",db.selectList(null).stream().filter(x->x.id==2 || user.getName().equals("admin")).toList(),
-          "models",db.models(p),"keys",db.keys(p),"history",db.history(p),"policy",db.policy(),
+          "models",db.models(p),"keys",db.keys(p),"history",history,"policy",db.policy(),
           "usage",db.usage(p,page*20,trace),"totals",db.totals(p));
     }
 
@@ -66,6 +71,8 @@ public class Api {
         return db.policy();
     }
 
+    private static final Set<String> OPENAI_MODELS=Set.of("gpt-4.1-mini","gpt-4.1");
+
     record Model(String provider,String model){}
     /** 登记受控模型，不能通过管理端修改上游地址。 */
     @PostMapping(value="/admin/v1/projects/{p}/models",headers="X-Nexus=console")
@@ -75,41 +82,46 @@ public class Api {
         boolean mock="mock".equals(body.provider());
         require(mock || p==1,HttpStatus.FORBIDDEN);
         require(body.model()!=null && (mock?body.model().matches("mock-[a-z0-9-]{1,40}"):
-            body.model().equals(Map.of("openai","gpt-4.1-mini","bailian","qwen-plus","ollama","qwen3:8b","vllm","nexus-chat","sglang","nexus-chat").get(body.provider()))),HttpStatus.BAD_REQUEST);
+            "openai".equals(body.provider())?OPENAI_MODELS.contains(body.model()):
+            body.provider()!=null && body.model().equals(Map.of("bailian","qwen-plus","ollama","qwen3:8b","vllm","nexus-chat","sglang","nexus-chat").get(body.provider()))),HttpStatus.BAD_REQUEST);
         String target=id();
         db.register(p,body.provider(),body.model(),target);
         return Map.of("id",target,"version",audit(p,user,"REGISTER",target));
     }
 
-    record Publish(UUID deployment,long expected,UUID idem){}
+    record Publish(UUID deployment,long expected,UUID idem,Integer percent){}
     /** 比较并交换。若部署不属于本项目，整个事务回滚。 */
     @PostMapping(value="/admin/v1/projects/{p}/revisions",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> publish(Principal user,@PathVariable int p,@RequestBody Publish body){
         access(user,p);
         require(body.idem()!=null&&body.deployment()!=null,HttpStatus.BAD_REQUEST);
+        int percent=body.percent()==null?100:body.percent();
+        require(percent>=1 && percent<=100,HttpStatus.BAD_REQUEST);
         String idem=body.idem().toString(),target=body.deployment().toString();
         var prior=db.previous(p,idem);
         if(prior!=null){
-            require(target.equals(prior.get("deployment"))&&((Number)prior.get("revision")).longValue()==body.expected()+1,HttpStatus.CONFLICT);
+            require(((Number)prior.get("percent")).intValue()==percent && target.equals(prior.get("deployment"))&&((Number)prior.get("revision")).longValue()==body.expected()+1,HttpStatus.CONFLICT);
             return prior;
         }
         // 未开启的外部渠道不能覆盖已有的可用路由。
         var selected=db.models(p).stream().filter(v->target.equals(v.get("id").toString())).findFirst()
             .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
         require("mock".equals(selected.get("provider")) || selected.get("provider").equals(System.getenv("NEXUS_PROVIDER")),HttpStatus.FORBIDDEN);
+        // 历史记录可追溯，但当前账号不可用的模型不能再发布。
+        require(!"openai".equals(selected.get("provider")) || OPENAI_MODELS.contains(selected.get("model")),HttpStatus.FORBIDDEN);
         require(db.cas(p,body.expected())==1,HttpStatus.CONFLICT);
-        require(db.publish(p,body.expected()+1,target,idem)==1,HttpStatus.NOT_FOUND);
-        audit(p,user,"PUBLISH",target);
+        require(db.publish(p,body.expected()+1,target,idem,percent,false)==1,HttpStatus.CONFLICT);
+        audit(p,user,percent==100?"PUBLISH":"CANARY",target);
         return db.previous(p,idem);
     }
 
     /** 全量一致性快照，以控制面时间为准，过期后不再受理请求。 */
     @GetMapping("/internal/v1/snapshots/current")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public Map<String,Object> snapshot(@RequestHeader("X-Service") String token){
+    public Map<String,Object> snapshot(@RequestHeader("X-Service") String token,@RequestParam(defaultValue="false") boolean rollouts){
         service(token);
-        return Map.of("version",db.policy().get("version"),"rules",fleet.policies(),"routes",db.routes(),"keys",db.keys(0),
+        return Map.of("version",db.policy().get("version"),"rules",fleet.policies(),"routes",db.routes(rollouts),"keys",db.keys(0),
             "until",Instant.now().getEpochSecond()+15);
     }
     /** 单网关版本回执。 */
@@ -134,6 +146,19 @@ public class Api {
         // 用量事实与释放名额同事务，未知令牌仍占用原始预算。
         Integer actual=event.get("input")==null?null:Math.addExact(((Number)event.get("input")).intValue(),((Number)event.get("output")).intValue());
         fleet.settle(event.get("id").toString(),((Number)event.get("project")).intValue(),actual);
+        if(Set.of("FAILED","SUCCEEDED").contains(event.get("outcome"))){
+            evaluate(((Number)event.get("project")).intValue(),((Number)event.get("revision")).longValue());
+        }
+    }
+    /** 仅对仍在灰度的版本检查最近五个明确终态，避免晚到的旧版本故障反复回滚。 */
+    private void evaluate(int project,long revision){
+        String stable=db.lockCanary(project,revision);
+        if(stable==null)return;
+        var window=db.window(project,revision);
+        if(((Number)window.get("samples")).intValue()<5 || ((Number)window.get("failures")).intValue()<3)return;
+        require(db.cas(project,revision)==1,HttpStatus.CONFLICT);
+        require(db.publish(project,revision+1,stable,id(),100,true)==1,HttpStatus.CONFLICT);
+        db.change(project,"system","AUTO_ROLLBACK",stable);
     }
     @ExceptionHandler(DataIntegrityViolationException.class)
     @ResponseStatus(HttpStatus.CONFLICT)

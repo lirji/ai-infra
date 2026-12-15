@@ -55,7 +55,7 @@ func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 		}
 		switch r.Provider {
 		case "openai":
-			if r.Model != "gpt-4.1-mini" {
+			if r.Model != "gpt-4.1-mini" && r.Model != "gpt-4.1" {
 				return nil, denied
 			}
 			endpoint = "https://api.openai.com/v1/chat/completions"

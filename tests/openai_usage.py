@@ -17,7 +17,7 @@ def run():
     original = state["history"][0]
     if state["enabled"] != "openai" or original["provider"] != "mock":
         raise RuntimeError("要求 OpenAI 调试模式且研发项目当前绑定 mock")
-    model = next((m for m in state["models"] if m["provider"] == "openai"), None)
+    model = next((m for m in state["models"] if m["provider"] == "openai" and m["model"] == "gpt-4.1-mini"), None)
     if not model:
         model = admin("/models", dict(provider="openai", model="gpt-4.1-mini"))
     key = admin("/keys", dict(label="OpenAI 用量验证", hours=1))
