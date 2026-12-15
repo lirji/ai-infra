@@ -1,6 +1,6 @@
 # Ai-Infra · NexusAI
 
-[运营控制台与万题实测](docs/SCALE.md) · 分布式调度、真实评测、路由回放、会话摘要、成本和告警处置。
+[五项升级验收与已知限制](docs/ASSURANCE.md) · [运营控制台与万题实测](docs/SCALE.md) · 分布式调度、真实评测、路由回放、会话摘要、成本和告警处置。
 
 [路由放量条件与严格输出验收](docs/ROUTE_QUALITY.md) · 批次绑定、故障恢复、独立题和 PostgreSQL 参考答案。
 
