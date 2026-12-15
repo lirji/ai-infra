@@ -1,0 +1,8 @@
+.local/
+.env
+*.log
+target/
+.DS_Store
+__pycache__/
+nexus-console/
+.idea/

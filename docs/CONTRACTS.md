@@ -1,0 +1,67 @@
+# V1 接口与数据契约草案
+
+## 访问入口
+
+管理 API 前缀 `/admin/v1`，平台内网 API 前缀 `/internal/v1`，外部推理仅开放 `/v1` 下声明的路由。管理身份、服务身份、推理 Key 分开验证。平台从可信身份确定授权项目，拒绝用请求头覆盖租户。
+
+| 方法和路径 | 输入与行为 | 成功结果 |
+|---|---|---|
+| POST /admin/v1/projects/{id}/keys | scopes、expires_at，管理员创建平台 Key | 201，仅创建时返回一次秘密，存验证摘要和 Key ID |
+| POST /admin/v1/keys/{id}/revoke | 校验所属项目，撤销并递增策略版本 | 200，返回版本与传播状态 |
+| POST /admin/v1/models | project_id、name、version、provider、remote_model、credential_ref | 201，生成不可变模型版本，凭证引用来自允许列表 |
+| POST /admin/v1/deployments | model_version_id、channel_id，检查受信渠道 | 202，返回操作 ID，托管模式只登记逻辑绑定 |
+| GET /admin/v1/deployments/{id} | 仅所属项目 | 200，返回目标版本、实际状态和原因码 |
+| POST /admin/v1/endpoints/{id}/revisions | deployment_id、expected_revision、Idempotency-Key | 202，保存候选发布，旧版本仍可查询 |
+| GET /internal/v1/snapshots/current | gateway_id 从服务身份取得，携带已知版本 | 200，完整版本或可信续期，含过期时间 |
+| POST /internal/v1/snapshots/acks | revision、gateway_id、applied_at | 200，匹配身份且只推进已应用版本 |
+| POST /internal/v1/usage | request_id、event_id、终态、用量与来源 | 200，重复同内容返回原结果，冲突 409 |
+| GET /admin/v1/usage | project_id、起止时间与有界分页 | 200，已确认与未知分别汇总 |
+| GET /v1/models | 平台 Bearer Key | 200，只返回可调用别名 |
+| POST /v1/chat/completions | 平台 Bearer Key，请求示例如下 | 200，JSON 或 text/event-stream，返回 X-Request-Id |
+
+```json
+{
+  "model": "nexus-chat",
+  "messages": [{"role": "user", "content": "请只回复 OK"}],
+  "max_tokens": 32,
+  "stream": true
+}
+```
+
+普通响应包含 id、model、choices[].message.content、finish_reason 和可用的 usage。流式按 SSE 事件边界解析，支持跨 TCP 分片的 UTF-8、空增量、仅 usage 的帧与结束标志。输出使用别名，正常结束恰好一次 `data: [DONE]`。缺少结束帧记为异常，不能补成功。客户端未要求 usage 时仅内部采集。网关生成 request_id，单次客户端重发产生新请求，首版无推理结果去重承诺。
+
+响应提交前错误统一为下列形态，附请求标识。提交后中断只关闭流、记录原因，禁止拼接另一次生成。
+
+```json
+{"error":{"message":"请求超过并发限制","type":"rate_limit_error","code":"gateway_concurrency_limit"}}
+```
+
+| HTTP | 稳定 code 示例 | 行为 |
+|---|---|---|
+| 400 / 413 | invalid_request / payload_too_large | 入站校验失败，上游零调用 |
+| 401 / 403 / 404 | invalid_key / scope_denied / model_not_found | 未授权模型与不存在模型同样返回 404 |
+| 409 | revision_conflict | 重新读取，禁止无条件覆盖 |
+| 429 | gateway_concurrency_limit / upstream_rate_limited | 区分本地和供应商限额，按实情返回 Retry-After |
+| 502 / 503 / 504 | upstream_error / policy_unavailable / upstream_timeout | 脱敏，推理不透明重试，未明确结果保留未知状态 |
+
+## 最小关系模型
+
+所有业务表有主键、UTC 时间、表与列注释。跨项目关联采用项目范围的复合唯一键和外键。域内写入由对应模块持有。软删除、分页排序与在线索引在首版迁移中具体化。
+
+| 域 | 表与最小字段 | 必须保持的约束 |
+|---|---|---|
+| iam | tenant、project(tenant_id)、project_member(project_id,user_id,role)、api_key(project_id,key_id,digest,status,expires_at) | key_id 唯一，项目成员唯一，停用后不可重新签入 |
+| model | model(project_id,name)、model_version(model_id,version,provider,remote_model,credential_ref) | 项目内名称唯一，同模型版本唯一，变更新建版本 |
+| serving | deployment(project_id,model_version_id,channel_id,state,generation)、endpoint(project_id,alias,current_revision)、route_revision(endpoint_id,revision,deployment_id) | 项目内别名唯一，版本只增，禁止跨项目绑定 |
+| governance | operation(project_id,action,idem_key,fingerprint,result_ref)、audit_event、snapshot_ack | 幂等键按项目和操作唯一，同键异参拒绝，审计与变更同事务 |
+| metering | usage_record(request_id,project_id,key_id,revision,provider,remote_model,outcome,usage_state,input_tokens,output_tokens,provider_request_id) | request_id 唯一，Token 非负可空，按项目和时间索引，补录需留痕 |
+
+V2 增加 replica、traffic_policy、resource_quota、quota_reservation、benchmark_task 和 benchmark_result。V3 引入 cluster、node、gpu_device、resource_pool、model_artifact。实际结算另建 price_rule 和 billing_record，固定币种、价格版本和精度。
+
+## 三条一致性规则
+
+**发布与撤销。** 管理写操作使用幂等键和请求指纹，路由更新按 expected_revision 条件写并核对影响行数。同一事务提交审计和策略全局递增版本。网关只加载校验通过的完整快照，禁止旧版本覆盖新版本。正常拉取间隔初值 2 秒，有效期初值 15 秒，均为待测参数。过期或无可信快照拒绝新请求，进程重启不能重置旧快照有效期。已开始的流允许在总时限内结束，紧急事件摘除出口并主动断流。回滚创建更高版本指回旧绑定，保留最新撤销名单。
+
+**部署生命周期。** 托管渠道 PENDING → VALIDATING → READY，验证失败进入 FAILED。READY 可进入 DEGRADED 或 DRAINING，排空后 STOPPED。恢复须重验，按 generation 条件更新。真实渠道验证需显式触发，保存配置不自动付费试调。自托管扩展 SCHEDULING、DOWNLOADING、LOADING、WARMING_UP、TERMINATING。路由只选 READY，最后一个副本不可用时明确拒绝。
+
+**推理与用量。** 通过准入后，网关在持久卷顺序日志写入并刷盘 STARTED，失败则释放名额且禁止出站。上游结果按 SUCCEEDED、CANCELLED、FAILED、UNKNOWN 记录，独立标记用量 CONFIRMED 或 UNKNOWN。终态落盘后按 request_id 重放，平台事务提交后才确认，确认后才能压缩日志。进程重启发现孤立 STARTED 时只报 UNKNOWN，禁止重发推理。平台以内部服务身份和历史绑定校验归属。同键异内容隔离，未知转确认通过独立审计补录。日志禁止保存正文、令牌或密钥。磁盘满拒绝新请求，卷损坏需人工核账，首版不作财务级保证。
