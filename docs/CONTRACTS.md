@@ -1,6 +1,23 @@
 # V1 接口与数据契约草案
 
-## 访问入口
+## 当前可调用入口
+
+以下是单机版实际契约。管理请求使用本地 HTTP Basic，写请求额外携带 X-Nexus 值 console。路径中的 p 表示项目编号。项目标识用于缩小范围，最终以登录身份授权为准。内部接口经 X-Service 验服务身份，外部推理使用项目 Bearer Key。错误码表和远期数据模型保留为演进设计。
+
+| 方法与路径 | 实际行为 |
+|---|---|
+| GET /admin/v1/projects/{p}?page=0 | 工作区、可见项目、模型、历史、当前策略、用量汇总和每页 20 条明细 |
+| POST /admin/v1/projects/{p}/keys | label、hours，1–720 小时。返回 id、secret、version，仅展示一次 |
+| POST /admin/v1/projects/{p}/keys/{id}/revoke | 空对象，重复撤销无副作用 |
+| POST /admin/v1/projects/{p}/models | provider、model，创建不可变的部署绑定，当前以绑定 ID 作为版本标识 |
+| POST /admin/v1/projects/{p}/revisions | deployment、expected、idem。后两者为当前整数版本、客户端 UUID。冲突 409，成功返回 revision、deployment |
+| GET /internal/v1/snapshots/current | version、until、routes、keys，全量拉取 |
+| POST /internal/v1/snapshots/acks?version=1 | 版本回执和心跳 |
+| POST /internal/v1/usage | 事件字段见 gateway/state.go。统一由请求编号去重，同键异参 409 |
+| GET /v1/models | 列出可用别名 |
+| POST /v1/chat/completions | 详见[OpenAPI](openapi.yaml)。上限 64 KiB，默认 128 个输出 Token，手动云端模式需显式设置最多 32 |
+
+### 目标契约草案（尚未全部实现）
 
 管理 API 前缀 `/admin/v1`，平台内网 API 前缀 `/internal/v1`，外部推理仅开放 `/v1` 下声明的路由。管理身份、服务身份、推理 Key 分开验证。平台从可信身份确定授权项目，拒绝用请求头覆盖租户。
 

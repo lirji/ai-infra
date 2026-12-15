@@ -1,5 +1,7 @@
 # 技术选型与环境基线
 
+> 当前版本以 pom.xml、gateway/go.mod 和 nexus-console/package-lock.json 为准。Java 21、Boot 3.5.16、Cloud 2025.0.3、MyBatis-Plus 3.5.17、Go 1.27.5。实际端口和启动参数见[运行手册](RUNBOOK.md)。[Spring Cloud 维护矩阵](https://github.com/spring-cloud/spring-cloud-release/wiki/Supported-Versions)已将 2025.0 列为超出开源支持范围。按指定技术路线保留本地开发版，正式部署前必须核实补丁来源或评估升级。以下为立项时记录。
+
 2026-12-15 设计记录。用户允许 OpenAI 或百炼。以现有 OpenAI API 配置作为首次联调候选，百炼按地域独立接入。下列版本是候选范围，尚未生成构建锁文件。
 
 ## 决策与重新评估条件

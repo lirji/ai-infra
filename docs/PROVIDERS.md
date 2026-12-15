@@ -1,5 +1,7 @@
 # 托管模型接入与额度控制
 
+> 现有实现以[运行手册](RUNBOOK.md)为准。模型 ID 固定，未使用 OPENAI_MODEL 或 BAILIAN_MODEL 覆盖。隔离自动冒烟仅在单独授权联调时进入 gateway 目录，显式指定 NEXUS_SMOKE=openai 或 bailian 运行 go test -count=1 -run '^TestLive$' -v。该操作会消耗额度，不属于常规回归。网关正常启动不继承供应商密钥。
+
 首版以纯文本 Chat Completions 为公共子集。对外模型别名固定为 `nexus-chat`。每次发布绑定一个渠道和一个远端模型 ID，保留发布版本。默认开发配置使用 mock，真实联调首选 OpenAI。切换到百炼要显式发布，不能因超时、429 或余额不足自动切换供应商。
 
 | 渠道 | 远端模型候选 | 服务端配置 | 约束 |

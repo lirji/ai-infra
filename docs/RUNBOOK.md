@@ -1,0 +1,71 @@
+# 单机开发与恢复手册
+
+## 启动与登录
+
+在根目录执行。需要 JDK 21、Maven、Go 1.27.5（竞态测试需 C 工具链）、Python 3、Node 24、npm、Docker Compose、Bash、curl 和 OpenSSL。构建会安装锁定的前端依赖，首次运行需要仓库网络。浏览器回归使用已安装的 Chrome。
+
+```sh
+scripts/nexus build
+scripts/nexus up
+scripts/nexus status
+```
+
+访问 [控制台](http://127.0.0.1:19104/)。启动脚本首次生成只限本机账户读取的 `.local/env`，admin 使用 ADMIN_PASSWORD，team 使用 TEAM_PASSWORD。macOS 可用下列命令直接复制管理员密码，登录后清空剪贴板。
+
+```sh
+awk -F= '$1=="ADMIN_PASSWORD"{printf "%s",$2}' .local/env | pbcopy
+```
+
+admin 可以访问两个工作区，team 只能访问验证工作区。创建项目密钥后立即保存，等网关显示已同步，在同一项目的在线调试中输入密钥发起请求。模拟渠道支持 !slow、!eof、!unknown、!429 和 !timeout。请求明细中的时间为北京时间，未知用量显示为横线。消息、密钥和供应商响应正文均不写入用量表。
+
+## 实际拓扑
+
+| 本机地址 | 服务 | 启动方式 |
+|---|---|---|
+| 19104 | 控制台及同源代理 | Vite preview 读取 dist，仅本地使用 |
+| 19100 | 管理入口 | Spring Cloud Gateway，/admin/v1 |
+| 19101 | 管理服务和内部同步 | Spring MVC，/internal/v1 另验服务令牌 |
+| 19102 | Go 推理网关 | /v1、/metrics |
+| 19103 | Python 模拟引擎 | GET / 查看计数 |
+| 19432 | PostgreSQL 16，库与开发用户 nexus | Compose 的 nexusai_pg 卷 |
+| 19105、19106 | 可选 Prometheus、Grafana | 独立 Compose，按需启停 |
+
+服务都绑定环回地址。数据库与可选监控用 Compose，业务进程直接在宿主机运行。需要改容器网段时，先设置 NEXUS_SUBNET 或 METRICS_SUBNET。前端代理和后端服务固定使用表中端口。脚本不停止其他项目的端口占用者。修改代码后执行 build 和 restart。stop 保留本地数据和凭证，摘流后再停止，切勿删除数据库卷或遗失凭证。
+
+## 验证与监控
+
+```sh
+scripts/nexus check
+scripts/nexus recovery
+scripts/nexus bench
+scripts/nexus metrics
+scripts/nexus metrics-stop
+```
+
+check 在验证工作区生成推理记录，在研发工作区登记 mock-ui 系列模型、发布后切回 mock-chat 并测试密钥。仅在专用测试数据上执行。recovery 会短暂停止控制面并重启推理网关，不能与其他用例并行。bench 只允许模拟渠道，将短测原始样本写入 .local/bench.json。
+
+监控在 19105 的 targets 页面核对三个采集目标，在 19106 使用 admin 和 GRAFANA_PASSWORD 登录，查看 /d/nexus。Docker Desktop 需能经 host.docker.internal 访问宿主服务。若采集不通，先直接查看 19100 和 19101 的 /actuator/prometheus 与 19102 的 /metrics。不要为监控把管理接口公开到外网。计数器随进程重启归零，累计用量以数据库为准。
+
+## 真实渠道
+
+默认启动脚本不传递外部凭证。人工联调前确认项目额度、允许外发的测试内容及地域。仅在本机受控环境启用以下其中一个模式。
+
+| 操作 | 需要预置 | 研发工作区登记 |
+|---|---|---|
+| `scripts/nexus manual openai` | OPENAI_API_KEY，按需使用 HTTPS_PROXY | openai / gpt-4.1-mini |
+| `scripts/nexus manual bailian` | DASHSCOPE_API_KEY、BAILIAN_BASE_URL | bailian / qwen-plus |
+
+切换模式会重启本项目业务进程。手动发布后，每次网关启动最多接受两次真实尝试，限 1 条 user 消息、512 字节、最多输出 32 Token。所有获授权的研发项目 Key 共用此额度。仅使用合成内容。额度按进程计数，重启会重置，不能作为长期预算控制。凭证不进浏览器。完成后先在模型发布页重新发布 mock-chat，等 ACK，再执行 `scripts/nexus restart` 清除真实进程配置。若已切到本地模式但旧绑定仍指向云渠道，先重新发布 mock-chat。自动冒烟与人工模式分开，见[供应商说明](PROVIDERS.md)。
+
+## 常见异常
+
+| 现象 | 处理 |
+|---|---|
+| 登录失败 | 核对账号与密码映射，查看 .local/edge.log 和 control.log，检查 19100 和 19101 的 /actuator/health |
+| 网关未同步 | 核对 policy 版本和网关心跳，过期 15 秒拒绝新推理。检查内部令牌与控制面，勿延长过期时间绕过 |
+| 断流或 504 | 以 X-Request-Id 查 .local/gateway.log。真实请求先核账，不能据此判定未计费。检查网络和 HTTPS_PROXY |
+| 用量积压 | 查看 nexus_pending 和 .local/events。恢复控制面后自动补报。冲突文件以 .conflict 结尾，按请求号查数据库，不重发推理 |
+| 回退路由 | 从历史重新发布上一绑定，观察新版本 ACK 和单条测试。密钥撤销不能随版本回退 |
+| 存储错误 | 停止入口、保护卷和 .local/events。确认空间与权限，再重启恢复未知事件。不要清理未确认记录 |
+
+开发态存在单实例、单卷、固定两种本地账号和无 TLS 等限制。不能直接用于公网或财务结算。
