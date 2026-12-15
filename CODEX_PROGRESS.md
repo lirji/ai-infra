@@ -1,5 +1,11 @@
 # Ai-Infra 进度
 
+2026-12-15｜服务目标、成本与评测
+
+- 控制台新增三页，独立前端 main 49fb654 与根仓库源码一致。见[操作说明](docs/OPERATIONS.md)和[实测结果](docs/FLEET_RESULTS.md)。
+- scripts/verify 全部通过，含数据库迁移、权限、账本、评测、浏览器与故障恢复。Prometheus 3/3、Grafana 14/14、四条告警规则和 Jaeger 异步计量父子跨度均已验证，抽检未包含测试提示词或密钥。
+- OpenAI 两次固定短句均通过，估算合计 0.000036 美元。已撤销临时密钥，两个项目恢复 mock-chat，网关确认策略 242。数据仅覆盖一个活跃日期，后续积累完整日期再验证真实费用预测。追踪仅本地内存保留，未对外发送告警。
+
 2026-12-15｜模型灰度与回退
 
 - GitHub 拒绝推送工作流，缺少 workflow 授权。保留本地 feat/verify-ci 的 1ac148c 和 docs/ci/verify.yml 模板。未触发远程 CI 或部署。

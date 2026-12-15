@@ -25,7 +25,7 @@
 
 网关接续有效的 v00 traceparent，否则创建链路编号。每次出站生成新的 span ID。响应头 X-Trace-Id 和 X-Request-Id 分开，鉴权、幂等和项目边界均不依赖外部链路号。管理接口 `GET /admin/v1/projects/{p}?trace=...` 支持 32 位小写十六进制或完整请求 UUID，按项目过滤后每页最多 20 条。每条命中记录附带 matches。非匹配格式返回 400。
 
-queue_ms 为进入网关执行队列的等待时间，admission_ms 为共享准入耗时，header_ms 从出站到收到响应头。first_ms 和 duration_ms 从网关接收请求开始，不能和前三项直接相加。记录还包含 strategy、replica 和 upstream_status。准入前拒绝不会形成用量记录。链路关联只覆盖当前网关和用量记录，未部署分布式追踪后端。
+queue_ms 为进入网关执行队列的等待时间，admission_ms 为共享准入耗时，header_ms 从出站到收到响应头。first_ms 和 duration_ms 从网关接收请求开始，不能和前三项直接相加。记录还包含 strategy、replica 和 upstream_status。准入前拒绝不会形成用量记录。本机追踪已接入 [OpenTelemetry 和 Jaeger](OPERATIONS.md)，采样与内存保留期限会影响历史查询。
 
 ## 本地回归与恢复
 

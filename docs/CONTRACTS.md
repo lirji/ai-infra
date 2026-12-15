@@ -96,3 +96,7 @@ V2 增加 replica、traffic_policy、resource_quota、quota_reservation、benchm
 ## 网关治理扩展
 
 预算、预留、策略、响应头、查询筛选与时钟定义见[网关治理指南](GOVERNANCE.md)。原有接口保留，不提供任意上游 URL、自动跨供应商重试或修改历史账单的入口。
+
+## 运营分析与追踪
+
+[操作与接口说明](OPERATIONS.md)包含服务目标、全局告警、数据集与评分、按模型核对费用、Jaeger 查询和回归命令。追踪 UI 监听本机 19115，OTLP HTTP 接收端监听本机 19116。

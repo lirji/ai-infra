@@ -89,3 +89,7 @@ docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U nexus -d nexus <tests/co
 source scripts/env.sh
 (trap 'scripts/nexus restart' EXIT; scripts/nexus manual openai && python3 tests/openai_usage.py)
 ```
+
+## 运营分析与追踪
+
+[操作与接口说明](OPERATIONS.md)包含服务目标、全局告警、数据集与评分、按模型核对费用、Jaeger 查询和回归命令。追踪 UI 监听本机 19115，OTLP HTTP 接收端监听本机 19116。
