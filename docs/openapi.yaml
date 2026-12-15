@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: NexusAI 文本推理子集
-  version: 1.0.0
+  version: 1.1.0
 servers:
   - url: http://127.0.0.1:19102
 security:
@@ -16,6 +16,13 @@ paths:
           $ref: '#/components/responses/Error'
   /v1/chat/completions:
     post:
+      parameters:
+        - name: X-Nexus-Route
+          in: header
+          schema: {type: string, enum: [default, auto]}
+        - name: X-Nexus-Cache
+          in: header
+          schema: {type: string, enum: ['off', semantic]}
       requestBody:
         required: true
         content:
@@ -46,6 +53,14 @@ paths:
         '200':
           description: 普通响应或 SSE，正常流以 [DONE] 结束
           headers:
+            X-Route-Reason:
+              schema: {type: string, enum: [fixed, economy, complex, latency]}
+            X-Nexus-Cache:
+              schema: {type: string, enum: [hit, miss]}
+            X-Saved-Tokens:
+              schema: {type: integer}
+            X-Saved-Nanousd:
+              schema: {type: integer, format: int64}
             X-Route-Revision:
               description: 实际使用的发布版本
               schema: {type: integer, format: int64}
@@ -60,10 +75,86 @@ paths:
               schema: {type: string}
         default:
           $ref: '#/components/responses/Error'
+  /v1/batches:
+    post:
+      summary: 在主网关创建或重放批次
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[a-zA-Z0-9_-]{8,96}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [prompts, max_tokens]
+              properties:
+                prompts:
+                  type: array
+                  minItems: 1
+                  maxItems: 16
+                  items: {type: string, minLength: 1, description: 模拟渠道最多 2048 字节，OpenAI 最多 512 字节}
+                max_tokens: {type: integer, minimum: 1, maximum: 2048, description: OpenAI 最多 32}
+                auto: {type: boolean, default: false}
+                cache: {type: boolean, default: false}
+      responses:
+        '202':
+          $ref: '#/components/responses/Batch'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/batches/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-f0-9]{64}$'}
+    get:
+      summary: 按输入顺序查询状态与结果
+      responses:
+        '200':
+          $ref: '#/components/responses/Batch'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: 取消仍在排队的条目
+      responses:
+        '200':
+          $ref: '#/components/responses/Batch'
+        default:
+          $ref: '#/components/responses/Error'
 components:
   securitySchemes:
     projectKey: {type: http, scheme: bearer}
   responses:
+    Batch:
+      description: 批次快照，done 表示所有条目已终止
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, done, created, items]
+            properties:
+              id: {type: string}
+              done: {type: boolean}
+              created: {type: integer, format: int64}
+              items:
+                type: array
+                items:
+                  type: object
+                  required: [state, attempts]
+                  properties:
+                    state: {type: string, enum: [queued, running, succeeded, failed, unknown, cancelled]}
+                    attempts: {type: integer}
+                    text: {type: string}
+                    error: {type: string}
+                    next: {type: integer, format: int64}
+                    request_id: {type: string, format: uuid}
+                    revision: {type: string}
+                    reason: {type: string}
+                    cache: {type: string}
     Error:
       description: 提交响应前的网关错误
       content:

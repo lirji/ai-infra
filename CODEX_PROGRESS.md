@@ -1,5 +1,11 @@
 # Ai-Infra 进度
 
+2026-12-15｜语义缓存、智能选模与异步批次
+
+- 主网关和控制台均已接入，独立前端 main 7b13911 与根仓库源码一致。见[推理指南](docs/INFERENCE.md)、[技术评审](docs/TECH_REVIEW.md)和[验收记录](docs/FLEET_RESULTS.md)。
+- scripts/verify 通过，含灰度分桶、缓存隔离与严格 RPM、并发幂等、加密检查、实机重启、浏览器和恢复。重启后 Prometheus 3/3、Grafana 20/20、四条告警和 Jaeger 链路通过。两个项目恢复 mock-chat，本阶段没有调用付费模型。
+- 语义复用限定义问答，其他输入精确匹配。批任务为主网关单实例持久化，生产推广前评估密钥轮换、集群接管和真实命中质量。未启用远程工作流或生产部署。
+
 2026-12-15｜服务目标、成本与评测
 
 - 控制台新增三页，独立前端 main 49fb654 与根仓库源码一致。见[操作说明](docs/OPERATIONS.md)和[实测结果](docs/FLEET_RESULTS.md)。

@@ -100,3 +100,9 @@ V2 增加 replica、traffic_policy、resource_quota、quota_reservation、benchm
 ## 运营分析与追踪
 
 [操作与接口说明](OPERATIONS.md)包含服务目标、全局告警、数据集与评分、按模型核对费用、Jaeger 查询和回归命令。追踪 UI 监听本机 19115，OTLP HTTP 接收端监听本机 19116。
+
+## 可选推理策略与批次
+
+聊天接口新增 X-Nexus-Route 和 X-Nexus-Cache 请求头。默认继续按密钥分桶并直连模型。灰度快照的 priceJSON 与 baseJSON 是候选和基线的每 Token 纳美元价格，旧控制面未提供价格时禁用双档 OpenAI 选择和缓存金额估算。严格模式下命中使用内部 POST /internal/v1/cache-hit，携带服务令牌与 id、project、generation，在项目锁内插入已关闭的零消耗记录。
+
+主网关提供 /v1/batches 的提交和按编号查询、取消。请求格式和状态见[接口定义](openapi.yaml)，隔离、恢复、保留与计价规则见[推理指南](INFERENCE.md)。批次仅保存推理密钥编号，输入与结果在独立加密库中保留，不进入用量日志。
