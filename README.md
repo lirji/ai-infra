@@ -17,6 +17,7 @@ scripts/nexus up
 
 进入流量管理调整三个模拟副本、共享配额和 OpenAI 日预算。请求记录可按链路编号定位耗时。性能实验可对比加权轮询、最少在途、前缀亲和和延迟自适应。算力中心展示本地 Kubernetes 观测。默认启动不改动 Kubernetes。
 
+- [向量缓存、独立试卷和工作节点](docs/ADVANCED.md)说明 OpenAI 嵌入、pgvector 阈值校准、双模型成本对照和租约接管。
 - [语义缓存、智能路由与异步推理](docs/INFERENCE.md)说明在线调试、费用口径、批任务 API 与恢复限制。
 - [服务目标、成本分析与评测](docs/OPERATIONS.md)说明 Jaeger 追踪、全局告警、费用核对和两套数据集。
 - [模型灰度与回退](docs/ROLLOUTS.md)涵盖 OpenAI 双模型分流、失败阈值、兼容行为和自动验收。
