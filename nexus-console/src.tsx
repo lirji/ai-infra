@@ -1,3 +1,4 @@
+import sqlProfile from "./sql-profile.json";
 import {Platform,platformTabs} from "./Platform";
 import { Batch, reason } from "./Batch";
 import { Insights } from "./Insights";
@@ -831,6 +832,7 @@ function Chat({
 }) {
   const [mode, setMode] = useState("流式");
   const [auto, setAuto] = useState(false);
+  const [scalar,setScalar]=useState(false);
   const [multi,setMulti]=useState(false);
   const [turns,setTurns]=useState<{role:string;content:string}[]>([]);
   const [template,setTemplate]=useState(false);
@@ -841,7 +843,7 @@ function Chat({
     [out, output] = useState(""),
     [info, setInfo] = useState(""),
     [busy, setBusy] = useState(false);
-  const messages=[...(multi?turns:[]),{role:"user",content:text}];
+  const messages=scalar?[{role:"system",content:sqlProfile.system},{role:"user",content:sqlProfile.prefix+text}]:[...(multi?turns:[]),{role:"user",content:text}];
   const retained=messages.length>9?[...messages.slice(0,2),...messages.slice(-7)]:messages;
   const tooLong=live&&retained.reduce((n,m)=>n+new TextEncoder().encode(m.content).length,0)>16384;
   function remember(answer:string){
@@ -871,7 +873,7 @@ function Chat({
         body: JSON.stringify({
           model: "nexus-chat",
           stream: mode === "流式",
-          max_tokens: live ? 1024 : ["openai", "bailian"].includes(route.provider) ? 32 : 128,
+          max_tokens: scalar?384:live ? 1024 : ["openai", "bailian"].includes(route.provider) ? 32 : 128,
           messages,
         }),
       });
@@ -889,6 +891,11 @@ function Chat({
       if (mode === "单次") {
         const data = await resp.json();
         output(data.choices[0].message.content);
+        if(scalar){
+          const valid=data.choices[0].finish_reason==="stop"&&/^-?(0|[1-9][0-9]*)$/.test(data.choices[0].message.content.trim());
+          setInfo(routeInfo+(valid?" · 整数格式通过，数值未经数据库验证":" · 格式不符或回答截断，未自动重试"));
+          return;
+        }
         if(data.choices[0].finish_reason==="stop")remember(data.choices[0].message.content);
         const sim=resp.headers.get("X-Vector-Similarity");
         const tokens=resp.headers.get("X-Embedding-Tokens");
@@ -969,21 +976,24 @@ function Chat({
           ]}
           value={mode}
           onChange={(v) => {
-            setTurns([]);setMulti(false);setMode(String(v));
+            setTurns([]);setMulti(false);setScalar(false);setMode(String(v));
             output("");
             setInfo("");
           }}
         />
         <Checkbox
-          disabled={busy}
+          disabled={busy||scalar}
           checked={auto}
           onChange={(e) => setAuto(e.target.checked)}
         >
           智能路由
         </Checkbox>
-        {live&&mode!=="批量"&&<Checkbox disabled={busy} checked={multi} onChange={e=>{setTurns([]);setCache(false);setMulti(e.target.checked)}}>多轮窗口</Checkbox>}
-        {live && mode!=="批量" && <Checkbox disabled={busy} checked={template} onChange={e=>{setTurns([]);setTemplate(e.target.checked);setCache(false)}}>使用已发布提示词（关闭缓存）</Checkbox>}
-        {mode !== "流式" && !template && !multi && (
+        {live&&mode==="单次"&&<Checkbox checked={scalar} disabled={busy} onChange={e=>{
+          setScalar(e.target.checked);setTurns([]);setMulti(false);setAuto(false);setCache(false);setTemplate(false);setInfo("");output("");
+        }}>SQL 整数结果</Checkbox>}
+        {live&&mode!=="批量"&&!scalar&&<Checkbox disabled={busy} checked={multi} onChange={e=>{setTurns([]);setCache(false);setMulti(e.target.checked)}}>多轮窗口</Checkbox>}
+        {live && mode!=="批量" && !scalar && <Checkbox disabled={busy} checked={template} onChange={e=>{setTurns([]);setTemplate(e.target.checked);setCache(false)}}>使用已发布提示词（关闭缓存）</Checkbox>}
+        {mode !== "流式" && !template && !multi && !scalar && (
           <Checkbox
             disabled={busy}
             checked={cache}
@@ -995,6 +1005,7 @@ function Chat({
         {mode==="单次"&&cache&&<Checkbox checked={vector} disabled={busy} onChange={e=>setVector(e.target.checked)}>向量匹配</Checkbox>}
       </Space>
       {mode==="单次"&&cache&&vector&&<p>试发“什么是连续批处理？”和“连续批处理是什么？”。启用在线嵌入时，符合条件的定义问句会发往 OpenAI 并单独计费。</p>}
+      {scalar&&<p>只输入预期返回一个整数的公开 PostgreSQL 查询。文本会发往 OpenAI，最多输出 384 Token。此模式不执行 SQL，只检查整数格式。请用数据库核对数值。</p>}
       {multi&&<p>已保留 {turns.length/2} 轮。发送时保留首轮和最近三轮，较早的中间信息会丢失。更换密钥、模式或提示词会清空历史。<Button disabled={busy} size="small" onClick={()=>setTurns([])}>清空历史</Button></p>}
       {auto && (
         <p>

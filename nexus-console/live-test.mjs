@@ -44,6 +44,12 @@ try{
     await page.getByText("已保留 1 轮",{exact:false}).waitFor();
     await page.getByText("清空历史").click();
     await page.getByText("已保留 0 轮",{exact:false}).waitFor();
+    await page.getByText("单次",{exact:true}).click();
+    await page.getByText("SQL 整数结果",{exact:true}).click();
+    await page.locator("textarea").fill("SELECT COUNT(*) FROM (VALUES (1),(2),(3)) t(k)");
+    await page.getByRole("button",{name:"发送请求"}).click();
+    await page.locator(".result").getByText("整数格式通过",{exact:false}).waitFor();
+    assert.equal((await page.locator(".result p").innerText()).trim(),"3");
     await page.getByText("批量",{exact:true}).click();
     await page.getByLabel("批量提示词").fill("中".repeat(683));
     await page.getByText(/第 1 条超过/).waitFor();
@@ -53,7 +59,7 @@ try{
     assert.equal(await page.getByText("运行模拟评测").count(),0);
     await fit();
     assert.deepEqual(errors,[]);
-    console.log(width,"OpenAI streaming, quota, batch validation and evaluation OK");
+    console.log(width,"OpenAI streaming, SQL scalar, quota, batch validation and evaluation OK");
     await page.close();
   }
 }finally{

@@ -15,7 +15,7 @@ CASES=[
  ("日常问答","替我写一条不超过40字的通知：周五读书会从三楼换到二楼，时间不变。","周五读书会、原新楼层、时间不变、长度满足，不编造时间。"),
  ("分布式","Kafka 消费端收到重复订单，直接先提交 offset 再写数据库有什么风险？给出改法。","指出丢失窗口，先幂等提交业务事务再提交 offset，说明重复处理。")]
 
-def ask(api,item,text,auto=False,system=None):
+def ask(api,item,text,auto=False,system=None,allow_length=False):
     h={"Authorization":"Bearer "+item["secret"],"Content-Type":"application/json"}
     if auto:h["X-Nexus-Route"]="auto"
     payload=dict(model="nexus-chat",max_tokens=384,messages=[dict(role="user",content=text)])
@@ -28,8 +28,8 @@ def ask(api,item,text,auto=False,system=None):
     wait(lambda:api("?trace="+rid)["usage"])
     u=api("?trace="+rid)["usage"][0]
     assert u["provider"]=="openai" and u["outcome"]=="SUCCEEDED" and u["estimated_usd"] is not None
-    assert choice["finish_reason"]=="stop"
-    return dict(rid=rid,model=u["model"],reason=reason,usd=u["estimated_usd"],ms=u["duration_ms"],answer=choice["message"]["content"])
+    assert choice["finish_reason"]=="stop" or (allow_length and choice["finish_reason"]=="length")
+    return dict(finish=choice["finish_reason"],rid=rid,model=u["model"],reason=reason,usd=u["estimated_usd"],ms=u["duration_ms"],answer=choice["message"]["content"])
 
 def evaluate(api,mini,full):
     folder=Path(".local")/("open-"+str(time.time_ns()))
