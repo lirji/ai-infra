@@ -170,11 +170,20 @@ func proxy(w http.ResponseWriter, resp *http.Response, c Chat, e *Event, start t
 	}
 	return sent, false
 }
-func infer(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
+func newRequestID() string {
 	id := make([]byte, 16)
 	rand.Read(id)
-	rid := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+}
+func infer(w http.ResponseWriter, r *http.Request) {
+	inferWithID(w, r, newRequestID())
+}
+
+// 仅内部批工作器可以复用领取时已持久化的请求编号。
+func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
+	start := time.Now()
 	w.Header().Set("X-Request-Id", rid)
 	root, parent := startRequest(r.Context(), r.Header.Get("traceparent"), rid)
 	defer root.End()

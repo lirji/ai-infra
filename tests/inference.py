@@ -52,6 +52,7 @@ def run():
         j=jobs[0]
         assert all(x["id"]==j["id"] for x in jobs)
         submit(["changed"],idem,409)
+        submit(["  "],str(uuid.uuid4()),400)
         submit(["x"]*17,str(uuid.uuid4()),400)
         call(gateway+"batches/"+j["id"],headers=other,status=404)
         wait(lambda:load(j)["done"])
@@ -65,6 +66,12 @@ def run():
         secret="fixture-"+str(uuid.uuid4())
         j=submit([secret,"!timeout","resume"],str(uuid.uuid4()))
         wait(lambda:states(j)==["succeeded","running","queued"])
+        rid=load(j)["items"][1]["request_id"]
+        assert uuid.UUID(rid).version==4
+        # 确认网关已经写入出站日志，避免把领取与出站之间的短暂窗口误判成已推理。
+        wait(lambda:Path(".local/events",rid+".started").exists())
+        assert call(gateway+"batches",headers=other)["batches"]==[]
+        call(gateway+"batches",headers={**headers,"X-Expected-Project":"1"},status=403)
         raw=Path(".local/events/batches.db").read_bytes()
         assert a["secret"].encode() not in raw and secret.encode() not in raw
         process("restart","gateway")
@@ -72,10 +79,20 @@ def run():
         wait(lambda:load(j)["done"])
         assert states(j)==["succeeded","unknown","succeeded"]
         assert all(x["attempts"]==1 for x in load(j)["items"])
+        assert load(j)["items"][1]["request_id"]==rid
+        with url.urlopen(url.Request(gateway+"batches",headers=headers,method="HEAD"),timeout=5) as res:
+            assert res.status==200 and res.headers["Cache-Control"]=="no-store" and res.read()==b""
+        history=call(gateway+"batches",headers=headers)["batches"]
+        assert len(history)==3 and all(set(x)=={"id","created","total","finished","succeeded","unknown"} for x in history)
+        row=next(x for x in history if x["id"]==j["id"])
+        assert row["finished"]==3 and row["succeeded"]==2 and row["unknown"]==1
+        wait(lambda:any(x["id"]==rid and x["outcome"]=="UNKNOWN" for x in manage("?trace="+rid)["usage"]))
+        print("Scoped history and interrupted request matched to UNKNOWN ledger entry")
         print("Concurrent dedupe, cancellation, encrypted checkpoints and crash recovery OK")
     finally:
         for item in [a,b]:manage("/keys/"+item["id"]+"/revoke",{})
     wait(lambda:metrics(19102).get("nexus_policy")==str(manage()["policy"]["version"]))
     call(gateway+"batches/"+j["id"],headers=headers,status=401)
+    call(gateway+"batches",headers=headers,status=401)
 
 if __name__=="__main__":run()

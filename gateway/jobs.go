@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -63,9 +65,10 @@ type batch struct {
 }
 type jobs struct {
 	sync.Mutex
-	db  *bolt.DB
-	box cipher.AEAD
-	all map[string]batch
+	db          *bolt.DB
+	box         cipher.AEAD
+	all         map[string]batch
+	lastProject int
 }
 
 var jobBucket = []byte("inference-v1")
@@ -178,7 +181,7 @@ func validInput(in batchInput, r Route) bool {
 		return false
 	}
 	for _, v := range in.Prompts {
-		if len(v) < 1 || len(v) > 2048 || r.Provider == "openai" && len(v) > 512 {
+		if strings.TrimSpace(v) == "" || len(v) > 2048 || r.Provider == "openai" && len(v) > 512 {
 			return false
 		}
 	}
@@ -201,7 +204,8 @@ func (q *jobs) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	var in batchInput
-	if id == "" {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodPost {
 		idem := r.Header.Get("Idempotency-Key")
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 		dec.DisallowUnknownFields()
@@ -230,11 +234,14 @@ func (q *jobs) apply(r *http.Request, id string, in batchInput, k Key, route Rou
 	if q.prune(time.Now().Unix()) != nil {
 		return 503, "storage_unavailable", nil
 	}
+	if r.Method != http.MethodPost && id == "" {
+		return 200, "", q.list(k)
+	}
 	j, found := q.all[id]
 	if found && (j.Owner.Key != k.ID || j.Owner.Project != k.Project) {
 		return 404, "batch_not_found", nil
 	}
-	if r.PathValue("id") == "" {
+	if r.Method == http.MethodPost {
 		raw, _ := json.Marshal(in)
 		hash := sha256.Sum256(raw)
 		if found && hash != j.Hash {
@@ -275,6 +282,45 @@ func (q *jobs) apply(r *http.Request, id string, in batchInput, k Key, route Rou
 		}
 	}
 	return 200, "", j.result(id)
+}
+
+type batchSummary struct {
+	ID        string `json:"id"`
+	Created   int64  `json:"created"`
+	Total     int    `json:"total"`
+	Finished  int    `json:"finished"`
+	Succeeded int    `json:"succeeded"`
+	Unknown   int    `json:"unknown"`
+}
+
+// 列表只返回当前密钥的进度，不加载提示词和结果正文到响应。
+func (q *jobs) list(k Key) any {
+	rows := []batchSummary{}
+	for id, b := range q.all {
+		if b.Owner.Project != k.Project || b.Owner.Key != k.ID {
+			continue
+		}
+		row := batchSummary{ID: id, Created: b.Created, Total: len(b.Items)}
+		for _, item := range b.Items {
+			switch item.State {
+			case queued, running:
+				continue
+			case succeeded:
+				row.Succeeded++
+			case uncertain:
+				row.Unknown++
+			}
+			row.Finished++
+		}
+		rows = append(rows, row)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Created == rows[j].Created {
+			return rows[i].ID < rows[j].ID
+		}
+		return rows[i].Created > rows[j].Created
+	})
+	return map[string]any{"batches": rows}
 }
 
 // 只有进程内工作器能构造身份。执行时重新检查密钥、分桶及渠道，禁止排队期间切换付费目标。
@@ -330,8 +376,8 @@ func execute(j batch, i int) itemResult {
 		r.Header.Set("X-Nexus-Cache", "semantic")
 	}
 	w := &jobResponse{Code: 200, headers: make(http.Header)}
-	infer(w, r)
-	t.ID = w.Header().Get("X-Request-Id")
+	inferWithID(w, r, t.ID)
+
 	t.Revision = w.Header().Get("X-Route-Revision")
 	t.Reason = w.Header().Get("X-Route-Reason")
 	t.Cache = w.Header().Get("X-Nexus-Cache")
@@ -375,20 +421,52 @@ func (q *jobs) claim() (string, batch, int, error) {
 	if e := q.prune(now); e != nil {
 		return "", batch{}, 0, e
 	}
+	// 按项目编号循环，每个项目优先领取最早可执行批次，退避项不阻塞其他条目。
+	id, index := q.pick(now)
+	if id == "" {
+		return "", batch{}, 0, nil
+	}
+	j := q.all[id].copy()
+	t := j.Items[index]
+	// 每次尝试单独分配编号，发生崩溃仍能与用量日志核对。
+	j.Items[index] = itemResult{State: running, Attempts: t.Attempts + 1, ID: newRequestID()}
+	if err := q.save(id, j); err != nil {
+		return "", batch{}, 0, err
+	}
+	q.lastProject = j.Owner.Project
+	return id, j, index, nil
+}
+
+func (q *jobs) pick(now int64) (string, int) {
+	var selected string
+	var idx int
 	for id, b := range q.all {
 		for i, t := range b.Items {
 			if t.State != queued || t.Next > now {
 				continue
 			}
-			j := b.copy()
-			t.Attempts++
-			t.State = running
-			t.Next = 0
-			j.Items[i] = t
-			return id, j, i, q.save(id, j)
+			if selected == "" || q.precedes(id, selected) {
+				selected, idx = id, i
+			}
+			break
 		}
 	}
-	return "", batch{}, 0, nil
+	return selected, idx
+}
+
+func (q *jobs) precedes(a, b string) bool {
+	x, y := q.all[a], q.all[b]
+	left, right := x.Owner.Project, y.Owner.Project
+	if (left > q.lastProject) != (right > q.lastProject) {
+		return left > q.lastProject
+	}
+	if left != right {
+		return left < right
+	}
+	if x.Created != y.Created {
+		return x.Created < y.Created
+	}
+	return a < b
 }
 func (q *jobs) work() {
 	for range time.Tick(200 * time.Millisecond) {
@@ -425,6 +503,7 @@ func registerJobs(mux *http.ServeMux) error {
 		return errors.New("无法解密或打开批任务存储，请检查服务令牌和文件锁")
 	}
 	mux.HandleFunc("POST /v1/batches", q.handle)
+	mux.HandleFunc("GET /v1/batches", q.handle)
 	mux.HandleFunc("GET /v1/batches/{id}", q.handle)
 	mux.HandleFunc("DELETE /v1/batches/{id}", q.handle)
 	go q.work()
