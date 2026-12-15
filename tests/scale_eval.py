@@ -92,7 +92,9 @@ def evaluate(api,mini,full):
     raw,digest=frozen()
     assert digest==VERSION
     rows=json.loads(raw)
-    folder=Path(".local")/("scale-"+uuid.uuid4().hex)
+    return execute(api,mini,full,rows,digest,packs,Path(".local")/("scale-"+uuid.uuid4().hex))
+
+def execute(api,mini,full,rows,digest,packs,folder):
     folder.mkdir(mode=0o700)
     print(folder,flush=True)
     version=api()["policy"]["version"]
@@ -101,7 +103,7 @@ def evaluate(api,mini,full):
     def one(job):
         group,ids,messages,model,item=job
         path=folder/f"{ids[0]}-{model}.json"
-        d=dict(group=group,ids=ids,model=model,digest=digest)
+        d=dict(group=group,ids=ids,model=model,digest=digest,input_sha256=hashlib.sha256(json.dumps(messages,ensure_ascii=False).encode()).hexdigest())
         body=dict(model="nexus-chat",max_tokens=384,messages=messages)
         req=urllib.request.Request("http://127.0.0.1:19120/v1/chat/completions",json.dumps(body,ensure_ascii=False).encode(),{"Authorization":"Bearer "+item["secret"],"Content-Type":"application/json"})
         try:

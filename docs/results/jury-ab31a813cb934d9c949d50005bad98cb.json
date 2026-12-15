@@ -1,0 +1,10 @@
+{
+  "independent": 22,
+  "disputed": 11,
+  "compiledTests": 12,
+  "passed": 10,
+  "failedCases": 0,
+  "candidates": 60,
+  "run": "jury-ab31a813cb934d9c949d50005bad98cb",
+  "digest": "3f09141d2f68998ced9be28a44ed154291a4d7a85198a8373ae0f8219f8e7b37"
+}

@@ -1,0 +1,188 @@
+{
+  "run": "7883ef62-1837-4a3c-ad9b-0514004d6be4",
+  "digest": "6e315ec5a8f9f093021d8303812e73fb65dff5bdd963c2ed749157d65e1cb987",
+  "rows": [
+    {
+      "category": "Java",
+      "model": "gpt-4.1",
+      "total": 1500,
+      "correct": 770,
+      "invalid": 40,
+      "failed": 0,
+      "priced": 75,
+      "p95": 3493,
+      "usd": 0.083496
+    },
+    {
+      "category": "Java",
+      "model": "gpt-4.1-mini",
+      "total": 1500,
+      "correct": 776,
+      "invalid": 0,
+      "failed": 0,
+      "priced": 75,
+      "p95": 2595,
+      "usd": 0.0172544
+    },
+    {
+      "category": "SQL",
+      "model": "gpt-4.1",
+      "total": 1500,
+      "correct": 378,
+      "invalid": 0,
+      "failed": 20,
+      "priced": 74,
+      "p95": 1876,
+      "usd": 0.194814
+    },
+    {
+      "category": "SQL",
+      "model": "gpt-4.1-mini",
+      "total": 1500,
+      "correct": 207,
+      "invalid": 80,
+      "failed": 0,
+      "priced": 75,
+      "p95": 2373,
+      "usd": 0.040218
+    },
+    {
+      "category": "业务场景",
+      "model": "gpt-4.1",
+      "total": 1000,
+      "correct": 727,
+      "invalid": 20,
+      "failed": 0,
+      "priced": 50,
+      "p95": 1767,
+      "usd": 0.080064
+    },
+    {
+      "category": "业务场景",
+      "model": "gpt-4.1-mini",
+      "total": 1000,
+      "correct": 727,
+      "invalid": 0,
+      "failed": 0,
+      "priced": 50,
+      "p95": 2462,
+      "usd": 0.0167968
+    },
+    {
+      "category": "信息提取",
+      "model": "gpt-4.1",
+      "total": 1000,
+      "correct": 966,
+      "invalid": 20,
+      "failed": 0,
+      "priced": 50,
+      "p95": 1810,
+      "usd": 0.104664
+    },
+    {
+      "category": "信息提取",
+      "model": "gpt-4.1-mini",
+      "total": 1000,
+      "correct": 936,
+      "invalid": 0,
+      "failed": 0,
+      "priced": 50,
+      "p95": 2374,
+      "usd": 0.021656
+    },
+    {
+      "category": "分布式",
+      "model": "gpt-4.1",
+      "total": 1000,
+      "correct": 12,
+      "invalid": 0,
+      "failed": 20,
+      "priced": 49,
+      "p95": 2061,
+      "usd": 0.13986
+    },
+    {
+      "category": "分布式",
+      "model": "gpt-4.1-mini",
+      "total": 1000,
+      "correct": 29,
+      "invalid": 0,
+      "failed": 0,
+      "priced": 50,
+      "p95": 2298,
+      "usd": 0.0287296
+    },
+    {
+      "category": "多轮",
+      "model": "gpt-4.1",
+      "total": 1000,
+      "correct": 169,
+      "invalid": 0,
+      "failed": 0,
+      "priced": 50,
+      "p95": 2164,
+      "usd": 0.094168
+    },
+    {
+      "category": "多轮",
+      "model": "gpt-4.1-mini",
+      "total": 1000,
+      "correct": 584,
+      "invalid": 20,
+      "failed": 0,
+      "priced": 50,
+      "p95": 2509,
+      "usd": 0.01896
+    },
+    {
+      "category": "数学逻辑",
+      "model": "gpt-4.1",
+      "total": 1000,
+      "correct": 80,
+      "invalid": 0,
+      "failed": 0,
+      "priced": 50,
+      "p95": 1673,
+      "usd": 0.107368
+    },
+    {
+      "category": "数学逻辑",
+      "model": "gpt-4.1-mini",
+      "total": 1000,
+      "correct": 84,
+      "invalid": 0,
+      "failed": 0,
+      "priced": 50,
+      "p95": 1990,
+      "usd": 0.020896
+    },
+    {
+      "category": "长上下文",
+      "model": "gpt-4.1",
+      "total": 1000,
+      "correct": 991,
+      "invalid": 0,
+      "failed": 0,
+      "priced": 50,
+      "p95": 2042,
+      "usd": 0.32872
+    },
+    {
+      "category": "长上下文",
+      "model": "gpt-4.1-mini",
+      "total": 1000,
+      "correct": 925,
+      "invalid": 0,
+      "failed": 0,
+      "priced": 50,
+      "p95": 2317,
+      "usd": 0.0532928
+    }
+  ],
+  "cache": {
+    "hits": 495,
+    "falseHits": 0,
+    "total": 1000
+  },
+  "suite": "field"
+}
