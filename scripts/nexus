@@ -12,6 +12,7 @@ wait_for_stack(){
        curl -fs --max-time 2 http://127.0.0.1:19107/ >/dev/null &&
        curl -fs --max-time 2 http://127.0.0.1:19108/ >/dev/null &&
        curl -fs --max-time 2 http://127.0.0.1:19104/ >/dev/null &&
+       curl -fs --max-time 2 http://127.0.0.1:19102/metrics | grep -E '^nexus_workers_online [2-9]' >/dev/null &&
        curl -fs --max-time 2 http://127.0.0.1:19102/metrics | grep -E '^nexus_policy [1-9]' >/dev/null; then
       echo 'NexusAI 已就绪 http://127.0.0.1:19104/'
       return 0
@@ -22,6 +23,10 @@ wait_for_stack(){
   return 1
 }
 case "${1:-help}" in
+ calibrate)
+   docker compose up -d --wait vectors
+   .local/gateway calibrate
+   ;;
  openai-probe)
    : "${OPENAI_API_KEY:?需要 OPENAI_API_KEY}"
    unset NEXUS_JSON_ONLY NEXUS_STREAM_ONLY
@@ -46,12 +51,12 @@ case "${1:-help}" in
      esac
      export NEXUS_PROVIDER=$2
    fi
-   docker compose up -d --wait db
+   docker compose up -d --wait db vectors
    python3 scripts/process.py "$action"
    wait_for_stack
    ;;
  status) wait_for_stack;;
- stop) python3 scripts/process.py stop; docker compose stop db;;
+ stop) python3 scripts/process.py stop; docker compose stop db vectors;;
  metrics) docker compose -f monitor/compose.yaml up -d; python3 tests/monitor.py;;
  metrics-stop) docker compose -f monitor/compose.yaml stop;;
  check) wait_for_stack; python3 tests/check.py; (cd nexus-console && node browser.mjs);;

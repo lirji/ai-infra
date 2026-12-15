@@ -267,14 +267,35 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		return
 	}
 	rules := s.rules(k.Project)
-	cacheable := r.Header.Get("X-Nexus-Cache") == "semantic" && !c.Stream && len(c.Messages) == 1 && c.Messages[0].Role == "user" && (route.Provider == "mock" || route.Provider == "openai")
+	mode := r.Header.Get("X-Nexus-Cache")
+	cacheable := (mode == "semantic" || mode == "vector") && !c.Stream && len(c.Messages) == 1 && c.Messages[0].Role == "user" && (route.Provider == "mock" || route.Provider == "openai")
 	var ck cacheKey
+	var probe probeVector
 	if cacheable {
 		ck = fingerprint(k, route, c)
 		if a, ok := lookup(ck); ok {
+			w.Header().Set("X-Cache-Source", "memory")
 			serveHit(w, a, rules, rid, parent)
 			return
 		}
+		if mode == "vector" && vectors != nil {
+			var a answer
+			var ok bool
+			probe, a, ok = vectors.search(r.Context(), k, route, c, rid, w)
+			if s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) || current.Load().Version != s.Version {
+				fail(w, 503, "policy_unavailable")
+				return
+			}
+			if ok {
+				w.Header().Set("X-Cache-Source", "pgvector")
+				serveHit(w, a, rules, rid, parent)
+				return
+			}
+		}
+		if mode == "vector" && probe.scope == "" {
+			w.Header().Set("X-Cache-Source", "fallback")
+		}
+		misses.Add(1)
 		w.Header().Set("X-Nexus-Cache", "miss")
 	}
 	if route.Provider == "mock" && len(s.Rules) > 0 {
@@ -400,7 +421,10 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		e.Outcome = "SUCCEEDED"
 		observe(route, c.Stream, time.Since(sentAt).Milliseconds())
 		if cacheable {
-			remember(ck, route, e, capture)
+			a := remember(ck, route, e, capture)
+			if probe.scope != "" {
+				vectors.store(probe, a)
+			}
 		}
 	} else if !sent {
 		fail(w, 502, "upstream_error")
@@ -413,6 +437,11 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		v = s.Version
 	}
 	for name, value := range map[string]int64{
+		"workers_online":            onlineWorkers(),
+		"vector_hits_total":         vectorHits.Load(),
+		"vector_errors_total":       vectorErrors.Load(),
+		"embedding_tokens_total":    embeddingTokens.Load(),
+		"lease_reclaimed_total":     reclaimed.Load(),
 		"batch_retries_total":       jobRetries.Load(),
 		"batch_unknown_total":       jobUnknown.Load(),
 		"cache_hits_total":          hits.Load(),
@@ -441,6 +470,16 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "calibrate" {
+		if e := calibrate(); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "worker" {
+		runWorker(os.Args[2])
+		return
+	}
 	if err := initTracing(); err != nil {
 		log.Fatal(err)
 	}
@@ -478,11 +517,13 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	if os.Getenv("NEXUS_SECONDARY") != "1" {
+		initVectors()
 		if err := registerJobs(mux); err != nil {
 			log.Fatal(err)
 		}
 	}
 	mux.HandleFunc("GET /internal/nodes", nodes)
+	mux.HandleFunc("GET /internal/vectors", vectorStatus)
 	mux.HandleFunc("POST /internal/experiment", experiment)
 	mux.HandleFunc("GET /metrics", metrics)
 	mux.HandleFunc("GET /v1/models", infer)

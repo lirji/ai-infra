@@ -25,6 +25,7 @@ import (
 )
 
 const (
+	leased    = "leased"
 	queued    = "queued"
 	running   = "running"
 	succeeded = "succeeded"
@@ -41,6 +42,8 @@ type batchInput struct {
 	Cache   bool     `json:"cache"`
 }
 type itemResult struct {
+	Worker   string `json:"worker,omitempty"`
+	Until    int64  `json:"lease_until,omitempty"`
 	State    string `json:"state"`
 	Attempts int    `json:"attempts"`
 	Text     string `json:"text,omitempty"`
@@ -113,6 +116,9 @@ func openJobs(path, secret string) (*jobs, error) {
 		for id, j := range q.all {
 			for i, t := range j.Items {
 				// 崩溃可能发生在上游已接收后，不能猜测计费状态。
+				if t.State == leased {
+					j.Items[i] = itemResult{State: queued, Attempts: t.Attempts}
+				}
 				if t.State == running {
 					j.Items[i].State = uncertain
 					j.Items[i].Error = "worker_interrupted"
@@ -167,7 +173,7 @@ func (j batch) copy() batch { j.Items = append([]itemResult(nil), j.Items...); r
 func (j batch) result(id string) any {
 	done := true
 	for _, t := range j.Items {
-		if t.State == queued || t.State == running {
+		if t.State == queued || t.State == running || t.State == leased {
 			done = false
 		}
 	}
@@ -273,7 +279,7 @@ func (q *jobs) apply(r *http.Request, id string, in batchInput, k Key, route Rou
 	if r.Method == "DELETE" {
 		j = j.copy()
 		for i, t := range j.Items {
-			if t.State == queued {
+			if t.State == queued || t.State == leased {
 				j.Items[i].State = stopped
 			}
 		}
@@ -303,7 +309,7 @@ func (q *jobs) list(k Key) any {
 		row := batchSummary{ID: id, Created: b.Created, Total: len(b.Items)}
 		for _, item := range b.Items {
 			switch item.State {
-			case queued, running:
+			case queued, running, leased:
 				continue
 			case succeeded:
 				row.Succeeded++
@@ -358,16 +364,17 @@ type jobResponse struct {
 func (w *jobResponse) Header() http.Header         { return w.headers }
 func (w *jobResponse) WriteHeader(status int)      { w.Code = status }
 func (w *jobResponse) Write(b []byte) (int, error) { return w.Body.Write(b) }
-func execute(j batch, i int) itemResult {
+func execute(j batch, i int) itemResult            { return decodeJob(j.Items[i], invoke(j, i)) }
+func invoke(j batch, i int) *jobResponse {
 	t := j.Items[i]
 	in := j.Input
 	raw, _ := json.Marshal(Chat{Model: alias, Max: in.Max, Messages: []Message{{"user", in.Prompts[i]}}})
 	ctx := context.WithValue(context.Background(), ownerContext{}, j.Owner)
 	r, err := http.NewRequestWithContext(ctx, "POST", "/v1/chat/completions", bytes.NewReader(raw))
 	if err != nil {
-		t.State = jobFailed
-		t.Error = "invalid_request"
-		return t
+		w := &jobResponse{headers: make(http.Header)}
+		fail(w, 400, "invalid_request")
+		return w
 	}
 	if in.Auto {
 		r.Header.Set("X-Nexus-Route", "auto")
@@ -378,6 +385,10 @@ func execute(j batch, i int) itemResult {
 	w := &jobResponse{Code: 200, headers: make(http.Header)}
 	inferWithID(w, r, t.ID)
 
+	return w
+}
+func decodeJob(t itemResult, w *jobResponse) itemResult {
+	t.Until = 0
 	t.Revision = w.Header().Get("X-Route-Revision")
 	t.Reason = w.Header().Get("X-Route-Reason")
 	t.Cache = w.Header().Get("X-Nexus-Cache")
@@ -441,6 +452,17 @@ func (q *jobs) pick(now int64) (string, int) {
 	var selected string
 	var idx int
 	for id, b := range q.all {
+		// 同批次按顺序处理，跨批次可并行。
+		active := false
+		for _, t := range b.Items {
+			if t.State == leased || t.State == running {
+				active = true
+				break
+			}
+		}
+		if active {
+			continue
+		}
 		for i, t := range b.Items {
 			if t.State != queued || t.Next > now {
 				continue
@@ -506,6 +528,11 @@ func registerJobs(mux *http.ServeMux) error {
 	mux.HandleFunc("GET /v1/batches", q.handle)
 	mux.HandleFunc("GET /v1/batches/{id}", q.handle)
 	mux.HandleFunc("DELETE /v1/batches/{id}", q.handle)
-	go q.work()
+	if os.Getenv("NEXUS_WORKER_TOKEN") != "" {
+		mux.HandleFunc("POST /internal/batch/{op}", q.workerAPI)
+		go q.expireLoop()
+	} else {
+		go q.work()
+	}
 	return nil
 }

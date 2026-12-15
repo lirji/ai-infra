@@ -32,6 +32,17 @@ public class FleetApi {
     public record Rules(String strategy,int a,int b,int c,int rpm,int tpm,int parallel,boolean strict,long generation,BigDecimal daily_usd){}
     public record Hold(UUID id,int project,int budget,long generation,int revision,int output){}
 
+    /** 查询可选向量库状态，向量库离线不影响其它成本报表。 */
+    @GetMapping("/admin/v1/projects/{p}/vectors")
+    public Map<?,?> vectorStatus(Principal user,@PathVariable int p){
+        api.access(user,p);
+        try {
+            return gateway.get().uri("vectors?project="+p).retrieve().body(Map.class);
+        } catch(RestClientException e){
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+    }
+
     /** 一次读取项目设置和真实探针结果。网关故障不影响配置查询。 */
     @GetMapping("/admin/v1/projects/{p}/fleet")
     public Map<String,Object> fleet(Principal user,@PathVariable int p){

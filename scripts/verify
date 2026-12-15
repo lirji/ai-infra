@@ -15,6 +15,7 @@ docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U nexus -d nexus <tests/co
 python3 tests/rollout.py
 python3 tests/governance.py
 python3 tests/inference.py
+python3 tests/distributed.py
 scripts/nexus fleet
 scripts/nexus check
 scripts/nexus recovery

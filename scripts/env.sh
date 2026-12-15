@@ -10,3 +10,5 @@ set -a
 . .local/env
 set +a
 export PATH="$PWD/.local/go/bin:$PATH"
+# 工作节点只接收独立派生的调度凭据。
+export NEXUS_WORKER_TOKEN="$(printf '%s' "batch-worker-v1/$CONTROL_SERVICE_TOKEN" | openssl dgst -sha256 | awk '{print $NF}')"

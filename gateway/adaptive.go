@@ -150,12 +150,12 @@ func lookup(id cacheKey) (answer, bool) {
 		return a, true
 	}
 	delete(answers.data, id)
-	misses.Add(1)
+
 	return answer{}, false
 }
-func remember(id cacheKey, r Route, e Event, body []byte) {
+func remember(id cacheKey, r Route, e Event, body []byte) answer {
 	if len(body) > 32768 || e.Input == nil || e.Output == nil {
-		return
+		return answer{}
 	}
 	var v struct{ Choices json.RawMessage }
 	var options []struct {
@@ -163,7 +163,7 @@ func remember(id cacheKey, r Route, e Event, body []byte) {
 		Finish  string `json:"finish_reason"`
 	}
 	if json.Unmarshal(body, &v) != nil || json.Unmarshal(v.Choices, &options) != nil || len(options) != 1 || options[0].Finish != "stop" || options[0].Message.Role != "assistant" || options[0].Message.Content == "" {
-		return
+		return answer{}
 	}
 	a := answer{Choices: v.Choices, Tokens: int64(*e.Input + *e.Output), Until: time.Now().Add(5 * time.Minute)}
 	if r.Provider == "openai" && r.Price.Input > 0 && e.Cached != nil {
@@ -180,6 +180,7 @@ func remember(id cacheKey, r Route, e Event, body []byte) {
 		}
 	}
 	answers.data[id] = a
+	return a
 }
 
 // 缓存命中也消耗严格模式的 RPM，但没有新的上游用量和美元预留。

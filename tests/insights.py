@@ -10,6 +10,10 @@ def run():
     manage("/insights",p=1,status=403)
     manage("/evaluate",{},403)
     manage("/alerts",status=403)
+    manage("/vectors",p=1,status=403)
+    state=admin("/vectors")
+    assert state["model"]=="text-embedding-3-small" and state["nano"]==state["tokens"]*20
+    call("http://127.0.0.1:19101/internal/v1/paper",headers={"X-Service":"invalid"},status=403)
     admin("/insights?days=2",status=400)
     call("http://127.0.0.1:19101/internal/v1/comparison",
          dict(mini=str(uuid.uuid4()),full=str(uuid.uuid4()),miniPass=True,fullPass=True),

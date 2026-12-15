@@ -9,6 +9,8 @@ commands={
   "mock2":["python3","runtime/mock.py","19107"],
   "mock3":["python3","runtime/mock.py","19108"],
   "gateway":[".local/gateway"],
+  "worker1":[".local/gateway","worker","node-1"],
+  "worker2":[".local/gateway","worker","node-2"],
   "console":["node","nexus-console/node_modules/vite/bin/vite.js","preview","nexus-console","--config","nexus-console/vite.config.ts"]
 }
 default=list(commands)
@@ -33,8 +35,9 @@ for name in sys.argv[2:] or default:
     if sys.argv[1]=="stop":
         continue
     env={k:os.environ[k] for k in ("PATH","HOME","JAVA_HOME","TMPDIR","LANG") if k in os.environ}
-    for k in {"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN"]}.get(name,[]):
+    for k in {"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(name,[]):
         env[k]=os.environ[k]
+    if name=="gateway" and os.getenv("NEXUS_EMBEDDINGS")=="1":env["NEXUS_EMBEDDINGS"]="1"
     provider=os.getenv("NEXUS_PROVIDER","mock")
     if name in ("control","gateway") and provider!="mock":
         if provider not in ("openai","bailian","ollama","vllm","sglang"):
