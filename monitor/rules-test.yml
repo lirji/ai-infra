@@ -20,9 +20,9 @@ tests:
   - interval: 15s
     input_series:
       - series: 'nexus_failed_total{job="gateway"}'
-        values: '0+1x30'
+        values: '0+1x30 30+0x30'
       - series: 'nexus_completed_total{job="gateway"}'
-        values: '0+9x30'
+        values: '0+9x60'
     alert_rule_test:
       - eval_time: 1m
         alertname: NexusErrorRate
@@ -32,6 +32,9 @@ tests:
         exp_alerts:
           - exp_labels: {job: gateway, severity: warning}
             exp_annotations: {summary: "五分钟内至少二十次有效请求且失败率超过 1%"}
+      - eval_time: 14m
+        alertname: NexusErrorRate
+        exp_alerts: []
   - interval: 15s
     input_series:
       - series: 'nexus_workers_online{job="gateway"}'
@@ -46,4 +49,147 @@ tests:
             exp_annotations: {summary: "有批任务等待但没有在线工作节点"}
       - eval_time: 1m
         alertname: NexusWorkersOffline
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gateway"}'
+        values: '0+0x14 1+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusGatewayUnreachable
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: critical}
+            exp_annotations: {summary: "连续一分钟无法采集推理网关"}
+      - eval_time: 10m
+        alertname: NexusGatewayUnreachable
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_pending{job="gateway"}'
+        values: '101+0x14 0+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusUsageBacklog
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "超过一百条用量记录持续等待处理"}
+      - eval_time: 10m
+        alertname: NexusUsageBacklog
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_batch_queue_age_seconds{job="gateway"}'
+        values: '301+0x14 0+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusBatchDelayed
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "含排队任务的批次已创建超过五分钟"}
+      - eval_time: 10m
+        alertname: NexusBatchDelayed
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_lease_reclaimed_total{job="gateway"}'
+        values: '0+4x14 56+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusLeaseChurn
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "五分钟内至少回收三次租约"}
+      - eval_time: 10m
+        alertname: NexusLeaseChurn
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_batch_unknown_total{job="gateway"}'
+        values: '0+1x14 14+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusBatchUnknown
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "存在结果未知的推理任务，请核账后再决定是否重提"}
+      - eval_time: 10m
+        alertname: NexusBatchUnknown
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_usage_isolated{job="gateway"}'
+        values: '1+0x14 0+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusUsageIsolation
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: critical}
+            exp_annotations: {summary: "有用量记录被隔离，请按请求编号核对"}
+      - eval_time: 10m
+        alertname: NexusUsageIsolation
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_usage_oldest_seconds{job="gateway"}'
+        values: '121+0x14 0+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusUsageAge
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "用量补报已等待超过两分钟"}
+      - eval_time: 10m
+        alertname: NexusUsageAge
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_vector_errors_total{job="gateway"}'
+        values: '0+1x14 14+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusVectorErrors
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "向量服务出现错误，请检查数据库和嵌入额度"}
+      - eval_time: 10m
+        alertname: NexusVectorErrors
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_release_errors_total{job="gateway"}'
+        values: '0+1x14 14+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusReleaseFailed
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: critical}
+            exp_annotations: {summary: "生成预留释放失败，请检查未结算费用"}
+      - eval_time: 10m
+        alertname: NexusReleaseFailed
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_rollback_active{job="gateway"}'
+        values: '1+0x14 0+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusRollback
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "存在自动回退版本，请核对候选发布与失败窗口"}
+      - eval_time: 10m
+        alertname: NexusRollback
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_embedding_tokens_total{job="gateway"}'
+        values: '0+5001x14 70014+0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusEmbeddingBurst
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "五分钟嵌入用量超过项目日限额的四分之一"}
+      - eval_time: 10m
+        alertname: NexusEmbeddingBurst
         exp_alerts: []
