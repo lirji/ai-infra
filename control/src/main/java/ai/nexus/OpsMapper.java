@@ -5,6 +5,10 @@ import org.apache.ibatis.annotations.Mapper;
 /** 运维读模型按项目隔离，写入操作与审计在同一事务完成。 */
 @Mapper
 public interface OpsMapper {
+    /** 请求链路与变更元数据，仅供项目管理员排障。 */
+    List<Map<String,Object>> diagnostics(int p);
+    /** 只公开题库指纹与汇总分数，不返回问答原文。 */
+    List<Map<String,Object>> experiments(int p);
     List<Map<String,Object>> sync();
     List<Map<String,Object>> groups(int p);
     int allocate(int p,String digest,String note,String actor,String items);

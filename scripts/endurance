@@ -1,0 +1,29 @@
+#!/bin/bash
+# 仅启动独立回环数据库与临时控制面，不读取工作区模型密钥。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+export NEXUS_TEST_PG_BIN="${NEXUS_TEST_PG_BIN:-$PWD/.local/private-pg/package/native/bin}"
+test -x "$NEXUS_TEST_PG_BIN/initdb"
+test -f control/target/control-1.0-SNAPSHOT.jar
+exec env -i PATH="$PATH" HOME="$HOME" NEXUS_TEST_PG_BIN="$NEXUS_TEST_PG_BIN" \
+  python3 -u - "$@" <<'PY'
+import fcntl,os,secrets,sys,signal,runpy
+from pathlib import Path
+lock=open(".local/endurance.lock","a")
+fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+for key in ("DB_PASSWORD","ADMIN_PASSWORD","TEAM_PASSWORD"):
+    os.environ[key]=secrets.token_hex(20)
+def stop(*args):
+    raise SystemExit("收到停止信号，退出压测")
+signal.signal(signal.SIGTERM,stop)
+sys.path.insert(0,"tests")
+sys.argv[1:]=sys.argv[1:] or ["--seconds","86400","--workers","16","--rate","80"]
+pid=Path(".local/endurance.pid")
+pid.write_text(str(os.getpid()))
+try:
+    runpy.run_path("tests/authorization_load.py",run_name="__main__")
+    print("PASS")
+finally:
+    pid.unlink(missing_ok=True)
+PY

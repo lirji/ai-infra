@@ -29,8 +29,33 @@ def exercise(base):
     print("started",time.strftime("%F %T"),"workers",args.workers,"target",args.rate,flush=True)
     # 在同一进程内升压、回落，避免用重启掩盖积压和连接泄漏。
     rates=[args.rate, min(500,args.rate*3),args.rate] if args.ramp else [args.rate]
+    # 按完成时间聚合；逐分钟释放，全天只保留毫秒直方图。
+    lock=threading.Lock()
+    windows=collections.defaultdict(collections.Counter)
+    alltimes=collections.Counter()
+    def quantile(hist,q):
+        rank=math.ceil(sum(hist.values())*q)
+        for ms,count in sorted(hist.items()):
+            rank-=count
+            if rank<=0:return ms
+        raise ValueError("无完成请求")
+    def flush(final=False):
+        with lock:
+            cutoff=int((time.monotonic()-start)//60)
+            ready=[(m,windows.pop(m)) for m in sorted(windows) if final or m<cutoff]
+        for minute,items in ready:
+            times=collections.Counter()
+            counts=collections.Counter()
+            for (ms,status),n in items.items():
+                times[ms]+=n
+                counts[status]+=n
+            alltimes.update(times)
+            total=sum(times.values())
+            print(json.dumps(dict(minute=minute+1,count=total,failed=counts["failed"],limited=counts["limited"],
+                p95=quantile(times,.95),p99=quantile(times,.99))),flush=True)
+            if counts["failed"] or counts["limited"]>=total*.10:
+                raise RuntimeError("错误或限流超过门槛，停止压测")
     def worker(i):
-        out=collections.defaultdict(list)
         n=0
         while not stopped.is_set() and time.monotonic()-start<args.seconds*len(rates):
             h,path,status=requests[(n+i)%len(requests)]
@@ -48,12 +73,12 @@ def exercise(base):
                 else:raise
             except OSError:ok="failed"
             phase=int((before-start)//args.seconds)
-            out[int((before-start)//60)].append((round((time.monotonic()-before)*1000),ok))
+            with lock:
+                now=time.monotonic()
+                windows[int((now-start)//60)][round((now-before)*1000),ok]+=1
             if ok=="limited":time.sleep(1)
             n+=1
             stopped.wait(max(0,args.workers/rates[min(phase,len(rates)-1)]-(time.monotonic()-before)))
-        return out
-    windows=collections.defaultdict(list)
     with concurrent.futures.ThreadPoolExecutor(args.workers) as pool:
         jobs=[pool.submit(worker,i) for i in range(args.workers)]
         try:
@@ -61,27 +86,17 @@ def exercise(base):
                 for job in jobs:
                     if job.done():job.result()
                 healthy()
+                flush()
                 stopped.wait(3)
-            for job in jobs:
-                for minute,items in job.result().items():windows[minute].extend(items)
+            for job in jobs:job.result()
         finally:stopped.set()
     elapsed=time.monotonic()-start
-    errors=0
-    alltimes=[]
-    for minute,items in sorted(windows.items()):
-        times=sorted(t for t,_ in items)
-        alltimes.extend(times)
-        failed=sum(ok=="failed" for _,ok in items)
-        limited=sum(ok=="limited" for _,ok in items)
-        errors+=failed
-        assert limited<len(items)*.10
-        print(json.dumps(dict(minute=minute+1,count=len(items),failed=failed,limited=limited,p95=times[math.ceil(.95*len(items))-1],p99=times[math.ceil(.99*len(items))-1])))
+    flush(True)
     change(3,"REMOVE",login="reader")
     call(url+"/projects/"+str(p)+"/overview",headers=user,status=403)
-    alltimes.sort()
-    print("requests",len(alltimes),"p95",alltimes[math.ceil(.95*len(alltimes))-1],"p99",alltimes[math.ceil(.99*len(alltimes))-1])
-    print("elapsed",round(elapsed,2),"workers",args.workers,"rps",round(sum(map(len,windows.values()))/elapsed,2),"errors",errors)
-    assert not errors
+    total=sum(alltimes.values())
+    print("requests",total,"p95",quantile(alltimes,.95),"p99",quantile(alltimes,.99))
+    print("elapsed",round(elapsed,2),"workers",args.workers,"rps",round(total/elapsed,2),"errors",0)
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()

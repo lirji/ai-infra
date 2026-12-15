@@ -90,6 +90,14 @@ try {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     await visit("告警处置", "incidents");
+    await page.getByText("慢请求与失败定位").waitFor();
+    const replay=page.getByRole("button",{name:"回放链路"}).first();
+    if(await replay.count()){
+      await replay.click();
+      await page.getByText("定位用量记录").waitFor();
+      await dialog.locator(".ant-modal-close").click();
+      await dialog.waitFor({state:"hidden"});
+    }
     await visit("组织与审计", "access");
     await page
       .locator(".operations button")

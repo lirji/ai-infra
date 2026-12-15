@@ -1,6 +1,30 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.OpsMapper">
+ <!-- 截取近一天最慢或失败的请求。变更仅作时间关联，不能据此认定根因。 -->
+ <select id="diagnostics" resultType="map">
+ with recent as (
+ select id,project,created,node,model,reason,status,trace,policy,duration
+ from decision_log where project=#{p} and created>=now()-interval '24 hours'
+ and (status>=400 or duration>=1000)
+ order by (status>=400) desc,duration desc,created desc,id limit 50)
+ select r.*,u.queue_ms,u.admission_ms,u.header_ms,u.upstream_status,a.action,a.version,
+ case when u.upstream_status>=400 then '上游拒绝或错误'
+ when r.status>=400 then '检查网关及调用日志'
+ when u.queue_ms*2>=r.duration then '排队'
+ when u.admission_ms*2>=r.duration then '准入'
+ when u.header_ms*2>=r.duration then '等待上游响应头'
+ else '检查生成或传输' end diagnosis
+ from recent r left join usage_record u using(project,id)
+ left join lateral (select action,version from audit where project=r.project
+ and created between r.created-interval '5 minutes' and r.created order by created desc,version desc limit 1)a on true
+ order by (r.status>=400) desc,r.duration desc,r.created desc,r.id
+ </select>
+ <select id="experiments" resultType="map">
+ select id as run_no,created,state,report->>'digest' fingerprint,report->>'reason' reason,
+ (report->>'total')::int total,(report->>'full')::int full_hits,(report->>'mini')::int mini_hits,
+ (report->>'auto')::int auto_hits from quality_job where project=#{p} order by id desc limit 30
+ </select>
  <select id="matches" resultType="map">
  select id,created,model,topic_hash,round(similarity::numeric,4) similarity,threshold,rejected_by
  from decision_log where project=#{p} and similarity is not null order by created desc limit 50
@@ -20,11 +44,11 @@
  <select id="points" resultType="map">
  with series as (select generate_series(date_trunc('minute',now())-interval '59 minutes',date_trunc('minute',now()),interval '1 minute') bucket),
  usage as (
- select date_trunc('minute',created) bucket,count(*) calls,sum(input_tokens+output_tokens) tokens,
+ select date_trunc('minute',created) bucket,sum(duration_ms) service_ms,count(*) calls,sum(input_tokens+output_tokens) tokens,
  count(*) filter(where outcome!='SUCCEEDED') errors,percentile_disc(.95) within group(order by duration_ms) p95,
  percentile_disc(.5) within group(order by first_ms) ttft
  from usage_record where project=#{p} and created>=now()-interval '1 hour' group by 1)
- select s.bucket,coalesce(calls,0) calls,coalesce(tokens,0) tokens,coalesce(errors,0) errors,p95,ttft
+ select s.bucket,coalesce(service_ms,0) service_ms,coalesce(calls,0) calls,coalesce(tokens,0) tokens,coalesce(errors,0) errors,p95,ttft
  from series s left join usage using(bucket) order by 1
  </select>
  <select id="lanes" resultType="map">
@@ -41,7 +65,9 @@
  <select id="history" resultType="map">select version,actor,action,target,created from audit where project=#{p} order by version desc limit 100</select>
  <select id="costs" resultType="map">
  select s.model,tag.client_tag,key_id,k.label,coalesce(o.department,'未分配') department,coalesce(o.principal,'未分配') principal,
- count(*) calls,sum(estimated_usd) amount,sum(pending) pending,count(*) filter(where estimated_usd is null) unresolved
+ count(*) calls,sum(estimated_usd) amount,
+ case when count(*)=count(estimated_usd) then sum(estimated_usd)/nullif(count(*) filter(where outcome='SUCCEEDED'),0) end unit_cost,
+ sum(pending) pending,count(*) filter(where estimated_usd is null) unresolved
  from spend_line s left join (select id,project,client_tag from decision_log)tag using(project,id) left join cost_owner o using(project,key_id) left join api_key k on k.project=s.project and k.id=s.key_id
  where s.project=#{p} and s.started>=now()-interval '30 days' group by s.model,tag.client_tag,key_id,k.label,o.department,o.principal order by amount desc nulls last
  </select>
@@ -58,7 +84,13 @@
  from dates left join costs using(billed) order by billed desc
  </select>
  <select id="unknown" resultType="map">
- select id,started,model,pending,outcome,digest,proposed from spend_line left join charge_candidate using(project,id) where project=#{p} and estimated_usd is null order by started desc limit 200
+ select s.id,started,model,pending,s.outcome,digest,proposed,u.upstream_status,
+ count(*) over(partition by s.project,s.billed,s.model) open_count,
+ case when proposed is not null then '可复核差额'
+ when not exists(select 1 from invoice_line l where l.project=s.project and l.model=s.model and l.billed=s.billed and l.kind='chat') then '缺供应商账单'
+ else '需核实请求明细' end check_reason
+ from spend_line s left join charge_candidate using(project,id) left join usage_record u using(project,id)
+ where s.project=#{p} and s.estimated_usd is null order by started desc limit 200
  </select>
  <select id="invoices" resultType="map">select * from billing_compare where project=#{p} order by billed desc,model,kind limit 200</select>
  <select id="periods" resultType="map">

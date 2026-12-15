@@ -29,6 +29,11 @@ const money = (n: number) =>
 const time = (s: string) =>
   new Date(s).toLocaleString("zh-CN", { hour12: false });
 const labels: Row = {
+  unit_cost:"每次成功成本", open_count:"同日同模型待核", check_reason:"核对依据",
+  upstream_status:"上游 HTTP", duration:"耗时 ms", diagnosis:"排查方向",
+  queue_ms:"排队 ms", admission_ms:"准入 ms", header_ms:"响应头 ms",
+  policy:"路由版本", run_no:"批次", full_hits:"4.1 正确", mini_hits:"mini 正确",
+  auto_hits:"自动正确", fingerprint:"题库指纹",
   cluster_id: "语义簇",
   cache_task: "意图",
   variants: "问法数",
@@ -163,6 +168,7 @@ function grid(
                 "普通"
               )
             ) : [
+                "unit_cost",
                 "amount",
                 "saved",
                 "usd",
@@ -186,6 +192,43 @@ function grid(
     />
   );
 }
+function Capacity({points}:{points:Row[]}) {
+  const [growth,setGrowth]=useState(25);
+  const history=points.slice(0,-1);
+  if(!history.some(p=>p.service_ms>0))return <p>暂无完整分钟的生成耗时，暂不估算容量。</p>;
+  const peak=Math.max(...history.map(p=>p.service_ms))/60000;
+  const slots=Math.ceil(peak*(1+growth/100)/0.7);
+  return <details>
+    <summary>容量估算 · 峰值分钟平均并发 {peak.toFixed(2)}</summary>
+    <label>预计流量增长 {growth}%　
+      <input aria-label="预计流量增长" type="range" min={0} max={200} step={5}
+        value={growth} onChange={e=>setGrowth(Number(e.target.value))}/>
+    </label>
+    <p>按 70% 目标利用率预留 {slots} 个生成槽，约需 {Math.ceil(slots/8)} 个八槽网关。</p>
+    <p>按本项目最近 59 个完整分钟的请求耗时总和折算。未计入秒级突发、其他项目和上游配额，不会自动扩缩容。</p>
+  </details>
+}
+
+function Diagnostics({rows}:{rows:Row[]}) {
+  const [item,select]=useState<Row>();
+  return <section>
+    <h2>慢请求与失败定位</h2>
+    <p>近 24 小时优先列出失败请求，再按耗时展示至少 1 秒的请求，最多 50 条。关联操作仅供排查。</p>
+    {grid(rows,"created node model status duration diagnosis",r=><Button size="small" onClick={()=>select(r)}>回放链路</Button>)}
+    <Modal title="请求链路回放" open={!!item} footer={null} onCancel={()=>select(undefined)}>
+      {item&&<>
+        <p>网关 {item.node} · 路由 v{item.policy} · {item.reason}</p>
+        <p>排队 {item.queue_ms??"—"} ms → 准入 {item.admission_ms??"—"} ms → 等待响应头 {item.header_ms??"—"} ms</p>
+        <p>上游 HTTP {item.upstream_status??"—"} · 网关 HTTP {item.status} · 总耗时 {item.duration} ms</p>
+        <p>记录前 5 分钟内最近操作　{item.action ? item.action+" · v"+item.version : "未发现"}</p>
+        <p style={{overflowWrap:"anywhere"}}>Trace ID　{item.trace||"—"}</p>
+        <Link to={"/usage?trace="+item.id}>定位用量记录</Link>
+        <p>只读回放，不重发请求。准入前拒绝可能没有用量记录。</p>
+      </>}
+    </Modal>
+  </section>
+}
+
 function Pulse({ d, path }: { d: Row; path: string }) {
   const [metric, set] = useState("calls"),
     [hover, focus] = useState<number>();
@@ -269,6 +312,7 @@ function Pulse({ d, path }: { d: Row; path: string }) {
               <span key={i}>{clock(points[i])}</span>
             ))}
           </div>
+          <Capacity points={points}/>
         </section>
       )}
       {d.nodes.length > 0 && path !== "/cache" && (
@@ -391,7 +435,8 @@ function Quality({ d, path }: { d: Row; path: string }) {
   const replay = full.map((x) => {
     const y = rows.find(
       (r) => r.model === "gpt-4.1-mini" && r.category === x.category,
-    )!;
+    );
+    if (!y || !x.total || x.total !== y.total || y.usd == null || x.usd == null || y.usd >= x.usd) return x;
     return (100 * (x.correct - y.correct)) / x.total <= gap &&
       y.failed === 0 &&
       y.priced * 20 === y.total
@@ -420,11 +465,11 @@ function Quality({ d, path }: { d: Row; path: string }) {
         {[full, rows.filter((r) => !full.includes(r))].map((list) => (
           <div key={list[0].model}>
             <b>
-              {list[0].model}　{(sum(list, "correct") / 90).toFixed(2)}%
+              {list[0].model}　{(100*sum(list, "correct") / sum(list,"total")).toFixed(2)}%
             </b>
             <p>
               {sum(list, "correct")} 题正确 · 已估 {money(sum(list, "usd"))} ·{" "}
-              {450 - sum(list, "priced")} 包待核
+              {sum(list,"total")/20 - sum(list, "priced")} 包待核
             </p>
             {list.map((r) => (
               <div className="rank" key={r.category}>
@@ -450,9 +495,9 @@ function Quality({ d, path }: { d: Row; path: string }) {
             />
           </label>
           <p>
-            回放正确率 {(sum(replay, "correct") / 90).toFixed(2)}% · 已估{" "}
+            回放正确率 {(100*sum(replay, "correct") / sum(replay,"total")).toFixed(2)}% · 已估{" "}
             {money(sum(replay, "usd"))}。仅在 mini
-            全部计价且无请求失败时允许切换。调整仅影响本页。
+            费用更低、全部计价且无请求失败时允许切换。调整仅影响本页。
           </p>
           {grid(replay, "category model correct total p95 usd")}
           <h3>线上决策 · 24 小时</h3>
@@ -633,6 +678,11 @@ export default function Operations({
       {path === "/benchmark" && admin && (
         <Ballots rows={d.review || []} submit={review} busy={busy} />
       )}
+      {path==="/benchmark" && d.experiments && <section>
+        <h2>质量门禁趋势</h2>
+        <p>仅比较题库指纹一致的批次。空值表示未取得分数。</p>
+        {grid(d.experiments.map((r:Row)=>({...r,fingerprint:r.fingerprint?.slice(0,12)})),"run_no created fingerprint total full_hits mini_hits auto_hits reason")}
+      </section>}
       {area === "quality" && <Quality d={d} path={path} />}
       {area === "billing" && (
         <>
@@ -706,7 +756,7 @@ export default function Operations({
             </p>
             {grid(
               d.pending,
-              "started model outcome pending id",
+              "started model outcome pending open_count upstream_status check_reason id",
               restricted
                 ? undefined
                 : (r) => (
@@ -724,7 +774,7 @@ export default function Operations({
             </div>
             {grid(
               d.costs,
-              "department principal client_tag label key_id model calls amount pending unresolved",
+              "department principal client_tag label key_id model calls amount unit_cost pending unresolved",
             )}
           </section>
           <section>
@@ -748,6 +798,7 @@ export default function Operations({
           </section>
           <section>
             <h2>每日费用</h2>
+            <p>每次成功成本按分组总费用除以成功次数计算。存在待核或没有成功请求时留空。</p>
             {grid(d.daily, "billed amount baseline unresolved")}
           </section>
         </>
@@ -775,6 +826,7 @@ export default function Operations({
       )}
       {area === "incidents" && (
         <>
+          {d.diagnostics && <Diagnostics rows={d.diagnostics}/>}
           <section>
             <h2>当前告警</h2>
             <p>监控规则覆盖本机集群。认领记录归属当前项目。</p>

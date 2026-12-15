@@ -1,7 +1,7 @@
 """临时数据库和独立控制面验证美元预留。无推理网关与真实出站凭据。"""
 import concurrent.futures
 import os
-import socket
+import socket,shutil,tempfile
 import subprocess
 import threading
 import time
@@ -19,6 +19,9 @@ def verify(BASE):
         return check.manage(path, body, status, p=1, user="admin")
     day=time.strftime("%Y-%m-%d",time.gmtime())
     path="/ledger?day="+day
+    assert "diagnostics" in admin("/ops/incidents")
+    assert "experiments" in admin("/ops/quality")
+    check.manage("/ops/incidents",user="viewer",status=403)
     check.manage("/overview",user="viewer")
     check.manage("/ops/live",user="viewer")
     check.manage("/ops/live",user="viewer",p=1,status=403)
@@ -128,9 +131,12 @@ def run(experiment=None,extra=None,private=None):
         port,env["DB_PASSWORD"]=private
         db="postgres"
     else:subprocess.run(docker+["createdb","-U","nexus",db], check=True)
+    # JVM 会延迟加载依赖，长压测不能引用下一次打包将覆盖的文件。
+    snapshot=tempfile.TemporaryDirectory()
     try:
+        jar=shutil.copyfile("control/target/control-1.0-SNAPSHOT.jar",snapshot.name+"/control.jar")
         with open(".local/"+(experiment.__name__ if experiment else "budget")+".log","w") as log:
-            service = subprocess.Popen(["java","-Xmx192m","-jar","control/target/control-1.0-SNAPSHOT.jar",
+            service = subprocess.Popen(["java","-Xmx192m","-jar",jar,
                 f"--server.port={PORT}",f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:{port}/{db}"],
                 env=env, stdout=log, stderr=log)
         try:
@@ -283,6 +289,7 @@ def run(experiment=None,extra=None,private=None):
             service.terminate()
             service.wait(timeout=30)
     finally:
+        snapshot.cleanup()
         if not private:subprocess.run(docker+["dropdb","-U","nexus",db], check=True)
 
 

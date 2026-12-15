@@ -34,12 +34,12 @@ public class OpsApi {
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> report(Principal user,@PathVariable int p,@PathVariable String area){
         if("billing".equals(area))api.permit(user,p,"BILLING",false);else api.access(user,p);
-        if("quality".equals(area))return Map.of("review","admin".equals(user.getName())?data.review(p):List.of(),"result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
+        if("quality".equals(area))return Map.of("experiments",data.experiments(p),"review","admin".equals(user.getName())?data.review(p):List.of(),"result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
         if (!"billing".equals(area))admin(user,p);
         return switch(area){
           case "billing" -> Map.of("anomalies",data.anomalies(p),"forecast",data.forecast(p),"accepted",data.accepted(p),"costs",data.costs(p),"daily",data.daily(p),"pending",data.unknown(p),"invoices",data.invoices(p),"periods",data.periods(p));
           case "access" -> Map.of("owners",data.owners(p),"history",data.history(p));
-          case "incidents" -> Map.of("incidents",data.incidents(p),"dead",data.dead(p));
+          case "incidents" -> Map.of("diagnostics",data.diagnostics(p),"incidents",data.incidents(p),"dead",data.dead(p));
           default -> throw new org.springframework.web.server.ResponseStatusException(NOT_FOUND);
         };
     }
