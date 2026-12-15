@@ -1,0 +1,178 @@
+[
+    {
+        "p95": 1416,
+        "usd": 0.010850000,
+        "model": "gpt-4.1",
+        "packs": 20,
+        "total": 200,
+        "priced": 20,
+        "correct": 197,
+        "invalid": 0,
+        "category": "Java"
+    },
+    {
+        "p95": 1437,
+        "usd": 0.002054800,
+        "model": "gpt-4.1-mini",
+        "packs": 20,
+        "total": 200,
+        "priced": 20,
+        "correct": 196,
+        "invalid": 0,
+        "category": "Java"
+    },
+    {
+        "p95": 1454,
+        "usd": 0.009568000,
+        "model": "gpt-4.1",
+        "packs": 15,
+        "total": 150,
+        "priced": 15,
+        "correct": 147,
+        "invalid": 0,
+        "category": "SQL"
+    },
+    {
+        "p95": 1252,
+        "usd": 0.001768000,
+        "model": "gpt-4.1-mini",
+        "packs": 15,
+        "total": 150,
+        "priced": 15,
+        "correct": 149,
+        "invalid": 0,
+        "category": "SQL"
+    },
+    {
+        "p95": 1195,
+        "usd": 0.006892000,
+        "model": "gpt-4.1",
+        "packs": 10,
+        "total": 100,
+        "priced": 10,
+        "correct": 100,
+        "invalid": 0,
+        "category": "信息提取"
+    },
+    {
+        "p95": 1605,
+        "usd": 0.001292000,
+        "model": "gpt-4.1-mini",
+        "packs": 10,
+        "total": 100,
+        "priced": 10,
+        "correct": 100,
+        "invalid": 0,
+        "category": "信息提取"
+    },
+    {
+        "p95": 1332,
+        "usd": 0.010276000,
+        "model": "gpt-4.1",
+        "packs": 15,
+        "total": 150,
+        "priced": 15,
+        "correct": 150,
+        "invalid": 0,
+        "category": "分布式"
+    },
+    {
+        "p95": 1561,
+        "usd": 0.001882400,
+        "model": "gpt-4.1-mini",
+        "packs": 15,
+        "total": 150,
+        "priced": 15,
+        "correct": 127,
+        "invalid": 0,
+        "category": "分布式"
+    },
+    {
+        "p95": 1142,
+        "usd": 0.006964000,
+        "model": "gpt-4.1",
+        "packs": 10,
+        "total": 100,
+        "priced": 10,
+        "correct": 98,
+        "invalid": 0,
+        "category": "多轮"
+    },
+    {
+        "p95": 1548,
+        "usd": 0.001292000,
+        "model": "gpt-4.1-mini",
+        "packs": 10,
+        "total": 100,
+        "priced": 10,
+        "correct": 99,
+        "invalid": 0,
+        "category": "多轮"
+    },
+    {
+        "p95": 1266,
+        "usd": 0.008492000,
+        "model": "gpt-4.1",
+        "packs": 10,
+        "total": 100,
+        "priced": 10,
+        "correct": 64,
+        "invalid": 0,
+        "category": "摘要"
+    },
+    {
+        "p95": 1829,
+        "usd": 0.001727200,
+        "model": "gpt-4.1-mini",
+        "packs": 10,
+        "total": 100,
+        "priced": 10,
+        "correct": 57,
+        "invalid": 0,
+        "category": "摘要"
+    },
+    {
+        "p95": 1447,
+        "usd": 0.011776000,
+        "model": "gpt-4.1",
+        "packs": 20,
+        "total": 200,
+        "priced": 20,
+        "correct": 197,
+        "invalid": 0,
+        "category": "数学逻辑"
+    },
+    {
+        "p95": 1484,
+        "usd": 0.002124800,
+        "model": "gpt-4.1-mini",
+        "packs": 20,
+        "total": 200,
+        "priced": 20,
+        "correct": 196,
+        "invalid": 0,
+        "category": "数学逻辑"
+    },
+    {
+        "p95": 2624,
+        "usd": 0.011660000,
+        "model": "gpt-4.1",
+        "packs": 20,
+        "total": 200,
+        "priced": 20,
+        "correct": 198,
+        "invalid": 0,
+        "category": "日常问答"
+    },
+    {
+        "p95": 2615,
+        "usd": 0.002303200,
+        "model": "gpt-4.1-mini",
+        "packs": 20,
+        "total": 200,
+        "priced": 20,
+        "correct": 192,
+        "invalid": 0,
+        "category": "日常问答"
+    }
+]

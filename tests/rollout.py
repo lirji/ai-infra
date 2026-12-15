@@ -27,6 +27,8 @@ def run(live=False,paper=False,quality=False):
     expected="openai" if api().get("live") else "mock"
     if original["provider"]!=expected or original["baseline"] or api()["enabled"] != provider:
         raise RuntimeError("要求初始全量发布且运行模式与测试匹配")
+    if quality=="routing" and any(row["active"] for row in api("/platform")["keys"]):
+        raise RuntimeError("仅允许在空闲的研发项目验证换模")
     base = register("gpt-4.1-mini") if live else original
     target = register("gpt-4.1" if live else "mock-canary")
     if base["id"] == target["id"]:
@@ -61,7 +63,12 @@ def run(live=False,paper=False,quality=False):
         assert next(x for x in legacy["routes"] if x["project"]==project)["revision"]==old
 
         if quality:
-            from live_quality import evaluate
+            if quality=="routing":
+                from platform_live import evaluate
+            elif quality=="suite":
+                from benchmark_v2 import evaluate
+            else:
+                from live_quality import evaluate
             assert api()["live"]
             evaluate(api,high,low)
             return
@@ -170,5 +177,5 @@ def run(live=False,paper=False,quality=False):
 
 
 if __name__=="__main__":
-    if sys.argv[1:] not in ([],["--openai"],["--paper"],["--quality"]):raise SystemExit("未知测试参数")
-    run(bool(sys.argv[1:]),sys.argv[1:]==["--paper"],sys.argv[1:]==["--quality"])
+    if sys.argv[1:] not in ([],["--openai"],["--paper"],["--quality"],["--suite"],["--routing"]):raise SystemExit("未知测试参数")
+    run(bool(sys.argv[1:]),sys.argv[1:]==["--paper"],"routing" if sys.argv[1:]==["--routing"] else "suite" if sys.argv[1:]==["--suite"] else sys.argv[1:]==["--quality"])
