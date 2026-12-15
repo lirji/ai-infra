@@ -1,0 +1,52 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. scripts/env.sh
+# 默认禁止向真实渠道发请求，人工调试仅通过显式参数启用。
+unset NEXUS_PROVIDER NEXUS_SMOKE
+wait_for_stack(){
+  for attempt in {1..75}; do
+    if curl -fs --max-time 2 http://127.0.0.1:19100/actuator/health >/dev/null &&
+       curl -fs --max-time 2 http://127.0.0.1:19101/actuator/health >/dev/null &&
+       curl -fs --max-time 2 http://127.0.0.1:19103/ >/dev/null &&
+       curl -fs --max-time 2 http://127.0.0.1:19104/ >/dev/null &&
+       curl -fs --max-time 2 http://127.0.0.1:19102/metrics | grep -E '^nexus_policy [1-9]' >/dev/null; then
+      echo 'NexusAI 已就绪 http://127.0.0.1:19104/'
+      return 0
+    fi
+    sleep 1
+  done
+  echo '启动失败，请检查 .local/*.log' >&2
+  return 1
+}
+case "${1:-help}" in
+ build)
+   command -v go >/dev/null || { echo '请安装 Go 1.27.5 或放到 .local/go/bin'; exit 1; }
+   mvn -B package
+   (cd gateway && go test -race ./... && go build -o ../.local/gateway .)
+   (cd nexus-console && npm ci --ignore-scripts --prefer-offline --no-audit --no-fund && npm run build)
+   ;;
+ up|restart|manual)
+   action=start
+   if [[ $1 = restart || $1 = manual ]]; then action=restart; fi
+   if [[ $1 = manual ]]; then
+     case ${2:-} in
+       openai) : "${OPENAI_API_KEY:?需要 OPENAI_API_KEY}";;
+       bailian) : "${DASHSCOPE_API_KEY:?需要 DASHSCOPE_API_KEY}" "${BAILIAN_BASE_URL:?需要工作空间地址}";;
+       *) echo '仅支持 openai 或 bailian';exit 1;;
+     esac
+     export NEXUS_PROVIDER=$2
+   fi
+   docker compose up -d --wait db
+   python3 scripts/process.py "$action"
+   wait_for_stack
+   ;;
+ status) wait_for_stack;;
+ stop) python3 scripts/process.py stop; docker compose stop db;;
+ metrics) docker compose -f monitor/compose.yaml up -d;;
+ metrics-stop) docker compose -f monitor/compose.yaml stop;;
+ check) wait_for_stack; python3 tests/check.py; (cd nexus-console && node browser.mjs);;
+ bench) wait_for_stack; python3 tests/benchmark.py;;
+ recovery) wait_for_stack; python3 tests/recovery.py;;
+ *) echo 'scripts/nexus build | up | status | check | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian';;
+esac
