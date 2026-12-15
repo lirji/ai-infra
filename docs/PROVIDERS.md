@@ -1,5 +1,7 @@
 # 托管模型接入与额度控制
 
+> 当前研发工作区使用 [OpenAI 真实模式](OPENAI.md)。下文涉及 mock、模拟副本和两次调用限制的步骤仅适用于独立测试环境或旧版冒烟。真实工作区使用 scripts/verify --live。
+
 > V1 之后的运行方式见[多副本与集群指南](FLEET.md)，测试结果以[最新逐项验收](FLEET_RESULTS.md)为准。
 
 > 现有实现以[运行手册](RUNBOOK.md)为准。模型 ID 固定，未使用 OPENAI_MODEL 或 BAILIAN_MODEL 覆盖。隔离自动冒烟仅在单独授权联调时进入 gateway 目录，显式指定 NEXUS_SMOKE=openai 或 bailian 运行 go test -count=1 -run '^TestLive$' -v。该操作会消耗额度，不属于常规回归。网关正常启动不继承供应商密钥。

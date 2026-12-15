@@ -1,23 +1,23 @@
 # Ai-Infra · NexusAI
 
 [全项目优化方案与验收标准](docs/OPTIMIZATION.md) · [执行记录](CODEX_PROGRESS.md)
-多租户推理平台与 Kubernetes 实验环境。Java 管理面维护项目、密钥和模型版本，Go 网关负责准入、SSE、取消及用量恢复，React 提供操作界面，Python 模拟引擎用于可重复测试。默认使用本地模型模拟服务，不调用收费接口。
+
+多租户推理平台与 Kubernetes 实验环境。研发工作区使用真实 OpenAI 模型。Java 管理项目、版本和账本，Go 负责推理、缓存与批处理，React 提供操作界面。
 
 ## 快速开始
 
-需要 JDK 21、Maven、Go 1.27.5、Python 3、Node 24 和 Docker Compose。详见[运行手册](docs/RUNBOOK.md)。
+需要 JDK 21、Maven、Go 1.27.5、Python 3、Node 24 和 Docker Compose。先在当前环境提供 OPENAI_API_KEY。推理和在线嵌入会产生实际费用。
 
 ```sh
 scripts/nexus build
-scripts/nexus up
+scripts/nexus openai
+scripts/nexus status
 ```
 
-打开 [NexusAI 控制台](http://127.0.0.1:19104/)，本地账号 admin，密码取自首次初始化生成的 .local/env 中 ADMIN_PASSWORD。先创建项目密钥，再进入在线调试。输入 !slow 可以测试取消。
+打开 [NexusAI 控制台](http://127.0.0.1:19104/)，使用 admin 和本机 .local/env 中 ADMIN_PASSWORD 登录，在研发项目创建推理密钥。首次切换发布 GPT-4.1，可选择 GPT-4.1 mini。密钥不写入代码。真实模式不回退模拟服务。
 
-真实模型联调使用 OpenAI 的 `gpt-4.1-mini`。在环境中设置 OPENAI_API_KEY 后，执行 `scripts/nexus openai-probe` 将消耗额度，最多调用两次。命令独立运行，不改变控制台当前绑定。详见[验证记录](docs/FLEET_RESULTS.md#openai-联调)。
-
-进入流量管理调整三个模拟副本、共享配额和 OpenAI 日预算。请求记录可按链路编号定位耗时。性能实验可对比加权轮询、最少在途、前缀亲和和延迟自适应。算力中心展示本地 Kubernetes 观测。默认启动不改动 Kubernetes。
-
+- [OpenAI 运行、预算、验证与对账](docs/OPENAI.md)是当前工作区入口。
+- [运行手册](docs/RUNBOOK.md)包含监控、进程、隔离实验和故障处置。
 - [向量缓存、独立试卷和工作节点](docs/ADVANCED.md)说明 OpenAI 嵌入、pgvector 阈值校准、双模型成本对照和租约接管。
 - [语义缓存、智能路由与异步推理](docs/INFERENCE.md)说明在线调试、费用口径、批任务 API 与恢复限制。
 - [服务目标、成本分析与评测](docs/OPERATIONS.md)说明 Jaeger 追踪、全局告警、费用核对和两套数据集。

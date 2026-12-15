@@ -1,6 +1,11 @@
 # Ai-Infra 进度
 
-2026-12-15｜全项目优化，见 [范围及验收](docs/OPTIMIZATION.md)。根仓库 4b8c897，控制台本地 0aaa137，分支 improve/reliability。先修复用量补报、准入与租约，再做治理、评测和分层验证。
+2026-12-15｜全项目优化与 OpenAI 真实工作区
+
+- [优化方案](docs/OPTIMIZATION.md) · [运行入口](docs/OPENAI.md) · [实测与未验项](docs/FLEET_RESULTS.md)。根仓库从 4b8c897 到 ddbaeaa，任务分支 improve/reliability；独立前端本地 main 从 0aaa137 到 c9997de，无单独远程，源码由根仓库交付。
+- 运行中为项目 1 OpenAI GPT-4.1 全量 v76，项目 2 禁止推理外发，本地三个模拟进程已停止。scripts/verify --live 通过。仅保存工作区模式标记，重启需要环境凭据。勿将旧版模拟验收指令用于该目录。
+- 本轮有一条未知费用需核账；不要重发。可选共享调度尚未迁移现有批次。远程 CI 被 GitHub 拒绝，待有 workflow 授权时复核本地 improve/openai-ci 的 bca4b4d。未部署生产。
+
 2026-12-15｜向量缓存、独立试卷、多节点租约
 
 - OpenAI 真实校准阈值 0.754，留出 4/4 命中，主题检查后无误收。独立试卷 mini 9/12，GPT-4.1 格式不合格，内容不可判。真实费用合计估算 0.00051142 美元，已恢复模拟模式并撤销临时密钥。

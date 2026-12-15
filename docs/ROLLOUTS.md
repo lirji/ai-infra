@@ -1,5 +1,7 @@
 # 模型灰度发布与回退
 
+> 当前研发工作区使用 [OpenAI 真实模式](OPENAI.md)。下文涉及 mock、模拟副本和两次调用限制的步骤仅适用于独立测试环境或旧版冒烟。真实工作区使用 scripts/verify --live。
+
 ## 控制台操作
 
 进入[模型发布](http://127.0.0.1:19104/#/models)。先登记当前渠道的第二个模型。例如在本地登记 mock-canary，保留现有 mock-chat 作为稳定版本。等待网关同步后点击“灰度发布”，选择候选模型和密钥桶比例。网关继续对外提供 nexus-chat。
@@ -50,4 +52,4 @@ source scripts/env.sh
 
 ## GitHub Actions
 
-[工作流模板](ci/verify.yml)使用只读仓库权限，在 Ubuntu 上执行同一套 scripts/verify，不需要注入供应商密钥，不包含部署任务。当前 OAuth 凭据缺少 workflow 权限，GitHub 拒绝创建工作流，因此模板尚未启用。获得对应仓库工作流写权限后，将模板安装为 `.github/workflows/verify.yml`，先在 feat/verify-ci 分支验证。托管运行器的工具链、Chrome、Docker 和公网依赖下载仍须实跑。模板不会在 docs 目录执行。
+[工作流模板](ci/verify.yml)使用只读仓库权限，在 Ubuntu 上执行构建、离线测试及告警规则验证，不需要注入供应商密钥，不包含部署任务。当前 OAuth 凭据缺少 workflow 权限，GitHub 拒绝创建工作流，因此模板尚未启用。获得对应仓库工作流写权限后，核对本地 bca4b4d 与模板一致后提交 `.github/workflows/verify.yml`，先在 improve/openai-ci 分支验证。托管运行器的工具链、Chrome、Docker 和公网依赖下载仍须实跑。模板不会在 docs 目录执行。

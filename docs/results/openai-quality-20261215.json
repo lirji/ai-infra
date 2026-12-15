@@ -1,0 +1,362 @@
+[
+  {
+    "topic": "单位",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1547,
+    "usd": "1.36e-05"
+  },
+  {
+    "topic": "单位",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1052,
+    "usd": "6.8e-05"
+  },
+  {
+    "topic": "单位",
+    "strategy": "auto",
+    "model": "gpt-4.1-mini",
+    "reason": "economy",
+    "valid": true,
+    "correct": true,
+    "ms": 931,
+    "usd": "1.36e-05"
+  },
+  {
+    "topic": "时间",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 940,
+    "usd": "7.2e-05"
+  },
+  {
+    "topic": "时间",
+    "strategy": "auto",
+    "model": "gpt-4.1-mini",
+    "reason": "economy",
+    "valid": true,
+    "correct": true,
+    "ms": 1077,
+    "usd": "1.44e-05"
+  },
+  {
+    "topic": "时间",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 2288,
+    "usd": "1.44e-05"
+  },
+  {
+    "topic": "进制",
+    "strategy": "auto",
+    "model": "gpt-4.1-mini",
+    "reason": "economy",
+    "valid": true,
+    "correct": true,
+    "ms": 1265,
+    "usd": "1.48e-05"
+  },
+  {
+    "topic": "进制",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 957,
+    "usd": "1.48e-05"
+  },
+  {
+    "topic": "进制",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1175,
+    "usd": "7.4e-05"
+  },
+  {
+    "topic": "协议",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1253,
+    "usd": "1.36e-05"
+  },
+  {
+    "topic": "协议",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1614,
+    "usd": "6.8e-05"
+  },
+  {
+    "topic": "协议",
+    "strategy": "auto",
+    "model": "gpt-4.1-mini",
+    "reason": "economy",
+    "valid": true,
+    "correct": true,
+    "ms": 1393,
+    "usd": "1.36e-05"
+  },
+  {
+    "topic": "容量",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1222,
+    "usd": "8.6e-05"
+  },
+  {
+    "topic": "容量",
+    "strategy": "auto",
+    "model": "gpt-4.1-mini",
+    "reason": "economy",
+    "valid": true,
+    "correct": true,
+    "ms": 994,
+    "usd": "1.72e-05"
+  },
+  {
+    "topic": "容量",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1487,
+    "usd": "1.72e-05"
+  },
+  {
+    "topic": "集合",
+    "strategy": "auto",
+    "model": "gpt-4.1-mini",
+    "reason": "economy",
+    "valid": true,
+    "correct": true,
+    "ms": 1953,
+    "usd": "1.4e-05"
+  },
+  {
+    "topic": "集合",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 3216,
+    "usd": "1.4e-05"
+  },
+  {
+    "topic": "集合",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1129,
+    "usd": "7e-05"
+  },
+  {
+    "topic": "吞吐",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1729,
+    "usd": "2.16e-05"
+  },
+  {
+    "topic": "吞吐",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1088,
+    "usd": "0.000108"
+  },
+  {
+    "topic": "吞吐",
+    "strategy": "auto",
+    "model": "gpt-4.1",
+    "reason": "complex",
+    "valid": true,
+    "correct": true,
+    "ms": 2646,
+    "usd": "0.000108"
+  },
+  {
+    "topic": "计数",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": false,
+    "ms": 1032,
+    "usd": "8.6e-05"
+  },
+  {
+    "topic": "计数",
+    "strategy": "auto",
+    "model": "gpt-4.1",
+    "reason": "complex",
+    "valid": true,
+    "correct": true,
+    "ms": 1129,
+    "usd": "8.6e-05"
+  },
+  {
+    "topic": "计数",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": false,
+    "ms": 937,
+    "usd": "1.72e-05"
+  },
+  {
+    "topic": "仲裁",
+    "strategy": "auto",
+    "model": "gpt-4.1",
+    "reason": "complex",
+    "valid": true,
+    "correct": true,
+    "ms": 892,
+    "usd": "8.4e-05"
+  },
+  {
+    "topic": "仲裁",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1008,
+    "usd": "1.68e-05"
+  },
+  {
+    "topic": "仲裁",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1624,
+    "usd": "8.4e-05"
+  },
+  {
+    "topic": "重试",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": false,
+    "ms": 2404,
+    "usd": "2e-05"
+  },
+  {
+    "topic": "重试",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": false,
+    "ms": 1882,
+    "usd": "0.0001"
+  },
+  {
+    "topic": "重试",
+    "strategy": "auto",
+    "model": "gpt-4.1",
+    "reason": "complex",
+    "valid": true,
+    "correct": false,
+    "ms": 1143,
+    "usd": "0.0001"
+  },
+  {
+    "topic": "调度",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": false,
+    "ms": 1330,
+    "usd": "0.00012"
+  },
+  {
+    "topic": "调度",
+    "strategy": "auto",
+    "model": "gpt-4.1",
+    "reason": "complex",
+    "valid": true,
+    "correct": false,
+    "ms": 1068,
+    "usd": "0.00012"
+  },
+  {
+    "topic": "调度",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 919,
+    "usd": "2.4e-05"
+  },
+  {
+    "topic": "组合",
+    "strategy": "auto",
+    "model": "gpt-4.1",
+    "reason": "complex",
+    "valid": true,
+    "correct": true,
+    "ms": 1293,
+    "usd": "9.2e-05"
+  },
+  {
+    "topic": "组合",
+    "strategy": "mini",
+    "model": "gpt-4.1-mini",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 920,
+    "usd": "1.84e-05"
+  },
+  {
+    "topic": "组合",
+    "strategy": "full",
+    "model": "gpt-4.1",
+    "reason": "fixed",
+    "valid": true,
+    "correct": true,
+    "ms": 1909,
+    "usd": "9.2e-05"
+  }
+]

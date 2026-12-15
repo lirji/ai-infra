@@ -1,5 +1,7 @@
 # 向量缓存、独立评测与工作节点
 
+> 当前研发工作区使用 [OpenAI 真实模式](OPENAI.md)。下文涉及 mock、模拟副本和两次调用限制的步骤仅适用于独立测试环境或旧版冒烟。真实工作区使用 scripts/verify --live。
+
 ## 升级和离线启动
 
 在项目根目录执行 `scripts/nexus build` 和 `scripts/nexus restart`。保留原 PostgreSQL 账本和 .local/events/batches.db，Flyway V8 增加独立试卷及逐题评分。新增的 pgvector/pgvector:pg16 实例使用独立卷 vector_data，只绑定 127.0.0.1:19433。网关建表脚本见 gateway/vector.sql。默认模型为 mock-chat，启动和 scripts/verify 不产生供应商费用。

@@ -1,5 +1,7 @@
 # 服务目标、账本与评测
 
+> 当前研发工作区使用 [OpenAI 真实模式](OPENAI.md)。下文涉及 mock、模拟副本和两次调用限制的步骤仅适用于独立测试环境或旧版冒烟。真实工作区使用 scripts/verify --live。
+
 ## 开始使用
 
 首次使用按[运行手册](RUNBOOK.md)安装依赖，执行下列命令。需要 Docker Compose 和本机可用的 19115、19116 端口。已有旧版本服务时用 restart 代替 up，让 Java、Go 和 Flyway 迁移一起生效。
@@ -30,6 +32,16 @@ Go 使用 OpenTelemetry SDK 批量发送 OTLP/HTTP。Spring 使用 Micrometer Tr
 | NexusPolicyExpired | 策略时钟为零 | 30 秒 | 控制面健康和网关同步日志 |
 | NexusErrorRate | 5 分钟有效请求至少 20 次，失败率超过 1% | 2 分钟 | 上游状态、版本、熔断 |
 | NexusUsageBacklog | 待上报记录超过 100 条 | 2 分钟 | 控制面写入、磁盘和冲突记录 |
+| NexusWorkersOffline | 有任务且无工作节点 | 30 秒 | 工作节点进程、心跳 |
+| NexusBatchDelayed | 等待批次创建超过 5 分钟 | 1 分钟 | 排队与限额 |
+| NexusLeaseChurn | 5 分钟回收至少 3 次 | 30 秒 | 续租与数据库延迟 |
+| NexusBatchUnknown | 新增未知结果 | 15 秒 | 按请求核账 |
+| NexusUsageIsolation | 存在隔离文件 | 15 秒 | 账本、冲突及异常文件 |
+| NexusUsageAge | 最老补报超过 120 秒 | 30 秒 | 控制面和存储 |
+| NexusVectorErrors | 向量错误增加 | 15 秒 | pgvector 和嵌入配额 |
+| NexusReleaseFailed | 未用预留释放失败 | 15 秒 | reservation 和用量记录 |
+| NexusRollback | 当前版本由自动回退产生 | 15 秒 | 候选版本失败窗口 |
+| NexusEmbeddingBurst | 5 分钟新增超过 5000 Token | 15 秒 | 核对嵌入来源 |
 
 项目 24 小时统计与全局 5 分钟告警窗口不同。规则测试使用模拟时钟，不需要制造真实供应商故障。
 

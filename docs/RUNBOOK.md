@@ -1,5 +1,7 @@
 # 单机开发与恢复手册
 
+> 当前研发工作区使用 [OpenAI 真实模式](OPENAI.md)。下文涉及 mock、模拟副本和两次调用限制的步骤仅适用于独立测试环境或旧版冒烟。真实工作区使用 scripts/verify --live。
+
 新增 pgvector 端口 19433 与两个批处理工作进程。升级请使用 build 和 restart，校准和真实评测会消耗额度，见[进阶操作](ADVANCED.md)。
 
 > V1 之后的运行方式见[多副本与集群指南](FLEET.md)，测试结果以[最新逐项验收](FLEET_RESULTS.md)为准。

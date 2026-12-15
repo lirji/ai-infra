@@ -2,7 +2,7 @@ name: Verify NexusAI
 on:
   pull_request:
   push:
-    branches: [main, feat/verify-ci]
+    branches: [main, improve/openai-ci]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  local-stack:
+  checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -31,5 +31,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
-      - name: Build and test with local simulators
-        run: scripts/verify
+      - name: Build and test without external model credentials
+        run: |
+          mvn -B package
+          (cd gateway && go vet ./... && go test -race ./...)
+          python3 cluster/test_plan.py
+          python3 tests/reconcile.py
+          (cd nexus-console && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+          docker run --rm -v "$PWD/monitor:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /rules/rules-test.yml
