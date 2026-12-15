@@ -381,3 +381,4 @@ footer {
   font-variant-numeric: tabular-nums;
   max-width: min(840px, 75vw);
 }
+aside {overflow-y:auto}

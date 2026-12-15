@@ -1,3 +1,5 @@
+import { Insights } from "./Insights";
+import { ChartNoAxesCombined, Wallet, ListChecks } from "lucide-react";
 import { Fleet } from "./Fleet";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -109,6 +111,9 @@ const tabs = [
   ["/fleet", "流量管理", Activity],
   ["/lab", "性能实验", Boxes],
   ["/cluster", "算力中心", Layers],
+  ["/health", "服务目标", ChartNoAxesCombined],
+  ["/cost", "成本分析", Wallet],
+  ["/eval", "模型评测", ListChecks],
 ] as const;
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -325,7 +330,8 @@ function Workspace({
           <div className="trace-detail">
             <div>请求编号　<Typography.Text copyable>{row.id}</Typography.Text></div>
             {row.trace_id && <>
-              <div>链路编号　<Typography.Text copyable>{row.trace_id}</Typography.Text></div>
+              <div>链路编号　<Typography.Text copyable>{row.trace_id}</Typography.Text>
+                {data.projects.length>1 && <a target="_blank" rel="noreferrer" href={"http://127.0.0.1:19115/trace/"+row.trace_id}>　查看链路 ↗</a>}</div>
               <div>策略 {row.strategy}　{row.replica ? "mock-" + row.replica : row.model}　上游 HTTP {row.upstream_status ?? "—"}</div>
               <div>排队 {num(row.queue_ms)} ms　配额检查 {num(row.admission_ms)} ms　等待响应头 {num(row.header_ms)} ms</div>
             </>}
@@ -438,6 +444,7 @@ function Workspace({
           {q.isError && (
             <Alert message="更新失败，正在显示上次结果" type="warning" />
           )}
+          {["/health","/cost","/eval"].includes(path) && <Insights key={base+path} base={base} auth={auth} path={path}/>}
           {path === "/" && (
             <>
               <section className="stats">
