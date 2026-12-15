@@ -30,8 +30,12 @@ type Rule = {
   tokens: number;
   reservations: number;
   unresolved: number;
+  daily_usd: number;
+  settled_usd: number;
+  pending_usd: number;
+  pending_calls: number;
 };
-type Node = { id: number; healthy: boolean; active: number; calls: number };
+type Node = { circuit: string; latency_ms: number; failures: number; id: number; healthy: boolean; active: number; calls: number };
 type Sample = { node: number; ms: number; ok: boolean };
 type Report = {
   strategy: string;
@@ -91,6 +95,7 @@ const strategies: Record<string, string> = {
   round: "加权轮询",
   least: "最少在途",
   prefix: "前缀亲和",
+  adaptive: "延迟自适应",
 };
 function summary(values: [string, string | number][]) {
   return (
@@ -254,7 +259,7 @@ export function Fleet({
             </Button>
           </h2>
           <p>
-            本地模拟引擎 · 每种策略 12 个非流式请求 · 并发 3 · 不使用模型额度
+            新实验为第三副本增加 40 ms 模拟延迟 · 每种策略 12 个非流式请求 · 并发 3 · 不消耗模型额度
           </p>
           {!data ? (
             <Alert message="运行实验后可查看各策略的分布与原始样本。" />
@@ -397,14 +402,14 @@ export function Fleet({
         </h2>
         <p>
           权重为 0
-          时排空副本。探测状态与在途数来自主网关，调度次数自进程启动累计。
+          时排空副本。探测状态与在途数来自主网关，调度次数自进程启动累计。延迟自适应综合最近耗时、权重和在途数，每十次调度保留一次轮询。
         </p>
         <Table
           rowKey="id"
           dataSource={nodes}
           locale={{ emptyText: "网关暂不可用" }}
           pagination={false}
-          scroll={{ x: 520 }}
+          scroll={{ x: 800 }}
           columns={[
             { title: "副本", render: (_, r) => "mock-" + r.id },
             {
@@ -412,15 +417,18 @@ export function Fleet({
               render: (_, r) => (
                 <Tag
                   color={
-                    !r.healthy ? "red" : weights[r.id - 1] ? "green" : "default"
+                    !r.healthy || r.circuit === "open" ? "red" : weights[r.id - 1] ? "green" : "default"
                   }
                 >
-                  {!r.healthy ? "离线" : weights[r.id - 1] ? "可用" : "排空"}
+                  {!r.healthy ? "离线" : !weights[r.id - 1] ? "排空" :
+                    r.circuit === "open" ? "熔断" : r.circuit === "half_open" ? "试探" : "可用"}
                 </Tag>
               ),
             },
             { title: "权重", render: (_, r) => weights[r.id - 1] },
             { title: "在途", dataIndex: "active" },
+            { title: "平滑延迟 ms", render: (_, r) => r.latency_ms ? r.latency_ms.toFixed(1) : "—" },
+            { title: "连续故障", dataIndex: "failures" },
             { title: "调度次数", dataIndex: "calls" },
           ]}
         />
@@ -443,6 +451,16 @@ export function Fleet({
           </div>
           <div>并发上限　{s.parallel}</div>
         </div>
+      </section>
+      <section>
+        <h2>OpenAI 每日预算 <Tag>UTC</Tag></h2>
+        <p>每天北京时间 08:00 重置。出站前按输入字节和最大输出预留，收到用量后结算。缺失用量的请求保留预留额。</p>
+        <div className={css.samples}>
+          <div>每日上限<br/><strong>{s.daily_usd ? "$"+s.daily_usd.toFixed(7) : "未设置"}</strong></div>
+          <div>已结算估值<br/><strong>${s.settled_usd.toFixed(7)}</strong></div>
+          <div>预留中 · {s.pending_calls} 条<br/><strong>${s.pending_usd.toFixed(7)}</strong></div>
+        </div>
+        {s.daily_usd > 0 && <p>剩余估值 ${Math.max(0,s.daily_usd-s.settled_usd-s.pending_usd).toFixed(7)} · 预留超过余额时拒绝新请求。</p>}
       </section>
       {draft && (
         <Modal
@@ -476,6 +494,9 @@ export function Fleet({
                 </Form.Item>
               ))}
             </div>
+            <Form.Item name="daily_usd" label="OpenAI 每日预算（美元）" extra="0 表示不限额，独立于分钟配额。仅用于估算，实际费用以账单为准。" rules={[{required:true}]}>
+              <InputNumber min={0} max={99999.9999999} precision={7} style={{width:"100%"}} />
+            </Form.Item>
             <Form.Item name="strict" label="共享配额" valuePropName="checked">
               <Switch />
             </Form.Item>

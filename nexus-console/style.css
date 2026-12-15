@@ -374,3 +374,10 @@ footer {
 .cost footer {
   line-height: 1.7;
 }
+.trace-detail {
+  line-height: 2;
+  color: #455674;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  max-width: min(840px, 75vw);
+}

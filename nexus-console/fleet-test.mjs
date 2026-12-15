@@ -13,6 +13,7 @@ try {
   await page.locator("button[type=submit]").click();
   await via("流量管理");
   await page.getByText("mock-3", { exact: true }).waitFor();
+  await page.getByText("OpenAI 每日预算", {exact:false}).first().waitFor();
   await action("编辑规则");
   await page.locator(".ant-modal .ant-select-selector").click();
   await page
@@ -37,6 +38,7 @@ try {
   await via("性能实验");
   await action("运行实验");
   await page.getByText("已完成本地模拟实验").waitFor();
+  await page.getByText("延迟自适应", {exact:true}).waitFor();
   await page.locator(".ant-table-row-expand-icon").first().click();
   await page.locator(".ant-table-expanded-row").first().waitFor();
   await page

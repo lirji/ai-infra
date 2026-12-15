@@ -84,6 +84,13 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.locator("button.ant-table-row-expand-icon").first().click();
   await page.locator(".ant-table-expanded-row").first().waitFor();
+  const chain = await page.locator(".trace-detail .ant-typography").nth(1).innerText();
+  const trace = chain.match(/[a-f0-9]{32}/)?.[0];
+  assert.ok(trace);
+  await page.getByPlaceholder("请求编号或链路编号").fill(trace);
+  await page.getByPlaceholder("请求编号或链路编号").press("Enter");
+  await page.getByText("匹配 1 条").waitFor();
+  assert.equal(await page.locator("tbody tr[data-row-key]").count(), 1);
   await button("退出登录").click();
   await page.locator("input[type=password]").waitFor();
   assert.deepEqual(errors, []);

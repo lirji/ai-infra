@@ -51,6 +51,14 @@ type Credential = {
   revoked: boolean;
 };
 type Usage = {
+  trace_id: string | null;
+  strategy: string | null;
+  replica: number | null;
+  upstream_status: number | null;
+  queue_ms: number | null;
+  admission_ms: number | null;
+  header_ms: number | null;
+  matches?: number;
   id: string;
   created: string;
   model: string;
@@ -207,15 +215,17 @@ function Workspace({
   const { message } = App.useApp();
   const base = "/admin/v1/projects/" + p;
   const headers = { Authorization: auth };
+  const [filter, setFilter] = useState("");
+  const trace = path === "/usage" ? filter : "";
   const offset = path === "/usage" ? page - 1 : 0;
   const q = useQuery({
-    queryKey: ["project", p, offset],
+    queryKey: ["project", p, offset, trace],
     queryFn: async ({ signal }) =>
       (
         await http.get<Data>(base, {
           headers,
           signal,
-          params: { page: offset },
+          params: { page: offset, trace: trace || undefined },
         })
       ).data,
     refetchInterval: 4000,
@@ -272,7 +282,7 @@ function Workspace({
       scroll={{ x: path === "/usage" ? 1050 : 780 }}
       rowKey="id"
       dataSource={rows}
-      locale={{ emptyText: "暂无请求，前往在线调试发送第一条消息" }}
+      locale={{ emptyText: trace ? "本项目没有匹配的请求" : "暂无请求，前往在线调试发送第一条消息" }}
       columns={[
         { title: "接收时间 · 北京", dataIndex: "created", render: stamp },
         { title: "模型", dataIndex: "model" },
@@ -302,7 +312,14 @@ function Workspace({
       ]}
       expandable={{
         expandedRowRender: (row) => (
-          <Typography.Text copyable>{row.id}</Typography.Text>
+          <div className="trace-detail">
+            <div>请求编号　<Typography.Text copyable>{row.id}</Typography.Text></div>
+            {row.trace_id && <>
+              <div>链路编号　<Typography.Text copyable>{row.trace_id}</Typography.Text></div>
+              <div>策略 {row.strategy}　{row.replica ? "mock-" + row.replica : row.model}　上游 HTTP {row.upstream_status ?? "—"}</div>
+              <div>排队 {num(row.queue_ms)} ms　配额检查 {num(row.admission_ms)} ms　等待响应头 {num(row.header_ms)} ms</div>
+            </>}
+          </div>
         ),
       }}
     />
@@ -586,14 +603,31 @@ function Workspace({
             <section>
               <h2>请求明细</h2>
               <p>
-                共 {t.requests} 条，未知用量 {t.unknown} 条。展开查看请求编号。
+                项目共 {t.requests} 条，未知用量 {t.unknown} 条。展开查看路由和分段耗时。
               </p>
+              <Input.Search
+                key={filter}
+                defaultValue={filter}
+                placeholder="请求编号或链路编号"
+                allowClear enterButton="查询"
+                style={{maxWidth:480,marginBottom:16}}
+                onSearch={(raw) => {
+                  const value=raw.trim().toLowerCase();
+                  if (value && !/^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(value)) {
+                    message.warning("请输入完整的请求编号或链路编号");
+                    return;
+                  }
+                  setPage(1);
+                  setFilter(value);
+                }}
+              />
+              {trace && <Tag closable onClose={() => { setFilter(""); setPage(1); }}>匹配 {usage[0]?.matches ?? 0} 条</Tag>}
               {table(usage)}
               <Pagination
                 style={{ marginTop: 18 }}
                 current={page}
                 pageSize={20}
-                total={t.requests}
+                total={trace ? usage[0]?.matches ?? 0 : t.requests}
                 showSizeChanger={false}
                 onChange={setPage}
               />
