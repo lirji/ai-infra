@@ -1,0 +1,23 @@
+.fields,
+.samples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.samples div {
+  background: #f4f7fe;
+  border-radius: 8px;
+  padding: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.digest {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .samples {
+    grid-template-columns: 1fr;
+  }
+  .fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

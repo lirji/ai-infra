@@ -347,7 +347,8 @@ footer {
 }
 @media (max-width: 590px) {
   nav {
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
   }
   nav a {
     flex-direction: column;

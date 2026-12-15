@@ -1,3 +1,4 @@
+import { Fleet } from "./Fleet";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter, NavLink, useLocation } from "react-router-dom";
@@ -82,6 +83,9 @@ const tabs = [
   ["/keys", "访问密钥", KeyRound],
   ["/chat", "在线调试", Terminal],
   ["/usage", "请求记录", Layers],
+  ["/fleet", "流量管理", Activity],
+  ["/lab", "性能实验", Boxes],
+  ["/cluster", "算力中心", Layers],
 ] as const;
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -333,7 +337,7 @@ function Workspace({
           ))}
         </nav>
         <div className="bottom">
-          <span>LOCAL · V1</span>
+          <span>LOCAL · LAB</span>
           <Button type="text" onClick={logout} icon={<LogOut size={16} />}>
             退出登录
           </Button>
@@ -461,9 +465,13 @@ function Workspace({
                 <p>
                   {data.enabled === "mock"
                     ? "本地模式仅开放模拟渠道发布。托管模型须显式开启。"
-                    : "已开启 " +
-                      data.enabled +
-                      "，发布后将消耗真实额度。每次网关启动最多两次。"}
+                    : ["ollama", "vllm", "sglang"].includes(data.enabled)
+                      ? "已开启自托管渠道 " +
+                        data.enabled +
+                        "，请确认本地模型服务已就绪。"
+                      : "已开启 " +
+                        data.enabled +
+                        "，发布后将消耗真实额度。每次网关启动最多两次。"}
                 </p>
                 <Table
                   rowKey="id"
@@ -546,6 +554,9 @@ function Workspace({
               />
             </section>
           )}
+          {["/fleet", "/lab", "/cluster"].includes(path) && (
+            <Fleet key={path} path={path} base={base} auth={auth} />
+          )}
           {path === "/usage" && (
             <section>
               <h2>请求明细</h2>
@@ -613,7 +624,7 @@ function Workspace({
                 <Select
                   onChange={setProvider}
                   options={(p === 1
-                    ? ["mock", "openai", "bailian"]
+                    ? ["mock", "openai", "bailian", "ollama", "vllm", "sglang"]
                     : ["mock"]
                   ).map((value) => ({ value }))}
                 />
@@ -631,7 +642,11 @@ function Workspace({
                         ? /^mock-[a-z0-9-]{1,40}$/
                         : provider === "openai"
                           ? /^gpt-4\.1-mini$/
-                          : /^qwen-plus$/,
+                          : provider === "ollama"
+                            ? /^qwen3:8b$/
+                            : provider === "bailian"
+                              ? /^qwen-plus$/
+                              : /^nexus-chat$/,
                     message: "请使用提示格式",
                   },
                 ]}
@@ -642,7 +657,11 @@ function Workspace({
                       ? "mock-demo"
                       : provider === "openai"
                         ? "gpt-4.1-mini"
-                        : "qwen-plus"
+                        : provider === "ollama"
+                          ? "qwen3:8b"
+                          : provider === "bailian"
+                            ? "qwen-plus"
+                            : "nexus-chat"
                   }
                 />
               </Form.Item>
@@ -701,7 +720,7 @@ function Chat({
         body: JSON.stringify({
           model: "nexus-chat",
           stream: true,
-          max_tokens: route.provider === "mock" ? 128 : 32,
+          max_tokens: ["openai", "bailian"].includes(route.provider) ? 32 : 128,
           messages: [{ role: "user", content: text }],
         }),
       });
@@ -744,9 +763,11 @@ function Chat({
         输入当前项目的推理密钥。
         {route.provider === "mock"
           ? "模拟渠道将返回固定文本，输入 !slow 可测试取消。"
-          : "当前渠道为 " +
-            route.provider +
-            "，提交将外发并可能计费。限单条消息 512 字节，最多输出 32 Token。"}
+          : ["ollama", "vllm", "sglang"].includes(route.provider)
+            ? "自托管渠道 " + route.provider + "，消息发送至本机模型服务。"
+            : "当前渠道为 " +
+              route.provider +
+              "，提交将外发并可能计费。限单条消息 512 字节，最多输出 32 Token。"}
       </p>
       <Input.Password
         placeholder="项目密钥 nx_…"
