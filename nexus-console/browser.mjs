@@ -24,6 +24,14 @@ try {
   await page.locator(".ant-modal button[type=submit]").click();
   const row = (label) =>
     page.locator("section").first().locator("tr").filter({ hasText: label });
+  await row(name).waitFor();
+  await button("灰度发布").click();
+  await page.locator(".ant-modal").getByText(name, {exact:true}).waitFor();
+  await button("开始灰度").click();
+  await page.getByText(name+" · 灰度 10%",{exact:true}).waitFor();
+  await button("回退到稳定版").click();
+  await confirm();
+  await button("灰度发布").waitFor();
   await row(name).getByRole("button").click();
   await confirm();
   await row(name).getByText("当前版本").waitFor();

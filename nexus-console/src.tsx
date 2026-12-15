@@ -42,7 +42,15 @@ import {
 import "./style.css";
 
 type Model = { id: string; model: string; provider: string; created: string };
-type Route = Model & { revision: number };
+type Route = Model & {
+  revision: number;
+  percent: number;
+  baseline: number | null;
+  stable: string | null;
+  stable_id: string | null;
+  automatic: boolean;
+  window?: {samples: number; failures: number};
+};
 type Credential = {
   id: string;
   label: string;
@@ -111,7 +119,7 @@ const stamp = (s: string) =>
     timeZone: "Asia/Shanghai",
     hour12: false,
   });
-const usd = (n: number | null) => n == null ? "—" : "$" + n.toFixed(7);
+const usd = (n: number | null) => n == null ? "—" : "$" + n.toFixed(9);
 const num = (n: number | null) => (n == null ? "—" : n.toLocaleString("zh-CN"));
 const brand = (
   <div className="brand">
@@ -211,6 +219,7 @@ function Workspace({
     [busy, setBusy] = useState(false),
     [secret, show] = useState(""),
     [dialog, open] = useState("");
+  const [rollout, setRollout] = useState<{project:number;revision:number;target:string;percent:number} | null>(null);
   const [provider, setProvider] = useState("mock");
   const { message } = App.useApp();
   const base = "/admin/v1/projects/" + p;
@@ -236,6 +245,7 @@ function Workspace({
     try {
       const r = await http.post(base + url, payload, { headers });
       open("");
+      setRollout(null);
       if (r.data.secret) show(r.data.secret);
       message.success("已保存，请查看网关同步状态");
       await q.refetch();
@@ -324,6 +334,8 @@ function Workspace({
       }}
     />
   );
+  const candidates = models.filter((m) => m.provider === active.provider && m.id !== active.id && m.model !== "gpt-4.1-nano");
+  const rolloutEnabled = active.provider === "mock" || active.provider === data.enabled;
   const publish = (m: Model) => (
     <Popconfirm
       title={"将 nexus-chat 指向 " + m.model + "？"}
@@ -341,10 +353,10 @@ function Workspace({
         disabled={
           busy ||
           (m.provider !== "mock" && m.provider !== data.enabled) ||
-          m.id === active.id
+          m.model === "gpt-4.1-nano" || m.id === active.id
         }
       >
-        {active.id === m.id
+        {m.model === "gpt-4.1-nano" ? "历史模型" : active.id === m.id
           ? "当前版本"
           : m.provider === "mock" || m.provider === data.enabled
             ? "发布"
@@ -456,7 +468,7 @@ function Workspace({
                 <div className="flow">
                   {[
                     ["请求入口", "nexus-chat", Terminal],
-                    ["路由版本", "v" + active.revision, Layers],
+                    ["路由版本", "v" + active.revision + (active.baseline ? " · 灰度" : ""), Layers],
                     [active.provider, active.model, Boxes],
                   ].map(([name, val, Icon]: any, i) => (
                     <React.Fragment key={i}>
@@ -490,7 +502,45 @@ function Workspace({
           {path === "/models" && (
             <>
               <section>
-                <h2>模型渠道</h2>
+                <h2>模型渠道
+                  {!active.baseline && <Button
+                    disabled={busy || !synced || !rolloutEnabled || !candidates.length}
+                    onClick={() => setRollout({project:p,revision:active.revision,target:candidates[0].id,percent:10})}
+                  >灰度发布</Button>}
+                </h2>
+                {active.baseline && <Alert type="info" showIcon
+                  message={active.model + " · 灰度 " + active.percent + "%"}
+                  description={<>
+                    <div>稳定版本 v{active.baseline} · {active.stable} 占 {100-active.percent}% 密钥桶。</div>
+                    <p>候选样本 {active.window?.samples ?? 0} / 5，失败 {active.window?.failures ?? 0} 次。最近 5 次有效结果中失败达到 3 次时自动回退。</p>
+                    <Popconfirm title="将候选模型全量发布？" onConfirm={() => change("/revisions", {deployment:active.id,expected:active.revision,idem:crypto.randomUUID()})}>
+                      <Button disabled={busy || !rolloutEnabled || !synced} type="primary">全量发布</Button>
+                    </Popconfirm>{" "}
+                    <Popconfirm title="退出灰度并恢复稳定版本？" onConfirm={() => change("/revisions",{deployment:active.stable_id,expected:active.revision,idem:crypto.randomUUID()})}>
+                      <Button disabled={busy || !rolloutEnabled}>回退到稳定版</Button>
+                    </Popconfirm>
+                  </>}
+                />}
+                {active.automatic && <Alert type="warning" message={"候选模型故障，已自动回退到 " + active.model} />}
+                {!active.baseline && !candidates.length && <p>登记同渠道的第二个模型后可开始灰度。</p>}
+                {rollout && rollout.project===p && <Modal open title="按项目密钥灰度发布"
+                  onCancel={()=>setRollout(null)} okText="开始灰度" cancelText="取消"
+                  confirmLoading={busy} okButtonProps={{disabled:active.revision!==rollout.revision || !synced || !rolloutEnabled}}
+                  onOk={()=>change("/revisions",{deployment:rollout.target,expected:rollout.revision,percent:rollout.percent,idem:crypto.randomUUID()})}>
+                  <p>当前模型 {active.model}。同一密钥固定使用一个模型，实际请求占比取决于各密钥流量。</p>
+                  <Form layout="vertical" component={false}>
+                    <Form.Item label="候选模型">
+                      <Select value={rollout.target} onChange={(target)=>setRollout({...rollout,target})}
+                        options={candidates.map(m=>({label:m.model,value:m.id}))} />
+                    </Form.Item>
+                    <Form.Item label="候选密钥桶比例">
+                      <Select value={rollout.percent} onChange={(percent)=>setRollout({...rollout,percent})}
+                        options={[5,10,25,50,75].map(value=>({value,label:value+"%"}))}/>
+                    </Form.Item>
+                  </Form>
+                  <p>最近 5 条成功或失败结果中有 3 条失败会自动回退。不会自动扩量。</p>
+                  {active.revision!==rollout.revision && <Alert type="warning" message="版本已变化，请重新选择。"/>}
+                </Modal>}
                 <p>
                   {data.enabled === "mock"
                     ? "本地模式仅开放模拟渠道发布。托管模型须显式开启。"
@@ -597,7 +647,7 @@ function Workspace({
                   ? (100 * t.cached_tokens / t.priced_input).toFixed(1) + "%" : "—"}</strong></div>
                 <div>已估算 / 总请求<strong>{num(t.priced_requests)} / {num(t.openai_requests)}</strong></div>
               </div>
-              <footer>本项目累计 · 按 GPT-4.1 mini 标准文本价估算，仅统计明细完整的请求。
+              <footer>本项目累计 · 按 GPT-4.1 mini / GPT-4.1 标准文本价估算，仅统计明细完整的请求。
                 {t.openai_requests - t.priced_requests} 条未估算。实际费用以 OpenAI 账单为准。</footer>
             </section>
             <section>
@@ -701,7 +751,7 @@ function Workspace({
                       provider === "mock"
                         ? /^mock-[a-z0-9-]{1,40}$/
                         : provider === "openai"
-                          ? /^gpt-4\.1-mini$/
+                          ? /^gpt-4\.1(-mini)?$/
                           : provider === "ollama"
                             ? /^qwen3:8b$/
                             : provider === "bailian"
@@ -716,7 +766,7 @@ function Workspace({
                     provider === "mock"
                       ? "mock-demo"
                       : provider === "openai"
-                        ? "gpt-4.1-mini"
+                        ? "gpt-4.1-mini 或 gpt-4.1"
                         : provider === "ollama"
                           ? "qwen3:8b"
                           : provider === "bailian"

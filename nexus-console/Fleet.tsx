@@ -457,10 +457,10 @@ export function Fleet({
         <p>每天北京时间 08:00 重置。出站前按输入字节和最大输出预留，收到用量后结算。缺失用量的请求保留预留额。</p>
         <div className={css.samples}>
           <div>每日上限<br/><strong>{s.daily_usd ? "$"+s.daily_usd.toFixed(7) : "未设置"}</strong></div>
-          <div>已结算估值<br/><strong>${s.settled_usd.toFixed(7)}</strong></div>
+          <div>已结算估值<br/><strong>${s.settled_usd.toFixed(9)}</strong></div>
           <div>预留中 · {s.pending_calls} 条<br/><strong>${s.pending_usd.toFixed(7)}</strong></div>
         </div>
-        {s.daily_usd > 0 && <p>剩余估值 ${Math.max(0,s.daily_usd-s.settled_usd-s.pending_usd).toFixed(7)} · 预留超过余额时拒绝新请求。</p>}
+        {s.daily_usd > 0 && <p>剩余估值 ${Math.max(0,s.daily_usd-s.settled_usd-s.pending_usd).toFixed(9)} · 预留超过余额时拒绝新请求。</p>}
       </section>
       {draft && (
         <Modal
