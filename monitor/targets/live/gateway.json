@@ -1,2 +1,0 @@
-[{"targets":["host.docker.internal:19102"],"labels":{"node":"A"}},
- {"targets":["host.docker.internal:19109"],"labels":{"node":"B"}}]

@@ -12,9 +12,8 @@ services:
     image: prom/prometheus:v3.5.0
     ports: ["127.0.0.1:19105:9090"]
     volumes:
-      - ./targets/${NEXUS_TARGETS:-standalone}:/etc/prometheus/targets:ro
       - ./rules.yml:/etc/prometheus/rules.yml:ro
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./${NEXUS_PROMETHEUS_CONFIG:-prometheus.yml}:/etc/prometheus/prometheus.yml:ro
     extra_hosts: ["host.docker.internal:host-gateway"]
   grafana:
     image: grafana/grafana:12.1.1

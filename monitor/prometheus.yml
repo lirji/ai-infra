@@ -3,11 +3,9 @@ global:
   scrape_interval: 5s
 scrape_configs:
   - job_name: gateway
-    file_sd_configs:
-      - files: [/etc/prometheus/targets/gateway.json]
-  - job_name: ingress
-    file_sd_configs:
-      - files: [/etc/prometheus/targets/ingress.json]
+    static_configs:
+      - targets: ['host.docker.internal:19102']
+        labels: {node: A}
   - job_name: java
     metrics_path: /actuator/prometheus
     static_configs:

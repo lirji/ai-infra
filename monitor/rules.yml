@@ -3,7 +3,7 @@ groups:
     interval: 15s
     rules:
       - alert: NexusGatewayUnreachable
-        expr: up{job="gateway"} == 0
+        expr: up{job="gateway"} == 0 or absent(up{job="gateway"})
         for: 1m
         labels: {severity: critical}
         annotations: {summary: "连续一分钟无法采集推理网关"}

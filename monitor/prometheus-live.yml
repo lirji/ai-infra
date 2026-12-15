@@ -1,0 +1,17 @@
+rule_files: [/etc/prometheus/rules.yml]
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: gateway
+    static_configs:
+      - targets: ['host.docker.internal:19102']
+        labels: {node: A}
+      - targets: ['host.docker.internal:19109']
+        labels: {node: B}
+  - job_name: ingress
+    static_configs:
+      - targets: ['host.docker.internal:19120']
+  - job_name: java
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['host.docker.internal:19100','host.docker.internal:19101']
