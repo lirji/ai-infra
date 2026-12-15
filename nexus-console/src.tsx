@@ -1,3 +1,4 @@
+import { Batch, reason } from "./Batch";
 import { Insights } from "./Insights";
 import { ChartNoAxesCombined, Wallet, ListChecks } from "lucide-react";
 import { Fleet } from "./Fleet";
@@ -14,6 +15,9 @@ import {
   Alert,
   App,
   Button,
+  Checkbox,
+  Segmented,
+  Space,
   ConfigProvider,
   Form,
   Input,
@@ -693,7 +697,7 @@ function Workspace({
           )}
           {path === "/chat" && (
             <Chat
-              key={active.revision}
+              key={p+"-"+active.revision}
               p={p}
               route={active}
               ready={
@@ -812,6 +816,9 @@ function Chat({
   ready: boolean;
   refresh: () => void;
 }) {
+  const [mode, setMode] = useState("流式");
+  const [auto, setAuto] = useState(false);
+  const [cache, setCache] = useState(false);
   const [text, input] = useState("你好"),
     [key, setKey] = useState(""),
     [out, output] = useState(""),
@@ -832,11 +839,13 @@ function Chat({
         headers: {
           "X-Expected-Project": String(p),
           Authorization: "Bearer " + key,
+          "X-Nexus-Route": auto ? "auto" : "default",
+          "X-Nexus-Cache": cache && mode === "单次" ? "semantic" : "off",
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           model: "nexus-chat",
-          stream: true,
+          stream: mode === "流式",
           max_tokens: ["openai", "bailian"].includes(route.provider) ? 32 : 128,
           messages: [{ role: "user", content: text }],
         }),
@@ -847,6 +856,28 @@ function Chat({
             ? "密钥无效或尚未同步"
             : "请求失败 · " + resp.status,
         );
+      const routeInfo =
+        "v" +
+        resp.headers.get("X-Route-Revision") +
+        " · " +
+        reason(resp.headers.get("X-Route-Reason"));
+      if (mode === "单次") {
+        const data = await resp.json();
+        output(data.choices[0].message.content);
+        const saved = resp.headers.get("X-Saved-Nanousd");
+        setInfo(
+          routeInfo +
+            (resp.headers.get("X-Nexus-Cache") === "hit"
+              ? " · 缓存命中 · 节省 " +
+                resp.headers.get("X-Saved-Tokens") +
+                " Token" +
+                (saved ? " · 约 $" + (Number(saved) / 1e9).toFixed(9) : "")
+              : cache
+                ? " · 缓存未命中"
+                : " · 已完成"),
+        );
+        return;
+      }
       const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
       let pending = "",
         done = false;
@@ -865,7 +896,7 @@ function Chat({
           }
         }
       }
-      setInfo(done ? "已完成" : "上游中断");
+      setInfo(done ? "已完成 · " + routeInfo : "上游中断");
     } catch (e) {
       setInfo(a.signal.aborted ? "已取消" : (e as Error).message);
     } finally {
@@ -892,28 +923,86 @@ function Chat({
         onChange={(e) => setKey(e.target.value)}
         autoComplete="off"
       />
-      <Input.TextArea
-        style={{ margin: "16px 0" }}
-        rows={4}
-        value={text}
-        onChange={(e) => input(e.target.value)}
-      />
-      {busy ? (
-        <Button onClick={() => ref.current?.abort()}>停止生成</Button>
-      ) : (
-        <Button
-          type="primary"
-          icon={<Send size={15} />}
-          disabled={!ready || !key || !text.trim()}
-          onClick={run}
+      <Space wrap style={{ marginTop: 16 }}>
+        <Segmented
+          disabled={busy}
+          options={[
+            "流式",
+            "单次",
+            ...(route.provider === "mock" || route.provider === "openai"
+              ? ["批量"]
+              : []),
+          ]}
+          value={mode}
+          onChange={(v) => {
+            setMode(String(v));
+            output("");
+            setInfo("");
+          }}
+        />
+        <Checkbox
+          disabled={busy}
+          checked={auto}
+          onChange={(e) => setAuto(e.target.checked)}
         >
-          发送请求
-        </Button>
+          智能路由
+        </Checkbox>
+        {mode !== "流式" && (
+          <Checkbox
+            disabled={busy}
+            checked={cache}
+            onChange={(e) => setCache(e.target.checked)}
+          >
+            语义缓存
+          </Checkbox>
+        )}
+      </Space>
+      {auto && (
+        <p>
+          仅灰度候选组可按复杂度、成本与近期延迟选模。其他请求沿用固定版本。
+        </p>
       )}
-      <div className="result" aria-live="polite">
-        <small>{info || "等待请求"}</small>
-        <p>{out}</p>
-      </div>
+      {cache && mode !== "流式" && (
+        <p>
+          同密钥、同版本下复用 5
+          分钟内的常见定义问答或相同输入。请勿用于实时数据。
+        </p>
+      )}
+      {mode === "批量" ? (
+        <Batch
+          token={key}
+          p={p}
+          ready={ready}
+          paid={route.provider === "openai"}
+          auto={auto}
+          cache={cache}
+        />
+      ) : (
+        <>
+          <Input.TextArea
+            style={{ margin: "16px 0" }}
+            rows={4}
+            value={text}
+            onChange={(e) => input(e.target.value)}
+          />
+          {busy ? (
+            <Button onClick={() => ref.current?.abort()}>停止生成</Button>
+          ) : (
+            <Button
+              type="primary"
+              icon={<Send size={15} />}
+              disabled={!ready || !key || !text.trim()}
+              onClick={run}
+            >
+              发送请求
+            </Button>
+          )}
+          <div className="result" aria-live="polite">
+            <small>{info || "等待请求"}</small>
+            <p>{out}</p>
+          </div>
+        </>
+      )}
     </section>
   );
 }
