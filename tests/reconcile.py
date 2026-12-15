@@ -39,3 +39,12 @@ with TemporaryDirectory() as tmp:
         except ValueError:continue
         raise AssertionError("不合规 CSV 通过")
 print("invoice CSV field, date and decimal validation OK")
+
+import os
+from billing import pull
+from unittest.mock import patch
+for url in ["http://invalid.test","https://u:pass@invalid.test","https://invalid.test/a?key=value","https://invalid.test/#fragment"]:
+    with patch.dict(os.environ,{"NEXUS_INVOICE_URL":url,"NEXUS_INVOICE_TOKEN":"for-test-validation-only"}):
+        try:pull()
+        except ValueError:continue
+        raise AssertionError("不安全地址被接受")

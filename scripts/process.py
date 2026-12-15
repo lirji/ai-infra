@@ -51,6 +51,9 @@ for name in sys.argv[2:] or default:
     role="gateway" if name=="peer" else name
     for k in {"billing":["DB_PASSWORD"],"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"edge":["ADMIN_PASSWORD","TEAM_PASSWORD"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(role,[]):
         env[k]=os.environ[k]
+    if name=="billing":
+        for key in ("NEXUS_INVOICE_URL","NEXUS_INVOICE_TOKEN"):
+            if os.getenv(key):env[key]=os.environ[key]
     if name in ("control","edge"):
         for key in ("VIEWER_PASSWORD","FINANCE_PASSWORD"):
             if os.getenv(key):env[key]=os.environ[key]

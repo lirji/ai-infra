@@ -1,5 +1,6 @@
 """导入已授权导出的 UTC 汇总 CSV，核对本地费用并生成日、周、月报告。"""
 import argparse,csv,fcntl,hashlib,io,json,os,re,subprocess,tempfile,time
+import urllib.request, urllib.parse, http.client
 from datetime import date,datetime,timezone
 from pathlib import Path
 from reconcile import compare
@@ -59,6 +60,33 @@ def export(file=None):
         os.replace(f.name,target)
         print(target,count,"rows",flush=True)
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args):
+        return None
+
+def pull():
+    # 只访问本机显式配置的标准账单导出地址。专用只读凭据绝不随重定向外发。
+    url=os.environ["NEXUS_INVOICE_URL"]
+    parsed=urllib.parse.urlsplit(url)
+    if parsed.scheme!="https" or not parsed.hostname or parsed.username is not None or parsed.fragment or parsed.query:
+        raise ValueError("账单来源必须为无内嵌凭据的 HTTPS 地址")
+    token=os.getenv("NEXUS_INVOICE_TOKEN")
+    if not token:raise ValueError("缺少只读账单凭据")
+    req=urllib.request.Request(url,headers={"Authorization":"Bearer "+token,"Accept":"text/csv"})
+    with urllib.request.build_opener(NoRedirect).open(req,timeout=15) as res:
+        if res.status!=200 or res.headers.get_content_type()!="text/csv":raise ValueError("账单响应不符合契约")
+        raw=res.read(8*1024*1024+1)
+    if len(raw)>8*1024*1024:raise ValueError("账单超过单批上限")
+    with tempfile.NamedTemporaryFile(dir=".local") as f:
+        f.write(raw);f.flush()
+        path=Path(f.name)
+        rows,digest=payload(path)
+        check=json.loads(query("db",preview_sql(rows)))
+        if check["conflicts"]:raise ValueError("已存在不同金额")
+        if any(r["day"]>=datetime.now(timezone.utc).date().isoformat() for r in rows):raise ValueError("自动导入仅接受已结束的账期")
+        if check["new"]:export(path)
+        print("已同步供应商账单",digest,check["new"],flush=True)
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file",nargs="?",type=Path)
@@ -70,7 +98,15 @@ if __name__=="__main__":
         if not args.file:parser.error("预检需要 CSV 文件")
         raise SystemExit(preview(args.file))
     if args.watch:
+        next_pull=0
         while True:
+            if os.getenv("NEXUS_INVOICE_URL") and time.monotonic()>=next_pull:
+                try:
+                    pull()
+                    next_pull=time.monotonic()+3600
+                except (subprocess.SubprocessError,ValueError,OSError,csv.Error,http.client.HTTPException):
+                    print("供应商账单同步失败，保留既有账单，五分钟后重试",flush=True)
+                    next_pull=time.monotonic()+300
             try:export()
             except (subprocess.SubprocessError,ValueError,OSError):
                 print("账本同步暂不可用，保留原报告",flush=True)

@@ -27,17 +27,17 @@ public class OpsApi {
     public Map<String,Object> live(Principal user,@PathVariable int p) {
         api.access(user,p);
         return Map.of("points",data.points(p),"lanes",data.lanes(p),"patterns",data.patterns(p),
-          "matches",data.matches(p),"savings",data.savings(p),"nodes","admin".equals(user.getName())?platform.nodes():List.of());
+          "clusters",data.clusters(p),"matches",data.matches(p),"savings",data.savings(p),"nodes","admin".equals(user.getName())?platform.nodes():List.of());
     }
     /** 仅管理账号能读取责任人、审计、异常费用与批次明细。 */
     @GetMapping("/{area}")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> report(Principal user,@PathVariable int p,@PathVariable String area){
         api.access(user,p);
-        if("quality".equals(area))return Map.of("result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
+        if("quality".equals(area))return Map.of("review","admin".equals(user.getName())?data.review(p):List.of(),"result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
         if (!("billing".equals(area)&&"finance".equals(user.getName())))admin(user,p);
         return switch(area){
-          case "billing" -> Map.of("costs",data.costs(p),"daily",data.daily(p),"pending",data.unknown(p),"invoices",data.invoices(p),"periods",data.periods(p));
+          case "billing" -> Map.of("anomalies",data.anomalies(p),"forecast",data.forecast(p),"accepted",data.accepted(p),"costs",data.costs(p),"daily",data.daily(p),"pending",data.unknown(p),"invoices",data.invoices(p),"periods",data.periods(p));
           case "access" -> Map.of("owners",data.owners(p),"history",data.history(p));
           case "incidents" -> Map.of("incidents",data.incidents(p),"dead",data.dead(p));
           default -> throw new org.springframework.web.server.ResponseStatusException(NOT_FOUND);
@@ -73,6 +73,24 @@ public class OpsApi {
         admin(user,p);
         Api.require(data.reject(p,id.toString(),user.getName())==1 && data.invalidate(p)==1,CONFLICT);
         store.change(p,user.getName(),"CACHE_REJECT",id.toString());
+    }
+    public record Review(String note,Integer score,String digest,java.math.BigDecimal usd){}
+    /** 终评与费用审批分别复查业务前提，任何冲突均回滚审计。 */
+    @PostMapping(value="/review/{kind}/{id}",headers="X-Nexus=console")
+    @Transactional
+    public void review(Principal user,@PathVariable int p,@PathVariable String kind,@PathVariable UUID id,@RequestBody Review r){
+        admin(user,p);
+        Api.require(valid(r.note,300),BAD_REQUEST);
+        String actor=user.getName();
+        if("answer".equals(kind)){
+            Api.require(r.score!=null&&r.score>=0&&r.score<=2,BAD_REQUEST);
+            Api.require(data.grade(p,id.toString(),actor,r.score,r.note)==1,CONFLICT);
+            store.change(p,actor,"ANSWER_REVIEW",id.toString());
+        }else{
+            Api.require("charge".equals(kind)&&r.usd!=null&&r.usd.signum()>=0&&r.usd.scale()<=9&&valid(r.digest,64),BAD_REQUEST);
+            Api.require(data.approve(p,id.toString(),actor,r.digest,r.usd,r.note)==1,CONFLICT);
+            store.change(p,actor,"CHARGE_APPROVE",id.toString());
+        }
     }
     public record Change(String team,String person,int version){}
     /** 归属采用乐观锁，禁止跨项目更新。 */

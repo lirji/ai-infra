@@ -194,6 +194,40 @@ def run():
             assert report["new"]==report["unchanged"]==report["conflicts"]==1
             assert check.manage("/ops/billing",user="finance")["periods"]==summary["periods"]
             print("read-only preview, full periods, cross-year, offsetting differences, paging and access OK")
+            # 仅隔离实验库构造已结束账期，覆盖未知转待核、越权、金额冲突及并发审批。
+            sql="""update reservation set started='2025-11-10' where id in (select id from usage_record where outcome='UNKNOWN');
+            update usage_record set outcome='FAILED',created='2025-11-10' where outcome='UNKNOWN';
+            insert into invoice_line(project,billed,model,kind,usd,digest)
+              select project,billed,model,'chat',0.00001,repeat('d',64) from spend_line where outcome='FAILED';
+            insert into answer_review(project,id,question,rubric,answer,judge_a,judge_b)
+              select 1,id,'公开题','依据','候选',1,2 from usage_record where outcome='SUCCEEDED' limit 1;
+            insert into embedding_day(project,billed,model,tokens,unresolved)
+              select 1,(now() at time zone 'UTC')::date-i,'embed',1000-i*10,0 from generate_series(1,10)i;"""
+            subprocess.run(docker+["psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","nexus","-d",db],input=sql.encode(),check=True)
+            data=check.manage("/ops/billing",p=1,user="admin")
+            assert data["forecast"]["tomorrow"]>data["forecast"]["mean"]>0
+            line=next(r for r in data["pending"] if r["outcome"]=="FAILED")
+            assert line["proposed"]==0.00001
+            charge=dict(digest=line["digest"],usd=line["proposed"],note="隔离账单核验")
+            endpoint="/ops/review/charge/"+line["id"]
+            check.manage(endpoint,dict(charge,usd=0),409,p=1,user="admin")
+            check.manage(endpoint,charge,409,p=2,user="admin")
+            check.manage(endpoint,charge,403,p=1,user="team")
+            def submit(_):
+                try:check.manage(endpoint,charge,p=1,user="admin");return 1
+                except AssertionError as e:
+                    if e.args[0][1]!=409:raise
+                    return 0
+            with concurrent.futures.ThreadPoolExecutor(3) as pool:assert sum(pool.map(submit,range(3)))==1
+            assert check.manage("/ops/billing",p=1,user="admin")["accepted"][0]["usd"]==0.00001
+            review=check.manage("/ops/quality",p=1,user="admin")["review"][0]
+            assert review["judge_a"] is None and review["disputed"]
+            endpoint="/ops/review/answer/"+review["id"]
+            check.manage(endpoint,dict(score=3,note="test"),400,p=1,user="admin")
+            check.manage(endpoint,dict(score=1,note="test"),p=1,user="admin")
+            check.manage(endpoint,dict(score=2,note="test"),409,p=1,user="admin")
+            assert check.manage("/ops/quality",p=1,user="admin")["review"][0]["judge_a"]==1
+            print("forecast, concurrent charge review, blind grading and duplicate guards OK")
             rid=str(uuid.uuid4())
             event=str(uuid.uuid4())
             sql=f"""insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,similarity)

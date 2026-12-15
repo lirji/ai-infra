@@ -24,6 +24,13 @@ public interface OpsMapper {
     Map<String,Object> savings(int p);
     int reject(int p,String id,String actor);
     int invalidate(int p);
+    List<Map<String,Object>> clusters(int p);
+    List<Map<String,Object>> review(int p);
+    List<Map<String,Object>> accepted(int p);
+    List<Map<String,Object>> anomalies(int p);
+    Map<String,Object> forecast(int p);
+    int grade(int p,String id,String actor,int score,String note);
+    int approve(int p,String id,String actor,String digest,java.math.BigDecimal usd,String note);
     String report(int p);
     int accept(int p,String id,String rule,String actor);
     int close(int p,String id,String resolution);
