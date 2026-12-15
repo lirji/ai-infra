@@ -1,0 +1,12 @@
+{
+  "issuer":"https://identity.example.invalid/nexus",
+  "client_id":"nexus-console-test",
+  "audience":"nexus-control-test",
+  "redirect_uri":"http://127.0.0.1:19100/login/oauth2/code/nexus",
+  "groups_claim":"groups",
+  "bindings":[
+    {"group":"nexus-readers","role":"viewer","project":2},
+    {"group":"nexus-finance","role":"finance","project":2},
+    {"group":"nexus-team","role":"team","project":2}
+  ]
+}
