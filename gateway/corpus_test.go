@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"strings"
@@ -17,15 +18,19 @@ func TestEmbeddingSuite(t *testing.T) {
 	if os.Getenv("NEXUS_VECTOR_SUITE") != "run" {
 		t.Skip("显式运行真实向量验收")
 	}
-	raw, e := os.ReadFile("../.local/corpus.json")
+	path, report, offset, size, digest := "corpus.json", "vector-suite.json", 1200, 500, "76bee1d96e719b8c9dea0edc7932cb21eb08b1b7678ade86ebb6b8ef5db56706"
+	if os.Getenv("NEXUS_SCALE") == "1" {
+		path, report, offset, size, digest = "scale.json", "vector-scale.json", 9000, 1000, "dfa9625ee6b25b848ccda07a8c4a1796eccebd17e4975166a65959e290cab2b5"
+	}
+	raw, e := os.ReadFile("../.local/" + path)
 	sum := sha256.Sum256(raw)
-	if e != nil || hex.EncodeToString(sum[:]) != "76bee1d96e719b8c9dea0edc7932cb21eb08b1b7678ade86ebb6b8ef5db56706" {
+	if e != nil || hex.EncodeToString(sum[:]) != digest {
 		t.Fatal("题库不一致")
 	}
 	var cases []struct {
 		Group  string
 		Prompt json.RawMessage
-		Answer string
+		Answer any
 	}
 	if json.Unmarshal(raw, &cases) != nil {
 		t.Fatal("题库格式")
@@ -111,7 +116,7 @@ func TestEmbeddingSuite(t *testing.T) {
 		sim := dot / math.Sqrt(aa*bb)
 		topic := vectorTopic(p[0])
 		pass := topic != "" && topic == vectorTopic(p[1]) && sim >= cutoff
-		expected := cases[1200+i].Answer == "1"
+		expected := fmt.Sprint(cases[offset+i].Answer) == "1"
 		if pass && expected {
 			hits++
 		}
@@ -121,14 +126,14 @@ func TestEmbeddingSuite(t *testing.T) {
 		if sim >= cutoff && !expected {
 			rawFP++
 		}
-		results = append(results, map[string]any{"id": 1200 + i, "sim": sim, "cutoff": cutoff, "accepted": pass, "correct": expected == pass})
+		results = append(results, map[string]any{"id": offset + i, "sim": sim, "cutoff": cutoff, "accepted": pass, "correct": expected == pass})
 	}
 	data, _ := json.Marshal(results)
-	if e = os.WriteFile("../.local/vector-suite.json", data, 0600); e != nil {
+	if e = os.WriteFile("../.local/"+report, data, 0600); e != nil {
 		t.Fatal(e)
 	}
 	t.Log("pairs", len(results), "hits", hits, "false hits", fp, "raw false hits", rawFP)
-	if len(pairs) != 500 || fp > 1 || hits < 100 || strings.TrimSpace(embeddingVersion) == "" {
+	if len(pairs) != size || fp > 1 || hits < 100 || strings.TrimSpace(embeddingVersion) == "" {
 		t.Fatal("缓存门禁未通过")
 	}
 }

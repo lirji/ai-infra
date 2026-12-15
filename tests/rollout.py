@@ -66,6 +66,8 @@ def run(live=False,paper=False,quality=False):
         if quality:
             if callable(quality):
                 evaluate=quality
+            elif quality=="scale":
+                from scale_eval import evaluate
             elif quality=="holdout":
                 from holdout import evaluate
             elif quality=="open":
@@ -184,7 +186,7 @@ def run(live=False,paper=False,quality=False):
 
 
 if __name__=="__main__":
-    modes={"--holdout":"holdout","--openai":False,"--paper":False,"--quality":True,"--suite":"suite","--routing":"routing","--open":"open"}
+    modes={"--scale":"scale","--holdout":"holdout","--openai":False,"--paper":False,"--quality":True,"--suite":"suite","--routing":"routing","--open":"open"}
     if len(sys.argv)>2 or (len(sys.argv)==2 and sys.argv[1] not in modes):
         raise SystemExit("未知测试参数")
     arg=sys.argv[1] if len(sys.argv)>1 else ""
