@@ -220,6 +220,35 @@ def run():
                     return 0
             with concurrent.futures.ThreadPoolExecutor(3) as pool:assert sum(pool.map(submit,range(3)))==1
             assert check.manage("/ops/billing",p=1,user="admin")["accepted"][0]["usd"]==0.00001
+            assert check.manage("/ledger?day=2025-11-10",p=1,user="admin")[0]["estimated_usd"]==0.00001
+            sql=f"""create temp table cloned as select gen_random_uuid() id from generate_series(1,2);
+            insert into reservation select (jsonb_populate_record(null::reservation,to_jsonb(r)||jsonb_build_object('id',c.id,'started','2025-11-09'))).*
+              from reservation r cross join cloned c where r.id='{line["id"]}';
+            insert into usage_record select (jsonb_populate_record(null::usage_record,to_jsonb(u)||jsonb_build_object('id',c.id,'created','2025-11-09'))).*
+              from usage_record u cross join cloned c where u.id='{line["id"]}';
+            insert into invoice_line(project,billed,model,kind,usd,digest)
+              select distinct project,billed,model,'chat',0.00001,repeat('e',64) from spend_line where billed='2025-11-09';"""
+            subprocess.run(docker+["psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","nexus","-d",db],input=sql.encode(),check=True)
+            def lab(path="",body=None,status=200):return check.manage("/ops/"+(path or "lab"),body,status,p=1,user="admin")
+            count_before=check.manage("/fleet",p=1,user="admin")["settings"]["unresolved"]
+            g=lab()["groups"][0]
+            items=[dict(id=x["id"],usd="0.000005") for x in json.loads(g["entries"])]
+            charge=dict(items=items,note="隔离逐笔凭证",digest=g["digest"])
+            endpoint="/ops/allocate"
+            lab("allocate",dict(charge,items=items*2),400)
+            lab("allocate",dict(charge,items=[dict(x,usd=0) for x in items]),409)
+            check.manage(endpoint,charge,409,p=2,user="admin")
+            with concurrent.futures.ThreadPoolExecutor(3) as pool:assert sum(pool.map(submit,range(3)))==1
+            assert not lab()["groups"]
+            assert check.manage("/fleet",p=1,user="admin")["settings"]["unresolved"]==count_before-2
+            assert sum(r["estimated_usd"] for r in check.manage("/ledger?day=2025-11-09",p=1,user="admin"))==0.00001
+            lab("exam",dict(action="save",question="test",expected="broken"),400)
+            lab("exam",dict(action="save",question="test",expected="1"))
+            lab("exam",dict(action="run"))
+            lab("exam",dict(action="run"),409)
+            lab("exam",dict(action="retire",id=lab()["questions"][0]["id"]))
+            assert lab()["jobs"][0]["extra"]==1 and not lab()["questions"]
+            print("group approval, ledger, concurrent duplicate, frozen exam OK")
             review=check.manage("/ops/quality",p=1,user="admin")["review"][0]
             assert review["judge_a"] is None and review["disputed"]
             endpoint="/ops/review/answer/"+review["id"]

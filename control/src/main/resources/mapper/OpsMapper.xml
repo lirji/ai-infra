@@ -28,7 +28,7 @@
  from series s left join usage using(bucket) order by 1
  </select>
  <select id="lanes" resultType="map">
- select priority,count(*) batches,sum(waiting) waiting,count(worker) running,sum(failed) failed,sum(uncertain) uncertain,
+ select priority,count(*) batches,sum(work_units) units,sum(waiting) waiting,count(worker) running,sum(failed) failed,sum(uncertain) uncertain,
  greatest(0,extract(epoch from now())::bigint-min(birth) filter(where waiting>0)) age
  from batch_cipher where project=#{p} group by priority order by priority desc
  </select>
@@ -78,12 +78,12 @@
  <select id="routes" resultType="map">
  select category,model,proposed,reason,count(*) calls,round(avg(duration)) ms,round(avg(estimated_usd),9) usd,
  count(*) filter(where d.status>=400) errors
- from decision_log d left join (select id,project,estimated_usd from usage_estimate)u using(id,project)
+ from decision_log d left join (select id,project,estimated_usd from effective_usage)u using(id,project)
  where project=#{p} and d.created>now()-interval '24 hours' group by category,model,proposed,reason order by calls desc
  </select>
  <select id="feedback" resultType="map">
  select prompt,model,count(*) calls,round(avg(duration)) ms,sum(estimated_usd) usd,count(*) filter(where d.status>=400) errors
- from decision_log d left join (select id,project,estimated_usd from usage_estimate)u using(id,project)
+ from decision_log d left join (select id,project,estimated_usd from effective_usage)u using(id,project)
  where project=#{p} and prompt>0 group by prompt,model
  </select>
  <select id="report" resultType="string">select report::text from scale_result where project=#{p} and report->'invalid' is null order by created desc limit 1</select>
@@ -118,7 +118,7 @@
  </insert>
  <select id="accepted" resultType="map">select id,usd,note,actor,approved from charge_review where project=#{p} order by approved desc limit 100</select>
  <select id="anomalies" resultType="map">
- with history as (select id,model,created,input_tokens+output_tokens tokens from usage_estimate
+ with history as (select id,model,created,input_tokens+output_tokens tokens from effective_usage
  where project=#{p} and created>now()-interval '30 days' and input_tokens is not null and output_tokens is not null),
  samples as (select *,avg(tokens) over w baseline,stddev_samp(tokens) over w deviation,count(*) over w n
  from history window w as (partition by model order by created,id rows between 100 preceding and 1 preceding))
@@ -133,4 +133,24 @@
  select days,mean,-slope trend,case when days>=7 and not exists(select from history where pending>0 or amount is null)
  then greatest(0,least(mean*3,intercept-slope)) end tomorrow from summary
  </select>
+
+ <select id="groups" resultType="map">select * from charge_group where project=#{p} order by billed,model</select>
+ <!-- 必须逐一匹配完整账组、请求上限和总额。并发时由唯一键与事务行数校验阻止部分成功。 -->
+ <insert id="allocate">
+ with input as (select * from jsonb_to_recordset(#{items}::jsonb) x(id uuid,usd numeric)),
+ matched as (select g.*,x.id,x.usd from charge_group g
+ cross join lateral jsonb_to_recordset(g.entries::jsonb) e(id uuid,cap numeric)
+ join input x on x.id=e.id and x.usd between 0 and e.cap
+ where g.project=#{p} and g.digest=#{digest}),
+ valid as (select billed,model from matched group by billed,model,residual,entries
+ having count(distinct id)=jsonb_array_length(entries::jsonb) and count(distinct id)=(select count(*) from input) and sum(usd)=residual)
+ insert into charge_review(project,id,usd,digest,actor,note)
+ select project,id,usd,digest,#{actor},#{note} from matched join valid using(billed,model) on conflict do nothing
+ </insert>
+ <select id="questions" resultType="map">select id,question,expected from quality_case where project=#{p} and active order by id</select>
+ <select id="jobs" resultType="map">select id,state,created,finished,jsonb_array_length(cases) extra,report::text result from quality_job where project=#{p} order by id desc limit 10</select>
+ <insert id="addCase">insert into quality_case(project,question,expected) values(#{p},#{question},#{expected}) on conflict(project,question) do update set expected=excluded.expected,active=true</insert>
+ <update id="retire">update quality_case set active=false where project=#{p} and id=#{id} and active</update>
+ <insert id="enqueue">insert into quality_job(project,cases) select #{p},coalesce(jsonb_agg(jsonb_build_array('在线题',question,expected::jsonb) order by id),'[]') from quality_case where project=#{p} and active having count(*)&lt;=40 on conflict do nothing</insert>
+ <select id="sync" resultType="map">select state,checked,success from invoice_sync</select>
 </mapper>

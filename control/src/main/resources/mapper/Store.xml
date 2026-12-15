@@ -35,7 +35,7 @@
   </select>
   <select id="usage" resultType="map">
     select u.*,<if test="trace!=null">count(*) over() matches,</if>t.trace_id,t.queue_ms,t.admission_ms,t.header_ms,t.upstream_status,t.replica,t.strategy
-    from usage_estimate u join usage_record t on t.id=u.id where u.project=#{p}
+    from effective_usage u join usage_record t on t.id=u.id where u.project=#{p}
     <if test="trace!=null"><choose>
       <when test="trace.length()==32">and t.trace_id=#{trace}</when>
       <otherwise>and t.id=#{trace}::uuid</otherwise>
@@ -50,7 +50,7 @@
     count(estimated_usd) priced_requests, sum(estimated_usd) estimated_usd,
     sum(cached_tokens) filter(where estimated_usd is not null) cached_tokens,
     sum(input_tokens) filter(where estimated_usd is not null) priced_input
-    from usage_estimate where project=#{p}
+    from effective_usage where project=#{p}
   </select>
   <select id="policy" resultType="map">select version,ack,seen from policy</select>
   <insert id="register">insert into deployment(id,project,provider,model) values(#{id}::uuid,#{p},#{provider},#{model})</insert>

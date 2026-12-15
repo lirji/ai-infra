@@ -9,7 +9,7 @@
      coalesce(day.pending_calls,0) pending_calls,
      (select count(*) from reservation r where r.project=#{p} and r.started>now()-interval '60 seconds') reservations,
      (select coalesce(sum(coalesce(used,budget)),0) from reservation r where r.project=#{p} and r.started>now()-interval '60 seconds') tokens,
-     (select count(*) from reservation r where r.project=#{p} and r.used is null and (r.closed or r.started &lt; now()-interval '40 seconds')) unresolved
+     (select count(*) from reservation r where r.project=#{p} and r.used is null and not exists(select 1 from charge_review c where c.id=r.id and c.project=r.project) and (r.closed or r.started &lt; now()-interval '40 seconds')) unresolved
     from fleet left join openai_daily day using(project) where project=#{p}
   </select>
   <select id="policies" resultType="map">select <include refid="fields"/> from fleet</select>

@@ -74,6 +74,45 @@ public class OpsApi {
         Api.require(data.reject(p,id.toString(),user.getName())==1 && data.invalidate(p)==1,CONFLICT);
         store.change(p,user.getName(),"CACHE_REJECT",id.toString());
     }
+    public record Entry(UUID id,java.math.BigDecimal usd){}
+    public record Group(String digest,String note,List<Entry> items){}
+    /** 分摊依据必须来自逐笔凭据，不允许从日合计自动推算。 */
+    @Transactional
+    @PostMapping(value="/allocate",headers="X-Nexus=console")
+    public void allocate(Principal user,@PathVariable int p,@RequestBody Group g) throws Exception{
+        admin(user,p);
+        Api.require(valid(g.note,300)&&valid(g.digest,64)&&g.items!=null&&g.items.size()>=2&&g.items.size()<=200,BAD_REQUEST);
+        var seen=new HashSet<UUID>();
+        for(var x:g.items)Api.require(x!=null&&x.id!=null&&seen.add(x.id)&&x.usd!=null&&x.usd.signum()>=0&&x.usd.scale()<=9&&x.usd.precision()<=20,BAD_REQUEST);
+        var json=new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(g.items);
+        Api.require(data.allocate(p,g.digest,g.note,user.getName(),json)==g.items.size(),CONFLICT);
+        store.change(p,user.getName(),"GROUP_APPROVE",g.items.getFirst().id.toString());
+    }
+    public record Exam(String action,String question,String expected,long id){}
+    @GetMapping("/lab")
+    public Map<String,Object> lab(Principal user,@PathVariable int p){
+        admin(user,p);
+        return Map.of("sync",data.sync(),"questions",data.questions(p),"jobs",data.jobs(p),"groups",data.groups(p));
+    }
+    /** 只允许本机研发项目提交公开回归题，题库修改不影响已排队任务。 */
+    @Transactional
+    @PostMapping(value="/exam",headers="X-Nexus=console")
+    public void exam(Principal user,@PathVariable int p,@RequestBody Exam x){
+        admin(user,p);
+        Api.require(p==1&&x.action!=null,BAD_REQUEST);
+        switch(x.action){
+            case "save" -> {
+                Api.require(valid(x.question,512)&&valid(x.expected,256),BAD_REQUEST);
+                try{new com.fasterxml.jackson.databind.ObjectMapper().enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(x.expected);}
+                catch(java.io.IOException e){throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);}
+                data.addCase(p,x.question.strip(),x.expected);
+            }
+            case "retire" -> Api.require(data.retire(p,x.id)==1,CONFLICT);
+            case "run" -> Api.require(data.enqueue(p)==1,CONFLICT);
+            default -> throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);
+        }
+        store.change(p,user.getName(),"EXAM_"+x.action.toUpperCase(Locale.ROOT),UUID.randomUUID().toString());
+    }
     public record Review(String note,Integer score,String digest,java.math.BigDecimal usd){}
     /** 终评与费用审批分别复查业务前提，任何冲突均回滚审计。 */
     @PostMapping(value="/review/{kind}/{id}",headers="X-Nexus=console")

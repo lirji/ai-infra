@@ -13,10 +13,10 @@
   <!-- 与日预算统一使用 UTC 授予日。未结算的请求只在预算面板显示预留。 -->
   <select id="costs" resultType="map">
     select to_char(coalesce(r.started,u.created) at time zone 'UTC','YYYY-MM-DD') as day,
-      u.model,count(*) calls,count(u.estimated_usd) priced,sum(u.estimated_usd) usd,
+      u.model,count(*) calls,count(s.estimated_usd) priced,sum(s.estimated_usd) usd,
       sum(u.input_tokens) as input,sum(u.cached_tokens) cached,sum(u.output_tokens) as output,
       sum(u.cached_tokens*(rate.input_usd-rate.cached_usd)/1000000) filter(where u.estimated_usd is not null) saved
-    from usage_estimate u left join reservation r on r.id=u.id and r.project=u.project
+    from usage_estimate u join spend_line s on s.id=u.id and s.project=u.project left join reservation r on r.id=u.id and r.project=u.project
     left join openai_text_rate rate on rate.model=u.model
     where u.project=#{p} and u.provider='openai'
     and u.created>=date_trunc('day',now(),'UTC')-(#{days}-1)*interval '24 hours'
@@ -62,8 +62,10 @@
   <select id="ledger" resultType="map">
     select coalesce(u.id,r.id) request_id,coalesce(u.project,r.project) project,
       coalesce(u.model,'unknown') model,'USD' currency,'chat' kind,
-      #{day}::date as day,u.estimated_usd,r.held_usd,coalesce(u.outcome,'UNRESOLVED') outcome
+      #{day}::date as day,s.estimated_usd,case when c.id is null then r.held_usd end held_usd,coalesce(u.outcome,'UNRESOLVED') outcome
     from usage_estimate u full join reservation r on r.id=u.id and r.project=u.project
+    join spend_line s on s.id=coalesce(u.id,r.id) and s.project=coalesce(u.project,r.project)
+    left join charge_review c on c.id=s.id and c.project=s.project
     where coalesce(u.project,r.project)=#{p}
       and (u.provider='openai' or r.held_usd is not null)
       and (coalesce(r.started,u.created) at time zone 'UTC')::date=#{day}

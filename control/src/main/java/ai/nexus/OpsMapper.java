@@ -5,6 +5,14 @@ import org.apache.ibatis.annotations.Mapper;
 /** 运维读模型按项目隔离，写入操作与审计在同一事务完成。 */
 @Mapper
 public interface OpsMapper {
+    List<Map<String,Object>> sync();
+    List<Map<String,Object>> groups(int p);
+    int allocate(int p,String digest,String note,String actor,String items);
+    List<Map<String,Object>> questions(int p);
+    List<Map<String,Object>> jobs(int p);
+    int addCase(int p,String question,String expected);
+    int retire(int p,long id);
+    int enqueue(int p);
     List<Map<String,Object>> points(int p);
     List<Map<String,Object>> lanes(int p);
     List<Map<String,Object>> dead(int p);

@@ -87,6 +87,13 @@ def pull():
         if check["new"]:export(path)
         print("已同步供应商账单",digest,check["new"],flush=True)
 
+def record_sync(state):
+    if state not in ("disabled","ok","failed"):raise ValueError("账单同步状态不合法")
+    try:
+        query("db",f"""insert into invoice_sync(state,success) values('{state}',case when '{state}'='ok' then now() end)
+        on conflict(singleton) do update set state=excluded.state,checked=now(),success=coalesce(excluded.success,invoice_sync.success)""")
+    except (subprocess.SubprocessError,OSError):print("同步状态暂不可用",flush=True)
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file",nargs="?",type=Path)
@@ -99,12 +106,15 @@ if __name__=="__main__":
         raise SystemExit(preview(args.file))
     if args.watch:
         next_pull=0
+        if not os.getenv('NEXUS_INVOICE_URL'):record_sync('disabled')
         while True:
             if os.getenv("NEXUS_INVOICE_URL") and time.monotonic()>=next_pull:
                 try:
                     pull()
+                    record_sync('ok')
                     next_pull=time.monotonic()+3600
                 except (subprocess.SubprocessError,ValueError,OSError,csv.Error,http.client.HTTPException):
+                    record_sync("failed")
                     print("供应商账单同步失败，保留既有账单，五分钟后重试",flush=True)
                     next_pull=time.monotonic()+300
             try:export()

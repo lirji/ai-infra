@@ -10,7 +10,7 @@
   <select id="decisions" resultType="map">
     select d.*,u.estimated_usd,u.output_tokens,u.first_ms,u.outcome,
       case when u.output_tokens>1 then round((u.duration_ms-u.first_ms)::numeric/(u.output_tokens-1),2) end token_ms
-    from decision_log d left join usage_estimate u on d.project=u.project and d.id=u.id
+    from decision_log d left join effective_usage u on d.project=u.project and d.id=u.id
     where d.project=#{p} order by d.created desc limit 100
   </select>
   <select id="sources" resultType="map">
