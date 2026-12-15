@@ -193,3 +193,16 @@ tests:
       - eval_time: 10m
         alertname: NexusEmbeddingBurst
         exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_healthy_gateways{job="ingress"}'
+        values: '2 1 1 2'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: NexusGatewayDegraded
+        exp_alerts:
+          - exp_labels: {job: ingress, severity: warning}
+            exp_annotations: {summary: "可转发的网关少于两台，核对节点状态和数据库"}
+      - eval_time: 45s
+        alertname: NexusGatewayDegraded
+        exp_alerts: []

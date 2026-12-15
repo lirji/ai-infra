@@ -3,7 +3,12 @@ from urllib.parse import quote_plus
 from check import call,base64,os,time
 def verify():
     targets=call("http://127.0.0.1:19105/api/v1/targets")["data"]["activeTargets"]
-    assert len(targets)==3 and all(x["health"]=="up" for x in targets)
+    live=os.path.isfile(".local/openai-profile")
+    ports={19100,19101,19102,19109,19120} if live else {19100,19101,19102}
+    assert {int(x["labels"]["instance"].split(":")[-1]) for x in targets}==ports and all(x["health"]=="up" for x in targets)
+    if live:
+        result=call("http://127.0.0.1:19105/api/v1/query?query=nexus_healthy_gateways")["data"]["result"]
+        assert len(result)==1 and result[0]["value"][1]=="2"
     header={"Authorization":"Basic "+base64.b64encode(("admin:"+os.environ["GRAFANA_PASSWORD"]).encode()).decode()}
     base="http://127.0.0.1:19106/api/"
     dashboard=call(base+"dashboards/uid/nexus",headers=header)["dashboard"]
@@ -12,7 +17,7 @@ def verify():
         name=p["targets"][0]["expr"]
         series=call(base+"datasources/proxy/uid/nexus/api/v1/query?query="+quote_plus(name),headers=header)["data"]["result"]
         assert series and series[0]["metric"]["job"]=="gateway",name
-    print("Prometheus 3/3 up · Grafana 20/20 panels returned series")
+    print(f"Prometheus {len(ports)}/{len(ports)} up · Grafana 20/20 panels returned series")
 
 if __name__=="__main__":
     for _ in range(12):

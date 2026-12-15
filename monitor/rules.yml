@@ -75,3 +75,23 @@ groups:
         for: 15s
         labels: {severity: warning}
         annotations: {summary: "五分钟嵌入用量超过项目日限额的四分之一"}
+      - alert: NexusGatewayDegraded
+        expr: nexus_healthy_gateways < 2
+        for: 15s
+        labels: {severity: warning}
+        annotations: {summary: "可转发的网关少于两台，核对节点状态和数据库"}
+      - alert: NexusIngressDown
+        expr: up{job="ingress"} == 0 or nexus_healthy_gateways == 0
+        for: 15s
+        labels: {severity: critical}
+        annotations: {summary: "推理入口失联或没有可用网关"}
+      - alert: NexusRedisErrors
+        expr: increase(nexus_redis_errors_total[5m]) > 0
+        for: 15s
+        labels: {severity: warning}
+        annotations: {summary: "共享缓存异常，检查跨节点请求合并"}
+      - alert: NexusDecisionLoss
+        expr: increase(nexus_decision_errors_total[5m]) > 0
+        for: 15s
+        labels: {severity: warning}
+        annotations: {summary: "路由决策丢失，核对数据库和用量账本"}

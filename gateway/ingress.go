@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"sync/atomic"
 	"time"
 )
@@ -39,13 +41,21 @@ func runIngress() {
 	}
 	var cursor atomic.Uint64
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+	healthy := func() int {
 		n := 0
 		for i := range alive {
 			if alive[i].Load() {
 				n++
 			}
 		}
+		return n
+	}
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		fmt.Fprintln(w, "nexus_healthy_gateways", healthy())
+	})
+	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+		n := healthy()
 		if n == 0 {
 			w.WriteHeader(503)
 		}
@@ -65,6 +75,15 @@ func runIngress() {
 	mux.HandleFunc("/v1/", route)
 	mux.HandleFunc("/internal/batch/", route)
 	server := http.Server{Addr: "127.0.0.1:19120", Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 30 * time.Second}
+	// 演练进程只绑定随机回环端口，生产入口地址不受环境变量覆盖。
+	if os.Getenv("NEXUS_DRILL_INGRESS") == "1" {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(ln.Addr())
+		log.Fatal(server.Serve(ln))
+	}
 	log.Fatal(server.ListenAndServe())
 }
 
