@@ -60,11 +60,12 @@ type ticketOwner struct {
 	Provider          string
 }
 type batch struct {
-	Owner   ticketOwner
-	Input   batchInput
-	Hash    [32]byte
-	Created int64
-	Items   []itemResult
+	Owner       ticketOwner
+	Input       batchInput
+	Hash        [32]byte
+	Created     int64
+	RetainUntil int64
+	Items       []itemResult
 }
 type jobs struct {
 	sync.Mutex
@@ -152,14 +153,28 @@ func (q *jobs) save(id string, j batch) error {
 }
 func (q *jobs) prune(now int64) error {
 	for id, j := range q.all {
-		if now-j.Created < int64(lifetime/time.Second) {
+		if now < max(j.RetainUntil, j.Created+int64(lifetime/time.Second)) {
 			continue
 		}
-		active := false
-		for _, t := range j.Items {
-			active = active || t.State == running
+		// 到期未出站的任务明确失败，给调用方留出核对窗口。
+		j = j.copy()
+		active, changed := false, false
+		for i, t := range j.Items {
+			if t.State == running {
+				active = true
+			}
+			if t.State == queued || t.State == leased {
+				j.Items[i].State = jobFailed
+				j.Items[i].Error = "queue_expired"
+				j.Items[i].Until = 0
+				changed = true
+			}
 		}
-		if active {
+		if changed || active {
+			j.RetainUntil = now + int64(lifetime/time.Second)
+			if err := q.save(id, j); err != nil {
+				return err
+			}
 			continue
 		}
 		if e := q.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(jobBucket).Delete([]byte(id)) }); e != nil {
@@ -281,6 +296,7 @@ func (q *jobs) apply(r *http.Request, id string, in batchInput, k Key, route Rou
 		for i, t := range j.Items {
 			if t.State == queued || t.State == leased {
 				j.Items[i].State = stopped
+				j.Items[i].Until = 0
 			}
 		}
 		if q.save(id, j) != nil {
@@ -519,6 +535,23 @@ func (q *jobs) work() {
 		}
 	}
 }
+
+var batchQueueAge, batchQueued atomic.Int64
+
+func (q *jobs) observeQueue(now int64) {
+	var age, count int64
+	for _, j := range q.all {
+		for _, t := range j.Items {
+			if t.State == queued {
+				count++
+				age = max(age, now-j.Created)
+			}
+		}
+	}
+	batchQueueAge.Store(age)
+	batchQueued.Store(count)
+}
+
 func registerJobs(mux *http.ServeMux) error {
 	q, e := openJobs(filepath.Join(dir, "batches.db"), os.Getenv("CONTROL_SERVICE_TOKEN"))
 	if e != nil {

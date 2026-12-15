@@ -20,6 +20,7 @@ import (
 	"time"
 )
 
+var releaseErrors atomic.Int64
 var rejected, completed, cancelled, failed, unknown, storeErrors atomic.Int64
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -184,6 +185,11 @@ func infer(w http.ResponseWriter, r *http.Request) {
 // 仅内部批工作器可以复用领取时已持久化的请求编号。
 func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	start := time.Now()
+	// 整条请求共用截止时间，给 HTTP 写回和收尾留出余量。
+	caller := r.Context()
+	deadline, stop := context.WithTimeout(caller, 30*time.Second)
+	defer stop()
+	r = r.WithContext(deadline)
 	w.Header().Set("X-Request-Id", rid)
 	root, parent := startRequest(r.Context(), r.Header.Get("traceparent"), rid)
 	defer root.End()
@@ -271,6 +277,35 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	cacheable := (mode == "semantic" || mode == "vector") && !c.Stream && len(c.Messages) == 1 && c.Messages[0].Role == "user" && (route.Provider == "mock" || route.Provider == "openai")
 	var ck cacheKey
 	var probe probeVector
+	held, denied := false, false
+	defer func() {
+		if held {
+			b, _ := json.Marshal(map[string]any{"id": rid, "project": k.Project})
+			if internal("release-unused", b, nil, parent) != 200 {
+				releaseErrors.Add(1)
+			}
+		}
+	}()
+	admitEmbedding := func() bool {
+		if backlog.Load() > 10000 || deadline.Err() != nil {
+			fail(w, 503, "storage_unavailable")
+			denied = true
+			return false
+		}
+		status := reserve(rules, c, route, rid, parent)
+		if status != 200 {
+			if status == 429 {
+				quotaDenied.Add(1)
+				fail(w, 429, "quota_exhausted")
+			} else {
+				fail(w, 503, "quota_unavailable")
+			}
+			denied = true
+			return false
+		}
+		held = true
+		return true
+	}
 	if cacheable {
 		ck = fingerprint(k, route, c)
 		if a, ok := lookup(ck); ok {
@@ -281,13 +316,19 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		if mode == "vector" && vectors != nil {
 			var a answer
 			var ok bool
-			probe, a, ok = vectors.search(r.Context(), k, route, c, rid, w)
+			probe, a, ok = vectors.search(r.Context(), k, route, c, rid, w, admitEmbedding)
+			if denied {
+				return
+			}
 			if s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) || current.Load().Version != s.Version {
 				fail(w, 503, "policy_unavailable")
 				return
 			}
 			if ok {
 				w.Header().Set("X-Cache-Source", "pgvector")
+				if held {
+					rules.Strict = false
+				}
 				serveHit(w, a, rules, rid, parent)
 				return
 			}
@@ -301,8 +342,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	if route.Provider == "mock" && len(s.Rules) > 0 {
 		c.Model = route.Model
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
+	ctx := r.Context()
 	outcome := neutral
 	if route.Provider != "mock" {
 		release := permit(route.Provider + "/" + route.Model)
@@ -326,7 +366,11 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		return
 	}
 	admit := time.Now()
-	if status := reserve(rules, c, route, rid, parent); status != 200 {
+	status := 200
+	if !held {
+		status = reserve(rules, c, route, rid, parent)
+	}
+	if status != 200 {
 		os.Remove(dir + "/" + rid + ".started")
 		if status == 429 {
 			quotaDenied.Add(1)
@@ -336,11 +380,12 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		}
 		return
 	}
+	held = false
 	ms := time.Since(admit).Milliseconds()
 	e.Admission = &ms
 	e.Outcome = "FAILED"
 	defer func() {
-		if e.Outcome != "SUCCEEDED" && r.Context().Err() != nil {
+		if e.Outcome != "SUCCEEDED" && caller.Err() != nil {
 			e.Outcome = "CANCELLED"
 		}
 		switch e.Outcome {
@@ -379,7 +424,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	defer func() { endCall(e.Outcome == "SUCCEEDED") }()
 	sentAt := time.Now()
 	defer func() {
-		if r.Context().Err() != nil && outcome != healthy {
+		if caller.Err() != nil && outcome != healthy {
 			outcome = neutral
 		}
 	}()
@@ -461,10 +506,12 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"cancelled_total":           cancelled.Load(),
 		"failed_total":              failed.Load(),
 		"unknown_total":             unknown.Load(),
-		"pending":                   backlog.Load(),
-		"policy":                    v,
-		"storage_errors_total":      storeErrors.Load(),
-		"conflicts_total":           conflicts.Load(),
+		"release_errors_total":      releaseErrors.Load(), "usage_started": inProgress.Load(), "usage_isolated": isolated.Load(), "usage_oldest_seconds": oldestReady.Load(),
+		"batch_queue_age_seconds": batchQueueAge.Load(), "batch_queued": batchQueued.Load(),
+		"pending":              backlog.Load(),
+		"policy":               v,
+		"storage_errors_total": storeErrors.Load(),
+		"conflicts_total":      conflicts.Load(),
 	} {
 		fmt.Fprintf(w, "nexus_%s %d\n", name, value)
 	}

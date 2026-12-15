@@ -48,6 +48,11 @@
          coalesce(day.settled_usd+day.pending_usd,0)+price.held &lt;= f.daily_usd)
     on conflict do nothing
   </insert>
+  <update id="releaseUnused">
+    update reservation set closed=true,used=0,held_usd=null
+    where id=#{id}::uuid and project=#{p} and not closed and held_usd is not null
+      and not exists(select 1 from usage_record where id=#{id}::uuid)
+  </update>
   <update id="settle">
     update reservation set closed=true,used=#{actual} where id=#{id}::uuid and project=#{p} and not closed
   </update>

@@ -116,6 +116,15 @@ public class FleetApi {
         Api.require(fleet.acquire(h.id().toString(),h.project(),h.budget(),h.generation(),h.revision(),h.output())==1,HttpStatus.TOO_MANY_REQUESTS);
     }
 
+    /** 仅释放未调用生成模型的预留，保留一分钟请求计数。 */
+    @PostMapping("/internal/v1/release-unused")
+    @Transactional(timeout=2)
+    public void releaseUnused(@RequestHeader("X-Service") String token,@RequestBody Hold h){
+        Api.service(token);
+        Api.require(h.id()!=null && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
+        Api.require(fleet.releaseUnused(h.id().toString(),h.project())==1,HttpStatus.CONFLICT);
+    }
+
     /** 仅运行固定规模的本地模拟实验，不接受外部地址和任意提示词。 */
     @PostMapping(value="/admin/v1/projects/{p}/lab",headers="X-Nexus=console")
     public Map<String,String> run(Principal user,@PathVariable int p){

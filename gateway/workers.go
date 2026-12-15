@@ -77,6 +77,7 @@ func (q *jobs) expireLoop() {
 	for range time.Tick(time.Second) {
 		q.Lock()
 		now := time.Now().Unix()
+		q.observeQueue(now)
 		if q.expire(now) != nil || q.prune(now) != nil {
 			log.Print("批次租约回收失败")
 		}

@@ -179,7 +179,7 @@ func vectorTopic(text string) string {
 	}
 	return m[1]
 }
-func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid string, w http.ResponseWriter) (probeVector, answer, bool) {
+func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid string, w http.ResponseWriter, admit func() bool) (probeVector, answer, bool) {
 	var probe probeVector
 	text := c.Messages[0].Content
 	topic := vectorTopic(text)
@@ -195,6 +195,9 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 	probe.digest = hashText(embeddingVersion + text)
 	e := v.pool.QueryRow(ctx, "select features::text from embedding_catalog where digest=$1", probe.digest).Scan(&probe.vec)
 	if errors.Is(e, pgx.ErrNoRows) && r.Provider == "openai" && k.Project == 1 && os.Getenv("NEXUS_EMBEDDINGS") == "1" && c.Max <= 32 {
+		if !admit() {
+			return probeVector{}, answer{}, false
+		}
 		var arr []string
 		var n int
 		arr, n, e = v.embed(ctx, rid, k.Project, []string{text})

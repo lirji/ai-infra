@@ -134,8 +134,8 @@ export function Batch({
   return (
     <div style={{ marginTop: 18, overflowWrap: "anywhere" }}>
       <p>
-        每行一个任务，最多 16 条。输入与结果在本机加密保留 24
-        小时。取消只影响排队项。
+        每行一个任务，最多 16 条。输入与结果加密保留至少 24
+        小时。未出站的排队项和已领取项均可取消，推理中的任务会继续执行。
       </p>
       <Input.TextArea
         aria-label="批量提示词"
@@ -178,7 +178,7 @@ export function Batch({
         </Button>
         {pending && (
           <Button disabled={busy} onClick={() => request("DELETE", batch.id)}>
-            取消排队项
+            取消未出站项
           </Button>
         )}
       </Space>
@@ -229,7 +229,9 @@ export function Batch({
           查询
         </Button>
       </Space.Compact>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error}
+        {batch && <Button type="link" disabled={busy} onClick={()=>request("GET",batch.id)}>重新查询当前批次</Button>}
+      </p>}
       {batch && (
         <>
           <p>
@@ -264,7 +266,7 @@ export function Batch({
               <div style={{ whiteSpace: "pre-wrap", marginTop: 8 }}>
                 {t.state === "unknown"
                   ? "执行结果未知，请先按请求编号核对用量，避免重复计费。"
-                  : t.text || t.error}
+                  : t.error === "queue_expired" ? "排队超过 24 小时，任务未发送。请确认后重新提交。" : t.text || t.error}
               </div>
               {t.request_id && (
                 <Typography.Text type="secondary" copyable>

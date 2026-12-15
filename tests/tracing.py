@@ -4,7 +4,7 @@ from check import call, ask, manage, key, json, time, os
 
 def run():
     rules=manage("/alerts",p=1,user="admin")
-    assert len(rules)==4 and all(r["health"]=="ok" for r in rules)
+    assert len(rules)==12 and {"NexusWorkersOffline","NexusUsageIsolation","NexusReleaseFailed"} <= {r["name"] for r in rules} and all(r["health"]=="ok" for r in rules)
     assert manage()["enabled"]=="mock" and manage()["history"][0]["provider"]=="mock"
     item=key()
     try:
@@ -33,7 +33,7 @@ def run():
                     java=spans["http post /internal/v1/usage"]
                     assert java["references"][0]["spanID"]==spans["control.usage"]["spanID"]
                     assert data["processes"][java["processID"]]["serviceName"]=="nexus-control"
-                    print("Jaeger: model and asynchronous metering spans linked; four rules healthy")
+                    print("Jaeger: model and asynchronous metering spans linked; 12 rules healthy")
                     return
             time.sleep(.5)
         raise TimeoutError("Jaeger 未收到完整链路")

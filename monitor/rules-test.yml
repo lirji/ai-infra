@@ -32,3 +32,18 @@ tests:
         exp_alerts:
           - exp_labels: {job: gateway, severity: warning}
             exp_annotations: {summary: "五分钟内至少二十次有效请求且失败率超过 1%"}
+  - interval: 15s
+    input_series:
+      - series: 'nexus_workers_online{job="gateway"}'
+        values: '2 0 0 0 2'
+      - series: 'nexus_batch_queued{job="gateway"}'
+        values: '1+0x4'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: NexusWorkersOffline
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: critical}
+            exp_annotations: {summary: "有批任务等待但没有在线工作节点"}
+      - eval_time: 1m
+        alertname: NexusWorkersOffline
+        exp_alerts: []

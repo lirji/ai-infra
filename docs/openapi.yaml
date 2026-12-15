@@ -151,7 +151,7 @@ paths:
         default:
           $ref: '#/components/responses/Error'
     delete:
-      summary: 取消仍在排队的条目
+      summary: 取消 queued 和 leased 条目，running 继续执行
       responses:
         '200':
           $ref: '#/components/responses/Batch'

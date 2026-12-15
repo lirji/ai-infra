@@ -25,3 +25,43 @@ groups:
         for: 2m
         labels: {severity: warning}
         annotations: {summary: "超过一百条用量记录持续等待处理"}
+      - alert: NexusWorkersOffline
+        expr: nexus_workers_online == 0 and nexus_batch_queued > 0
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "有批任务等待但没有在线工作节点"}
+      - alert: NexusBatchDelayed
+        expr: nexus_batch_queue_age_seconds > 300
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "含排队任务的批次已创建超过五分钟"}
+      - alert: NexusLeaseChurn
+        expr: increase(nexus_lease_reclaimed_total[5m]) >= 3
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "五分钟内至少回收三次租约"}
+      - alert: NexusBatchUnknown
+        expr: increase(nexus_batch_unknown_total[5m]) > 0
+        for: 15s
+        labels: {severity: warning}
+        annotations: {summary: "存在结果未知的推理任务，请核账后再决定是否重提"}
+      - alert: NexusUsageIsolation
+        expr: nexus_usage_isolated > 0
+        for: 15s
+        labels: {severity: critical}
+        annotations: {summary: "有用量记录被隔离，请按请求编号核对"}
+      - alert: NexusUsageAge
+        expr: nexus_usage_oldest_seconds > 120
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "用量补报已等待超过两分钟"}
+      - alert: NexusVectorErrors
+        expr: increase(nexus_vector_errors_total[5m]) > 0
+        for: 15s
+        labels: {severity: warning}
+        annotations: {summary: "向量服务出现错误，请检查数据库和嵌入额度"}
+      - alert: NexusReleaseFailed
+        expr: increase(nexus_release_errors_total[5m]) > 0
+        for: 15s
+        labels: {severity: critical}
+        annotations: {summary: "生成预留释放失败，请检查未结算费用"}

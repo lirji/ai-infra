@@ -179,36 +179,83 @@ func recoverEvents() error {
 	return nil
 }
 
-var backlog, conflicts atomic.Int64
+var backlog, conflicts, inProgress, isolated, oldestReady atomic.Int64
+
+type deliveryRetry struct {
+	count int
+	next  time.Time
+}
+
+// 只由补报协程维护，重启后保留原事件重新尝试。
+var retries = map[string]deliveryRetry{}
 
 func replay() {
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
-	backlog.Store(int64(len(files)))
+	var pending, active, quarantine, age int64
+	now := time.Now()
+	next := map[string]deliveryRetry{}
+	for _, f := range files {
+		if f.IsDir() {
+			continue
+		}
+		switch filepath.Ext(f.Name()) {
+		case ".ready":
+			pending++
+			if st, e := f.Info(); e == nil {
+				age = max(age, int64(now.Sub(st.ModTime()).Seconds()))
+			}
+		case ".started":
+			active++
+		case ".conflict", ".invalid":
+			quarantine++
+		}
+	}
+	backlog.Store(pending)
+	inProgress.Store(active)
+	isolated.Store(quarantine)
+	oldestReady.Store(age)
+	defer func() { retries = next }()
+
 	for _, f := range files {
 		if !strings.HasSuffix(f.Name(), ".ready") {
 			continue
 		}
 		path := filepath.Join(dir, f.Name())
+		retry := retries[path]
+		if now.Before(retry.next) {
+			next[path] = retry
+			continue
+		}
 		b, err := os.ReadFile(path)
 		if err != nil {
+			storeErrors.Add(1)
 			continue
 		}
 		var envelope struct {
 			Parent string `json:"traceparent"`
 		}
 		_ = json.Unmarshal(b, &envelope)
-		switch internal("usage", b, nil, envelope.Parent) {
+		status := internal("usage", b, nil, envelope.Parent)
+		var errWrite error
+		switch status {
 		case 200:
-			os.Remove(path)
+			errWrite = os.Remove(path)
 		case 409:
 			conflicts.Add(1)
-			os.Rename(path, path+".conflict")
-			log.Print("用量冲突 ", f.Name())
+			errWrite = os.Rename(path, path+".conflict")
+		case 400, 413, 422:
+			errWrite = os.Rename(path, path+".invalid")
 		default:
-			return
+			retry.count = min(6, retry.count+1)
+			retry.next = time.Now().Add(time.Second << (retry.count - 1))
+			next[path] = retry
+		}
+		if errWrite != nil {
+			storeErrors.Add(1)
+			log.Print("用量文件更新失败 ", f.Name())
 		}
 	}
 }

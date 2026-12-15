@@ -11,6 +11,7 @@ public interface FleetMapper {
     int update(int p,String strategy,int a,int b,int c,int rpm,int tpm,int parallel,boolean strict,long generation,java.math.BigDecimal cap);
     Integer lock(int p);
     /** 命中仅占用一次分钟请求名额。 */
+    int releaseUnused(String id,int p);
     int cacheHit(String id,int p,long generation);
     int acquire(String id,int p,int budget,long generation,int revision,int output);
     int settle(String id,int p,Integer actual);

@@ -95,3 +95,9 @@ source scripts/env.sh
 ## 运营分析与追踪
 
 [操作与接口说明](OPERATIONS.md)包含服务目标、全局告警、数据集与评分、按模型核对费用、Jaeger 查询和回归命令。追踪 UI 监听本机 19115，OTLP HTTP 接收端监听本机 19116。
+
+## 补报与批次告警
+
+- nexus_pending 只计扫描时的 .ready。nexus_usage_started 为执行日志，nexus_usage_isolated 为 .conflict 和 .invalid，nexus_usage_oldest_seconds 从文件修改时间计算。400、413、422 单独隔离，409 保留冲突副本，其他失败按文件退避 1 至 32 秒。检查文件权限、控制面日志和同一 ID 的账本，停网关后备份，修复原因且确认无冲突后才将原事件恢复为同 ID 的 .ready。只补报用量，不重发推理。
+- WorkersOffline / BatchDelayed / LeaseChurn 检查工作进程、心跳和协调器存储。BatchUnknown 按请求号核对生成结果。UsageIsolation / UsageAge 检查上一步。VectorErrors 检查向量库与嵌入日限额。ReleaseFailed 需核对 reservation 与供应商账单，不自动清除未知费用。
+- 付费在线向量化之前先获得聊天预留。命中向量缓存或未进入生成时释放未用预留，保留 RPM；释放失败保守占用预算。嵌入仍按单独日额度计费。请求共享 30 秒截止时间，HTTP 写入上限 35 秒。

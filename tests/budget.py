@@ -32,6 +32,14 @@ def verify():
                     output=10, generation=rule["generation"])
     reserve = BASE + "/internal/v1/reserve"
     usage = BASE + "/internal/v1/usage"
+    early=hold()
+    check.call(reserve,early,HEADERS)
+    check.call(reserve,hold(),HEADERS,429)
+    release=BASE+"/internal/v1/release-unused"
+    check.call(release,dict(early,project=2),HEADERS,409)
+    check.call(release,early,HEADERS)
+    check.call(release,early,HEADERS,409)
+    assert admin("/fleet")["settings"]["pending_calls"]==0
     barrier = threading.Barrier(8)
     def contend(_):
         body = hold()
