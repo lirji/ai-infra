@@ -1,0 +1,32 @@
+{
+  "mechanism": {
+    "cutoff": 0.844,
+    "holdout": {
+      "Hits": 3,
+      "FalseHits": 0,
+      "RawFalseHits": 1,
+      "Pairs": 4
+    },
+    "train": {
+      "Hits": 7,
+      "FalseHits": 0,
+      "RawFalseHits": 5,
+      "Pairs": 8
+    }
+  },
+  "purpose": {
+    "cutoff": 0.95,
+    "holdout": {
+      "Hits": 4,
+      "FalseHits": 0,
+      "RawFalseHits": 0,
+      "Pairs": 4
+    },
+    "train": {
+      "Hits": 8,
+      "FalseHits": 0,
+      "RawFalseHits": 0,
+      "Pairs": 8
+    }
+  }
+}

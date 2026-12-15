@@ -194,8 +194,8 @@ func recordDecision(w http.ResponseWriter, rid, trace string, k Key, route Route
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	_, e := platform.Exec(ctx, `insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,evidence_run,similarity,threshold,topic_hash)
- values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,'')::uuid,nullif($16,'')::float8,nullif($17,'')::float8,nullif($18,'')) on conflict do nothing`, rid, k.Project, nodeName(), route.Model, d.Category, d.Proposed, d.Reason, src, saved, time.Since(start).Milliseconds(), d.Policy, d.Prompt, status, trace, d.Evidence, h.Get("X-Vector-Similarity"), h.Get("X-Vector-Threshold"), h.Get("X-Vector-Cluster"))
+	_, e := platform.Exec(ctx, `insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,evidence_run,similarity,threshold,topic_hash,cache_task,cluster_id,phrase_id,embedding_tokens,quarantined,client_tag)
+ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,'')::uuid,nullif($16,'')::float8,nullif($17,'')::float8,nullif($18,''),nullif($19,''),nullif($20,''),nullif($21,''),nullif($22,'')::int,$23,nullif($24,'')) on conflict do nothing`, rid, k.Project, nodeName(), route.Model, d.Category, d.Proposed, d.Reason, src, saved, time.Since(start).Milliseconds(), d.Policy, d.Prompt, status, trace, d.Evidence, h.Get("X-Vector-Similarity"), h.Get("X-Vector-Threshold"), h.Get("X-Vector-Cluster"), h.Get("X-Vector-Task"), h.Get("X-Topic-Group"), h.Get("X-Phrase-Group"), h.Get("X-Embedding-Tokens"), h.Get("X-Cache-Quarantine") == "1", h.Get("X-Client-Tag"))
 	if e != nil {
 		lostDecisions.Add(1)
 	}

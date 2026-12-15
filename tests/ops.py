@@ -21,7 +21,8 @@ try:
     headers=[{"Authorization":"Bearer "+k["secret"],"X-Expected-Project":"1","Content-Type":"application/json"} for k in keys]
     data=dict(op="save",text="公开测试：研发周报采用中文输出。")
     call(url,data,{**headers[0],"X-Expected-Project":"2"},403)
-    assert call(url,data,headers[0])["tokens"]>0
+    call(url,dict(data,days=31),headers[0],400)
+    assert call(url,dict(data,days=30),headers[0])["tokens"]>0
     data["op"]="search"
     assert call(url,data,headers[1])["matches"]==[]
     assert call(url,data,headers[0])["matches"][0]["text"]==data["text"]

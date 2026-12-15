@@ -182,20 +182,21 @@ func vectorTopic(text string) string {
 func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid string, w http.ResponseWriter, policy strategy, admit func() bool) (probeVector, answer, bool) {
 	var probe probeVector
 	text := c.Messages[0].Content
-	topic := vectorTopic(text)
+	task, topic, floor := taskScope(text)
 	if topic == "" {
 		return probe, answer{}, false
 	}
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	var cutoff float64
-	if e := v.pool.QueryRow(ctx, "select cutoff from vector_policy where model=$1", embeddingVersion).Scan(&cutoff); e != nil {
+	if e := v.pool.QueryRow(ctx, "select greatest(base.cutoff,coalesce(s.cutoff,$3::float8)) from vector_policy base left join vector_policy s on s.model=$2 where base.model=$1", embeddingVersion, embeddingVersion+"/"+task, floor).Scan(&cutoff); e != nil {
 		if !errors.Is(e, pgx.ErrNoRows) {
 			vectorErrors.Add(1)
 		}
 		return probe, answer{}, false
 	}
 	cutoff = max(cutoff, policy.Cutoff)
+	w.Header().Set("X-Vector-Task", task)
 	// 短缩写歧义大，提高阈值，不降低已校准的安全下限。
 	if len([]rune(topic)) <= 2 {
 		cutoff = max(cutoff, 0.90)
@@ -209,6 +210,7 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 		}
 		var arr []string
 		var n int
+		w.Header().Set("X-Embedding-Tokens", "-1")
 		arr, n, e = v.embed(ctx, rid, k.Project, []string{text})
 		if e == nil {
 			probe.vec = arr[0]
@@ -221,27 +223,53 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 		}
 		return probeVector{}, answer{}, false
 	}
-	scope, _ := json.Marshal([]any{embeddingVersion, policy.Version, k.Project, k.ID, r.Provider, r.Revision, r.Model, c.Max, topic})
+	scope, _ := json.Marshal([]any{embeddingVersion, policy.Version, k.Project, k.ID, r.Provider, r.Revision, r.Model, c.Max, task, topic})
 	probe.scope = hashText(string(scope))
 	w.Header().Set("X-Vector-Cluster", probe.scope[:16])
-	var encrypted []byte
-	var sim float64
-	var digest string
-	e = v.pool.QueryRow(ctx, `with candidates as (select digest,payload,expires,1-(features <=> $2::vector) sim from vector_answer where scope=$1 and expires>now() order by features <=> $2::vector,digest limit 5)
- select digest,payload,sim from candidates where sim >= $3 order by (digest=$4) desc,round(sim::numeric,3) desc,expires desc,digest limit 1`, probe.scope, probe.vec, cutoff, probe.digest).Scan(&digest, &encrypted, &sim)
-	if e != nil || sim < cutoff || math.IsNaN(sim) {
-		if e != nil && !errors.Is(e, pgx.ErrNoRows) || math.IsNaN(sim) {
-			vectorErrors.Add(1)
-		}
-		return probe, answer{}, false
-	}
-	raw, e := v.box.Open(nil, nil, encrypted, []byte(probe.scope+digest))
-	var a answer
-	if e != nil || json.Unmarshal(raw, &a) != nil || !time.Now().Before(a.Until) {
+	rows, err := v.pool.Query(ctx, `select digest,payload,1-(features <=> $2::vector) sim from vector_answer where scope=$1 and expires>now() order by features <=> $2::vector,digest limit 8`, probe.scope, probe.vec)
+	if err != nil {
 		vectorErrors.Add(1)
 		return probe, answer{}, false
 	}
-	w.Header().Set("X-Vector-Similarity", fmt.Sprintf("%.5f", sim))
+	defer rows.Close()
+	var a answer
+	best, similarity := -1.0, 0.0
+	var bad []string
+	for rows.Next() {
+		var digest string
+		var encrypted []byte
+		var sim float64
+		if rows.Scan(&digest, &encrypted, &sim) != nil {
+			return probe, answer{}, false
+		}
+		raw, err := v.box.Open(nil, nil, encrypted, []byte(probe.scope+digest))
+		var candidate answer
+		if err != nil || json.Unmarshal(raw, &candidate) != nil {
+			bad = append(bad, digest)
+			continue
+		}
+		if _, ok := cleanAnswer(candidate); !ok {
+			bad = append(bad, digest)
+			continue
+		}
+		if score, ok := rankCandidate(candidate, sim, cutoff, topic, digest == probe.digest); ok && score > best {
+			best, similarity, a = score, sim, candidate
+		}
+	}
+	if rows.Err() != nil {
+		vectorErrors.Add(1)
+		return probe, answer{}, false
+	}
+	if len(bad) > 0 {
+		w.Header().Set("X-Cache-Quarantine", "1")
+		if _, err = v.pool.Exec(ctx, "delete from vector_answer where scope=$1 and digest=any($2::text[])", probe.scope, bad); err != nil {
+			vectorErrors.Add(1)
+		}
+	}
+	if best < 0 {
+		return probe, answer{}, false
+	}
+	w.Header().Set("X-Vector-Similarity", fmt.Sprintf("%.5f", similarity))
 	vectorHits.Add(1)
 	return probe, a, true
 }

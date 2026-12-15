@@ -162,7 +162,7 @@ func remember(id cacheKey, r Route, e Event, body []byte) answer {
 		Message Message
 		Finish  string `json:"finish_reason"`
 	}
-	if json.Unmarshal(body, &v) != nil || json.Unmarshal(v.Choices, &options) != nil || len(options) != 1 || options[0].Finish != "stop" || options[0].Message.Role != "assistant" || options[0].Message.Content == "" {
+	if json.Unmarshal(body, &v) != nil || json.Unmarshal(v.Choices, &options) != nil || len(options) != 1 || options[0].Finish != "stop" || options[0].Message.Role != "assistant" || options[0].Message.Content == "" || contamination.MatchString(options[0].Message.Content) {
 		return answer{}
 	}
 	a := answer{Choices: v.Choices, Tokens: int64(*e.Input + *e.Output), Until: time.Now().Add(5 * time.Minute)}

@@ -37,9 +37,19 @@ func memory(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]int64{"deleted": tag.RowsAffected()})
 		return
 	}
-	var body struct{ Op, Text string }
+	var body struct {
+		Op, Text string
+		Days     int
+	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body) != nil || strings.TrimSpace(body.Text) == "" || len(body.Text) > 4096 || (body.Op != "save" && body.Op != "search") {
 		fail(w, 400, "invalid_memory")
+		return
+	}
+	if body.Days == 0 {
+		body.Days = 7
+	}
+	if body.Days != 1 && body.Days != 7 && body.Days != 30 {
+		fail(w, 400, "invalid_retention")
 		return
 	}
 	id := newRequestID()
@@ -55,7 +65,7 @@ func memory(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{"tokens": tokens}
 	if body.Op == "save" {
 		cipher := vectors.box.Seal(nil, nil, []byte(body.Text), []byte(scope+id))
-		_, e = vectors.pool.Exec(ctx, "insert into conversation_memory(id,scope,features,payload) values($1,$2,$3,$4)", id, scope, vec[0], cipher)
+		_, e = vectors.pool.Exec(ctx, "insert into conversation_memory(id,scope,features,payload,expires) values($1,$2,$3,$4,least($5::timestamptz,now()+$6::int*interval '1 day'))", id, scope, vec[0], cipher, k.Expires, body.Days)
 		if e != nil {
 			fail(w, 503, "memory_unavailable")
 			return

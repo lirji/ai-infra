@@ -282,6 +282,9 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		w.Header().Set("X-Route-Reason", d.Reason)
 	}
 	if platform != nil {
+		if client := r.Header.Get("X-Nexus-User"); client != "" && len(client) <= 128 {
+			w.Header().Set("X-Client-Tag", hashText(k.ID + "/user/" + client)[:20])
+		}
 		w = &trackedWriter{w, 200}
 		defer recordDecision(w, rid, trace, k, route, &d, start)
 	}
@@ -339,9 +342,14 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		held = true
 		return true
 	}
-	if cacheable && !volatileQuestion.MatchString(c.Messages[0].Content) {
+	if cacheable && !volatileQuestion.MatchString(c.Messages[0].Content) && !contamination.MatchString(c.Messages[0].Content) {
 		ck = keyVersion(policy, d, fingerprint(k, route, c))
-		if a, ok := lookup(ck); ok {
+		if task, topic, _ := taskScope(c.Messages[0].Content); topic != "" {
+			w.Header().Set("X-Vector-Task", task)
+			w.Header().Set("X-Topic-Group", hashText(k.ID + "/" + task + "/" + topic)[:20])
+			w.Header().Set("X-Phrase-Group", hashText(k.ID + "/" + c.Messages[0].Content)[:20])
+		}
+		if a, ok := lookup(ck); ok && safeHit(a, w) {
 			w.Header().Set("X-Cache-Source", "memory")
 			serveHit(w, a, rules, rid, parent)
 			return
@@ -356,7 +364,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 			fail(w, 503, "policy_unavailable")
 			return
 		}
-		if source != "" {
+		if source != "" && safeHit(shared, w) {
 			w.Header().Set("X-Cache-Source", source)
 			serveHit(w, shared, rules, rid, parent)
 			return
@@ -514,8 +522,11 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		outcome = healthy
 		e.Outcome = "SUCCEEDED"
 		observe(route, c.Stream, time.Since(sentAt).Milliseconds())
-		if cacheable && !volatileQuestion.MatchString(c.Messages[0].Content) {
+		if cacheable && !volatileQuestion.MatchString(c.Messages[0].Content) && !contamination.MatchString(c.Messages[0].Content) {
 			a := remember(ck, route, e, capture)
+			if contamination.Match(capture) {
+				w.Header().Set("X-Cache-Quarantine", "1")
+			}
 			rememberShared(deadline, ck, a)
 			if probe.scope != "" {
 				vectors.store(probe, a)

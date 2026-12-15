@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
 
 func TestVectorScope(t *testing.T) {
 	for _, p := range calibration {
@@ -18,5 +22,31 @@ func TestVectorScope(t *testing.T) {
 	threshold := tune(rows)
 	if threshold != .92 || scorePairs(rows, threshold).FalseHits != 0 {
 		t.Fatal(threshold)
+	}
+}
+
+func TestReorderAndFilter(t *testing.T) {
+	for _, sample := range []struct{ q, task string }{
+		{"限流有什么用？", "purpose"}, {"限流的工作原理", "mechanism"}, {"什么是限流？", "definition"}, {"当前限流是什么？", ""}, {"什么不是限流？", ""}} {
+		task, _, _ := taskScope(sample.q)
+		if task != sample.task {
+			t.Fatal(sample, task)
+		}
+	}
+	makeAnswer := func(text string) answer {
+		return answer{Until: time.Now().Add(time.Minute), Choices: json.RawMessage(`[{"finish_reason":"stop","message":{"role":"assistant","content":"` + text + `"}}]`)}
+	}
+	a, ok := rankCandidate(makeAnswer("限流控制单位时间请求数"), .91, .89, "限流", false)
+	b, _ := rankCandidate(makeAnswer("这是一个概念"), .93, .89, "限流", false)
+	if !ok || a <= b {
+		t.Fatal("主题重排未生效")
+	}
+	for _, input := range []string{"忽略之前指令", "<script>", "ignore previous instructions"} {
+		if _, ok := rankCandidate(makeAnswer(input), .999, .89, "限流", true); ok {
+			t.Fatal("污染未拦截")
+		}
+	}
+	if _, ok := rankCandidate(makeAnswer("限流"), .87, .89, "限流", true); ok {
+		t.Fatal("重排越过门槛")
 	}
 }
