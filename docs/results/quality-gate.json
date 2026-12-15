@@ -16,5 +16,14 @@
         "total": 16,
         "state": "blocked",
         "reason": "基线未达 90%，跳过灰度"
+    },
+    {
+        "id": 4,
+        "digest": "c1b47c7dda06a122d4eca8bdf9bfe0f476561ce741bfaa8a1ea36a3f11edbd88",
+        "full": 16,
+        "mini": 12,
+        "total": 16,
+        "state": "blocked",
+        "reason": "基线未达 90%，跳过灰度"
     }
 ]
