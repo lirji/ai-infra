@@ -19,11 +19,18 @@ def exercise(base):
     stopped=threading.Event()
     def healthy():
         # 压测与工作区共享宿主资源，工作区降级时停止施压。
+        snapshot={}
         for port in [19102,19109]:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics",timeout=2) as r:
-                metrics=dict(line.split()[:2] for line in r.read().decode().splitlines() if line.startswith(("nexus_workers_online ","nexus_policy ")))
-                if float(metrics["nexus_policy"])<=0 or float(metrics["nexus_workers_online"])<2:
-                    raise RuntimeError(f"本机网关 {port} 状态异常，停止压测 {metrics}")
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics",timeout=2) as r:
+                    snapshot[port]={k:float(v) for line in r.read().decode().splitlines()
+                        if line.startswith(("nexus_workers_online ","nexus_policy ","nexus_pool_","nexus_heartbeat_","nexus_batch_","nexus_pending "))
+                        and len(line.split())==2 for k,v in [line.split()]}
+            except OSError as err:
+                snapshot[port]={"error":type(err).__name__}
+        if any(m.get("nexus_policy",0)<=0 or m.get("nexus_workers_online",0)<2 for m in snapshot.values()):
+            print(json.dumps(dict(at=time.strftime("%F %T"),gateways=snapshot,host_load=os.getloadavg())),flush=True)
+            raise RuntimeError("网关降级，已保留两个入口的同时段指标")
     healthy()
     start=time.monotonic()
     print("started",time.strftime("%F %T"),"workers",args.workers,"target",args.rate,flush=True)

@@ -19,3 +19,10 @@ func TestHeartbeatFreshness(t *testing.T) {
 		t.Fatal("不可因读取失败续期")
 	}
 }
+
+func TestBusySlotsDoNotHideWorkerLoss(t *testing.T) {
+	now := time.Now()
+	if activeCount(now, map[string]time.Time{"node": now, "node-s1": now}, map[string]time.Time{"node-s2": now}) != 1 {
+		t.Fatal("并发执行槽不能充当独立节点")
+	}
+}

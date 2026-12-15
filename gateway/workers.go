@@ -5,6 +5,9 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"io"
 	"log"
@@ -89,7 +92,7 @@ func activeCount(now time.Time, local, remote map[string]time.Time) int64 {
 	for _, group := range []map[string]time.Time{local, remote} {
 		for name, at := range group {
 			if !at.After(now) && now.Sub(at) < leaseTTL*time.Second {
-				active[name] = true
+				active[slotSuffix.ReplaceAllString(name, "")] = true
 			}
 		}
 	}
@@ -102,6 +105,7 @@ func refreshHeartbeats(ctx context.Context, db *pgxpool.Pool) {
 	fresh, err := readHeartbeats(ctx, db)
 	if err != nil {
 		heartbeatReadFailures.Add(1)
+		log.Printf("心跳读取失败 class=%s", failureClass(err))
 		return
 	}
 	remoteHeartbeats.Lock()
@@ -121,6 +125,35 @@ func onlineWorkers() int64 {
 		}
 	}
 	return activeCount(now, seen.at, remote)
+}
+
+var maintenanceFailures, maintenanceMS atomic.Int64
+
+// 派生执行槽与进程共享故障域，只按物理工作进程计数。
+var slotSuffix = regexp.MustCompile("-s[12]$")
+
+func markWorker(name string) {
+	name = slotSuffix.ReplaceAllString(name, "")
+	seen.Lock()
+	defer seen.Unlock()
+	if _, known := seen.at[name]; known || len(seen.at) < 128 {
+		seen.at[name] = time.Now()
+	}
+}
+
+// 只输出错误类型和 SQLSTATE，禁止将连接串、请求正文写入日志。
+func failureClass(err error) string {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		return pg.Code
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "cancelled"
+	}
+	return fmt.Sprintf("%T", err)
 }
 
 var workerName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,40}$")
@@ -163,8 +196,12 @@ func (q *jobs) expire(now int64) error {
 }
 func (q *jobs) expireLoop() {
 	for range time.Tick(time.Second) {
-		if q.maintain() != nil {
-			log.Print("批次租约回收失败")
+		start := time.Now()
+		err := q.maintain()
+		maintenanceMS.Store(time.Since(start).Milliseconds())
+		if err != nil {
+			maintenanceFailures.Add(1)
+			log.Printf("批次维护失败 class=%s elapsed_ms=%d", failureClass(err), maintenanceMS.Load())
 		}
 	}
 }
@@ -296,6 +333,11 @@ func (q *jobs) workerAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := r.PathValue("op")
+	if op == "heartbeat" {
+		markWorker(a.Node)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if op == "claim-set" {
 		// 多槽一次领取，仍为每个条目保留独立的密钥、租约、用量和错误结果。
 		tasks := []assignment{}
@@ -307,13 +349,7 @@ func (q *jobs) workerAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		seen.Lock()
-		for _, name := range names {
-			if len(seen.at) < 128 {
-				seen.at[name] = time.Now()
-			}
-		}
-		seen.Unlock()
+		markWorker(a.Node)
 		for _, name := range names {
 			if r.Context().Err() != nil || (a.Index > 0 && len(tasks) >= a.Index) {
 				break
@@ -331,11 +367,7 @@ func (q *jobs) workerAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if op == "claim" || op == "renew" {
-		seen.Lock()
-		if len(seen.at) < 128 {
-			seen.at[a.Node] = time.Now()
-		}
-		seen.Unlock()
+		markWorker(a.Node)
 	}
 	status, data := q.transition(op, a)
 	if status != 200 {
@@ -386,6 +418,23 @@ func rpc(ctx context.Context, base, op string, a assignment, out any) int {
 	}
 	return resp.StatusCode
 }
+
+// 存活探测独立于领取、租约和数据库。双机入口在本机固定拓扑下分别上报，不让轮询长期偏向一侧。
+func beatLoop(stop context.Context, base, node string) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		ctx, cancel := context.WithTimeout(stop, 750*time.Millisecond)
+		rpc(ctx, base, "heartbeat", assignment{Node: node}, nil)
+		cancel()
+		select {
+		case <-stop.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func runWorker(node string) {
 	base := os.Getenv("NEXUS_COORDINATOR")
 	if base == "" {
@@ -399,6 +448,13 @@ func runWorker(node string) {
 	slots := make(chan struct{}, 3)
 	stop, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer release()
+	if base == "http://127.0.0.1:19120" {
+		for _, port := range []string{"19102", "19109"} {
+			go beatLoop(stop, "http://127.0.0.1:"+port, node)
+		}
+	} else {
+		go beatLoop(stop, base, node)
+	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
