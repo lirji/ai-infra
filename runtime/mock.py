@@ -66,4 +66,5 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 stats["active"]-=1
 
-ThreadingHTTPServer((os.getenv("MOCK_BIND","127.0.0.1"),int(sys.argv[1]) if len(sys.argv)>1 else 19103),Handler).serve_forever()
+if __name__=="__main__":
+    ThreadingHTTPServer((os.getenv("MOCK_BIND","127.0.0.1"),int(sys.argv[1]) if len(sys.argv)>1 else 19103),Handler).serve_forever()
