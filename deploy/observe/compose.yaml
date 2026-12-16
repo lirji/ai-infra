@@ -9,11 +9,13 @@ x-local: &local
   mem_limit: 320m
 services:
   loki:
+    cpu_shares: 768
     <<: *local
     image: grafana/loki@sha256:cd6e176883a90c21755f0315688668991634143423f75bdedfef41441b0fdc3c
     command: ["-config.file=/cfg/loki.yaml"]
     volumes: ["../observe:/cfg:ro","logs:/tmp"]
   tempo:
+    cpu_shares: 768
     <<: *local
     image: grafana/tempo@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
     command: ["-config.file=/cfg/tempo.yaml"]

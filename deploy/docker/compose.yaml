@@ -137,6 +137,7 @@ services:
       test: ["CMD","wget","-qO","/dev/null","http://127.0.0.1:8080/"]
       interval: 15s
   pool:
+    cpu_shares: 3072
     <<: *app
     image: edoburu/pgbouncer@sha256:4a8371e79d6627e74f553d0aaa8e4c5ace20e30034fb296e569b71c89c99e108
     entrypoint: ["/usr/bin/pgbouncer","/etc/pgbouncer.ini"]
@@ -200,10 +201,12 @@ services:
       - ../../monitor:/etc/nexus-rules:ro
       - metrics:/prometheus
   jaeger:
+    cpu_shares: 768
     <<: *app
     image: jaegertracing/all-in-one:1.57
     environment: {COLLECTOR_OTLP_ENABLED: "true", MEMORY_MAX_TRACES: "1500"}
   grafana:
+    cpu_shares: 768
     <<: *app
     image: grafana/grafana:12.1.1
     secrets: [grafana]
