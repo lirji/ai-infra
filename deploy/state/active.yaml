@@ -1,0 +1,26 @@
+# 仅完成数据核对后启用。保留原 db 的服务名与入口，不挂载旧数据目录。
+services:
+  db:
+    image: nexus-local/state-proxy:16
+    entrypoint: ["haproxy","-W","-db","-f","/etc/nexus.cfg"]
+    command: !reset []
+    secrets: !reset []
+    environment: !override
+      PGHOST: 127.0.0.1
+      PGPORT: "19432"
+      PGDATABASE: nexus
+      PGUSER: nexus
+    volumes: !override
+      - ../state/proxy.cfg:/etc/nexus.cfg:ro
+    depends_on: [pg1,pg2]
+    healthcheck:
+      test: ["CMD-SHELL","psql -w -XAtc 'select not pg_is_in_recovery()' | grep -qx t"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  redis:
+    profiles: [single-cache]
+  gateway:
+    environment: {NEXUS_CACHE_MODE: sentinel}
+  peer:
+    environment: {NEXUS_CACHE_MODE: sentinel}

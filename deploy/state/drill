@@ -1,0 +1,39 @@
+#!/bin/bash
+# 只允许尚未接管流量的新集群执行；任何失败均尝试恢复被停止的节点。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ ! -e .local/state-ha && $(cat .local/budget/owner) == native ]]
+dc(){ docker compose -f deploy/docker/compose.yaml -f .local/docker-secrets/services.json "$@"; }
+db(){ dc exec -T "pg$1" psql -p "$((19530+$1))" -U postgres -XAtq -v ON_ERROR_STOP=1 -c "$2"; }
+wait_sql(){
+ for _ in {1..60};do
+   if [[ $(db "$1" "$2" 2>/dev/null) == "$3" ]];then return;fi
+   sleep 1
+ done
+ return 1
+}
+[[ $(db 1 "select count(*) from pg_database where datname='nexus'") == 0 ]]
+sync="select count(*) from pg_stat_replication where state='streaming' and sync_state='sync'"
+primary='select not pg_is_in_recovery()'
+# 仅凭 pg_stat_replication 的瞬时状态，不能判断 Patroni 是否已确认同步候选。
+ready(){
+  wait_sql "$1" "$sync" 1
+  for _ in {1..30};do
+    if dc exec -T dcs1 /usr/local/bin/etcdctl --endpoints=http://127.0.0.1:19631 get /service/nexus-main/sync --print-value-only |
+      python3 -c 'import json,sys;s=json.load(sys.stdin);n=int(sys.argv[1]);sys.exit(0 if s["leader"]==f"pg{n}" and s["sync_standby"]==f"pg{3-n}" else 1)' "$1";then return;fi
+    sleep 1
+  done
+  return 1
+}
+ready 1
+trap 'dc start pg1 pg2' EXIT
+for n in 1 2; do
+  target=$((3-n))
+  start=$SECONDS
+  dc stop -t 25 "pg$n"
+  wait_sql "$target" "$primary" t
+  echo "pg$target 接管耗时 $((SECONDS-start)) 秒"
+  dc start "pg$n"
+  ready "$target"
+done
+trap - EXIT

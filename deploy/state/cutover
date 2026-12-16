@@ -1,0 +1,69 @@
+#!/bin/bash
+# 只切换本机、无活动任务的备用工作区。全量复制不落地明文转储，保留原数据库卷。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+umask 077
+[[ $(docker context show) == desktop-linux && $(cat .local/budget/owner) == native ]]
+[[ ! -e .local/state-ha && -e .local/cluster-workers ]]
+base(){ docker compose -f deploy/docker/compose.yaml -f deploy/docker/cluster.yaml -f .local/docker-secrets/services.json "$@"; }
+ha(){ base -f deploy/state/active.yaml "$@"; }
+old(){ base exec -T db psql -XAtq -v ON_ERROR_STOP=1 -U nexus -d nexus "$@"; }
+admin(){ base exec -T pg1 psql -p 19531 -U postgres -XAtq -v ON_ERROR_STOP=1 "$@"; }
+[[ $(docker inspect nexus-openai-db-1 --format '{{.Config.Image}}') == postgres:16-alpine ]]
+[[ $(admin -c "select count(*) from pg_stat_replication where state='streaming' and sync_state='sync'") == 1 ]]
+base exec -T dcs1 /usr/local/bin/etcdctl --endpoints=http://127.0.0.1:19631 get /service/nexus-main/sync --print-value-only |
+  python3 -c 'import sys,json;d=json.load(sys.stdin);assert d["leader"]=="pg1" and d["sync_standby"]=="pg2"'
+idle="select (select count(*) from api_key where not revoked and expires>now())+(select count(*) from quality_job where state in ('queued','running'))+(select count(*) from batch_cipher where waiting>0 or worker is not null)"
+[[ $(old -c "$idle") == 0 ]]
+if [[ $(admin -c "select count(*) from pg_roles where rolname='nexus'") == 0 ]];then
+  admin -c 'create role nexus login'
+fi
+target="trial_$(openssl rand -hex 6)"
+if [[ ${1:-} == activate ]];then target=nexus;fi
+admin -c "create database $target owner nexus"
+copy(){
+  base exec -T db pg_dump -U nexus -d nexus --no-owner --no-acl -Fc |
+    base exec -T pg1 pg_restore -U nexus -p 19531 -d "$target" --no-owner --no-acl --single-transaction --exit-on-error
+}
+if [[ $target != nexus ]];then
+  trap 'admin -c "drop database $target"' EXIT
+  copy
+  base exec -T pg1 psql -U nexus -p 19531 -d "$target" -Atc 'select count(*) from usage_record'
+  exit
+fi
+[[ $(old -c "select count(*) from pg_stat_activity where datname='nexus' and state='idle in transaction'") == 0 ]]
+# 短暂停住本机写入者，断开旧连接后逐表比对。新入口未开放写入前的故障可退回原卷。
+writers=(quality billing control gateway peer)
+swapping=no
+recover(){
+  if [[ $swapping == yes ]];then
+    base up -d --no-deps --wait db || echo "原库恢复失败，检查原卷"
+  fi
+  base unpause "${writers[@]}"
+}
+trap recover EXIT
+base pause "${writers[@]}"
+old -c "select pg_terminate_backend(pid) from pg_stat_activity where datname='nexus' and pid<>pg_backend_pid()" >/dev/null
+[[ $(old -c "$idle") == 0 ]]
+copy
+digest(){
+  cat <<'SQL'
+set timezone='UTC';
+select format('select %L, count(*),md5(coalesce(string_agg(h, '''' order by h),'''')) from (select md5(row_to_json(t)::text) h from public.%I t) x',tablename,tablename)
+from pg_tables where schemaname='public' order by tablename
+\gexec
+select sequencename,last_value from pg_sequences where schemaname='public' order by sequencename;
+SQL
+}
+before=$(digest | old)
+after=$(digest | base exec -T pg1 psql -p 19531 -U nexus -d nexus -XAtq -v ON_ERROR_STOP=1)
+[[ -n "$before" && "$before" == "$after" ]] || { echo '数据校验不一致'; exit 1; }
+echo "逐表摘要与序列校验通过，共 $(echo "$before"|wc -l) 项"
+swapping=yes
+ha up --no-deps --wait --wait-timeout 45 -d db
+[[ $(digest | ha exec -T db psql -U nexus -d nexus -XAtq -v ON_ERROR_STOP=1) == "$before" ]]
+touch .local/state-ha
+swapping=no
+base unpause "${writers[@]}"
+trap - EXIT
+echo '新主库已接管，原数据库卷已保留'

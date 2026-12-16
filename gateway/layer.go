@@ -13,8 +13,22 @@ import (
 var l2 *redis.Client
 var cacheFaults, merged atomic.Int64
 
+// Sentinel 通过订阅和重新发现切换主库。缓存超时沿用单节点边界，禁止隐式重试写请求。
+func sentinelCache(pass string) *redis.Client {
+	return redis.NewFailoverClient(&redis.FailoverOptions{
+		MasterName: "nexus-cache", SentinelAddrs: []string{"127.0.0.1:46481", "127.0.0.1:46482", "127.0.0.1:46483"},
+		Password: pass, SentinelPassword: pass, DialTimeout: 200 * time.Millisecond,
+		ReadTimeout: 200 * time.Millisecond, WriteTimeout: 200 * time.Millisecond,
+		MaxRetries: -1, PoolSize: 16, ContextTimeoutEnabled: true,
+	})
+}
+
 func initLayer() {
 	if pass := os.Getenv("NEXUS_REDIS_PASSWORD"); pass != "" {
+		if os.Getenv("NEXUS_CACHE_MODE") == "sentinel" {
+			l2 = sentinelCache(pass)
+			return
+		}
 		l2 = redis.NewClient(&redis.Options{Addr: "127.0.0.1:46379", Password: pass, DialTimeout: 200 * time.Millisecond, ReadTimeout: 200 * time.Millisecond, WriteTimeout: 200 * time.Millisecond, MaxRetries: -1, PoolSize: 16, ContextTimeoutEnabled: true})
 	}
 }

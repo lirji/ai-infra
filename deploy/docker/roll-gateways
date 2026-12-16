@@ -2,7 +2,11 @@
 # 独立更新两台网关，前一节点及双机入口均已就绪后才继续。禁止在活动付费环境自动换版。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-compose(){ docker compose -f deploy/docker/compose.yaml "$@"; }
+compose(){
+  local options=(-f deploy/docker/compose.yaml)
+  if [[ -e .local/state-ha ]];then options+=(-f .local/docker-secrets/services.json -f deploy/state/active.yaml);fi
+  docker compose "${options[@]}" "$@"
+}
 ready(){
   curl -sf --max-time 3 http://127.0.0.1:19220/ready |grep -qx 2 || return 1
   # 新网关先就绪，后收到工作节点心跳。两端都完成注册后才更新下一台。

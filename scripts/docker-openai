@@ -5,11 +5,12 @@ cd "$(dirname "$0")/.."
 compose(){
   local options=(-f deploy/docker/compose.yaml)
   if [[ -e .local/cluster-workers ]];then options+=(-f deploy/docker/cluster.yaml);fi
+  if [[ -e .local/state-ha ]];then options+=(-f .local/docker-secrets/services.json -f deploy/state/active.yaml);fi
   docker compose "${options[@]}" "$@"
 }
 case ${1:-status} in
- build) bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
- verify) . scripts/env.sh; python3 tests/runtime_ha.py; python3 tests/docker_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
+ build) if [[ -e .local/state-ha ]];then bash deploy/state/build;fi; bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
+ verify) . scripts/env.sh; python3 tests/state_runtime.py; python3 tests/runtime_ha.py; python3 tests/docker_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
  status) compose ps;exit;;
  stop) python3 deploy/docker/key_session.py stop; compose stop;exit;;
  owner) shift; . scripts/env.sh; python3 deploy/docker/owner.py "$@"; exit;;
@@ -29,6 +30,10 @@ if [[ $1 == vault || -e .local/use-vault ]];then
 fi
 test -e .local/use-vault || test -n "${NEXUS_VAULT_AGENT_FILE:-${OPENAI_API_KEY:-}}" || { echo "需要 OpenAI 运行凭据";exit 1; }
 python3 deploy/docker/settings.py
+if [[ -e .local/state-ha ]];then
+  [[ $1 != seed ]] || exit 1
+  python3 deploy/state/config.py
+fi
 compose up -d --wait --wait-timeout 150 pod db vectors
 sql(){ compose exec -T "$1" psql -U nexus -d "$2" -XAtq -v ON_ERROR_STOP=1 -c "$3"; }
 idle="select (select count(*) from api_key where not revoked and expires>now())+(select count(*) from quality_job where state in ('queued','running'))+(select count(*) from batch_cipher where waiting>0 or worker is not null)"

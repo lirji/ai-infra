@@ -1,0 +1,32 @@
+#!/bin/bash
+# 切换前用真实客户端确认旧值复制、长连接重新发现及新主写入。探针键会自动过期。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ ! -e .local/state-ha && $(cat .local/budget/owner) == native ]]
+dc(){ docker compose -f deploy/docker/compose.yaml -f .local/docker-secrets/services.json "$@"; }
+r(){ dc exec -T sentinel1 sh -ec 'export REDISCLI_AUTH=$(cat /run/secrets/cache-password);exec redis-cli "$@"' sh "$@"; }
+[[ $(r -p 46481 sentinel get-master-addr-by-name nexus-cache|tail -1) == 46381 ]]
+. scripts/env.sh
+(cd gateway;GOOS=linux GOARCH="$(docker version -f '{{.Server.Arch}}')" CGO_ENABLED=0 GOMAXPROCS=2 go test -c -o ../.local/redis-check .)
+log=.local/cache-probe.log
+docker run --rm --network container:nexus-openai-pod-1 --read-only --cap-drop ALL \
+ -e NEXUS_SENTINEL_DRILL=1 -v "$PWD/.local/redis-check:/probe:ro" \
+ -v "$PWD/.local/docker-secrets/cache-password:/run/secrets/cache-password:ro" \
+ --entrypoint /probe nginx:1.27-alpine -test.v -test.run '^TestSentinelTransition$' >"$log" 2>&1 &
+pid=$!
+for _ in {1..40};do if grep -q REPLICA_SYNC "$log";then break;fi;sleep 1;done
+grep -q REPLICA_SYNC "$log"
+trap 'dc start cache1' EXIT
+dc stop cache1
+wait "$pid"
+dc start cache1
+trap - EXIT
+for _ in {1..45};do
+  if r -p 46381 info replication|grep -q 'master_link_status:up';then
+    r -p 46481 sentinel ckquorum nexus-cache
+    grep -E 'PASS|新主确认' "$log"
+    exit
+  fi
+  sleep 1
+done
+exit 1

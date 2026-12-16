@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+docker build -t nexus-local/patroni:16 deploy/ha
+docker build -t nexus-local/state-proxy:16 deploy/state
