@@ -16,5 +16,6 @@ python3 tests/scale_contract.py
 python3 tests/loop_contract.py
 python3 tests/soak_diagnostics.py
 python3 tests/availability.py
+python3 tests/edge_unavailable.py
 scripts/web-build
 docker run --rm --network none -v "$PWD/monitor:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules-test.yml

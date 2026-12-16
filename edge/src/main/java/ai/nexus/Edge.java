@@ -6,6 +6,13 @@ import org.springframework.cloud.gateway.route.builder.*;
 import org.springframework.context.annotation.*;
 import org.springframework.security.authentication.*;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import reactor.netty.http.client.HttpClient;
+import reactor.netty.http.client.PrematureCloseException;
+import reactor.netty.resources.ConnectionProvider;
+import reactor.util.retry.Retry;
+import java.time.Duration;
 
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.web.server.SecurityWebFilterChain;
@@ -23,12 +30,27 @@ public class Edge {
     @Bean RouteLocator routes(RouteLocatorBuilder b) {
         return b.routes().route("admin",r->r.path("/admin/v1/**").uri(control)).build();
     }
+    /** 身份检查的空闲连接先于上游代理淘汰。固定总连接数，禁止底层隐式叠加重试。 */
+    @Bean(destroyMethod="dispose")
+    ConnectionProvider identityPool(){
+        return ConnectionProvider.builder("identity").maxConnections(32).pendingAcquireMaxCount(64)
+            .maxIdleTime(Duration.ofSeconds(2)).build();
+    }
+    /** Basic 和会话共用连接，不共享认证头或认证结果。 */
+    @Bean WebClient identityClient(ConnectionProvider identityPool){
+        return WebClient.builder().baseUrl(control)
+            .clientConnector(new ReactorClientHttpConnector(HttpClient.create(identityPool).disableRetry(true))).build();
+    }
+    /** 只重试未收到响应的身份 GET，超时预算覆盖两次尝试，拒绝和业务写入不参与。 */
+    private static Retry identityRetry(){
+        return Retry.max(1).filter(e->e instanceof WebClientRequestException &&
+            e.getCause() instanceof PrematureCloseException);
+    }
     /** 边缘层只校验身份，不缓存租户权限。转发后控制面独立鉴权并按目标资源校验。 */
-    @Bean ReactiveAuthenticationManager accounts(){
-        var client=WebClient.create(control);
-        return auth->client.get().uri("/admin/v1/identity")
+    @Bean ReactiveAuthenticationManager accounts(WebClient identityClient){
+        return auth->identityClient.get().uri("/admin/v1/identity")
             .headers(headers->headers.setBasicAuth(auth.getName(),auth.getCredentials().toString()))
-            .retrieve().toBodilessEntity().timeout(java.time.Duration.ofSeconds(4))
+            .retrieve().toBodilessEntity().retryWhen(identityRetry()).timeout(Duration.ofSeconds(4))
             .<org.springframework.security.core.Authentication>map(ok->UsernamePasswordAuthenticationToken.authenticated(auth.getName(),null,java.util.List.of()))
             // 仅控制面明确拒绝身份时提示密码错误。连接失败、超时和服务故障保留可重试语义。
             .onErrorMap(e->e instanceof org.springframework.web.reactive.function.client.WebClientResponseException.Unauthorized
@@ -36,14 +58,14 @@ public class Edge {
                 :new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"身份服务暂时不可用"));
     }
-    @Bean SecurityWebFilterChain auth(ServerHttpSecurity h,ReactiveAuthenticationManager accounts) {
+    @Bean SecurityWebFilterChain auth(ServerHttpSecurity h,ReactiveAuthenticationManager accounts,WebClient identityClient) {
         // 企业令牌逐次交给控制面验证，业务请求继续转发原始令牌。
         // 刷新会话时只向内部身份接口转发与当前标签对应的 Cookie。
         var bearer=new org.springframework.security.web.server.authentication.AuthenticationWebFilter(
-            (ReactiveAuthenticationManager) auth->WebClient.create(control).get().uri("/admin/v1/identity")
+            (ReactiveAuthenticationManager) auth->identityClient.get().uri("/admin/v1/identity")
             .header("Authorization",auth.getCredentials().toString())
             .cookies(c->{if(auth.getDetails() instanceof org.springframework.http.HttpCookie cookie)
-                c.add(cookie.getName(),cookie.getValue());}).retrieve().toBodilessEntity().timeout(java.time.Duration.ofSeconds(4))
+                c.add(cookie.getName(),cookie.getValue());}).retrieve().toBodilessEntity().retryWhen(identityRetry()).timeout(Duration.ofSeconds(4))
             .<org.springframework.security.core.Authentication>map(ok->UsernamePasswordAuthenticationToken.authenticated("enterprise",null,java.util.List.of()))
             .onErrorMap(e->e instanceof org.springframework.web.reactive.function.client.WebClientResponseException.Unauthorized
                 ?new BadCredentialsException("身份校验失败")
