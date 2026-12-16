@@ -42,8 +42,10 @@ def summarize(rows, now):
     if min(now,end)-last>2:
         gaps+=1
     p95={k:sorted(v)[math.ceil(.95*len(v))-1] if v else None for k,v in latency.items()}
+    p99={k:sorted(v)[math.ceil(.99*len(v))-1] if v else None for k,v in latency.items()}
     complete=now>=end and last>=end-2
-    return dict(samples=total,counts=counts,p95_success_ms=p95,gaps=gaps,
+    return dict(samples=total,counts=counts,p95_success_ms=p95,p99_success_ms=p99,gaps=gaps,
+                window_start=first,window_end=end,last_sample=last,
                 incidents=len(incidents),recent=incidents[-10:],completed=complete,
                 passed=complete and not incidents and not gaps)
 
@@ -56,8 +58,9 @@ def read_report(path):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--watch",action="store_true")
+    parser.add_argument("--post-upgrade",action="store_true")
     args=parser.parse_args()
-    path=Path(".local/availability.jsonl")
+    path=Path(".local/post-upgrade.jsonl" if args.post_upgrade else ".local/availability.jsonl")
     if args.watch:
         # 与采样进程分开写文件，监控中途退出时仍会留下缺测证据。
         with path.open() as history:

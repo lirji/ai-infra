@@ -16,6 +16,7 @@ rows[3]["pulse"]["status"]="http_503"
 rows[4]["pulse"]["status"]="unsynced"
 rows[20]["ready"]["status"]="single"
 report=summarize(rows,31)
+assert report["p99_success_ms"] == {"ready":5,"pulse":15} and report["window_end"]==86400
 assert report["incidents"]==2 and not report["passed"]
 assert [x["recovery_seconds"] for x in report["recent"]]==[2,1]
 rows.pop(5)

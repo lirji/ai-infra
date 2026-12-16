@@ -1,4 +1,5 @@
 """独立秒级采样管理心跳和推理入口，不保存响应、认证头或项目明细。"""
+import argparse
 import base64
 import concurrent.futures
 import json
@@ -37,11 +38,11 @@ def probe(kind, header):
     return dict(status=status,ms=round((time.monotonic()-start)*1000))
 
 
-def run(seconds=86400):
+def run(seconds=86400, *, post_upgrade=False):
     os.umask(0o077)
     header={"Authorization":"Basic "+base64.b64encode(("team:"+os.environ.pop("TEAM_PASSWORD")).encode()).decode(),
             "X-Nexus":"console"}
-    path=Path(".local/availability.jsonl")
+    path=Path(".local/post-upgrade.jsonl" if post_upgrade else ".local/availability.jsonl")
     with path.open("x") as out, concurrent.futures.ThreadPoolExecutor(2) as pool:
         end=time.time()+seconds
         while time.time()<end:
@@ -56,4 +57,6 @@ def run(seconds=86400):
 
 
 if __name__=="__main__":
-    run()
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--post-upgrade",action="store_true",help="另建升级后验收窗口，不覆盖原始记录")
+    run(post_upgrade=parser.parse_args().post_upgrade)
