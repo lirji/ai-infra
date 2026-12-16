@@ -181,33 +181,30 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 		d.Reason = "unpriced"
 		return r, d
 	}
-	// 只有经济型提案可因负载退回强模型，保护复杂任务，禁止越过灰度桶。
-	if r.Preference == "LATENCY" && d.Reason == "economy" {
-		a, b := latency(r, c.Stream), latency(base, c.Stream)
-		if a > 0 && b > 0 && a != b {
-			d.Proposed = r.Model
-			if b < a {
-				d.Proposed = base.Model
-			}
-			d.Reason = "prefer_latency"
+	// 先按角色比较，再映射回版本。经济模型即使是稳定版也要接受相同的拥塞与延迟检查。
+	if d.Reason == "economy" {
+		cheap, full := r, base
+		if base.Model == economy {
+			cheap, full = base, r
 		}
-	}
-	if d.Reason == "economy" && d.Proposed == base.Model && (base.Price.Input >= r.Price.Input || base.Price.Output > r.Price.Output) {
-		d.Proposed = r.Model
-		d.Reason = "price"
-	}
-	if d.Reason == "economy" && d.Proposed == r.Model {
-		a, b := latency(r, c.Stream), latency(base, c.Stream)
-		switch {
-		case r.Price.Input >= base.Price.Input || r.Price.Output > base.Price.Output:
-			d.Proposed = base.Model
-			d.Reason = "price"
-		case congested(r) && !congested(base):
-			d.Proposed = base.Model
-			d.Reason = "pressure"
-		case r.Preference != "COST" && a > 0 && b > 0 && a > 2*b+500:
-			d.Proposed = base.Model
-			d.Reason = "latency"
+		a, b := latency(cheap, c.Stream), latency(full, c.Stream)
+		cheapBusy, fullBusy := congested(cheap), congested(full)
+		// 性能优化不能将请求改派到禁止的模型，也不改变质量优先和固定路由。
+		available := full.permitsModel() && !(c.Stream && full.NoStream) && (full.ContextLimit <= 0 || amount(c.Messages)+c.Max <= full.ContextLimit)
+		if available && !fullBusy {
+			switch {
+			case cheapBusy:
+				d.Proposed, d.Reason = full.Model, "pressure"
+			case r.Preference == "LATENCY" && a > 0 && b > 0 && a != b:
+				if b < a {
+					d.Proposed = full.Model
+				}
+				d.Reason = "prefer_latency"
+			case cheap.Price.Input >= full.Price.Input || cheap.Price.Output > full.Price.Output:
+				d.Proposed, d.Reason = full.Model, "price"
+			case r.Preference != "COST" && a > 0 && b > 0 && a > 2*b+500:
+				d.Proposed, d.Reason = full.Model, "latency"
+			}
 		}
 	}
 	if base.Model == d.Proposed {

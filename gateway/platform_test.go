@@ -100,3 +100,37 @@ func TestGuardedRouting(t *testing.T) {
 		t.Fatal("观察模式改写路由")
 	}
 }
+
+// 双向灰度中的稳定版与候选版都按模型角色判断，成本和流式样本不能相互干扰。
+func TestEconomyBaselineLatency(t *testing.T) {
+	r := Route{Project: 672, Provider: "openai", Model: "gpt-4.1", Stable: "gpt-4.1-mini", Revision: 17, Baseline: 16, Price: Rate{2000, 500, 8000}, BasePrice: Rate{400, 100, 1600}}
+	v := strategy{Version: 1, Gap: 2, Scores: map[string]float64{"日常问答": 0}}
+	c := Chat{Messages: []Message{{"user", "你好"}}}
+	defer func() {
+		history.Lock()
+		defer history.Unlock()
+		delete(history.data, modelKey(r, false))
+		delete(history.data, modelKey(r.stableRoute(), false))
+	}()
+	for range 3 {
+		observe(r, false, 300)
+		observe(r.stableRoute(), false, 2400)
+	}
+	if out, d := plan(v, r, c, true); out.Model != r.Model || d.Reason != "latency" {
+		t.Fatal(d)
+	}
+	r.Preference = "COST"
+	if out, _ := plan(v, r, c, true); out.Model != r.Stable {
+		t.Fatal("成本偏好失效")
+	}
+	r.Preference = "LATENCY"
+	r.Disabled = true
+	if out, _ := plan(v, r, c, true); out.Model != r.Stable {
+		t.Fatal("改派至禁用模型")
+	}
+	r.Disabled = false
+	c.Stream = true
+	if out, _ := plan(v, r, c, true); out.Model != r.Stable {
+		t.Fatal("非流式样本污染路由")
+	}
+}
