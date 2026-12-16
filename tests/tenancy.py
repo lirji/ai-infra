@@ -61,10 +61,13 @@ def verify_tenants(base):
     assert next(k for k in get(sub)["keys"] if k["id"]==temp["id"])["active"]
     time.sleep(max(0,(expiry-datetime.now(timezone.utc)).total_seconds())+.2)
     get(sub,status=403)
+    get(sub,"/pulse",status=403)
     assert not next(k for k in get(sub,login="leader")["keys"] if k["id"]==temp["id"])["active"]
     change("east",6,"REMOVE","leader",login="worker")
     change("east",7,"SUSPEND")
     get(east,status=403,login="leader")
+    get(east,"/pulse",status=403,login="admin")
+    get(east,"/pulse",status=403,login="leader")
     change("east",8,"ENABLE")
     assert all(not k["active"] for k in get(east,login="leader")["keys"])
     assert len(request("/tenancy/east")["events"])==9
@@ -93,12 +96,15 @@ def verify_tenants(base):
     future=(datetime.now(timezone.utc)+timedelta(days=1)).isoformat()
     change("east",11,"ASSIGN","leader",projects=[third,east],starts=future,**attrs)
     get(east,status=403)
+    get(east,"/pulse",status=403)
     change("east",12,"ASSIGN","leader",projects=[third,east],**attrs)
     change("east",13,"DELETE_ROLE","leader",409,role="C_AUDIT")
     scopes=request("/tenancy",login="worker")["projects"]
     assert {p["id"] for p in scopes}=={east,third}
     assert set(scopes[0]["permissions"])=={"WORKSPACE","MONITOR","KEYS","BILLING"}
     get(sub,status=403)
+    get(sub,"/pulse",status=403)
+    get(third,"/pulse")
     get(third,"/ops/billing")
     get(third,"/models",dict(provider="openai",model="gpt-4.1-mini"),403)
     issued=get(east,"/keys",dict(hours=720,label="上限"))
@@ -106,6 +112,7 @@ def verify_tenants(base):
     assert 0<(datetime.fromisoformat(item["expires"])-datetime.now(timezone.utc)).total_seconds()<=7201
     change("east",13,"ROLE","leader",**dict(custom,actions=["MONITOR"]))
     get(east,status=403)
+    get(third,"/pulse",status=403)
     get(third,"/ops/live")
     get(third,"/ops/billing",status=403)
     assert next(k for k in get(east,login="leader")["keys"] if k["id"]==issued["id"])["revoked"]

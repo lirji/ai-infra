@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.Store">
-  <select id="routes" resultType="map">
+  <sql id="gatewayRoutes">
     select r.project,d.provider,mp.context_limit as "contextLimit",not mp.enabled as disabled,
     not mp.streaming as "noStream",bp.context_limit as "baseLimit",not bp.enabled as "baseDisabled",
     not bp.streaming as "baseNoStream",coalesce(g.version,0) as "guardVersion",g.mode as "privacy",
@@ -22,14 +22,27 @@
     left join model_profile bp on bp.project=p.id and bp.deployment=b.id
     left join openai_text_rate a on d.provider='openai' and a.model=d.model
     left join openai_text_rate z on b.provider='openai' and z.model=b.model order by p.id
+  </sql>
+  <!-- 授权有效期以数据库开始执行语句时为准，查询延迟不能延长凭证租约。 -->
+  <select id="gatewaySnapshot" resultType="string" timeout="2">
+    select json_build_object(
+      'version',version,
+      'until',floor(extract(epoch from statement_timestamp()))::bigint+15,
+      'rules',coalesce((select json_agg(r) from (
+        select <include refid="ai.nexus.FleetMapper.fields"/>,p.tenant
+        from fleet f join project p on p.id=f.project
+      ) r),'[]'::json),
+      'routes',coalesce((select json_agg(r) from (<include refid="gatewayRoutes"/>) r),'[]'::json),
+      'keys',coalesce((select json_agg(k) from (
+        select id,project,label,expires,revoked,true as active,digest
+        from api_key where not revoked and expires>statement_timestamp() order by expires desc
+      ) k),'[]'::json)
+    )::text from policy
   </select>
+  <!-- 控制台列表不论传入什么项目编号都不能包含摘要。 -->
   <select id="keys" resultType="map">
-    select id,project,label,expires,revoked,<if test="p != 0">issued_by,</if>
-      (not revoked and expires>now()) active
-      <if test="p == 0">, digest</if>
-    from api_key where
-    <choose><when test="p == 0">not revoked and expires>now()</when><otherwise>project=#{p}</otherwise></choose>
-    order by expires desc
+    select id,project,label,expires,revoked,issued_by,(not revoked and expires>now()) active
+    from api_key where project=#{p} order by expires desc
   </select>
   <select id="models" resultType="map">select * from deployment where project=#{p} order by created desc</select>
   <select id="history" resultType="map">

@@ -17,7 +17,19 @@
   <select id="role" resultType="map"><include refid="projectRole"/></select>
   <select id="pulse" resultType="map" timeout="2">
     select scope.role,scope.actions,state.version,state.ack,state.seen
-    from (<include refid="projectRole"/>) scope cross join (
+    from (
+      <!-- 管理员仍校验项目和租户。成员视图已约束启用状态、项目集合和授权时段，避免重复关联。 -->
+      <choose>
+        <when test="login == 'admin'">
+          select 'PLATFORM' as role,null::text as actions
+          from project p join tenant t on t.code=p.tenant where p.id=#{p} and t.enabled
+        </when>
+        <otherwise>
+          select role,array_to_string(actions,',') actions from effective_member
+          where project=#{p} and login=#{login}
+        </otherwise>
+      </choose>
+    ) scope cross join (
       <choose>
         <when test="live"><include refid="ai.nexus.Store.clusterState"/></when>
         <otherwise>select version,ack,seen from policy</otherwise>

@@ -4,7 +4,6 @@ import java.util.*;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.security.*;
-import java.time.Instant;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,12 +17,13 @@ public class Api {
     private final Store db;
     private final FleetMapper fleet;
     private final TenantMapper tenants;
-    private final Timer pulseQuery,pulseOwner;
+    private final Timer pulseQuery,pulseOwner,snapshotQuery;
     /** 按固定阶段记录最近峰值，不使用项目、账号等高基数标签。 */
     public Api(Store db,FleetMapper fleet,TenantMapper tenants,MeterRegistry meters) {
         this.db=db; this.fleet=fleet;this.tenants=tenants;
         pulseQuery=meters.timer("nexus.pulse.query");
         pulseOwner=meters.timer("nexus.pulse.owner");
+        snapshotQuery=meters.timer("nexus.snapshot.query");
     }
 
     static void require(boolean ok,HttpStatus code) {
@@ -169,13 +169,14 @@ public class Api {
         return db.previous(p,idem);
     }
 
-    /** 全量一致性快照，以控制面时间为准，过期后不再受理请求。 */
-    @GetMapping("/internal/v1/snapshots/current")
-    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public Map<String,Object> snapshot(@RequestHeader("X-Service") String token,@RequestParam(defaultValue="false") boolean rollouts){
+    /** 全量一致性快照，以数据库语句开始时间为准，过期后不再受理请求。 */
+    @GetMapping(value="/internal/v1/snapshots/current",produces="application/json")
+    public String snapshot(@RequestHeader("X-Service") String token,@RequestParam(defaultValue="false") boolean rollouts){
         service(token);
-        return Map.of("version",db.policy().get("version"),"rules",fleet.policies(),"routes",db.routes(rollouts),"keys",db.keys(0),
-            "until",Instant.now().getEpochSecond()+15);
+        // 一条语句拥有同一 MVCC 快照，避免跨多次往返持有连接。禁止缓存密钥或延长快照有效期。
+        String snapshot=snapshotQuery.record(()->db.gatewaySnapshot(rollouts));
+        require(snapshot!=null,HttpStatus.SERVICE_UNAVAILABLE);
+        return snapshot;
     }
     /** 单网关版本回执。 */
     @PostMapping("/internal/v1/snapshots/acks")

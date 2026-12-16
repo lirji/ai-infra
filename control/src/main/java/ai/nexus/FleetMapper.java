@@ -7,7 +7,6 @@ import org.apache.ibatis.annotations.Mapper;
 @Mapper
 public interface FleetMapper {
     Map<String,Object> settings(int p);
-    List<Map<String,Object>> policies();
     int update(int p,String strategy,int a,int b,int c,int rpm,int tpm,int parallel,boolean strict,long generation,java.math.BigDecimal cap);
     Integer lock(int p);
     /** 命中仅占用一次分钟请求名额。 */

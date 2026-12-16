@@ -1,5 +1,9 @@
 """仅针对临时空库的本机控制面运行，禁止连接现有工作区。"""
 import base64
+import hashlib
+import time
+from datetime import datetime
+from budget import HEADERS
 import http.cookiejar
 import os
 import urllib.request
@@ -26,6 +30,27 @@ def intelligence(base):
         assert trend["previous"]==0 and not trend["discounts"]
     admin("/governance/trends?minutes=99",None,400)
     assert "slow" in admin("/governance/database") and not admin("/governance/flow")
+    # 验证新旧协议、成员实时授权、凭证撤销和版本更新均出自同一次读取。
+    url=base+"/internal/v1/snapshots/current"
+    check.call(url,headers={"X-Service":"invalid"},status=403)
+    assert check.call(url,headers=HEADERS)["keys"]==[]
+    check.manage("/pulse",p=1,status=403)
+    assert check.manage("/pulse",p=2)["policy"]["version"]==admin("/pulse")["policy"]["version"]
+    key=admin("/keys",dict(label="临时快照",hours=1))
+    assert "digest" not in admin("")["keys"][0]
+    for suffix in ("","?rollouts=true"):
+        before=time.time()
+        snapshot=check.call(url+suffix,headers=HEADERS)
+        assert snapshot["version"]==key["version"] and before+13<=snapshot["until"]<=time.time()+16
+        assert snapshot["rules"] and snapshot["routes"]
+        assert ("percent" in snapshot["routes"][0])==bool(suffix)
+        row,=snapshot["keys"]
+        assert row["id"]==key["id"] and row["digest"]==hashlib.sha256(key["secret"].encode()).hexdigest()
+        assert datetime.fromisoformat(row["expires"]).timestamp()>time.time()
+    admin("/keys/"+key["id"]+"/revoke",{})
+    fresh=check.call(url,headers=HEADERS)
+    assert not fresh["keys"] and fresh["version"]>key["version"]
+    print("快照兼容、鉴权、租约、撤销和策略版本通过")
     h=login(root)
     path=check.admin+"1/governance/sessions"
     one,=check.call(path,None,h)

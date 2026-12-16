@@ -12,7 +12,6 @@
      (select count(*) from reservation r where r.project=#{p} and r.used is null and not exists(select 1 from charge_review c where c.id=r.id and c.project=r.project) and (r.closed or r.started &lt; now()-interval '40 seconds')) unresolved
     from fleet left join openai_daily day using(project) where project=#{p}
   </select>
-  <select id="policies" resultType="map">select <include refid="fields"/>,p.tenant from fleet f join project p on p.id=f.project</select>
   <update id="update">
     update fleet set strategy=#{strategy}, weights=array[#{a},#{b},#{c}], rpm=#{rpm}, tpm=#{tpm},
     parallel=#{parallel},strict=#{strict},daily_usd=coalesce(#{cap},daily_usd),generation=generation+1 where project=#{p} and generation=#{generation}
