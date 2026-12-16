@@ -268,3 +268,13 @@ tests:
       - eval_time: 60s
         alertname: NexusBusDeadLetters
         exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_mapper_slow_seconds_count{job="java",statement="ai.nexus.Store.gatewaySnapshot"}'
+        values: '0 6 7 8 9'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: NexusSlowMapper
+        exp_alerts:
+          - exp_labels: {job: java, statement: ai.nexus.Store.gatewaySnapshot, severity: warning}
+            exp_annotations: {summary: "同一 Mapper 调用反复超过 250 毫秒，按 statement 核查连接等待、锁和执行计划"}

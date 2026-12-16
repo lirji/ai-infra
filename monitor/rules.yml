@@ -124,6 +124,11 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "运营事件投递超过一分钟未追平，检查控制面与数据库等待"}
+      - alert: NexusSlowMapper
+        expr: increase(nexus_mapper_slow_seconds_count{job="java"}[5m]) >= 5
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "同一 Mapper 调用反复超过 250 毫秒，按 statement 核查连接等待、锁和执行计划"}
       - alert: NexusControlPoolPressure
         expr: hikaricp_connections_pending{job="java"} > 0
         for: 1m
