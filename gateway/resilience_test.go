@@ -109,3 +109,39 @@ func TestHotPreheatIsolated(t *testing.T) {
 		}
 	}
 }
+
+// 隔离 Redis 验证等待者只消费持锁方提交的结果，未填充就解锁时禁止再次出站。
+func TestMergeWaitIsolated(t *testing.T) {
+	addr := os.Getenv("NEXUS_TEST_REDIS_ADDR")
+	if !strings.HasPrefix(addr, "127.0.0.1:") {
+		t.Skip()
+	}
+	prev, store := l2, vectors
+	l2 = redis.NewClient(&redis.Options{Addr: addr})
+	defer func() { l2.Close(); l2, vectors = prev, store }()
+	var secret [32]byte
+	rand.Read(secret[:])
+	block, _ := aes.NewCipher(secret[:])
+	box, _ := cipher.NewGCMWithRandomNonce(block)
+	vectors = &vectorStore{box: box}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, fill := range []bool{false, true} {
+		var k cacheKey
+		rand.Read(k[:])
+		_, source, unlock := coalesce(ctx, k, "owner")
+		if source != "" {
+			t.Fatal(source)
+		}
+		want := "busy"
+		if fill {
+			rememberShared(ctx, k, answer{Choices: []byte("[{}]"), Until: time.Now().Add(time.Minute)})
+			want = "merged"
+		}
+		unlock()
+		name := cacheName(k)
+		if _, got := waitShared(ctx, name, name+":flight"); got != want || ctx.Err() != nil {
+			t.Fatalf("got %s want %s", got, want)
+		}
+	}
+}

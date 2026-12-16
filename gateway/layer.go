@@ -45,6 +45,11 @@ func sharedAnswer(ctx context.Context, k cacheKey) (answer, bool) {
 		}
 		return answer{}, false
 	}
+	return decodeShared(name, b)
+}
+
+// 普通读取和合并等待共用密文校验与绝对过期时间。
+func decodeShared(name string, b []byte) (answer, bool) {
 	raw, e := vectors.box.Open(nil, nil, b, []byte(name))
 	var a answer
 	if e != nil || json.Unmarshal(raw, &a) != nil || !time.Now().Before(a.Until) {
@@ -76,7 +81,8 @@ func coalesce(ctx context.Context, k cacheKey, id string) (answer, string, func(
 	if a, ok := sharedAnswer(ctx, k); ok {
 		return a, "redis", noop
 	}
-	lock := cacheName(k) + ":flight"
+	name := cacheName(k)
+	lock := name + ":flight"
 	got, e := l2.SetNX(ctx, lock, id, 40*time.Second).Result()
 	if e != nil {
 		cacheFaults.Add(1)
@@ -95,23 +101,33 @@ func coalesce(ctx context.Context, k cacheKey, id string) (answer, string, func(
 		}
 		return answer{}, "", unlock
 	}
+	a, source := waitShared(ctx, name, lock)
+	return a, source, noop
+}
+
+// 等待已在生成的结果。未填充就解锁、超时或读取失败均拒绝再次生成。
+func waitShared(ctx context.Context, name, lock string) (answer, string) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return answer{}, "busy", noop
+			return answer{}, "busy"
 		case <-ticker.C:
-			if a, ok := sharedAnswer(ctx, k); ok {
-				merged.Add(1)
-				return a, "merged", noop
+			// 一次读取结果和占位，避免锁刚释放时重复往返。等待者绝不接管生成。
+			values, err := l2.MGet(ctx, name, lock).Result()
+			if err != nil {
+				cacheFaults.Add(1)
+				return answer{}, "busy"
 			}
-			if l2.Exists(ctx, lock).Val() == 0 {
-				if a, ok := sharedAnswer(ctx, k); ok {
+			if payload, ok := values[0].(string); ok {
+				if a, valid := decodeShared(name, []byte(payload)); valid {
 					merged.Add(1)
-					return a, "merged", noop
+					return a, "merged"
 				}
-				return answer{}, "busy", noop
+			}
+			if values[1] == nil {
+				return answer{}, "busy"
 			}
 		}
 	}
