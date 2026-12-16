@@ -117,6 +117,8 @@ Additional guides in Chinese cover [operations and recovery](docs/README.md), [d
 
 Run `python3 scripts/sandbox.py` for a focused gateway check. The full suite requires Python 3.10+ for `int.bit_count()`. After a full build, run [`scripts/ci`](scripts/ci) for Java, Go, Python, [console](nexus-console/) and Prometheus rule checks. [GitHub Actions](.github/workflows/verify.yml) runs the same checks on pull requests and pushes to `main`. It also supports manual runs.
 
+The database checks start temporary PostgreSQL instances to verify authorization snapshots, concurrent quotas and request receipts. Set `NEXUS_TEST_PG_BIN` to the directory containing `initdb` and `postgres`. Local runs report a skip if no distribution is detected and no path was specified. GitHub Actions requires these checks.
+
 Include the mode, reproduction steps and expected result in issues. For pull requests, describe the change and include test results. Remove keys, prompts and private logs before sharing.
 
 **License** · No repository-wide license is declared. Contact the maintainers before reusing or redistributing the code.

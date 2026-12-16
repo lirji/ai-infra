@@ -115,6 +115,8 @@ flowchart TD
 
 运行 `python3 scripts/sandbox.py` 检查网关。全套检查使用 Python 3.10+ 的 `int.bit_count()`。完成全量构建后，执行 [`scripts/ci`](scripts/ci) 检查 Java、Go、Python、[控制台](nexus-console/)和 Prometheus 规则。[GitHub Actions](.github/workflows/verify.yml) 在拉取请求和推送到 `main` 时执行同一套检查，也支持手动触发。
 
+隔离数据库测试会启动临时 PostgreSQL 实例，验证授权快照、并发配额及请求回执。可将 `NEXUS_TEST_PG_BIN` 指向含 `initdb` 和 `postgres` 的目录。本地未指定且未找到发行版时会提示跳过，GitHub Actions 要求此项通过。
+
 提交问题时请注明运行模式、复现步骤和预期结果。提交 PR 时说明改动并附测试结果。分享前请移除密钥、提示词和私有日志。
 
 **许可证** · 仓库尚未声明全项目许可证。复用或分发代码前请先向维护者确认授权。
