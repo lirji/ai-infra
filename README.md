@@ -63,3 +63,5 @@ scripts/nexus status
 
 
 [OpenAPI 文本推理子集](docs/openapi.yaml) · [本地运行手册](docs/RUNBOOK.md) · [验证结果](docs/RESULTS.md)
+
+- [架构升级、技术候选与控制台需求清单](docs/EVOLUTION.md)
