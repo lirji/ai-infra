@@ -61,7 +61,8 @@ const sources: Record<string, string> = {
   pgvector: "向量检索",
 };
 const reasons: Record<string, string> = {
-  quality: "正确率优先",
+  prefer_quality:"优先质量", prefer_latency:"优先延迟", pressure:"候选拥塞", price:"费用保护",
+  baseline_unscored:"题型未覆盖，保留强模型", quality: "正确率优先",
   complex: "复杂任务",
   economy: "成本优先",
   fixed: "固定版本",

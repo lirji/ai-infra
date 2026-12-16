@@ -334,7 +334,7 @@ function Pulse({ d, path }: { d: Row; path: string }) {
                 </Tag>
                 网关 {n.node} · v{n.version}
                 <p>
-                  共享执行槽 {n.workers}　队列 {n.queued}　待上报 {n.backlog}
+                  在线进程 {n.workers}　队列 {n.queued}　待上报 {n.backlog}
                 </p>
                 <div className="heat">{pointsAsLoad(d.patterns, n.node)}</div>
               </div>

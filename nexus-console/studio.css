@@ -1,0 +1,98 @@
+.studio {
+  min-width: 0;
+}
+.studio section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  align-items: stretch;
+}
+.studio section > button,
+.studio section > .ant-select {
+  align-self: flex-start;
+}
+.studio p {
+  line-height: 1.7;
+  color: #50637b;
+}
+.studio a {
+  color: #205ac2;
+}
+.studio .line,
+.studio .split,
+.studio .flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+}
+.studio .line {
+  justify-content: space-between;
+}
+.studio .split > * {
+  flex: 1 1 165px;
+  max-width: 100%;
+}
+.studio .ant-select {
+  min-width: 150px;
+  max-width: 100%;
+}
+.studio .ant-form {
+  max-width: 740px;
+}
+.studio .ant-form p {
+  margin-bottom: 14px;
+}
+.studio .ant-input-number {
+  width: 100%;
+}
+.studio .parameters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 16px;
+}
+.studio .parameters label {
+  display: grid;
+  gap: 7px;
+  color: #445674;
+}
+.studio .flow {
+  background: #f4f8ff;
+  padding: 16px;
+  border-radius: 9px;
+  color: #194eae;
+}
+.studio pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  background: #f2f6fb;
+  color: #243b5b;
+  padding: 16px;
+  border-radius: 8px;
+  margin: 0;
+}
+.studio .waterfall {
+  display: flex;
+  height: 9px;
+  background: #dbe3ef;
+  border-radius: 3px;
+  width: 160px;
+  overflow: hidden;
+  margin-bottom: 5px;
+}
+.studio .ant-table-wrapper {
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .studio section {
+    padding: 15px;
+  }
+  .studio .parameters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .studio .line > * {
+    max-width: 100%;
+  }
+}

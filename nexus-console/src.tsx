@@ -114,6 +114,8 @@ type Data = {
     ttft: number | null;
   };
 };
+import {centers,studioTabs,visible} from "./Catalog";
+const Studio=React.lazy(()=>import("./Studio"))
 const Operations=React.lazy(()=>import("./Operations"))
 const privateOps=["/billing","/incidents","/access"]
 const tabs = [
@@ -129,6 +131,7 @@ const tabs = [
   ["/cost", "成本分析", Wallet],
   ["/eval", "模型评测", ListChecks],
   ...platformTabs,
+  ...studioTabs,
   ["/billing","费用对账",Wallet],
   ["/incidents","告警处置",Activity],
   ["/access","组织与审计",KeyRound],
@@ -265,6 +268,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
     expand(false)
     const frame=requestAnimationFrame(()=>{
       const active=document.querySelector<HTMLElement>("nav a.active")
+      if(active&&window.innerWidth>900)active.scrollIntoView({block:"nearest"})
       if(active&&window.innerWidth<=900)active.parentElement?.scrollTo({left:Math.max(0,active.offsetLeft-window.innerWidth/3)})
     })
     return ()=>cancelAnimationFrame(frame)
@@ -433,12 +437,13 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
         <div className="caption">推理平台</div>
         <button className="expandNav" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?"收起":"全部功能"}</button>
         <nav className={expanded?"expanded":""}>
-          {tabs.filter(([to])=>to==="/keys"?canIssue:privateOps.includes(to)?data.live&&allowed(to):data.live ? to!=="/lab" && (platform || !["/nodes","/prompts"].includes(to)) : !platformTabs.some(t=>t[0]===to)).map(([to, label, Icon]) => (
-            <NavLink key={to} to={to}>
-              <Icon size={18} />
-              {label}
-            </NavLink>
-          ))}
+          {centers.map(([group,paths])=>{
+            const entries=paths.flatMap(url=>tabs.filter(([to])=>to===url&&visible(to,platform,data.live,canIssue,allowed("/billing"))))
+            return entries.length?<React.Fragment key={group}>
+              <span className="navGroup">{group}</span>
+              {entries.map(([to,label,Icon])=><NavLink key={to} to={to}><Icon size={18}/>{label}</NavLink>)}
+            </React.Fragment>:null
+          })}
         </nav>
         <div className="bottom">
           <span>LOCAL · LAB</span>
@@ -495,6 +500,9 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
           {q.isError && (
             <Alert message="更新失败，正在显示上次结果" type="warning" />
           )}
+          {studioTabs.some(t=>t[0]===path)&&(visible(path,platform,data.live,canIssue,allowed("/billing"))?
+            <React.Suspense fallback={<Spin/>}><Studio key={base+path} path={path} base={base} auth={auth} project={data}/></React.Suspense>:
+            <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
           {data.live && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}><Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/></React.Suspense>}
           {data.live && platformTabs.some(t=>t[0]===path) && <Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/>}
           {["/health","/cost","/eval"].includes(path) && <Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/>}
@@ -795,7 +803,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
                 <Select
                   onChange={setProvider}
                   options={(p !== 2
-                    ? (data.live ? ["openai"] : ["mock", "openai", "bailian", "ollama", "vllm", "sglang"])
+                    ? (data.live ? ["openai"] : ["mock", "openai", "bailian", "deepseek", "gemini", "anthropic", "ollama", "vllm", "sglang"])
                     : ["mock"]
                   ).map((value) => ({ value }))}
                 />
@@ -813,6 +821,8 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
                         ? /^mock-[a-z0-9-]{1,40}$/
                         : provider === "openai"
                           ? /^gpt-4\.1(-mini)?$/
+                          : ["deepseek","gemini","anthropic"].includes(provider)
+                            ? /^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/
                           : provider === "ollama"
                             ? /^qwen3:8b$/
                             : provider === "bailian"
@@ -828,7 +838,9 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
                       ? "mock-demo"
                       : provider === "openai"
                         ? "gpt-4.1-mini 或 gpt-4.1"
-                        : provider === "ollama"
+                        : ["deepseek","gemini","anthropic"].includes(provider)
+                            ? "与渠道环境配置一致的模型 ID"
+                          : provider === "ollama"
                           ? "qwen3:8b"
                           : provider === "bailian"
                             ? "qwen-plus"
@@ -868,7 +880,8 @@ function Chat({
   ready: boolean;
   refresh: () => void;
 }) {
-  const [mode, setMode] = useState("流式");
+  const singleOnly=["deepseek","gemini","anthropic"].includes(route.provider)
+  const [mode, setMode] = useState(singleOnly?"单次":"流式");
   const [auto, setAuto] = useState(false);
   const [scalar,setScalar]=useState(false);
   const [multi,setMulti]=useState(false);
@@ -922,7 +935,7 @@ function Chat({
         body: JSON.stringify({
           model: "nexus-chat",
           stream: mode === "流式",
-          max_tokens: scalar?384:live ? 1024 : ["openai", "bailian"].includes(route.provider) ? 32 : 128,
+          max_tokens: scalar?384:live ? 1024 : ["openai", "bailian","deepseek","gemini","anthropic"].includes(route.provider) ? 32 : 128,
           messages,
         }),
       });
@@ -1018,7 +1031,7 @@ function Chat({
         <Segmented
           disabled={busy}
           options={[
-            "流式",
+            ...(singleOnly?[]:["流式"]),
             "单次",
             ...(route.provider === "mock" || route.provider === "openai"
               ? ["批量"]
