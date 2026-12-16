@@ -17,7 +17,7 @@ def fetch(url,timeout):
         return json.load(response)
 
 
-def docker_sample(diagnostics=None):
+def docker_sample(diagnostics=None,control_ha=False):
     """各阶段独立采样，入口失败也保留双节点指标。只记录错误分类，不记响应体。"""
     diag={} if diagnostics is None else diagnostics
     diag.clear()
@@ -65,6 +65,19 @@ def docker_sample(diagnostics=None):
     a,b=reports.values()
     if not a.get("policy",0)==b.get("policy",0)>0:issues.append("policy")
     if "budget_owner" not in a or a["budget_owner"]!=b.get("budget_owner"):issues.append("owner")
+    if control_ha:
+        # 只采集两台控制面自己的池指标，防止路由入口成功掩盖单副本故障。
+        controls=diag["controls"]={f"127.0.0.1:{port}":{} for port in (19134,19135)}
+        for row in query("controls",'{job="java",__name__=~"up|hikaricp_connections_(pending|timeout_total)|nexus_relay_last_success_seconds"}'):
+            metric=row["metric"]
+            node=metric["instance"]
+            if node in controls:
+                controls[node][metric["__name__"]]=float(row["value"][1])
+        for node,m in controls.items():
+            if m.get("up")!=1:issues.append(node+":down")
+            if not -2<=time.time()-m.get("nexus_relay_last_success_seconds",0)<30:issues.append(node+":stale")
+            if m.get("hikaricp_connections_timeout_total")!=0:issues.append(node+":pool_timeout")
+            if not 0<=m.get("hikaricp_connections_pending",-1):issues.append(node+":pool_missing")
     return reports,not issues
 
 if __name__=="__main__":
@@ -73,14 +86,20 @@ if __name__=="__main__":
     parser.add_argument("--interval",type=int,default=30)
     parser.add_argument("--docker",action="store_true")
     parser.add_argument("--resume",action="store_true")
+    parser.add_argument("--control-ha",action="store_true")
     a=parser.parse_args()
+    if a.control_ha and not a.docker:parser.error("双控制面需要 --docker")
     output=Path(".local/docker-soak.jsonl" if a.docker else ".local/soak.jsonl")
+    if a.control_ha:
+        output=Path(".local/control-ha-soak.jsonl")
     if a.docker:
         lock=output.with_suffix(".lock").open("a")
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if a.control_ha and output.exists() and not a.resume:parser.error("请先归档上轮结果或显式 --resume")
     if a.minutes<=0 or a.interval<2:parser.error("指定正时长及至少两秒间隔")
     end=time.monotonic()+60*a.minutes
     bad=total=0
+    last=time.time()
     if a.resume:
         if not a.docker:parser.error("仅 Docker 采样支持续跑")
         with output.open() as history:
@@ -89,17 +108,26 @@ if __name__=="__main__":
                 if total==0:
                     elapsed=time.time()-datetime.fromisoformat(previous["time"]).timestamp()
                     end-=elapsed
+                last=datetime.fromisoformat(previous["time"]).timestamp()
                 total+=1
                 bad+=int(not previous["ok"])
     while time.monotonic()<end:
         diag={}
-        try:rows,ok=docker_sample(diag) if a.docker else sample()
+        try:rows,ok=docker_sample(diag,a.control_ha) if a.docker else sample()
         except (OSError,ValueError,KeyError,TypeError,IndexError) as exc:
             rows,ok=[],False
             diag["issues"]=["sample:"+type(exc).__name__]
+        now=time.time()
+        if a.control_ha and not 0<=now-last<=a.interval*1.5:
+            diag["issues"].append("sampling_gap")
+            ok=False
+        last=now
         with output.open("a") as f:
             f.write(json.dumps(dict(time=datetime.now(timezone.utc).isoformat(),nodes=rows,ok=ok,**diag))+"\n")
         bad+=int(not ok);total+=1
         time.sleep(max(0,min(a.interval,end-time.monotonic())))
+    if a.control_ha and (not total or time.time()-last>a.interval*1.5):
+        print("采样尾部缺失")
+        bad+=1
     print("samples",total,"degraded",bad)
     raise SystemExit(int(bad>0))

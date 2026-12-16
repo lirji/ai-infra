@@ -26,6 +26,18 @@ def exercise():
         data.pop("nexus_budget_owner")
         soak.docker_sample(diag)
         assert "owner" in diag["issues"]
+    data["nexus_budget_owner"]=0
+    def dual(url,timeout):
+        if url.endswith("/ready"):return 2
+        if "hikaricp" not in url:return query(url,timeout)
+        metrics={"up":1,"nexus_relay_last_success_seconds":soak.time.time(),
+                 "hikaricp_connections_pending":0,"hikaricp_connections_timeout_total":1}
+        return {"data":{"result":[dict(metric={"instance":"127.0.0.1:19134","__name__":key},
+                                       value=[0,str(value)]) for key,value in metrics.items()]}}
+    with patch.object(soak,"fetch",dual):
+        assert not soak.docker_sample(diag,True)[1]
+        assert "127.0.0.1:19134:pool_timeout" in diag["issues"]
+        assert "127.0.0.1:19135:down" in diag["issues"]
     with patch.object(soak,"fetch",side_effect=TimeoutError):
         assert not soak.docker_sample(diag)[1]
         assert all(s+":TimeoutError" in diag["issues"] for s in ("ready","metrics","freshness"))
