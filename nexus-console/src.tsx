@@ -143,7 +143,7 @@ const tabs = [
   ["/access","组织与审计",KeyRound],
 ] as const;
 const client = new QueryClient({
-  defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  defaultOptions: { queries: { retry: false, gcTime: 0, networkMode: "always" } },
 });
 const http = axios.create({ timeout: 6000, headers: { "X-Nexus": "console" } });
 const stamp = (s: string) =>
@@ -169,7 +169,21 @@ function restoreSession(){
   const id=sessionStorage.getItem(sessionKey)||""
   return /^[a-f0-9]{48}$/.test(id)?"Nexus "+id:""
 }
+// 网络中断或组件下载异常时，始终提供可操作的返回路径。
+function LoadingPage({label,logout}:{label:string;logout:()=>void}){
+  const [slow,setSlow]=useState(false)
+  useEffect(()=>{
+    const timer=window.setTimeout(()=>setSlow(true),3000)
+    return ()=>clearTimeout(timer)
+  },[])
+  return <main className="center"><Space direction="vertical" align="center" size="middle" role="status">
+    {slow?<Alert type="warning" message={label+"耗时较长"} description="服务响应较慢，可继续等待或重新加载。"/>:<><Spin/> {label}…</>}
+    {slow&&<Space><Button type="primary" onClick={()=>location.reload()}>重新加载</Button><Button onClick={logout}>退出登录</Button></Space>}
+  </Space></main>
+}
 function Root() {
+  const [initialIdentity,seed]=useState<Identity>()
+
   const [auth,setAuth]=useState(restoreSession)
   const [p,project]=useState(()=>Number(sessionStorage.getItem(projectKey))||1)
   const [busy, loading] = useState(false),
@@ -179,13 +193,17 @@ function Root() {
     sessionStorage.removeItem(sessionKey)
     sessionStorage.removeItem(projectKey)
     client.clear()
+    seed(undefined)
     setAuth("")
     if(previous)void http.delete("/admin/v1/session",{headers:{Authorization:previous}})
       .catch(e=>{if(e.response?.status!==401)report("本页已退出，服务端会话撤销未确认")})
   }
   const membership=useQuery({
     queryKey:["identity",auth],enabled:!!auth,
-    retry:(attempt,e)=>attempt<2&&axios.isAxiosError(e)&&![401,403].includes(e.response?.status||0),
+    // 首次登录刚获取过相同身份。刷新后内存种子消失，必须重新核验。
+    initialData:auth?initialIdentity:undefined,staleTime:5000,refetchOnMount:false,
+    retryDelay:500,
+    retry:(attempt,e)=>attempt<1&&axios.isAxiosError(e)&&![401,403].includes(e.response?.status||0),
     refetchInterval:8000,
     queryFn:async({signal})=>(await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:auth},signal})).data
   })
@@ -208,6 +226,7 @@ function Root() {
       if(!/^[a-f0-9]{48}$/.test(id))throw Error("会话创建失败")
       sessionStorage.setItem(sessionKey,id)
       sessionStorage.setItem(projectKey,String(first.id))
+      seed(data)
       project(first.id)
       setAuth("Nexus "+id)
   }
@@ -270,7 +289,7 @@ function Root() {
     <Space><Button onClick={()=>membership.refetch()} loading={membership.isFetching}>重试</Button>
       <Button onClick={logout}>退出登录</Button></Space>
   </section></main>
-  if(!current||!scope||denied)return <Spin/>
+  if(!current||!scope||denied)return <LoadingPage label="正在验证登录状态" logout={logout}/>
   const selector=<>
     <Select aria-label="切换项目" value={p} style={{width:185}}
       onChange={id=>{client.removeQueries({predicate:q=>q.queryKey[0]!=="identity"});window.location.hash="#/";sessionStorage.setItem(projectKey,String(id));project(id)}}
@@ -330,7 +349,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
           params: { page: offset, trace: trace || undefined },
         })
       ).data,
-    refetchInterval: detailed ? 4000 : 60000,
+    refetchInterval: detailed ? 10000 : 60000,
   });
   // 明细页沿用短周期刷新。其他路由只查策略，在策略更新时重新同步完整数据。
   const pulse = useQuery({
@@ -367,20 +386,17 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
       setBusy(false);
     }
   }
-  if (!data || (axios.isAxiosError(pulse.error)&&pulse.error.response?.status===403) || (axios.isAxiosError(q.error)&&q.error.response?.status===403))
-    return (
-      <div className="center">
-        {q.isError ? (
-          <Alert
-            type="error"
-            message="工作区不可用"
-            action={<Button onClick={logout}>重新登录</Button>}
-          />
-        ) : (
-          <Spin />
-        )}
-      </div>
-    );
+  const denied=[q.error,pulse.error].some(e=>axios.isAxiosError(e)&&[401,403].includes(e.response?.status||0))
+  if(denied||(!data&&q.isError))return <div className="center">
+    <Alert type={denied?"error":"warning"}
+      message={denied?"当前登录或项目授权已失效":"工作区数据暂时无法加载"}
+      description={denied?"请重新登录或联系管理员确认项目权限。":"检查管理服务后重试，无需重新登录。"}
+      action={<Space>
+        {!denied&&<Button type="primary" loading={q.isFetching} onClick={()=>q.refetch()}>重试</Button>}
+        <Button onClick={logout}>{denied?"重新登录":"退出登录"}</Button>
+      </Space>}/>
+  </div>
+  if(!data)return <LoadingPage label="正在加载项目" logout={logout}/>
   const { totals: t, history, models, keys, usage } = data;
   const policy = pulse.data && !pulse.isError && pulse.dataUpdatedAt > q.dataUpdatedAt &&
     pulse.data.policy.version >= data.policy.version ? pulse.data.policy : data.policy;

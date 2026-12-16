@@ -77,6 +77,7 @@ services:
     command: ["redis-server","/run/secrets/redis"]
     mem_limit: 160m
   control:
+    cpu_shares: 3072
     <<: *java
     volumes: ["../../.local/budget:/budget:ro"]
     command: ["-Xmx256m","-jar","control.jar"]
@@ -89,6 +90,7 @@ services:
       timeout: 4s
       retries: 20
   edge:
+    cpu_shares: 3072
     <<: *java
     command: ["-Xmx192m","-jar","edge.jar"]
     healthcheck:
@@ -96,6 +98,7 @@ services:
       interval: 10s
       retries: 12
   gateway:
+    cpu_shares: 3072
     <<: *gateway
     volumes: ["keys:/keys:ro","../../.local/budget:/budget:ro","dispatch:/app/.local/events"]
     healthcheck:
@@ -103,6 +106,7 @@ services:
       interval: 10s
       retries: 12
   peer:
+    cpu_shares: 3072
     <<: *gateway
     environment: {NEXUS_SECONDARY: "1"}
     volumes: ["keys:/keys:ro","../../.local/budget:/budget:ro","secondary:/app/.local/secondary"]
@@ -111,6 +115,7 @@ services:
       interval: 10s
       retries: 12
   ingress:
+    cpu_shares: 3072
     <<: *app
     image: nexus-local/gateway:current
     command: [ingress]
@@ -125,6 +130,7 @@ services:
     <<: *worker
     command: [worker,node-2]
   web:
+    cpu_shares: 3072
     <<: *app
     image: nexus-local/web:current
     healthcheck:
