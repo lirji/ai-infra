@@ -25,7 +25,12 @@ def verify_tenants(base):
     change("west",1,"ASSIGN",login="worker",role="FINANCE")
     change("east",3,"REMOVE","leader",409,login="worker")
     change("east",4,"SUSPEND","leader",403)
-    assert request("/tenancy/east",login="leader")["scope"]["version"]==4
+    detail=request("/tenancy/east",login="leader")
+    assert detail["scope"]["version"]==4
+    assert detail["projects"]==[{"id":east,"name":"主项目"},{"id":sub,"name":"子项目"}]
+    assert detail["builtins"]["OPERATOR"]==["KEYS","MONITOR","WORKSPACE"]
+    assert detail["builtins"]["FINANCE"]==["BILLING"]
+    assert "MEMBERS" in detail["builtins"]["OWNER"]
     request("/tenancy/west",status=403,login="leader")
     request("/tenancy/east",status=403,login="worker")
     def get(p,path="",body=None,status=200,login="worker"):

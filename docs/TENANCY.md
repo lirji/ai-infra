@@ -72,7 +72,7 @@ RBAC 决定动作集合。ABAC 从数据库读取租户状态、项目所属租�
 管理端使用本地 HTTP Basic 或企业 Bearer 令牌，写操作须附带 X-Nexus=console。仅在本机回环环境使用，跨主机部署前需配置加密传输与企业身份源。边缘和控制面分别验证身份。角色和项目归属由控制面查库，客户端声明的租户、角色不参与授权。
 
 - GET /admin/v1/tenancy 返回账号、平台身份和可见项目及权限。停用的租户仅平台管理员可管理。
-- GET /admin/v1/tenancy/{code} 返回租户版本、成员和最近 100 条审计记录。
+- GET /admin/v1/tenancy/{code} 返回同一版本的租户信息、项目清单（projects）、内置角色动作（builtins）、自定义角色、成员和最近 100 条审计记录。控制台按账号、角色或项目筛选成员，按浏览器时间标记授权时段。角色动作描述授权范围，实际访问仍由服务端校验租户状态、项目和时间。
 - POST /admin/v1/tenancy 使用 code、title、project、budget 开通租户。新项目启用真实 OpenAI GPT-4.1、独立日预算和限流。向量嵌入、自动摘要与长期记忆目前仍限定在研发项目 1。
 - POST /admin/v1/tenancy/{code} 传 version 和 action。PROJECT 需要 name、budget。CREATE 和 ASSIGN 需要 login、role，可传 project 数字和 expires UTC 时间。REMOVE 指定 login。SUSPEND、ENABLE 修改状态。冲突返回 409，重新读取并核对后再提交。
 - 控制面写操作先锁租户，再检查授权。密钥变更经网关策略同步生效，请核对网关已同步后再验证旧密钥。已开始的请求不会被追溯取消。控制台每 8 秒复查身份，失去当前项目访问权会清理本地查询缓存并退出。

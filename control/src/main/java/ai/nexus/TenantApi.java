@@ -58,17 +58,29 @@ public class TenantApi {
         return value!=null&&!value.isBlank()&&value.length()<=limit&&value.chars().noneMatch(Character::isISOControl);
     }
 
-    private Map<String,Object> managed(Principal user,String code){
-        return tenants.scopes(user.getName()).stream().filter(x->code.equals(x.get("tenant"))&&
-          Set.of("PLATFORM","OWNER").contains(x.get("role"))).findFirst()
-          .orElseThrow(()->new org.springframework.web.server.ResponseStatusException(FORBIDDEN));
+    /** 管理预览和写入校验共享可分配角色，保留历史维护角色供查询。 */
+    private static final List<String> ASSIGNABLE = List.of("VIEWER","FINANCE","OPERATOR","OWNER");
+
+    private List<Map<String,Object>> managed(Principal user,String code){
+        var projects=tenants.scopes(user.getName()).stream().filter(x->code.equals(x.get("tenant"))&&
+          Set.of("PLATFORM","OWNER").contains(x.get("role"))).toList();
+        Api.require(!projects.isEmpty(),FORBIDDEN);
+        return projects;
     }
 
+    /** 角色能力独立于成员生效时间，项目与版本取自同一事务快照。 */
     @GetMapping("/tenancy/{code}")
     @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String,Object> detail(Principal user,@PathVariable String code){
-        var scope=managed(user,code);
-        return Map.of("scope",scope,"members",tenants.members(code),"roles",tenants.roles(code),"enterprise",Enterprise.enabled(),"events",tenants.events(code));
+        var projects=managed(user,code);
+        var scope=projects.getFirst();
+        var builtins=new LinkedHashMap<String,List<String>>();
+        for(String role:ASSIGNABLE)
+            builtins.put(role,permissions(Map.of("role",role)).stream().sorted().toList());
+        builtins.put("MAINTAINER",permissions(Map.of("role","MAINTAINER")).stream().sorted().toList());
+        return Map.of("scope",scope,"builtins",builtins,
+            "projects",projects.stream().map(p->Map.of("id",p.get("id"),"name",p.get("name"))).toList(),
+            "members",tenants.members(code),"roles",tenants.roles(code),"enterprise",Enterprise.enabled(),"events",tenants.events(code));
     }
 
     public record Provision(String code,String title,String project,BigDecimal budget){}
@@ -122,7 +134,7 @@ public class TenantApi {
     public Map<String,Object> change(Principal user,@PathVariable String code,@RequestBody Grant g){
         String actor=user.getName();
         boolean root="admin".equals(actor);
-        var scope=managed(user,code);
+        var scope=managed(user,code).getFirst();
         int p=((Number)scope.get("id")).intValue();
         Api.require(g.action!=null,BAD_REQUEST);
         Api.require(((Number)scope.get("version")).longValue()==g.version,CONFLICT);
@@ -165,7 +177,7 @@ public class TenantApi {
                 if("REMOVE".equals(action)){
                     Api.require(tenants.remove(code,g.login)==1,CONFLICT);
                 }else{
-                    Api.require(g.role!=null&&(Set.of("OWNER","OPERATOR","VIEWER","FINANCE").contains(g.role)||tenants.roles(code).stream().anyMatch(x->g.role.equals(x.get("code")))),BAD_REQUEST);
+                    Api.require(g.role!=null&&(ASSIGNABLE.contains(g.role)||tenants.roles(code).stream().anyMatch(x->g.role.equals(x.get("code")))),BAD_REQUEST);
                     Api.require(!"OWNER".equals(g.role)||(g.project==null&&g.projects==null&&g.starts==null&&g.expires==null),BAD_REQUEST);
                     Api.require(g.expires==null||g.expires.isAfter(Instant.now()),BAD_REQUEST);
                     Api.require(g.starts==null||g.expires==null||g.expires.isAfter(g.starts),BAD_REQUEST);
