@@ -115,3 +115,8 @@
 .studio .runtime-health small,
 .studio .sample-time { color: #50637b; font-size: 13px; }
 .studio .sample-time { display: flex; align-items: center; gap: 12px; }
+.studio .cockpit strong { font-size: 25px; color: #184da2; font-variant-numeric: tabular-nums; }
+.studio .cockpit strong.fault { color: #b42318; }
+.studio .cockpit article, .studio .cockpit small { color: #50637b; }
+.studio .evidence details { border-top: 1px solid #dce5f0; padding-top: 12px; overflow-wrap: anywhere; }
+.studio .evidence summary { cursor: pointer; line-height: 1.8; }

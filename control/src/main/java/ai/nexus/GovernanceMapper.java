@@ -5,6 +5,10 @@ import org.apache.ibatis.annotations.Mapper;
 /** 存储跨网关共享的准入记录和项目内不可变的工作室版本。 */
 @Mapper
 public interface GovernanceMapper {
+    /** 全平台近十五分钟汇总，仅管理员可读。 */
+    Map<String,Object> cockpit();
+    /** 关联同一项目、同一请求的决策与链路，变更仅提供时间线索。 */
+    List<Map<String,Object>> evidence(int p);
     Map<String,Object> guard(int p);
     int save(int p,GovernanceApi.Guard g);
     int event(int p,String request,String kind,String action);

@@ -76,6 +76,40 @@
  where s.project=#{p} and s.billed>=date_trunc('month',now() at time zone 'UTC')::date-interval '5 months'
  group by 1,2,3 order by 1 desc,5 desc nulls last limit 300
  </select>
+ <!-- 复用项目时间索引，按已落库的决策计数，不把无流量当作全成功。 -->
+ <select id="cockpit" resultType="map" timeout="2">
+ select statement_timestamp() sampled, count(distinct project) projects, count(*) calls,
+ count(*) filter(where status>=500) errors, count(*) filter(where status=429) limited,
+ percentile_disc(0.95) within group(order by duration) filter(where status between 200 and 299) p95,
+ count(*) filter(where source in ('memory','redis','pgvector','merged')) hits,
+ count(*) filter(where source='pgvector') vectors,
+ count(*) filter(where quarantined or rejected_by is not null) blocked,
+ coalesce(sum(saved),0)/1000000000.0 saved
+ from project p cross join lateral (
+ select project,status,duration,source,quarantined,rejected_by,saved
+ from decision_log where project=p.id and created>=statement_timestamp()-interval '15 minutes'
+ and created &lt;= statement_timestamp() offset 0) recent
+ </select>
+ <select id="evidence" resultType="map" timeout="2">
+ with recent as (
+ select id,project,node,status,policy,created,reason,duration,trace
+ from decision_log where project=#{p} and created>=now()-interval '24 hours'
+ and (status>=400 or duration>=1000) order by created desc,id limit 20)
+ select r.id::text request,r.node,r.status,r.policy,r.created,r.reason,r.duration,
+ coalesce(nullif(u.trace_id,''),r.trace) trace_id,u.upstream_status,u.queue_ms,u.admission_ms,u.header_ms,
+ a.action,a.created changed,a.version,
+ case when u.upstream_status>=400 then 'upstream'
+ when r.status=429 then 'limit'
+ when r.status in (401,403) then 'access'
+ when u.queue_ms>0 and u.queue_ms*2>=r.duration then 'queue'
+ when u.admission_ms>0 and u.admission_ms*2>=r.duration then 'admission'
+ when u.header_ms>0 and u.header_ms*2>=r.duration then 'header'
+ else 'unknown' end signal
+ from recent r left join usage_record u using(project,id)
+ left join lateral (select action,created,version from audit where project=r.project
+ and created between r.created-interval '5 minutes' and r.created order by created desc,version desc limit 1)a on true
+ order by r.created desc,r.id
+ </select>
  <select id="failures" resultType="map">
  select node,model,status,reason,policy,count(*) calls,min(created) first_seen,max(created) last_seen,
  count(distinct category) categories from decision_log where project=#{p} and status>=400 and created>=now()-interval '7 days'

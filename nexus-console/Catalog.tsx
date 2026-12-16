@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { platformTabs } from "./Platform";
 export const centers = [
-  ["运行总览", ["/", "/topology", "/reliability"]],
+  ["运行总览", ["/", "/cockpit", "/topology", "/reliability"]],
   ["模型中心", ["/models", "/catalog", "/profiles"]],
   ["网关管理", ["/channels", "/fleet", "/nodes", "/tickets"]],
   ["智能路由", ["/routing", "/simulate"]],
@@ -48,6 +48,7 @@ export const evolutionTabs = [
   ["/sdk", "SDK 下载", Terminal],
 ] as const;
 export const studioTabs = [
+  ["/cockpit", "全局实时驾驶舱", ChartNoAxesCombined],
   ["/topology", "依赖拓扑", Network],
   ["/catalog", "模型对比", Boxes],
   ["/channels", "渠道与限流", Layers],

@@ -18,6 +18,7 @@ try {
     await page.locator('[data-area="live"]').waitFor();
     for (const key of [
       "profiles",
+      "cockpit",
       "topology",
       "diagnosis",
       "tickets",
@@ -59,18 +60,31 @@ try {
             .waitFor();
       } else {
         const panel = page.locator(
-          ["developer","topology","diagnosis"].includes(key)
+          ["developer","cockpit","topology","diagnosis"].includes(key)
             ? `[data-studio="/${key}"]`
             : '[data-evolution="/' + key + '"]',
         );
         await panel.locator("section h2").first().waitFor();
-        if (["topology","diagnosis"].includes(key)) {
+        if (["cockpit","topology","diagnosis"].includes(key)) {
           const live = panel.getByRole("region", { name: "实时性能诊断" });
           await live.getByText("网关 A", {exact:true}).waitFor();
           assert.equal(await live.locator("meter").count(),4);
           const update = page.waitForResponse(r=>r.url().endsWith("/runtime-health") && r.ok());
           await live.getByRole("button",{name:"刷新采样"}).click();
           await update;
+        }
+        if (key === "cockpit") {
+          const next = page.waitForResponse(r=>r.url().endsWith("/governance/cockpit") && r.ok());
+          await panel.getByText("刷新业务数据").click();
+          await next;
+        }
+        if (key === "diagnosis") {
+          await panel.getByText("当前项目 · 故障线索").waitFor();
+          const first = panel.locator("details").first();
+          if (await first.count()) {
+            await first.locator("summary").click();
+            await first.getByText(/请求编号/).waitFor();
+          }
         }
         if (key === "profiles")
           await panel.getByText("gpt-4.1", { exact: true }).first().waitFor();

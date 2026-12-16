@@ -1,3 +1,4 @@
+import { Cockpit, Diagnosis } from "./Cockpit";
 import RuntimeHealth from "./RuntimeHealth";
 import { localEndpoint } from "./endpoints";
 import { useState } from "react";
@@ -942,6 +943,7 @@ const sources: Record<string, string> = {
   "/templates": "/governance/templates",
   "/catalog": "/governance/performance",
   "/finops": "/governance/costs",
+  "/cockpit": "/governance/cockpit",
   "/diagnosis": "/governance/diagnosis",
   "/queue": "/ops/live",
   "/latency": "/ops/incidents",
@@ -973,7 +975,7 @@ export default function Studio({
       attempt < 1 &&
       axios.isAxiosError(error) &&
       (!error.response || error.response.status >= 500),
-    refetchInterval: ["/topology", "/queue"].includes(path) ? 10000 : false,
+    refetchInterval: ["/topology", "/queue", "/cockpit"].includes(path) ? 10000 : false,
     queryFn: async ({ signal }) =>
       (await axios.get(base + source, { headers, signal, timeout: 10000 }))
         .data,
@@ -1016,6 +1018,11 @@ export default function Studio({
       );
     if (!d) return <Spin />;
     switch (path) {
+      case "/cockpit":
+        return <>
+          <Cockpit data={d} refresh={() => q.refetch()} loading={q.isFetching}/>
+          <RuntimeHealth base={base} auth={auth} detail={false} />
+        </>;
       case "/topology":
         return <><Topology data={d} /><RuntimeHealth base={base} auth={auth} detail={false} /></>;
       case "/security":
@@ -1106,6 +1113,7 @@ export default function Studio({
       case "/diagnosis":
         return (
           <>
+            {d.evidence && <Diagnosis rows={d.evidence} />}
             <RuntimeHealth base={base} auth={auth} detail />
             <section>
               <div className="line">

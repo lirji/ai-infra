@@ -44,7 +44,8 @@ public class GovernanceApi {
             case "datasets" -> db.documents(p,"DATASET");
             case "performance" -> db.report(p);
             case "costs" -> db.costs(p);
-            case "diagnosis" -> Map.of("clusters",db.failures(p),"database",db.database());
+            case "cockpit" -> db.cockpit();
+            case "diagnosis" -> Map.of("evidence",db.evidence(p),"clusters",db.failures(p),"database",db.database());
             default -> throw new org.springframework.web.server.ResponseStatusException(NOT_FOUND);
         };
     }
