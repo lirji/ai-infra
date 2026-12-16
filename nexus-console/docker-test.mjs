@@ -67,13 +67,17 @@ try {
         await panel.locator("section h2").first().waitFor();
         if (["cockpit","topology","diagnosis"].includes(key)) {
           const live = panel.getByRole("region", { name: "实时性能诊断" });
-          await live.getByText("网关 A", {exact:true}).waitFor();
+          await live.locator(".runtime-nodes").getByText("网关 A", {exact:true}).waitFor();
           assert.equal(await live.locator("meter").count(),4);
           const update = page.waitForResponse(r=>r.url().endsWith("/runtime-health") && r.ok());
           await live.getByRole("button",{name:"刷新采样"}).click();
           await update;
         }
         if (key === "cockpit") {
+          await panel.getByText("实时服务拓扑",{exact:true}).waitFor();
+          await panel.getByText(/条规则 · 每 15 秒更新/).waitFor();
+          await panel.getByText("缓存与路由收益 · 近 24 小时").waitFor();
+          assert.equal(await panel.locator(".path-node").count(),5);
           const hours = panel.getByRole("group",{name:"每小时指标"});
           await hours.waitFor();
           assert.equal(await hours.getByRole("button").count(),24);

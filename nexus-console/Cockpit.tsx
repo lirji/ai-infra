@@ -7,7 +7,7 @@ const clock = (time: string) => new Date(time).toLocaleString("zh-CN", {
 });
 
 type Summary = {
-  sampled: string; calls: number; projects: number; errors: number; limited: number;
+  recent_calls:number; recent_tokens:number; sampled: string; calls: number; projects: number; errors: number; limited: number;
   p95?: number; hits: number; vectors: number; saved: number; blocked: number;
 };
 
@@ -20,6 +20,10 @@ export function Cockpit({ data: d, refresh, loading }: {
       <Button size="small" onClick={refresh} loading={loading}>刷新业务数据</Button>
     </div>
     <div className="sample-time">全部项目 · 近 15 分钟 · 北京时间 {clock(d.sampled)}</div>
+    <div className="trend-summary">
+      <span>近 60 秒平均 QPS <b>{(d.recent_calls/60).toFixed(2)}</b></span>
+      <span>成功输出 Token / 秒 <b>{(d.recent_tokens/60).toFixed(2)}</b></span>
+    </div>
     <div className="runtime-nodes">
       <article><span>请求总量</span><strong>{d.calls.toLocaleString()}</strong>涉及 {d.projects} 个项目</article>
       <article><span>服务端错误</span><strong className={d.errors ? "fault" : ""}>{d.errors}</strong>另有限流 {d.limited} 次</article>

@@ -1,3 +1,4 @@
+import { LiveAlerts } from "./VitalSigns";
 import TrendsPanel from "./Trends";
 import { Cockpit, Diagnosis } from "./Cockpit";
 import RuntimeHealth from "./RuntimeHealth";
@@ -1022,6 +1023,7 @@ export default function Studio({
       case "/cockpit":
         return <>
           <Cockpit data={d} refresh={() => q.refetch()} loading={q.isFetching}/>
+          <LiveAlerts base={base} auth={auth}/>
           <TrendsPanel base={base} auth={auth}/>
           <RuntimeHealth base={base} auth={auth} detail={false} />
         </>;

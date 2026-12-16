@@ -1,3 +1,4 @@
+import { PathView, Resources } from "./VitalSigns";
 import { Alert, Button, Tag } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
@@ -5,6 +6,7 @@ import { Link } from "react-router-dom";
 
 type Health = {
   sampledAt: string;
+  ingress: Record<string,number>;
   nodes: Record<string, Record<string, number>>;
   database: { active: number; blocked: number; slow: number; idle_tx: number };
 };
@@ -36,6 +38,7 @@ export default function RuntimeHealth({ base, auth, detail }: {
         <h2>实时性能诊断</h2>
         <div className="sample-time">北京时间 {time} {refresh}</div>
       </div>
+      <PathView nodes={sample.nodes} ingress={sample.ingress} blocked={db.blocked}/>
       <div className="runtime-nodes">
         {Object.entries(sample.nodes).map(([name, m]) => {
           const active = m.nexus_pool_acquired ?? m.hikaricp_connections_active;
@@ -63,6 +66,7 @@ export default function RuntimeHealth({ base, auth, detail }: {
                 <small>在线工作节点 {m.nexus_workers_online ?? "—"}　排队 {m.nexus_batch_queued ?? "—"}</small>
                 <small>待投递事件 {m.nexus_pending ?? "—"}</small>
               </>}
+              {valid && <Resources m={m}/>}
             </article>
           );
         })}

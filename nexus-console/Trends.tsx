@@ -10,7 +10,9 @@ type Row = {
   label: string; calls: number; errors: number; success: number; hits: number; p95: number | null;
 };
 type Cost = { day: string; calls: number; usd?: number; unresolved: number; pending: number };
-type Trends = { sampled: string; traffic: Row[]; expenses: Cost[] };
+type Efficiency = { calls:number; classified:number; reused:number; disputed:number; quarantined:number;
+  saved:number; embedding:number; unknown_embedding:number; economy:number; performance:number };
+type Trends = { efficiency:Efficiency; sampled: string; traffic: Row[]; expenses: Cost[] };
 const time = (ms: number) => new Date(ms).toLocaleTimeString("zh-CN", {
   timeZone: "Asia/Shanghai", hour12: false, hour: "2-digit", minute: "2-digit",
 });
@@ -88,6 +90,19 @@ function Distribution({ rows, kind, title }: { rows: Row[]; kind: Row["kind"]; t
   </div>;
 }
 
+function EfficiencyPanel({e}:{e:Efficiency}) {
+  return <section className="spending">
+    <div className="line"><h2>缓存与路由收益 · 近 24 小时</h2><Link to="/cache">当前项目缓存</Link></div>
+    <div className="runtime-nodes">
+      <article>意图识别覆盖率<b>{ratio(e.classified,e.calls)}</b>已识别 {e.classified} 次</article>
+      <article>已识别意图复用率<b>{ratio(e.reused,e.classified)}</b>复用 {e.reused} 次</article>
+      <article>已计价缓存净节省<b>{money(e.saved-e.embedding)}</b>嵌入成本 {money(e.embedding)}</article>
+      <article>经济或单价路由<b>{e.economy} 次</b>延迟或负载调节 {e.performance} 次</article>
+    </div>
+    <small>标错 {e.disputed} 次 · 隔离 {e.quarantined} 次 · 嵌入费用待核 {e.unknown_embedding} 次。净节省为复用时估算的生成费用减去已记录的嵌入费用，未计基础设施开销。</small>
+  </section>;
+}
+
 function Spending({ data }: { data: Trends }) {
   const amount=data.expenses.find(r=>r.day==="rolling");
   const days=data.expenses.filter(r=>r.day!=="rolling");
@@ -135,6 +150,7 @@ export default function TrendsPanel({ base, auth }: { base:string; auth:string }
       <div className="breakdowns">{(["status","source","reason"] as const).map((kind,i)=>
         <Distribution key={kind} rows={d.traffic} kind={kind} title={["HTTP 状态","响应来源","路由决策"][i]}/>)}</div>
     </section>
+    <EfficiencyPanel e={d.efficiency}/>
     <Spending data={d}/>
   </>;
 }
