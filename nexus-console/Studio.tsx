@@ -1,3 +1,5 @@
+import {Intelligence} from "./Intelligence";
+import {ConfigProvider,theme} from "antd";
 import {ForecastRisk,Board,Deck,Replay,Daily,CostReport,Recovery,RoutingLab,Signals} from "./Suite";
 import { Operations, Requests } from "./ConsoleOps";
 import { Patrol, Releases, Settings, CapacityPlan } from "./Management";
@@ -825,6 +827,17 @@ function Latency({ items }: { items: Row[] }) {
 }
 function Developer({ project }: { project: Row }) {
   const [language, set] = useState("Python");
+  const [code,lookup]=useState("429");
+  const errors:Record<string,string>={
+   "400":"检查消息格式、模型别名与上下文长度。",
+   "401":"检查服务端密钥及到期时间，避免把密钥写入日志。",
+   "403":"检查所属项目、模型白名单、隐私规则与访问权限。",
+   "409":"按原幂等键查询回执，核对请求正文是否发生变化。",
+   "429":"检查 Retry-After、日预算、并发和模型配额。预算耗尽时停止提交。",
+   "502":"检查上游响应和输出审查结果，先核对用量。",
+   "503":"核对网关、策略租约、数据库和上游熔断状态。",
+   "504":"先查询请求回执，确认上游是否完成，避免重复收费。"
+  };
   const sample =
     language === "Python"
       ? [
@@ -856,6 +869,9 @@ function Developer({ project }: { project: Row }) {
         options={["Python", "Node.js"].map((value) => ({ value }))}
       />
       <pre>{project.live ? sample.replaceAll("http://127.0.0.1:19120",localEndpoint("20")) : sample.replace("19120", "19102")}</pre>
+      <h3>错误码查询</h3>
+      <label>HTTP 状态　<select aria-label="HTTP 状态" value={code} onChange={e=>lookup(e.target.value)}>{Object.keys(errors).map(k=><option key={k}>{k}</option>)}</select></label>
+      <p aria-live="polite">{errors[code]}</p>
       <h3>重试与追踪</h3>
       <p>
         业务操作首次请求前保存幂等键，重试时复用。重复请求返回 409 与
@@ -974,6 +990,7 @@ export default function Studio({
   project: Row;
 }) {
   const [busy, lock] = useState(false);
+  const [dark,toggle]=useState(()=>{try{return path==="/cockpit"&&localStorage.getItem("ops.dark")==="1"}catch{return false}});
   const { message } = App.useApp();
   const headers = { Authorization: auth, "X-Nexus": "console" };
   const source = sources[path];
@@ -1037,13 +1054,13 @@ export default function Studio({
       case "/capacity": return <><CapacityPlan data={d}/><ForecastRisk base={base} auth={auth}/></>;
       case "/cockpit":
         return <>
-          <Cockpit data={d} refresh={() => q.refetch()} loading={q.isFetching}/>
+          <Cockpit dark={dark} onTheme={()=>{toggle(!dark);try{localStorage.setItem("ops.dark",dark?"0":"1")}catch{}}} data={d} refresh={() => q.refetch()} loading={q.isFetching}/>
           <CockpitScore base={base}/>
           <LiveAlerts base={base} auth={auth}/>
           <Deck base={base} panels={[
             <TrendsPanel base={base} auth={auth}/>,<Board base={base} auth={auth}/>,
             <Replay base={base} auth={auth}/>,<Requests base={base} auth={auth}/>,
-            <RuntimeHealth base={base} auth={auth} detail={false}/>
+            <RuntimeHealth base={base} auth={auth} detail={false}/>,<Intelligence base={base} auth={auth}/>
           ]}/>
         </>;
       case "/topology":
@@ -1177,8 +1194,8 @@ export default function Studio({
     }
   }
   return (
-    <div key={path} className="studio" data-studio={path}>
-      {content()}
+    <div key={path} className={dark?"studio night":"studio"} data-studio={path}>
+      <ConfigProvider theme={{algorithm:dark?theme.darkAlgorithm:theme.defaultAlgorithm}}>{content()}</ConfigProvider>
     </div>
   );
 }

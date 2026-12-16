@@ -119,6 +119,8 @@ try {
           await panel.getByText(/允许质量差 3/).waitFor();
           await panel.getByLabel("本地检查提示词").fill("示例\n示例");
           await panel.getByText(/重复行约 2/).waitFor();
+          await panel.getByText("预览去重版本").click();
+          assert.equal(await panel.getByLabel("去重预览").inputValue(),"示例");
           await panel.getByText("清空正文").click();
         }
         if(key==="settings"){
@@ -170,6 +172,16 @@ try {
           const next = page.waitForResponse(r=>r.url().endsWith("/governance/cockpit") && r.ok());
           await panel.getByText("刷新业务数据").click();
           await next;
+          await panel.getByLabel("运维问题").fill("哪个模型最慢");
+          await panel.getByLabel("运维问题").press("Enter");
+          await panel.locator(".insight-result").getByText(/P95|没有成功|暂无决策/).waitFor();
+          assert.equal(await panel.locator(".heat-week button").count(),168);
+          await panel.locator(".heat-week button").first().click();
+          await panel.getByLabel("模拟可用性目标").selectOption("99.95");
+          await panel.locator(".insight-result").getByText(/99.95% 目标|暂无决策/).waitFor();
+          await panel.getByText("深色主题").click();
+          await panel.getByText("浅色主题").click();
+          assert.equal(await panel.getByLabel("模拟可用性目标").inputValue(),"99.95");
           await panel.getByLabel("排行排序").selectOption("p95");
           const playback=panel.getByLabel("回放时间");
           if(await playback.count())await playback.press("Home");
@@ -185,6 +197,9 @@ try {
         }
         if (key === "diagnosis") {
           await panel.getByText("当前项目 · 故障线索").waitFor();
+          await panel.getByLabel("处置手册").selectOption("access");
+          await panel.getByText(/不要直接扩大权限/).first().waitFor();
+          await panel.getByLabel("处置手册").selectOption("");
           const first = panel.locator(".evidence details").first();
           if (await first.count()) {
             await first.locator("summary").click();
@@ -193,6 +208,17 @@ try {
         }
         if (key === "profiles")
           await panel.getByText("gpt-4.1", { exact: true }).first().waitFor();
+        if(key==="developer"){
+          await panel.getByLabel("HTTP 状态").selectOption("409");
+          await panel.getByText(/核对请求正文/).waitFor();
+        }
+        if(key==="sdk")for(const file of ["nexus_client.mjs","nexus_client.go","NexusClient.java"]){
+          const pending=page.waitForEvent("download");
+          await panel.getByText("下载 "+file).click();
+          const download=await pending;
+          assert.equal(download.suggestedFilename(),file);
+          await download.delete();
+        }
         if (["developer", "sdk"].includes(key))
           assert((await panel.innerText()).includes("127.0.0.1:19220"));
       }

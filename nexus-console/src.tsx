@@ -65,6 +65,8 @@ type Route = Model & {
   window?: {samples: number; failures: number}; recovery?:{required:number;threshold:number};
 };
 type Credential = {
+  replaced_by?: string;
+  prior_expiry?: string;
   id: string;
   label: string;
   active: boolean;
@@ -339,6 +341,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
     [busy, setBusy] = useState(false),
     [secret, show] = useState(""),
     [dialog, open] = useState("");
+  const [handoff,chooseKey]=useState<Credential>();
   const [rollout, setRollout] = useState<{project:number;revision:number;target:string;percent:number} | null>(null);
   const [provider, setProvider] = useState("mock");
   const { message } = App.useApp();
@@ -387,6 +390,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
       const r = await http.post(base + url, payload, { headers });
       open("");
       setRollout(null);
+      chooseKey(undefined);
       if (r.data.secret) show(r.data.secret);
       message.success("已保存，请查看网关同步状态");
       await q.refetch();
@@ -413,6 +417,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
   </div>
   if(!data)return <LoadingPage label="正在加载项目" logout={logout}/>
   const { totals: t, history, models, keys, usage } = data;
+  const eligible=keys.filter(k=>k.active&&!k.replaced_by&&k.issued_by===login&&Date.parse(k.expires)>Date.now()+900000);
   const policy = pulse.data && !pulse.isError && pulse.dataUpdatedAt > q.dataUpdatedAt &&
     pulse.data.policy.version >= data.policy.version ? pulse.data.policy : data.policy;
   const active = history[0],
@@ -739,6 +744,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
           {path === "/keys" && canIssue && (
             <section>
               <h2>项目密钥</h2>
+              <p>平滑轮换时，先创建并分发新密钥，确认客户端已切换后再交接。仅本人签发且有效期超过 15 分钟的两把密钥可交接。按密钥绑定的灰度分桶与费用归属请单独核对。</p>
               <p>
                 仅用于当前项目的推理接口。撤销后，离线网关最多可能继续接受请求
                 15 秒。
@@ -748,7 +754,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
                 scroll={{ x: 540 }}
                 dataSource={keys}
                 columns={[
-                  { title: "名称", dataIndex: "label" },
+                  { title: "名称", render:(_,k)=><>{k.label} · {k.id.slice(0,8)}{k.replaced_by&&<div>已交接至 {k.replaced_by.slice(0,8)}，原到期 {stamp(k.prior_expiry!)}</div>}</> },
                   {
                     title: "到期时间 · 北京",
                     dataIndex: "expires",
@@ -763,6 +769,8 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
                     title: "操作",
                     render: (_, k) =>
                       k.active && ((!scope.role.startsWith("C_")&&scope.role!=="OPERATOR") || k.issued_by===login) ? (
+                        <Space wrap>
+                        {eligible.includes(k)&&eligible.length>1&&<Button disabled={busy} onClick={()=>chooseKey(k)}>交接</Button>}
                         <Popconfirm
                           title={"确认撤销 " + k.label + "？"}
                           onConfirm={() =>
@@ -772,7 +780,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
                           <Button danger disabled={busy}>
                             撤销
                           </Button>
-                        </Popconfirm>
+                        </Popconfirm></Space>
                       ) : (
                         "—"
                       ),
@@ -847,6 +855,15 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
           )}
         </article>
       </main>
+      <Modal open={!!handoff} title="确认密钥交接" footer={null} destroyOnHidden onCancel={()=>chooseKey(undefined)}>
+        {handoff&&<Form layout="vertical" onFinish={({next})=>change("/keys/"+handoff.id+"/transition/"+next,{})}>
+          <p>{handoff.label} · {handoff.id.slice(0,8)} 将在确认后 15 分钟自动到期，无法撤销此交接。</p>
+          <Form.Item name="next" label="已分发的新密钥" rules={[{required:true}]}>
+            <Select options={eligible.filter(k=>k.id!==handoff.id).map(k=>({value:k.id,label:k.label+" · "+k.id.slice(0,8)+" · "+stamp(k.expires)}))}/>
+          </Form.Item>
+          <Button type="primary" loading={busy} htmlType="submit" disabled={!eligible.some(k=>k.id===handoff.id)}>客户端已切换，开始交接</Button>
+        </Form>}
+      </Modal>
       <Modal
         open={!!dialog}
         destroyOnHidden

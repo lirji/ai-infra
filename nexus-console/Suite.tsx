@@ -26,13 +26,14 @@ function Grid({columns,rows}:{columns:string[];rows:ReactNode[][]}){
  return <div className="suite-grid" tabIndex={0}><table><thead><tr>{columns.map(c=><th key={c}>{c}</th>)}</tr></thead>
  <tbody>{rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j}>{v??"—"}</td>)}</tr>)}</tbody></table></div>;
 }
-const groups=["流量趋势","实时拓扑与排行","历史回放","近期请求","资源与连接池"];
+const groups=["流量趋势","实时拓扑与排行","历史回放","近期请求","资源与连接池","运维助手与用量"];
 type Layout={order:number[];hidden:number[]};
-const defaults=()=>({order:groups.map((_,i)=>i),hidden:[]});
+const defaults=()=>({order:[0,1,5,2,3,4],hidden:[]});
 function restore(key:string):Layout{
  try{
   const v=JSON.parse(localStorage.getItem(key)??"{}");
-  if(Array.isArray(v.order)&&v.order.slice().sort().join()===defaults().order.join()&&
+  if(Array.isArray(v.order)&&v.order.slice().sort().join()==="0,1,2,3,4")v.order.push(5);
+  if(Array.isArray(v.order)&&v.order.slice().sort().join()===defaults().order.sort().join()&&
     v.order.every(Number.isInteger)&&Array.isArray(v.hidden)&&v.order.some((i:number)=>!v.hidden.includes(i)))return v;
  }catch{}
  return defaults();
@@ -93,8 +94,8 @@ export function Board(props:Context){
   </div>
   <div className="line"><h3>模型与项目对比</h3><label>排序　<select aria-label="排行排序" value={sort} onChange={e=>by(e.target.value)}>
    <option value="calls">请求最多</option><option value="errors">错误最多</option><option value="p95">延迟最低</option><option value="usd">费用最高</option></select></label></div>
-  {["model","project"].map(k=><Grid key={k} columns={[k==="model"?"模型":"项目编号","请求","非错误率","成功 P95 ms","命中","输入 / 输出","已知费用","待核"]}
-    rows={items(k).map(r=>[r.label,r.calls,rates(r),r.p95,r.hits,fmt(r.inputs)+" / "+fmt(r.outputs),usd(r.usd),r.missing])}/>)}
+  {["model","project"].map(k=><Grid key={k} columns={[k==="model"?"模型":"项目编号","请求","流量占比","已知费用占比","非错误率","成功 P95 ms","命中","输入 / 输出","已知费用","待核"]}
+    rows={items(k).map(r=>[r.label,r.calls,total.calls?(r.calls*100/total.calls).toFixed(1)+"%":"—",total.usd>0&&r.usd!=null?(r.usd*100/total.usd).toFixed(1)+"%":"—",rates(r),r.p95,r.hits,fmt(r.inputs)+" / "+fmt(r.outputs),usd(r.usd),r.missing])}/>)}
   <small>最近已上报决策按节点汇总，Token 和费用只含关联到用量明细的记录。空白不代表零费用。</small>
  </section>
 }
@@ -180,6 +181,14 @@ export function Daily(props:Context){
  </section>;
 }
 
+function deduplicate(prompt:string){
+ const seen=new Set<string>();
+ return prompt.split("\n").filter(line=>{
+  if(!line.trim())return true;
+  if(seen.has(line))return false;
+  seen.add(line);return true;
+ }).join("\n");
+}
 export function RoutingLab(props:Context){
  const q=useSuite(props,"history");
  const [gap,set]=useState(2);
@@ -191,7 +200,7 @@ export function RoutingLab(props:Context){
  const proposed=(r:Row)=>r.gap!=null&&r.gap<=gap&&!["complex","shadow_complex","prefer_quality","shadow_prefer_quality"].includes(r.reason);
  const estimate=rows.reduce((s,r)=>s+Number(proposed(r)?r.economy:r.strong),0);
  const measured=rows.filter(r=>r.model==="gpt-4.1-mini"&&["economy","price"].includes(r.reason));
- const repeated=prompt.split(/\n+/).map(x=>x.trim()).filter(Boolean);
+ const repeated=prompt.split(/\n/).filter(x=>x.trim());
  const chars=repeated.join("").length-Array.from(new Set(repeated)).join("").length;
  const drops=drift.filter(r=>r.delta!=null&&r.delta<=-5&&r.total===r.prior_total);
  return <>
@@ -218,6 +227,10 @@ export function RoutingLab(props:Context){
   <div>{chars? "发现重复行约 "+chars+" 个字符，建议合并相同指令。":"暂无重复非空行。"}
    {prompt.length>2000&&" 长上下文建议提取摘要，并将稳定的指令和示例移至前缀。"}
    {prompt&&!/输出|格式|JSON|返回/i.test(prompt)&&" 建议明确输出格式和长度上限。"}</div>
+  {chars>0&&<details><summary>预览去重版本</summary>
+   <p>仅保留完全相同的非空行的第一次出现。代码、示例与强调内容可能依赖重复，请对照后再使用。</p>
+   <textarea readOnly rows={5} aria-label="去重预览" value={deduplicate(prompt)}/>
+  </details>}
   <Button size="small" onClick={()=>edit("")}>清空正文</Button>
  </section>
  </>;

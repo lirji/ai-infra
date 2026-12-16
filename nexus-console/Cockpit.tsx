@@ -12,8 +12,8 @@ type Summary = {
   p95?: number; hits: number; vectors: number; saved: number; blocked: number;
 };
 
-export function Cockpit({ data: d, refresh, loading }: {
-  data: Summary; refresh: () => void; loading: boolean;
+export function Cockpit({ data: d, refresh, loading,dark,onTheme }: {
+  dark:boolean;onTheme:()=>void;data: Summary; refresh: () => void; loading: boolean;
 }) {
   const [full,setFull]=useState(false);
   const [failed,setFailed]=useState(false);
@@ -25,6 +25,7 @@ export function Cockpit({ data: d, refresh, loading }: {
   return <section className="cockpit">
     <div className="line">
       <h2>全局实时驾驶舱</h2>
+      <Button size="small" onClick={onTheme}>{dark?"浅色主题":"深色主题"}</Button>
       {document.fullscreenEnabled&&<Button size="small" onClick={async e=>{
         const studio=e.currentTarget.closest(".studio");
         try{
@@ -74,16 +75,36 @@ type Evidence = {
 };
 
 export function Diagnosis({ rows }: { rows: Evidence[] }) {
+  const [keyword,find]=useState("");
+  const [signal,filter]=useState("");
+  const visible=rows.filter(r=>(!signal||r.signal===signal)&&[r.reason,r.request,r.trace_id,r.status,r.node,r.action,hints[r.signal]].join(" ").toLowerCase().includes(keyword.trim().toLowerCase()));
+  const recovery:Record<string,string>={
+    queue:"先确认节点注册与排队水位，限制非交互式任务后再看积压是否下降。",
+    upstream:"先区分限流与服务异常。检查对应模型熔断状态，等待实际业务流量验证。",
+    access:"核对密钥有效期、项目与角色。不要直接扩大权限。",
+    admission:"比对准入耗时与数据库连接池等待，先排除锁等待再决定是否扩容。",
+    header:"比较相同模型的首字和响应头，区分网络等待与生成耗时。",
+    limit:"检查日预算与限流桶，核对 Retry-After，避免持续重试。",
+    unknown:"按请求编号追踪日志，保留故障时间、版本与复核结果。"
+  };
   return <section className="evidence">
     <h2>当前项目 · 故障线索</h2>
     <p>近 24 小时最近 20 条失败或耗时至少 1 秒的请求。展开查看决策日志与链路。前 5 分钟的最近一次变更仅供比对。</p>
     {!rows.length && <span>窗口内没有符合条件的记录。</span>}
-    {rows.map(r => <details key={r.request}>
+    <div className="line">
+     <input className="ops-input" aria-label="查找相似故障" value={keyword} placeholder="状态码、节点、请求或变更" onChange={e=>find(e.target.value)}/>
+     <select aria-label="处置手册" value={signal} onChange={e=>filter(e.target.value)}>
+      <option value="">全部故障类型</option>{Object.entries(hints).map(([k,label])=><option key={k} value={k}>{label.split("，")[0]}</option>)}
+     </select><span>匹配 {visible.length} 条</span>
+    </div>
+    {signal&&<p>{recovery[signal]}</p>}
+    {visible.map(r => <details key={r.request}>
       <summary><Tag color={r.status >= 500 ? "error" : "warning"}>{r.status}</Tag>
         {clock(r.created)} · {r.node} · {r.duration} ms　{hints[r.signal]}</summary>
       <p>策略 v{r.policy} · {r.reason} · 上游状态 {r.upstream_status || "—"}<br/>
         排队 {r.queue_ms ?? "—"} ms　准入 {r.admission_ms ?? "—"} ms　响应头 {r.header_ms ?? "—"} ms<br/>
         {r.changed ? clock(r.changed)+" · "+r.action+" v"+r.version : "未发现关联变更"}</p>
+      <p>{recovery[r.signal]}</p><Button size="small" onClick={()=>{find("");filter(r.signal)}}>查找同类故障</Button>
       请求编号 {r.request}　
       {r.trace_id && /^[a-f0-9]{32}$/.test(r.trace_id)
         ? <a target="_blank" rel="noreferrer" href={localEndpoint("15")+"/trace/"+r.trace_id}>查看链路 ↗</a>

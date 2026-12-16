@@ -1,3 +1,4 @@
+import {clients} from "./Clients";
 import { localEndpoint } from "./endpoints";
 import { useState } from "react";
 import {
@@ -247,7 +248,7 @@ def status(request_key):
       <Button onClick={() => download("nexus_client.py", source)}>
         下载 Python 模块
       </Button>
-      <pre>{source}</pre>
+      <p>Node.js 18 及以上、Go 1.18 及以上、Java 11 及以上（需 Jackson Databind）。均支持提交与按幂等键查回执。</p><Space wrap>{Object.entries(clients).map(([file,body])=><Button key={file} onClick={()=>download(file,body)}>下载 {file}</Button>)}</Space><pre>{source}</pre>
       <Link to="/developer">查看接入指南</Link>
     </section>
   );
