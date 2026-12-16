@@ -71,6 +71,8 @@ public class ConsoleSessions {
         String subject=null;
         if(auth instanceof JwtAuthenticationToken jwt){
             subject=jwt.getToken().getSubject();
+            // 试点尚不保管上游令牌，缩短中央停用后已签会话的最长存活时间。
+            if(AuthPlatform.pilot())expires=now.plus(Duration.ofMinutes(5));
             if(jwt.getToken().getExpiresAt().isBefore(expires))expires=jwt.getToken().getExpiresAt();
         }
         // 以秒为精度，防止数据库时间精度转换导致绑定校验失败。
@@ -99,7 +101,9 @@ public class ConsoleSessions {
 
     /** 企业身份配置变化后必须重新登录，避免跨签发方复用同名主体。 */
     private static String enterpriseVersion(){
-        return Arrays.stream(new String[]{"ISSUER","CLIENT","AUDIENCE","GROUP","SCOPE"})
+        String pilot=AuthPlatform.pilot()?"pilot|"+System.getenv("NEXUS_AUTH_TENANT")+"|"
+                +System.getenv("NEXUS_AUTH_ORG")+"|":"";
+        return pilot+Arrays.stream(new String[]{"ISSUER","CLIENT","AUDIENCE","GROUP","SCOPE"})
                 .map(key->System.getenv("NEXUS_OIDC_"+key)).map(value->value==null?"-":value.length()+":"+value)
                 .collect(java.util.stream.Collectors.joining());
     }

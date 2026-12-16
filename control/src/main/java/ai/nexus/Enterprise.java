@@ -28,15 +28,24 @@ public class Enterprise {
     }
 
     static void install(HttpSecurity h,TenantMapper tenants) throws Exception {
-        if(!enabled())return;
+        boolean pilot=AuthPlatform.pilot();
+        if(!enabled()&&!pilot)return;
+        if(!enabled())throw new IllegalStateException("试点必须配置企业签发方");
         URI uri=URI.create(issuer());
-        if(uri.getHost()==null||uri.getUserInfo()!=null||uri.getQuery()!=null||uri.getFragment()!=null||
-           !("https".equals(uri.getScheme())||("http".equals(uri.getScheme())&&"127.0.0.1".equals(uri.getHost()))))
+        if(!pilot && (uri.getHost()==null||uri.getUserInfo()!=null||uri.getQuery()!=null||uri.getFragment()!=null||
+           !("https".equals(uri.getScheme())||("http".equals(uri.getScheme())&&"127.0.0.1".equals(uri.getHost())))))
             throw new IllegalStateException("企业签发方必须使用 HTTPS 或本机回环");
         String audience=setting("AUDIENCE"),client=setting("CLIENT"),group=System.getenv("NEXUS_OIDC_GROUP");
-        if(client.equals(audience))throw new IllegalStateException("资源受众必须与客户端标识分离");
+        AuthPlatform platform=pilot?new AuthPlatform(client,audience):null;
+        if(!pilot && client.equals(audience))throw new IllegalStateException("资源受众必须与客户端标识分离");
         var decoder=NimbusJwtDecoder.withIssuerLocation(issuer()).build();
         decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer()));
+        if(pilot)h.oauth2ResourceServer(o->o.authenticationEntryPoint((req,res,error)->{
+            if(error instanceof org.springframework.security.oauth2.core.OAuth2AuthenticationException failure
+                    && AuthPlatform.UNAVAILABLE.equals(failure.getError().getErrorCode()))res.setStatus(503);
+            else new org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint()
+                    .commence(req,res,error);
+        }));
         h.oauth2ResourceServer(o->o.jwt(j->j.decoder(decoder).jwtAuthenticationConverter(jwt->{
             var groups=jwt.getClaim("groups");
             String party=jwt.getClaimAsString("azp");
@@ -45,6 +54,7 @@ public class Enterprise {
                jwt.getAudience()==null||!jwt.getAudience().contains(audience)||!client.equals(party)||
                (group!=null&&!(groups instanceof Collection<?> c&&c.contains(group))))
                 throw new InvalidBearerTokenException("企业令牌范围无效");
+            if(platform!=null)platform.verify(jwt);
             String login=tenants.resolve(issuer(),jwt.getSubject());
             if(login==null)throw new InvalidBearerTokenException("未绑定企业身份");
             return new JwtAuthenticationToken(jwt,List.of(new SimpleGrantedAuthority("ROLE_MEMBER")),login);
