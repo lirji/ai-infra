@@ -1,5 +1,6 @@
 # Ai-Infra · NexusAI
 
+[六阶段优化路线与性能目标](docs/UPGRADE_ROADMAP.md)
 [本机 Docker 部署与验证](deploy/docker/README.md) · [运行验证、持续压测与外部验收](docs/OPERATIONS_CLOSURE.md)
 
 [自定义角色、属性策略、企业登录与压测](docs/TENANCY.md) · [费用结算、质量门禁和服务端记忆](docs/OPERATING_LOOP.md)。
