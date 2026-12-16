@@ -4,7 +4,10 @@ from check import call, ask, manage, key, json, time, os
 
 def run():
     rules=manage("/alerts",p=1,user="admin")
-    assert len(rules)==18 and {"NexusGatewayDegraded","NexusIngressDown","NexusRedisErrors","NexusDecisionLoss","NexusWorkersOffline","NexusUsageIsolation","NexusReleaseFailed"} <= {r["name"] for r in rules} and all(r["health"]=="ok" for r in rules)
+    from pathlib import Path
+    configured={line.split(":",1)[1].strip() for line in (Path(__file__).resolve().parents[1]/"monitor/rules.yml").read_text().split("  - name: nexus-runtime")[0].splitlines() if line.strip().startswith("- alert:")}
+    assert configured=={r["name"] for r in rules}
+    assert {"NexusSlowMapper","NexusGatewayDegraded","NexusIngressDown","NexusRedisErrors","NexusDecisionLoss","NexusWorkersOffline","NexusUsageIsolation","NexusReleaseFailed"} <= {r["name"] for r in rules} and all(r["health"]=="ok" for r in rules)
     live=manage(p=1,user="admin").get("live")
     if live:
         item=manage("/keys",dict(label="真实链路测试",hours=1),p=1,user="admin")
@@ -31,15 +34,15 @@ def run():
                     continue
                 data=result["data"][0]
                 spans={s["operationName"]:s for s in data["spans"]}
-                if {"gateway.request","model.chat","control.usage","http post /internal/v1/usage"}.issubset(spans):
+                if {"gateway.request","gateway.queue","model.chat","control.usage","http post /internal/v1/usage"}.issubset(spans):
                     root=spans["gateway.request"]
                     assert any(t["key"]=="request.id" and t["value"]==rid for t in root["tags"])
-                    for name in ["model.chat","control.usage"]:
+                    for name in ["gateway.queue","model.chat","control.usage"]:
                         assert spans[name]["references"][0]["spanID"]==root["spanID"]
                     java=spans["http post /internal/v1/usage"]
                     assert java["references"][0]["spanID"]==spans["control.usage"]["spanID"]
                     assert data["processes"][java["processID"]]["serviceName"]=="nexus-control"
-                    print("Jaeger: model and asynchronous metering spans linked; 18 rules healthy")
+                    print(f"Jaeger: queue, model and asynchronous metering spans linked; {len(rules)} rules healthy")
                     return
             time.sleep(.5)
         raise TimeoutError("Jaeger 未收到完整链路")

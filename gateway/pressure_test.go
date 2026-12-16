@@ -150,3 +150,50 @@ func TestReadinessRetries(t *testing.T) {
 		}
 	}
 }
+
+func TestPressureTenantAndStrictProject(t *testing.T) {
+	g := scheduler{limit: 2}
+	a := Rules{Tenant: "one", Project: 1}
+	b := Rules{Tenant: "one", Project: 2}
+	c := Rules{Tenant: "two", Project: 3}
+	if !g.admit(t.Context(), a, Chat{}) || g.admit(t.Context(), b, Chat{}) || !g.admit(t.Context(), c, Chat{}) {
+		t.Fatal("收缩期间租户隔离失效")
+	}
+	g.leave(a)
+	g.leave(c)
+	g.limit = maxSlots
+	a.Strict = true
+	a.Parallel = 1
+	if !g.admit(t.Context(), a, Chat{}) || g.admit(t.Context(), a, Chat{}) || !g.admit(t.Context(), b, Chat{}) {
+		t.Fatal("项目并发限制失效")
+	}
+	g.leave(a)
+	g.leave(b)
+	if g.count() != 0 || len(g.projects)+len(g.tenants) != 0 {
+		t.Fatal("计数未释放")
+	}
+}
+
+func TestShortPriorityAndAging(t *testing.T) {
+	for _, age := range []time.Duration{0, 70 * time.Millisecond} {
+		g := scheduler{active: 8}
+		big := &ticket{project: 1, long: true, since: time.Now().Add(-age), ready: make(chan struct{})}
+		g.pending = append(g.pending, big)
+		for range 5 {
+			g.pending = append(g.pending, &ticket{project: 1, ready: make(chan struct{})})
+		}
+		for i := 0; i < 4; i++ {
+			g.release()
+			select {
+			case <-big.ready:
+				if age == 0 && i < 3 {
+					t.Fatal("短请求未优先")
+				}
+			default:
+				if age > 0 || i == 3 {
+					t.Fatal("长请求饥饿")
+				}
+			}
+		}
+	}
+}

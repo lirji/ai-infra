@@ -187,7 +187,9 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	r = r.WithContext(deadline)
 	w.Header().Set("X-Request-Id", rid)
 	root, parent := startRequest(r.Context(), r.Header.Get("traceparent"), rid)
-	defer root.End()
+	writer := &trackedWriter{w, 200}
+	w = writer
+	defer func() { finishRequest(root, writer.status, caller.Err()) }()
 	trace := root.SpanContext().TraceID().String()
 	w.Header().Set("X-Trace-Id", trace)
 	s := current.Load()
@@ -333,7 +335,6 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		if client := r.Header.Get("X-Nexus-User"); client != "" && len(client) <= 128 {
 			w.Header().Set("X-Client-Tag", hashText(k.ID + "/user/" + client)[:20])
 		}
-		w = &trackedWriter{w, 200}
 		defer recordDecision(w, rid, trace, k, route, &d, start)
 	}
 	if r.Header.Get("X-Nexus-Prompt") == "active" {
@@ -367,12 +368,15 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	w.Header().Set("X-Route-Revision", fmt.Sprint(route.Revision))
 	queued := time.Now()
 	rules := s.rules(k.Project)
-	if !gate.enterTenant(r.Context(), k.Project, rules.Tenant) {
+	queueDone := startStage(parent, "gateway.queue")
+	admitted := gate.admit(r.Context(), rules, c)
+	queueDone(admitted)
+	if !admitted {
 		w.Header().Set("Retry-After", "1")
 		fail(w, 429, "gateway_concurrency_limit")
 		return
 	}
-	defer gate.release()
+	defer gate.leave(rules)
 	queueMS := time.Since(queued).Milliseconds()
 	if s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) || current.Load().Version != s.Version {
 		fail(w, 503, "policy_unavailable")
@@ -424,7 +428,9 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 			serveHit(w, a, rules, rid, parent)
 			return
 		}
+		cacheDone := startStage(parent, "gateway.cache")
 		shared, source, unlock := coalesce(deadline, ck, rid)
+		cacheDone(source != "busy")
 		defer unlock()
 		if source == "busy" {
 			fail(w, 503, "cache_fill_unavailable")
@@ -518,6 +524,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	held = false
 	ms := time.Since(admit).Milliseconds()
 	e.Admission = &ms
+	traceRoute(root, s.Version, route.Revision, queueMS, ms)
 	e.Outcome = "FAILED"
 	defer func() {
 		if e.Outcome != "SUCCEEDED" && caller.Err() != nil {
@@ -539,7 +546,8 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 			storeErrors.Add(1)
 			log.Print("终态待恢复 ", rid)
 		}
-		log.Printf("request=%s trace=%s provider=%s result=%s duration_ms=%d", rid, trace, route.Provider, e.Outcome, e.Duration)
+		traceOutcome(root, e.Outcome)
+		log.Printf("request=%s trace=%s provider=%s result=%s duration_ms=%d queue_ms=%d admission_ms=%d upstream_status=%d revision=%d", rid, trace, route.Provider, e.Outcome, e.Duration, queueMS, ms, e.Status, route.Revision)
 	}()
 	if route.Provider == "mock" && len(s.Rules) > 0 {
 		e.Strategy = rules.Strategy
@@ -659,6 +667,8 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"workers_online":                 onlineWorkers(),
 		"batch_maintenance_errors_total": maintenanceFailures.Load(),
 		"batch_maintenance_ms":           maintenanceMS.Load(),
+		"snapshot_auth_reused_total":     authReused.Load(),
+		"snapshot_routes_reused_total":   routesReused.Load(),
 		"snapshot_errors_total":          snapshotErrors.Load(),
 		"strategy_errors_total":          strategyErrors.Load(),
 		"risk_audit_lost_total":          lostRisks.Load(),

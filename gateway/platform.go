@@ -270,6 +270,11 @@ func (w *trackedWriter) WriteHeader(status int) {
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
 }
+
+// 透传底层刷新失败，避免客户端断开后仍把流式请求记为成功。
+func (w *trackedWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
 func (w *trackedWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()

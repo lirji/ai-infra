@@ -54,3 +54,32 @@ func startCall(parent, name string) (string, func(bool)) {
 		span.End()
 	}
 }
+
+// 队列和缓存属于网关内部阶段，沿用同一请求的父链路。
+func startStage(parent, name string) func(bool) {
+	span, _ := beginSpan(context.Background(), parent, name, trace.SpanKindInternal)
+	return func(ok bool) {
+		if !ok {
+			span.SetStatus(codes.Error, "stage failed")
+		}
+		span.End()
+	}
+}
+func traceRoute(span trace.Span, version int64, revision int, queue, admission int64) {
+	span.SetAttributes(attribute.Int64("policy.version", version), attribute.Int("route.revision", revision), attribute.Int64("gateway.queue_ms", queue), attribute.Int64("gateway.admission_ms", admission))
+}
+
+// 流式响应已发 200 后仍可能中断，终态优先于 HTTP 成功。
+func traceOutcome(span trace.Span, outcome string) {
+	span.SetAttributes(attribute.String("gateway.outcome", outcome))
+	if outcome != "SUCCEEDED" {
+		span.SetStatus(codes.Error, "generation incomplete")
+	}
+}
+func finishRequest(span trace.Span, status int, err error) {
+	span.SetAttributes(attribute.Int("http.response.status_code", status))
+	if err != nil || status >= 500 {
+		span.SetStatus(codes.Error, "request failed")
+	}
+	span.End()
+}

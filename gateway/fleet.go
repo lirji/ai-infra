@@ -227,12 +227,17 @@ func reserve(r Rules, c Chat, route Route, id, parent, owner string) int {
 
 // 有界项目轮转等待队列。等待者由单个互斥区授予名额，超时和取消只归还一次。
 type ticket struct {
+	long    bool
+	since   time.Time
 	tenant  string
 	batch   bool
 	project int
 	ready   chan struct{}
 }
 type scheduler struct {
+	projects   map[int]int
+	tenants    map[string]int
+	shortRun   int
 	lastTenant string
 	sync.Mutex
 	active, last, interactive int
@@ -242,9 +247,51 @@ type scheduler struct {
 
 var gate scheduler
 
+// 只为已拿到全局名额的请求计数。压力收缩时给其他租户保留最后一席。
+func (g *scheduler) admit(ctx context.Context, r Rules, c Chat) bool {
+	size := 0
+	for _, m := range c.Messages {
+		size += len(m.Content)
+	}
+	if !g.enterClass(ctx, r.Project, r.Tenant, size > 4096 || c.Max > 512) {
+		return false
+	}
+	g.Lock()
+	if (r.Strict && r.Parallel > 0 && g.projects[r.Project] >= r.Parallel) ||
+		(r.Tenant != "" && g.capacityLocked() < maxSlots && g.tenants[r.Tenant] >= g.capacityLocked()-1) {
+		g.Unlock()
+		projectQueueRejected.Add(1)
+		g.release()
+		return false
+	}
+	if g.projects == nil {
+		g.projects = make(map[int]int)
+		g.tenants = make(map[string]int)
+	}
+	g.projects[r.Project]++
+	g.tenants[r.Tenant]++
+	g.Unlock()
+	return true
+}
+func (g *scheduler) leave(r Rules) {
+	g.Lock()
+	g.projects[r.Project]--
+	g.tenants[r.Tenant]--
+	if g.projects[r.Project] == 0 {
+		delete(g.projects, r.Project)
+	}
+	if g.tenants[r.Tenant] == 0 {
+		delete(g.tenants, r.Tenant)
+	}
+	g.releaseLocked()
+	g.Unlock()
+}
 func (g *scheduler) release() {
 	g.Lock()
 	defer g.Unlock()
+	g.releaseLocked()
+}
+func (g *scheduler) releaseLocked() {
 	g.active--
 	if g.active < g.capacityLocked() && len(g.pending) > 0 {
 		g.wakeLocked()
@@ -286,7 +333,23 @@ func (g *scheduler) wakeLocked() {
 			break
 		}
 	}
+	// 只在同一租户、项目和交互类别内优先短请求。队首等待过半或连续三个短请求后按原顺序交接。
+	first := g.pending[chosen]
+	if first.long && g.shortRun < 3 && time.Since(first.since) < 60*time.Millisecond {
+		for i := chosen + 1; i < len(g.pending); i++ {
+			q := g.pending[i]
+			if q.tenant == tenant && q.project == project && q.batch == first.batch && !q.long {
+				chosen = i
+				break
+			}
+		}
+	}
 	t := g.pending[chosen]
+	if t.long {
+		g.shortRun = 0
+	} else {
+		g.shortRun = min(3, g.shortRun+1)
+	}
 	if t.batch {
 		g.interactive = 0
 	} else {
@@ -322,6 +385,9 @@ func (g *scheduler) enter(ctx context.Context, p int) bool {
 }
 
 func (g *scheduler) enterTenant(ctx context.Context, p int, tenant string) bool {
+	return g.enterClass(ctx, p, tenant, false)
+}
+func (g *scheduler) enterClass(ctx context.Context, p int, tenant string, long bool) bool {
 	if ctx.Err() != nil {
 		return false
 	}
@@ -350,7 +416,7 @@ func (g *scheduler) enterTenant(ctx context.Context, p int, tenant string) bool 
 		return false
 	}
 	_, batch := ctx.Value(ownerContext{}).(ticketOwner)
-	t := &ticket{tenant: tenant, batch: batch, project: p, ready: make(chan struct{})}
+	t := &ticket{long: long, since: time.Now(), tenant: tenant, batch: batch, project: p, ready: make(chan struct{})}
 	g.pending = append(g.pending, t)
 	g.Unlock()
 	timer := time.NewTimer(120 * time.Millisecond)
