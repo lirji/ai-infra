@@ -71,3 +71,27 @@ func TestStandbyOpenAI(t *testing.T) {
 		t.Fatal("主实例无法构造 OpenAI 请求")
 	}
 }
+
+func TestOpenAIKeyRotation(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("OPENAI_API_KEY", "previous")
+	t.Setenv("NEXUS_OPENAI_KEY_FILE", dir+"/active")
+	if openAIKey() != "" {
+		t.Fatal("文件不存在时不应回退")
+	}
+	for _, value := range []string{"first", "second", "invalid key", ""} {
+		if err := os.WriteFile(dir+"/next", []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(dir+"/next", dir+"/active"); err != nil {
+			t.Fatal(err)
+		}
+		expected := value
+		if value == "invalid key" {
+			expected = ""
+		}
+		if openAIKey() != expected {
+			t.Fatal("轮换结果异常")
+		}
+	}
+}

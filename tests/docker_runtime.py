@@ -20,7 +20,9 @@ def verify():
     assert pulse["policy"]["version"]==project["policy"]["version"]
     print("billingActive",pulse["billingActive"])
     targets=prom("targets")["activeTargets"]
-    assert len(targets)==5 and all(x["health"]=="up" for x in targets)
+    assert len(targets)==6 and all(x["health"]=="up" for x in targets)
+    pools=prom("query?query=nexus_pgbouncer_total_xact_count")["result"]
+    assert {x["metric"]["database"] for x in pools}=={"nexus","nexus_vectors"}
     names={r["name"] for g in prom("rules")["groups"] for r in g["rules"] if r["health"]=="ok"}
     assert {"NexusEventRelayStalled","NexusControlPoolPressure","NexusSingleWorkerLost","NexusBudgetOwnerMismatch"}<=names
     for metric in ["nexus_budget_owner","nexus_workers_online","nexus_policy","nexus_pending","nexus_relay_oldest_seconds","nexus_healthy_gateways"]:
@@ -34,6 +36,9 @@ def verify():
     auth={"Authorization":"Basic "+base64.b64encode(("admin:"+os.environ["GRAFANA_PASSWORD"]).encode()).decode()}
     base="http://127.0.0.1:19206/api/"
     panels=check.call(base+"dashboards/uid/nexus",headers=auth)["dashboard"]["panels"]
+    pool_panels=check.call(base+"dashboards/uid/nexus-job-pool",headers=auth)["dashboard"]["panels"]
+    assert len(pool_panels)==6
+    panels=panels+pool_panels
     for panel in panels:
         expr=urllib.parse.quote_plus(panel["targets"][0]["expr"])
         assert check.call(base+"datasources/proxy/uid/nexus/api/v1/query?query="+expr,headers=auth)["data"]["result"],panel["title"]

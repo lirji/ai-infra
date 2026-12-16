@@ -3,6 +3,6 @@ set -euo pipefail
 d=.local/docker-build/jobs
 mkdir -p "$d"/{tests,scripts}
 cp deploy/docker/start.sh "$d"
-cp scripts/{billing.py,billing.sql,reconcile.py,invoice_preview.sql} "$d/scripts"
+cp scripts/{pool_metrics.py,billing.py,billing.sql,reconcile.py,invoice_preview.sql} "$d/scripts"
 cp tests/{check,quality_gate,holdout,live,trial,open_eval,rollout}.py "$d/tests"
 docker build --network=none -t nexus-local/jobs:current -f deploy/docker/Jobs.Dockerfile "$d"

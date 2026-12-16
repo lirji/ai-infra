@@ -142,3 +142,13 @@ groups:
         for: 15s
         labels: {severity: critical}
         annotations: {summary: "网关的付费实例归属不一致"}
+      - alert: NexusJobPoolUnreachable
+        expr: up{job="pgbouncer"} == 0
+        for: 45s
+        labels: {severity: critical}
+        annotations: {summary: "后台任务连接池监控不可用"}
+      - alert: NexusJobPoolWaiting
+        expr: nexus_pgbouncer_maxwait_seconds > 1 or nexus_pgbouncer_cl_waiting >= 4
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "后台任务持续等待数据库连接"}

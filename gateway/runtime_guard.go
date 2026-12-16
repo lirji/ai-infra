@@ -29,3 +29,20 @@ func pulseFresh(path string, now time.Time) bool {
 	age := now.Sub(info.ModTime())
 	return age >= 0 && age < 6*time.Second
 }
+
+// 受管密钥每次出站重新读取，使原子替换立即生效。文件缺失时不回退旧环境凭据。
+func openAIKey() string {
+	path := os.Getenv("NEXUS_OPENAI_KEY_FILE")
+	if path == "" {
+		return os.Getenv("OPENAI_API_KEY")
+	}
+	value, err := os.ReadFile(path)
+	if err != nil || len(value) > 4096 {
+		return ""
+	}
+	key := strings.TrimSpace(string(value))
+	if strings.ContainsAny(key, " \t\r\n") {
+		return ""
+	}
+	return key
+}

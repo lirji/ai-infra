@@ -30,7 +30,7 @@ verify 在指标采集完成后执行，检查双网关、工作节点、权限�
 
 ## 停止与恢复
 
-scripts/docker-openai stop 保留数据。OpenAI 密钥经标准输入写入内存卷，up 启动本机 Python 会话进程，每 20 秒检查同一 Docker 上下文、同一容器 ID 的内存卷。卷为空时才补写。stop 注销会话。宿主机重启、会话进程退出或容器替换后，需在已加载密钥的终端重新执行 scripts/docker-openai up。更换密钥时先 stop 再 up，使两个网关重新读取。其他服务设置位于本机私有目录 .local/docker-secrets，随数据卷一起保护。不要提交本机设置或数据库快照。
+scripts/docker-openai stop 保留数据。OpenAI 密钥经标准输入写入内存卷，up 启动本机 Python 会话进程，每 20 秒检查同一 Docker 上下文、同一容器 ID 的内存卷。卷为空时才补写。stop 注销会话。宿主机重启、会话进程退出或容器替换后，需在已加载密钥的终端重新执行 scripts/docker-openai up。更换终端凭据后执行 up 更新内存卷和监视会话。其他服务设置位于本机私有目录 .local/docker-secrets，随数据卷一起保护。不要提交本机设置或数据库快照。
 
 该部署共享单机网络命名空间。两个网关仅提供进程级冗余。不要把端口直接对公网开放。原生实例的长测与 Docker 实例分开统计。
 
@@ -47,3 +47,17 @@ scripts/docker-openai stop 保留数据。OpenAI 密钥经标准输入写入内�
 - python3 tests/docker_key_session.py 用一次性断网容器验证空卷恢复和已有值保护。节点探针按自身最近一次成功上报计时，6 秒过期。Prometheus 规则变更后先 promtool check rules，通过后向 Prometheus 发送 HUP 重新加载。
 - V25 保留 decision_project_time、usage_by_project，仅在定义相同且有效时移除重复索引。控制台概览、用量、模型、密钥页保留 4 秒明细刷新；其他页面每 4 秒检查 /pulse，版本变化时刷新，最长 60 秒更新一次完整数据。
 - [Kubernetes 工作节点与弹性伸缩](../worker/README.md) 需要私有 HTTPS 调度入口。
+
+## 后台任务连接池
+
+结算、评测使用 PgBouncer 的事务池，主库最多 4 条连接，向量库最多 2 条，排队最多 5 秒。控制面、Flyway 与网关保留直连。19434 和指标端口 19435 仅在共享网络命名空间内可用。前端用独立 SCRAM 凭据，监控用单独的 pool_monitor。后端沿用本机 PostgreSQL 的回环信任配置，仍须把同一网络命名空间视为同一信任域，不适用于跨主机部署。
+
+临时表必须在事务中创建并在提交时释放，不可依赖会话状态。bash tests/job_pool.sh 检查认证、并发复用、回滚及临时表。连接数上限只针对后台任务。监控见 [连接池看板](http://127.0.0.1:19206/d/nexus-job-pool)。首次启动后需要至少两次成功采集才能校验速率面板。
+
+## 凭据轮换与滚动更新
+
+默认使用终端的 OPENAI_API_KEY。已有 Vault Agent 时，可将 NEXUS_VAULT_AGENT_FILE 指向 Agent 在宿主机原子更新的单行文件，文件必须为当前用户所有，权限 0600 或 0400。该变量优先，不回退环境值。切换来源后重新执行 scripts/docker-openai up。只读取本地输出，不传递 Vault 管理令牌。部署不负责安装 Vault 服务或为上游创建凭据。
+
+会话进程每 20 秒检查一次源文件，发生变化时原子更新内存卷。运行中发现文件缺失或权限过宽，会尝试删除当前卷内凭据，直到源文件恢复。若会话进程退出或 Docker 不可达，不能保证旧密钥即时失效，需要在供应商侧撤销。网关每次发起推理及嵌入前读取最新文件，在途请求不重放。
+
+备用环境空闲时可用 bash deploy/docker/roll-gateways 按 peer、gateway 顺序更新网关。bash deploy/docker/roll-gateways check 只检查入口和两个网关各自观察到的工作节点数。更新时可能产生单侧指标空档，保留所有原始采样。

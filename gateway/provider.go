@@ -100,7 +100,7 @@ func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 				return nil, denied
 			}
 			endpoint = "https://api.openai.com/v1/chat/completions"
-			key = os.Getenv("OPENAI_API_KEY")
+			key = openAIKey()
 			delete(body, "max_tokens")
 			body["max_completion_tokens"] = c.Max
 		case "deepseek", "gemini", "anthropic":

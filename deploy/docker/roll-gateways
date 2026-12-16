@@ -1,0 +1,26 @@
+#!/bin/bash
+# 独立更新两台网关，前一节点及双机入口均已就绪后才继续。禁止在活动付费环境自动换版。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+compose(){ docker compose -f deploy/docker/compose.yaml "$@"; }
+ready(){
+  curl -sf --max-time 3 http://127.0.0.1:19220/ready |grep -qx 2 || return 1
+  # 新网关先就绪，后收到工作节点心跳。两端都完成注册后才更新下一台。
+  for port in 19102 19109; do
+    compose exec -T pod wget -qO- "http://127.0.0.1:$port/metrics" |grep -E '^nexus_workers_online ([2-9]|[1-9][0-9]+)$' >/dev/null || return 1
+  done
+}
+if [[ ${1:-} == check ]];then ready;exit;fi
+[[ $(cat .local/budget/owner) == native ]]
+[[ $(compose exec -T db psql -U nexus -XAt -c "select count(*) from batch_cipher where waiting>0 or worker is not null") == 0 ]]
+compose exec -T pod test -s /keys/openai
+ready
+for node in peer gateway;do
+  compose up --no-deps --wait --wait-timeout 100 -d "$node"
+  for i in {1..30};do
+    if ready;then break;fi
+    sleep 1
+  done
+  ready
+  echo "$node 双网关已就绪"
+done

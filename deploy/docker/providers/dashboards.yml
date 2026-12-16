@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: NexusAI
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards
+  - name: NexusAI-JobPool
+    type: file
+    options:
+      path: /etc/nexus-pool

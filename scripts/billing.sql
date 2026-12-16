@@ -1,10 +1,10 @@
 begin;
-create temp table raw as select convert_from(decode('-- load','hex'),'utf8')::jsonb body;
+create temp table raw on commit drop as select convert_from(decode('-- load','hex'),'utf8')::jsonb body;
 insert into embedding_day
 select project,billed,'text-embedding-3-small',tokens,unresolved from raw,
 jsonb_to_recordset(body->'vectors') s(project int,billed date,tokens bigint,unresolved bigint)
 on conflict(project,billed,model) do update set tokens=excluded.tokens,unresolved=excluded.unresolved;
-create temp table incoming as
+create temp table incoming on commit drop as
 select project,day billed,model,kind,usd,body->>'source' digest from raw,
  jsonb_to_recordset(body->'rows') s(project int,day date,model text,kind text,usd numeric);
 insert into invoice_line(project,billed,model,kind,usd,digest) select * from incoming on conflict do nothing;

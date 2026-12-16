@@ -17,7 +17,7 @@ x-gateway: &gateway
     vectors: {condition: service_healthy}
   entrypoint: ["/bin/sh","-ec"]
   command:
-    - 'until test -s /keys/openai; do sleep 2; done; export OPENAI_API_KEY="$$(cat /keys/openai)"; exec /start /gateway'
+    - 'until test -s /keys/openai; do sleep 2; done; export NEXUS_OPENAI_KEY_FILE=/keys/openai; exec /start /gateway'
   secrets: [{source: gateway, target: settings}]
   mem_limit: 384m
   stop_grace_period: 45s
@@ -130,16 +130,45 @@ services:
     healthcheck:
       test: ["CMD","wget","-qO","/dev/null","http://127.0.0.1:8080/"]
       interval: 15s
+  pool:
+    <<: *app
+    image: edoburu/pgbouncer@sha256:4a8371e79d6627e74f553d0aaa8e4c5ace20e30034fb296e569b71c89c99e108
+    entrypoint: ["/usr/bin/pgbouncer","/etc/pgbouncer.ini"]
+    read_only: true
+    mem_limit: 64m
+    secrets: [pool-users, pool-token]
+    volumes: ["./pgbouncer.ini:/etc/pgbouncer.ini:ro"]
+    depends_on:
+      db: {condition: service_healthy}
+      vectors: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL",'export PGPASSWORD="$$(cat /run/secrets/pool-token)"; for db in nexus nexus_vectors; do psql -h 127.0.0.1 -p 19434 -U nexus -d "$$db" -XAtc "select 1" || exit 1; done']
+      interval: 15s
+      timeout: 6s
+      retries: 4
+  pool-metrics:
+    <<: *app
+    image: nexus-local/jobs:current
+    command: [scripts/pool_metrics.py]
+    secrets: [pool-monitor]
+    read_only: true
+    mem_limit: 64m
+    depends_on:
+      pool: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","python3","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:19435/metrics', timeout=7).read()"]
+      interval: 30s
   quality:
     <<: *app
     image: nexus-local/jobs:current
     command: [tests/quality_gate.py,--watch]
     healthcheck:
-      test: ["CMD-SHELL","kill -0 1 && test -r tests/quality_gate.py && python3 -c 'import socket; socket.create_connection((\"127.0.0.1\",19432),3).close()'"]
+      test: ["CMD-SHELL","kill -0 1 && test -r tests/quality_gate.py && python3 -c 'import socket; socket.create_connection((\"127.0.0.1\",19434),3).close()'"]
       interval: 30s
       retries: 3
     secrets: [{source: quality, target: settings}]
     depends_on:
+      pool: {condition: service_healthy}
       ingress: {condition: service_healthy}
       edge: {condition: service_healthy}
   billing:
@@ -153,15 +182,16 @@ services:
     secrets: [{source: billing, target: settings}]
     volumes: ["reports:/app/.local"]
     depends_on:
+      pool: {condition: service_healthy}
       control: {condition: service_healthy}
       vectors: {condition: service_healthy}
   prometheus:
     <<: *app
     image: prom/prometheus:v3.5.0
-    command: ["--config.file=/etc/prometheus/prometheus.yml","--storage.tsdb.path=/prometheus","--web.listen-address=:19105","--storage.tsdb.retention.time=7d"]
+    command: ["--config.file=/etc/nexus/prometheus.yml","--storage.tsdb.path=/prometheus","--web.listen-address=:19105","--storage.tsdb.retention.time=7d"]
     volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ../../monitor/rules.yml:/etc/prometheus/rules.yml:ro
+      - ./monitoring:/etc/nexus:ro
+      - ../../monitor:/etc/nexus-rules:ro
       - metrics:/prometheus
   jaeger:
     <<: *app
@@ -177,7 +207,8 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
     volumes:
-      - ../../monitor/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./providers:/etc/grafana/provisioning/dashboards:ro
+      - ./boards:/etc/nexus-pool:ro
       - ./datasources.yml:/etc/grafana/provisioning/datasources/nexus.yml:ro
       - ../../monitor/boards:/var/lib/grafana/dashboards:ro
       - boards:/var/lib/grafana
@@ -192,6 +223,9 @@ volumes:
   metrics: {}
   boards: {}
 secrets:
+  pool-monitor: {file: ../../.local/docker-secrets/pool-monitor}
+  pool-users: {file: ../../.local/docker-secrets/pool-users}
+  pool-token: {file: ../../.local/docker-secrets/pool-token}
   db: {file: ../../.local/docker-secrets/db}
   redis: {file: ../../.local/docker-secrets/redis}
   gateway: {file: ../../.local/docker-secrets/gateway}

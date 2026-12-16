@@ -14,7 +14,7 @@ case ${1:-status} in
 esac
 . scripts/env.sh
 test -f .local/openai-profile
-test -n "${OPENAI_API_KEY:-}" || { echo "需要 OpenAI 运行凭据";exit 1; }
+test -n "${NEXUS_VAULT_AGENT_FILE:-${OPENAI_API_KEY:-}}" || { echo "需要 OpenAI 运行凭据";exit 1; }
 python3 deploy/docker/settings.py
 compose up -d --wait --wait-timeout 150 pod db vectors
 sql(){ compose exec -T "$1" psql -U nexus -d "$2" -XAtq -v ON_ERROR_STOP=1 -c "$3"; }
@@ -37,6 +37,5 @@ if [[ $1 == seed ]];then
   exit
 fi
 [[ $(sql db nexus "select d.provider from project p join route_revision r on r.project=p.id and r.revision=p.revision join deployment d on d.id=r.deployment where p.id=1") == openai ]] || exit 1
-printf '%s' "$OPENAI_API_KEY" | compose exec -T pod sh -ec 'umask 077;cat >/keys/new;test -s /keys/new;chown 10001 /keys/new;mv /keys/new /keys/openai'
-compose up -d --wait --wait-timeout 240
 python3 deploy/docker/key_session.py start "$(compose ps -q pod)"
+compose up -d --wait --wait-timeout 240

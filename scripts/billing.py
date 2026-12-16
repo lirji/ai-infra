@@ -9,7 +9,7 @@ def query(service,sql):
     db="nexus_vectors" if service=="vectors" else "nexus"
     # Docker 内直接使用共享网络中的回环数据库，无需挂载宿主 Docker 套接字。
     if os.getenv("NEXUS_POD")=="1":
-        port="19433" if service=="vectors" else "19432"
+        port="19434" if os.getenv("NEXUS_JOB_POOL")=="1" else ("19433" if service=="vectors" else "19432")
         return subprocess.check_output(["psql","-h","127.0.0.1","-p",port,"-X","-qAt","-v","ON_ERROR_STOP=1","-U","nexus","-d",db],
             env={"PATH":os.environ["PATH"],"PGPASSWORD":os.environ["DB_PASSWORD"]},input=sql.encode(),timeout=30).decode().strip()
     return subprocess.check_output(["docker","compose","exec","-T",service,"psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","nexus","-d",db],input=sql.encode()).decode().strip()
