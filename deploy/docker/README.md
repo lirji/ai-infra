@@ -1,6 +1,6 @@
 # 本机 Docker · OpenAI
 
-[English home](../../README.md) · [中文首页](../../README_CN.md) · [部署与恢复](../../docs/README.md#部署与恢复)
+[English](README_EN.md) · [中文首页](../../README_CN.md) · [部署与恢复](../../docs/README.md#部署与恢复)
 
 这是已有 NexusAI 工作区的独立副本。全部端口仅绑定宿主机回环地址。使用原工作区的管理员登录信息。
 

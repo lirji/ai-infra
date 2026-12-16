@@ -1,6 +1,6 @@
 # 单机开发与恢复手册
 
-[中文首页](../README_CN.md) · [文档索引](README.md) · [OpenAI 真实模式](OPENAI.md) · [集群实验](FLEET.md)
+[English](RUNBOOK_EN.md) · [中文首页](../README_CN.md) · [文档索引](README.md) · [OpenAI 真实模式](OPENAI.md) · [集群实验](FLEET.md)
 
 以下启动步骤适用于没有其他 NexusAI 实例、同名数据卷或 `.local/openai-profile` 标记的独立测试环境。普通 `up` 和 `restart` 会选择 OpenAI，已有真实模式标记时测试参数无法覆盖它。校准、真实评测和 `scripts/verify --live` 可能产生费用，详见[进阶操作](ADVANCED.md)。
 

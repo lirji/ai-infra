@@ -2,6 +2,8 @@
 
 [English home](../README.md) · [中文首页](../README_CN.md) · [首次运行](../README_CN.md#快速开始) · [API 定义](openapi.yaml)
 
+**English guides** · [API contracts](CONTRACTS_EN.md) · [Local runbook](RUNBOOK_EN.md) · [Docker deployment](../deploy/docker/README_EN.md)
+
 ## 选择运行环境
 
 | 环境 | 入口 | 使用边界 |

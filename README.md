@@ -7,7 +7,7 @@
 <p align="center">
   English · <a href="README_CN.md">简体中文</a>
   <br>
-  <a href="#quick-start">Start</a> · <a href="#console">Console</a> · <a href="#architecture">Design</a> · <a href="docs/README.md">Docs</a> · <a href="#contributing">Contribute</a>
+  <a href="#quick-start">Start</a> · <a href="#console">Console</a> · <a href="#architecture">Design</a> · <a href="#documentation">Docs</a> · <a href="#contributing">Contribute</a>
 </p>
 
 NexusAI is a multi-tenant inference gateway and web console for teams evaluating text models locally. Applications call `nexus-chat` with a project key. Operators can shift traffic to a new model, compare quality and cost, then roll back without changing client code.
@@ -77,14 +77,14 @@ The launcher generates `.local/env`, starts [PostgreSQL and pgvector](compose.ya
 2. Select **研发工作区** (development), create a project key under **访问密钥** and save it securely. Wait for **网关已同步**.
 3. In **在线调试** (playground), paste the project key, choose **单次** and send `hello`. Check **请求记录** for the result. API clients use `http://127.0.0.1:19102/v1` with this key.
 
-Run `scripts/nexus stop` to stop the stack and retain data. For startup failures, inspect `.local/*.log` and the [runbook](docs/RUNBOOK.md).
+Run `scripts/nexus stop` to stop the stack and retain data. For startup failures, inspect `.local/*.log` and the [runbook](docs/RUNBOOK_EN.md).
 
 <details>
 <summary>Connect OpenAI or create a Docker replica</summary>
 
 In a freshly built workspace with no other NexusAI stack or existing Compose volumes, supply `OPENAI_API_KEY` through the environment. Run `scripts/nexus openai`, then `scripts/nexus status`. The [startup script](scripts/live.py) publishes GPT-4.1 on the first switch from mock. Use a project key from **研发工作区** at `http://127.0.0.1:19120/v1`. Keep the provider key on the server.
 
-Review [billing and model selection](docs/OPENAI.md) before sending traffic. The [Docker replica](deploy/docker/README.md) requires an existing live workspace and has separate data and ports.
+Review [billing and model selection](docs/OPENAI.md) before sending traffic. The [Docker replica](deploy/docker/README_EN.md) requires an existing live workspace and has separate data and ports.
 
 </details>
 
@@ -109,7 +109,9 @@ The sandbox uses the [Python mock](runtime/mock.py) and a [test control endpoint
 
 ## Documentation
 
-[Guide index](docs/README.md) (Chinese) · [API contracts](docs/CONTRACTS.md) · [Monitoring](monitor/) · [Deployment guides](docs/README.md#部署与恢复) · [Test results](docs/FLEET_RESULTS.md)
+[API contracts](docs/CONTRACTS_EN.md) · [Local runbook](docs/RUNBOOK_EN.md) · [Docker deployment](deploy/docker/README_EN.md) · [Monitoring](monitor/)
+
+Additional guides in Chinese cover [operations and recovery](docs/README.md), [deployment options](docs/README.md#部署与恢复) and [test results](docs/FLEET_RESULTS.md).
 
 ## Contributing
 
