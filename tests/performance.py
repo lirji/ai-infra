@@ -1,0 +1,77 @@
+"""独立临时 PostgreSQL 验证热点项目限流、增量刷新与冷副本完整性。"""
+import os,secrets,subprocess,shutil
+from concurrent.futures import ThreadPoolExecutor
+import check,private_database,budget
+
+def verify(base,private):
+    port,password=private
+    check.admin=base+"/admin/v1/projects/"
+    sql=shutil.which("psql") or "/opt/homebrew/opt/libpq/bin/psql"
+    cmd=[sql,"-XAtq","-v","ON_ERROR_STOP=1","-h","127.0.0.1","-p",str(port),"-U","nexus","postgres"]
+    env={"PGPASSWORD":password}
+    def execute(query):
+        return subprocess.check_output(cmd+["-c",query],env=env,text=True).strip()
+    def admin(path,p=1,status=200):
+        return check.manage(path,status=status,p=p,user="admin")
+
+    # 锁住单条查询使用的表，不接触用户工作区。主池为 4，普通名额 2，单项目 1。
+    with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=env) as lock:
+        lock.stdin.write("begin; lock table decision_log in access exclusive mode; select 1;\n")
+        lock.stdin.flush()
+        assert lock.stdout.readline().strip()=="1"
+        with ThreadPoolExecutor(1) as workers:
+            first=workers.submit(admin,"/governance/flow")
+            try:
+                check.wait(lambda:execute("select count(*) from pg_stat_activity where wait_event_type='Lock' and query like '%decision_log%'")=="1")
+                admin("/governance/flow",status=429)
+                assert "policy" in admin("/pulse") and "settings" in admin("/fleet",2)
+            finally:
+                lock.stdin.write("rollback;\n")
+                lock.stdin.close()
+            assert first.result()==[]
+    assert admin("/governance/flow")==[]
+    metrics=check.call(base+"/actuator/prometheus",raw=True).read()
+    assert b"nexus_admin_read_rejected_total" in metrics and b"nexus_mapper_slow_seconds_count" in metrics and b"GovernanceMapper.flow" in metrics
+    print("PASS project overload, heartbeat, slow mapper, recovery")
+    # 不经应用写入时也应失效，回滚不应改变版本。
+    epoch="select token from snapshot_epoch where scope='ROUTE'"
+    before=execute(epoch)
+    execute("begin; update fleet set rpm=rpm+1 where project=1;rollback")
+    assert execute(epoch)==before
+    execute("update fleet set rpm=rpm+1 where project=1")
+    assert execute(epoch)!=before
+    execute("""insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,created)
+        select gen_random_uuid(),p,'A','mock','test','a','fixed','generation',0,5,1,1,200,'test',d
+        from generate_series(1,2)p cross join (values ('2025-01-31 23:59:59Z'::timestamptz),('2025-02-01 00:00:00Z'))t(d);
+        insert into reservation(id,project,started,budget,held_usd) values(gen_random_uuid(),1,'2025-01-15Z',128,0.01)""")
+    def archive(month,apply=True,success=True):
+        result=subprocess.run(cmd+["-v","month="+month,"-v","project=1","-v","apply="+str(apply).lower(),"-f","scripts/history.sql"],
+            env=env,text=True,capture_output=True)
+        assert (result.returncode==0)==success,(result.stdout,result.stderr)
+        return result.stdout
+    assert "2|0|2|1" in archive("2025-01",False)
+    archive("2025-01",success=False)
+    assert execute("select count(*) from history_cold")=="0"
+    execute("""insert into api_key(id,project,digest,label,expires) values(gen_random_uuid(),1,repeat('a',64),'test',now()+interval '1 day');
+        insert into usage_record(id,project,key_id,revision,outcome,created)
+        select r.id,1,k.id,1,'FAILED',r.started from reservation r join api_key k on k.project=r.project where r.held_usd is not null;
+        insert into charge_review(project,id,usd,digest,actor,note)
+        select project,id,0.007,repeat('a',64),'admin','test' from reservation where held_usd is not null""")
+    for _ in range(2):
+        assert "2|2|0|0" in archive("2025-01")
+    assert "1|1|0|0" in archive("2025-02")
+    assert execute("select count(distinct tableoid),sum((detail->>'estimated_usd')::numeric)=0.007,max(project) from history_cold")=="2|t|1"
+    execute("update decision_log set duration=10 where project=1")
+    archive("2025-01",success=False)
+    assert execute("select count(*) from history_cold where detail->>'duration'='5'")=="2"
+    assert execute("select count(*) from decision_log")=="4"
+    print("PASS rollback, UTC partition, unresolved, replay, drift and source retention")
+
+if __name__=="__main__":
+    for name in ("ADMIN","DB","TEAM"):os.environ[name+"_PASSWORD"]=secrets.token_hex(22)
+    os.environ.setdefault("NEXUS_TEST_PG_BIN",os.path.abspath(".local/private-pg/package/native/bin"))
+    def start(fn,extra,private):
+        def perf_check(base):fn(base,private)
+        budget.run(perf_check,extra={"SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE":"4","JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2"},private=private)
+    private_database.run=start
+    private_database.isolated(verify)

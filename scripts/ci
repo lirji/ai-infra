@@ -18,6 +18,14 @@ fi
 if [[ -x "$pg_bin/initdb" && -x "$pg_bin/postgres" ]]; then
   mkdir -p .local
   NEXUS_TEST_PG_BIN="$pg_bin" scripts/verify-evolution --receipt
+  if command -v psql >/dev/null || [[ -x /opt/homebrew/opt/libpq/bin/psql || -x "$pg_bin/psql" ]]; then
+    PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/performance.py
+  elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    echo "缺少 psql，无法验证隔离与归档" >&2
+    exit 1
+  else
+    echo "无 psql，跳过争用与归档测试"
+  fi
 elif [[ "${GITHUB_ACTIONS:-}" == true || -n "${NEXUS_TEST_PG_BIN:-}" ]]; then
   echo "缺少隔离测试所需的 initdb 和 postgres" >&2
   exit 1
