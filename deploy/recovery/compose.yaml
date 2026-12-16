@@ -1,0 +1,32 @@
+services:
+  backup:
+    image: nexus-local/patroni:16
+    network_mode: service:pod
+    entrypoint: ["/bin/sh","/backup/run"]
+    restart: unless-stopped
+    read_only: true
+    mem_limit: 160m
+    tmpfs: ["/tmp:mode=1777,size=4m"]
+    environment:
+      PGUSER: replica
+      PGHOST: 127.0.0.1
+      PGPORT: "19432"
+      PGCONNECT_TIMEOUT: "5"
+      PGPASSFILE: /tmp/pgpass
+    secrets: [archive-replica]
+    volumes:
+      - archive:/var/lib/postgresql/data
+      - ../recovery:/backup:ro
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","sh","/backup/check"]
+      interval: 20s
+      start_period: 90s
+      retries: 3
+    logging:
+      options: {max-size: 5m, max-file: "2"}
+volumes:
+  archive: {}
+secrets:
+  archive-replica: {file: ../../.local/docker-secrets/patroni-repl}

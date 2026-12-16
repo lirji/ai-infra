@@ -20,6 +20,12 @@ def verify():
     assert check(leader,"psql","-p",port,"-U","postgres","-XAtc",
         "select count(*) from pg_stat_replication where sync_state='sync' and state='streaming'")== "1"
     print("etcd 3/3, PostgreSQL",leader,"同步备库",sync["sync_standby"])
+    if Path(".local/pitr").exists():
+        check("backup","sh","/backup/check")
+        assert check(leader,"psql","-p",port,"-U","postgres","-XAtc",
+            """select count(*) from pg_stat_replication where application_name='pg_receivewal'
+               and state='streaming' and pg_wal_lsn_diff(pg_current_wal_flush_lsn(),flush_lsn)<16777216""")=="1"
+        print("已校验基线存在，WAL 接收进程在线，落后不足一个 16 MiB 段")
     ports=set()
     for node in (46481,46482,46483):
         assert redis(node,"sentinel","ckquorum","nexus-cache").startswith("OK")

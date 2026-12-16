@@ -1,0 +1,25 @@
+apiVersion: 1
+datasources:
+  - name: Nexus Logs
+    uid: nexus-loki
+    type: loki
+    access: proxy
+    url: http://127.0.0.1:19310
+    jsonData:
+      derivedFields:
+        - name: TraceID
+          matcherRegex: 'trace_id=([a-f0-9]{32})'
+          datasourceUid: nexus-tempo
+          url: '$${__value.raw}'
+  - name: Nexus Traces
+    uid: nexus-tempo
+    type: tempo
+    access: proxy
+    url: http://127.0.0.1:19320
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: nexus-loki
+        spanStartTimeShift: "-2m"
+        spanEndTimeShift: "2m"
+        customQuery: true
+        query: '{service_name="nexus-gateway"} |= "$${__span.traceId}"'

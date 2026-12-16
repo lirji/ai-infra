@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $(docker context show) == desktop-linux && -f .local/state-ha ]]
+docker compose -f deploy/docker/compose.yaml -f .local/docker-secrets/services.json -f deploy/state/active.yaml -f deploy/recovery/compose.yaml up -d --no-deps --wait --wait-timeout 130 backup
+touch .local/pitr
+echo '[{"targets":["127.0.0.1:19340"],"labels":{"component":"backup"}}]' >deploy/docker/monitoring/local-platform-recovery.json
+bash deploy/observe/reload

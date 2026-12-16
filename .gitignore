@@ -6,3 +6,4 @@ target/
 __pycache__/
 .idea/
 /deploy/docker/monitoring/local-bus-*.json
+/deploy/docker/monitoring/local-platform-*.json

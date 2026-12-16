@@ -162,3 +162,18 @@ groups:
         for: 30s
         labels: {severity: warning}
         annotations: {summary: "运营事件收件延迟超过一分钟"}
+      - alert: NexusPlatformUnavailable
+        expr: up{job="platform"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "检查 {{ $labels.component }} 服务和本机采集端口"}
+      - alert: NexusBackupStale
+        expr: nexus_backup_age_seconds > 93600 or nexus_backup_receiver_alive == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "检查备份日志、WAL 接收和最近成功的基线"}
+      - alert: NexusBackupSpaceLow
+        expr: nexus_backup_free_bytes < 5368709120
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "备份卷可用空间不足 5 GiB，检查归档增长和卷容量"}

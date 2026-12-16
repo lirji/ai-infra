@@ -1,0 +1,28 @@
+#!/bin/sh
+# 通过主库代理接收 WAL。拒绝将失败或未校验的备份标记为可用。
+set -eu
+umask 077
+cd /var/lib/postgresql/data
+mkdir -p wal
+printf '127.0.0.1:19432:replication:replica:%s\n' "$(cat /run/secrets/archive-replica)" > "$PGPASSFILE"
+pg_receivewal -D wal --synchronous --status-interval=5 --no-loop &
+pid=$!
+echo "$pid" >/tmp/receiver
+trap 'kill "$pid" 2>/dev/null || true;exit 0' TERM INT
+python3 /backup/metrics.py &
+metrics=$!
+while kill -0 "$pid" && kill -0 "$metrics";do
+  if ! find . -maxdepth 1 -name 'base-*' -mmin -1440 |grep -q .; then
+    # 仅清除本进程在固定备份目录留下的未完成副本。
+    rm -rf ./incomplete
+    pg_basebackup --no-password --no-slot -X stream -D incomplete -c fast --manifest-checksums=SHA256
+    pg_verifybackup incomplete
+    kill -0 "$pid"
+    touch incomplete
+    mv incomplete "base-$(date -u +%Y%m%dT%H%M%SZ)"
+    python3 /backup/retain.py
+  fi
+  sleep 15 &
+  wait $!
+done
+exit 1

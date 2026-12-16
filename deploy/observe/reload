@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+chmod 644 deploy/docker/monitoring/local-platform-*.json
+docker exec nexus-openai-prometheus-1 promtool check config /etc/nexus/prometheus.yml
+docker exec nexus-openai-prometheus-1 sh -c 'kill -HUP 1'

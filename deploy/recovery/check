@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+cd /var/lib/postgresql/data
+kill -0 "$(cat /tmp/receiver)"
+find . -maxdepth 1 -name 'base-*' -mmin -1560 |grep -q .
+test -f "$(ls -d base-*|tail -1)/backup_manifest"

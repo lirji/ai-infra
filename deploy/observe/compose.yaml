@@ -1,0 +1,30 @@
+x-local: &local
+  network_mode: service:pod
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    options: {max-size: 5m, max-file: "2"}
+  read_only: true
+  environment: {GOMEMLIMIT: 240MiB, GOMAXPROCS: "2"}
+  mem_limit: 320m
+services:
+  loki:
+    <<: *local
+    image: grafana/loki@sha256:cd6e176883a90c21755f0315688668991634143423f75bdedfef41441b0fdc3c
+    command: ["-config.file=/cfg/loki.yaml"]
+    volumes: ["../observe:/cfg:ro","logs:/tmp"]
+  tempo:
+    <<: *local
+    image: grafana/tempo@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
+    command: ["-config.file=/cfg/tempo.yaml"]
+    volumes: ["../observe:/cfg:ro","traces:/tmp"]
+  collector:
+    <<: *local
+    image: otel/opentelemetry-collector-contrib@sha256:38c349c3b7a2fd7ea46700cde8fa13d35b699ef2ce245bdf34dae2a413512f76
+    command: ["--config=/cfg/collector.yaml"]
+    volumes: ["../observe:/cfg:ro"]
+  grafana:
+    volumes: ["../observe/datasources.yml:/etc/grafana/provisioning/datasources/observe.yml:ro"]
+volumes:
+  logs: {}
+  traces: {}

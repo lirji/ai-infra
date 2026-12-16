@@ -1,0 +1,4 @@
+upstream trace_sinks {
+  server 127.0.0.1:19330 max_fails=1 fail_timeout=5s;
+  server 127.0.0.1:4318 backup;
+}

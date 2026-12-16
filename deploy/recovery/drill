@@ -1,0 +1,27 @@
+#!/bin/bash
+# 在管理库中创建并删除随机标记。只允许向无网络的临时容器恢复。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $(docker context show) == desktop-linux && -f .local/pitr ]]
+port=$(docker exec nexus-openai-db-1 psql -XAtc 'select inet_server_port()')
+[[ $port == 19531 || $port == 19532 ]]
+admin(){ docker exec "nexus-openai-pg${port: -1}-1" psql -p "$port" -U postgres -d postgres -XqAt -v ON_ERROR_STOP=1 -c "$1"; }
+base=$(docker exec nexus-openai-backup-1 sh -ec 'cd /var/lib/postgresql/data;ls -d base-*|tail -1')
+[[ $base =~ ^base-[0-9]{8}T[0-9]{6}Z$ ]]
+mark=pitr_$(openssl rand -hex 8)
+admin "create schema $mark"
+trap 'admin "drop schema if exists $mark"' EXIT
+target=$(admin "select clock_timestamp()")
+admin "drop schema $mark"
+trap - EXIT
+segment=$(admin "select pg_walfile_name(pg_switch_wal())")
+[[ $segment =~ ^[0-9A-F]{24}$ ]]
+for i in {1..30};do
+  if docker exec nexus-openai-backup-1 test -s "/var/lib/postgresql/data/wal/$segment";then break;fi
+  sleep 1
+done
+docker exec nexus-openai-backup-1 test -s "/var/lib/postgresql/data/wal/$segment"
+[[ $(admin "select count(*) from pg_namespace where nspname='$mark'") == 0 ]]
+docker run --rm --network none --memory 448m --read-only --tmpfs /tmp:mode=1777,size=16m \
+  -v nexus-openai_archive:/archive:ro -v "$PWD/deploy/recovery:/backup:ro" \
+  --entrypoint sh nexus-local/patroni:16 /backup/restore "$base" "$target" "$mark"

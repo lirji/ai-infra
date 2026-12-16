@@ -21,7 +21,13 @@ def verify():
     print("billingActive",pulse["billingActive"])
     targets=prom("targets")["activeTargets"]
     bus=os.path.exists(".local/event-bus")
-    assert len(targets)==6+int(bus) and all(x["health"]=="up" for x in targets)
+    extra=set()
+    if os.path.exists(".local/observe"):
+        extra.update({"loki","tempo","collector"})
+    if os.path.exists(".local/pitr"):
+        extra.add("backup")
+    assert len(targets)==6+int(bus)+len(extra) and all(x["health"]=="up" for x in targets)
+    assert extra=={x["labels"]["component"] for x in targets if x["labels"]["job"]=="platform"}
     pools=prom("query?query=nexus_pgbouncer_total_xact_count")["result"]
     assert {x["metric"]["database"] for x in pools}=={"nexus","nexus_vectors"}
     names={r["name"] for g in prom("rules")["groups"] for r in g["rules"] if r["health"]=="ok"}

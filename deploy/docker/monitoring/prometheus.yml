@@ -23,3 +23,8 @@ scrape_configs:
     file_sd_configs:
       - files: ['/etc/nexus/local-bus-*.json']
         refresh_interval: 15s
+  - job_name: platform
+    scrape_interval: 15s
+    file_sd_configs:
+      - files: ['/etc/nexus/local-platform-*.json']
+        refresh_interval: 15s

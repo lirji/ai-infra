@@ -1,0 +1,32 @@
+#!/bin/sh
+# 匿名卷随 --rm 回收。拒绝覆盖任何已有目录或连接上游。
+set -eu
+cd /var/lib/postgresql/data
+test ! -e cluster
+pg_verifybackup "/archive/$1"
+cp -a "/archive/$1" cluster
+cd cluster
+rm -f standby.signal
+touch recovery.signal
+cat >>postgresql.auto.conf <<CONF
+
+primary_conninfo = ''
+primary_slot_name = ''
+listen_addresses = ''
+unix_socket_directories = '/tmp'
+port = 5432
+archive_mode = off
+restore_command = 'cp /archive/wal/%f %p'
+recovery_target_time = '$2'
+recovery_target_action = 'promote'
+CONF
+pg_ctl -D "$PWD" -l /tmp/restore.log -w -t 90 start || { tail -12 /tmp/restore.log;exit 1; }
+trap 'pg_ctl -D "$PWD" -m fast -w stop' EXIT
+query(){ psql -h /tmp -U postgres -d postgres -XAt -v ON_ERROR_STOP=1 -c "$1"; }
+for i in $(seq 1 60);do
+  if [ "$(query 'select pg_is_in_recovery()')" = f ];then break;fi
+  sleep 1
+done
+test "$(query "select count(*) from pg_namespace where nspname='$3' and not pg_is_in_recovery()")" = 1
+echo "PITR verified $1 UTC target $2, isolated marker present"
+psql -h /tmp -U postgres -d nexus -XAt -v ON_ERROR_STOP=1 -c "select count(*) from project"
