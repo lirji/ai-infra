@@ -32,8 +32,14 @@ compose exec -T pod test -s /keys/openai
 ready
 [[ -z $(compose ps -a -q spare) ]] || { echo '已有临时网关，请核对上次切换结果';exit 1; }
 # 只回收本次创建的临时容器。正式节点未恢复时保留接流能力和独立事件卷。
+keep_spare=0
+restore_repo=nexus-local/gateway
+roll_log=.local/gateway-roll.log
+stop_file=.local/gateway-roll.stop
+. deploy/docker/gateway-recovery.sh
+[[ ! -e "$stop_file" ]] || { echo '存在人工暂停标志';exit 1; }
 finish(){
-  if ready;then
+  if [[ $keep_spare == 0 ]] && ready;then
     compose stop spare && compose rm -f spare
   else
     echo '正式网关尚未恢复，已保留备用网关' >&2
@@ -48,15 +54,4 @@ if [[ ${1:-roll} == drill ]];then
   python3 tests/gateway_roll.py --spare
   exit
 fi
-for node in peer gateway;do
-  idle
-  ready
-  spare_ready
-  compose up --no-deps --wait --wait-timeout 100 -d "$node"
-  for i in {1..30};do
-    if ready;then break;fi
-    sleep 1
-  done
-  ready
-  echo "$node 双网关已就绪"
-done
+roll_pair

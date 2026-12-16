@@ -30,10 +30,32 @@ func servingNodes(up [3]bool) []int {
 	return active
 }
 
+// 故障即摘流，恢复须连续两次通过。转发失败会清空探测进度，单次滞后的成功不能恢复接流。
+type recoveryGate struct {
+	streak   atomic.Uint32
+	isolated atomic.Uint64
+}
+
+func (g *recoveryGate) observe(ok bool) {
+	if !ok {
+		if g.streak.Swap(0) == 2 {
+			g.isolated.Add(1)
+		}
+		return
+	}
+	// 每个节点只有一个探测协程，若转发错误同时摘流，丢弃本次成功。
+	n := g.streak.Load()
+	if n < 2 {
+		g.streak.CompareAndSwap(n, n+1)
+	}
+}
+
+func (g *recoveryGate) ready() bool { return g.streak.Load() == 2 }
+
 // 入口仅转发推理与工作节点协议。失败发生在出站后时不能重放 POST。
 func runIngress() {
 	var nodes [3]*httputil.ReverseProxy
-	var alive [3]atomic.Bool
+	var alive [3]recoveryGate
 	ports := []int{19102, 19109}
 	if os.Getenv("NEXUS_ROLLING_INGRESS") == "1" {
 		ports = append(ports, 19138)
@@ -44,7 +66,7 @@ func runIngress() {
 		p.FlushInterval = -1
 		p.Transport = &http.Transport{MaxConnsPerHost: 64, IdleConnTimeout: 20 * time.Second, ResponseHeaderTimeout: 33 * time.Second}
 		p.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-			alive[i].Store(false)
+			alive[i].observe(false)
 			fail(w, 502, "gateway_outcome_unknown")
 		}
 		nodes[i] = p
@@ -52,7 +74,7 @@ func runIngress() {
 			client := http.Client{Timeout: 350 * time.Millisecond, CheckRedirect: noRedirect}
 			for {
 				resp, err := client.Get(u.String() + "/ready")
-				alive[i].Store(err == nil && resp.StatusCode == 204 && (i != 2 || resp.Header.Get("X-Nexus-Spare") == "ready"))
+				alive[i].observe(err == nil && resp.StatusCode == 204 && (i != 2 || resp.Header.Get("X-Nexus-Spare") == "ready"))
 				if resp != nil {
 					resp.Body.Close()
 				}
@@ -63,11 +85,14 @@ func runIngress() {
 	var cursor, spareRoutes atomic.Uint64
 	mux := http.NewServeMux()
 	status := func() [3]bool {
-		return [3]bool{alive[0].Load(), alive[1].Load(), alive[2].Load()}
+		return [3]bool{alive[0].ready(), alive[1].ready(), alive[2].ready()}
 	}
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		up := status()
+		for i := range ports {
+			fmt.Fprintf(w, "nexus_gateway_isolations_total{node=\"%c\"} %d\n", 'A'+i, alive[i].isolated.Load())
+		}
 		fmt.Fprintln(w, "nexus_healthy_gateways", len(servingNodes(up)))
 		fmt.Fprintln(w, "nexus_gateway_spare_routed_total", spareRoutes.Load())
 		fmt.Fprintf(w, "nexus_gateway_spare_ready %d\nnexus_gateway_spare_serving %d\n", boolNumber(up[2]), boolNumber(up[2] && (!up[0] || !up[1])))

@@ -114,3 +114,16 @@ func TestSpareCannotImpersonatePrimary(t *testing.T) {
 		t.Fatal("未完成预热即接流")
 	}
 }
+
+func TestRecoveryRequiresConsecutiveChecks(t *testing.T) {
+	var gate recoveryGate
+	for i, ok := range []bool{true, true, false, false, true, false, true, true} {
+		gate.observe(ok)
+		if gate.ready() != (i == 1 || i == 7) {
+			t.Fatal("恢复状态错误", i)
+		}
+	}
+	if gate.isolated.Load() != 1 {
+		t.Fatal("重复计算隔离")
+	}
+}
