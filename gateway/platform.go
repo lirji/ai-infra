@@ -31,7 +31,12 @@ type strategy struct {
 
 var lostDecisions atomic.Int64
 
+func rollingSpare() bool { return os.Getenv("NEXUS_ROLLING_SPARE") == "1" }
+
 func nodeName() string {
+	if rollingSpare() {
+		return "C"
+	}
 	if os.Getenv("NEXUS_SECONDARY") == "1" {
 		return "B"
 	}
@@ -64,6 +69,12 @@ func pulse(db *pgxpool.Pool) {
 		if s := current.Load(); s != nil && s.Until > time.Now().Unix() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			refreshHeartbeats(ctx, db)
+			// 临时副本只同步工作节点，不替 A、B 报告版本，也不遗留离线节点。
+			if rollingSpare() {
+				cancel()
+				time.Sleep(2 * time.Second)
+				continue
+			}
 			_, e := db.Exec(ctx, `insert into gateway_node values($1,$2,$3,$4,$5,now())
  on conflict(node) do update set version=excluded.version,workers=excluded.workers,queued=excluded.queued,backlog=excluded.backlog,seen=now()`,
 				nodeName(), s.Version, onlineWorkers(), batchQueued.Load(), backlog.Load())

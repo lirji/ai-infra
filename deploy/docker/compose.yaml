@@ -147,7 +147,18 @@ services:
       test: ["CMD","wget","-qO-","http://127.0.0.1:19109/ready"]
       interval: 10s
       retries: 12
+  spare:
+    <<: *gateway
+    profiles: [rolling]
+    cpu_shares: 3072
+    environment: {NEXUS_ROLLING_SPARE: "1"}
+    volumes: ["keys:/keys:ro","../../.local/budget:/budget:ro","spare-events:/app/.local/secondary"]
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:19138/ready"]
+      interval: 2s
+      retries: 20
   ingress:
+    environment: {NEXUS_ROLLING_INGRESS: "1"}
     cpu_shares: 3072
     <<: *app
     image: nexus-local/gateway:current
@@ -261,6 +272,7 @@ volumes:
   vectors: {}
   dispatch: {}
   secondary: {}
+  spare-events: {}
   reports: {}
   metrics: {}
   boards: {}

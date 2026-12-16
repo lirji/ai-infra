@@ -731,7 +731,13 @@ func main() {
 		log.Fatal("缺少服务令牌")
 	}
 	addr := "127.0.0.1:19102"
-	if os.Getenv("NEXUS_SECONDARY") == "1" {
+	if rollingSpare() {
+		if os.Getenv("NEXUS_WORKSPACE") != "docker" || os.Getenv("NEXUS_BATCH_STORE") != "postgres" || budgetOwner() || !openAIWorkspace() {
+			log.Fatal("临时副本仅用于共享调度的备用工作区")
+		}
+		addr = "127.0.0.1:19138"
+		dir = ".local/secondary"
+	} else if os.Getenv("NEXUS_SECONDARY") == "1" {
 		addr = "127.0.0.1:19109"
 		dir = ".local/secondary"
 	}

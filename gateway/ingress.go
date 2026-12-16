@@ -16,11 +16,29 @@ import (
 	"time"
 )
 
+// 只在正式节点缺席时启用预热副本。正常期间保持 A/B 原有轮转和就绪数协议。
+func servingNodes(up [3]bool) []int {
+	active := make([]int, 0, 2)
+	for i, healthy := range up {
+		if healthy {
+			active = append(active, i)
+		}
+		if len(active) == 2 {
+			break
+		}
+	}
+	return active
+}
+
 // 入口仅转发推理与工作节点协议。失败发生在出站后时不能重放 POST。
 func runIngress() {
-	var nodes [2]*httputil.ReverseProxy
-	var alive [2]atomic.Bool
-	for i, port := range []int{19102, 19109} {
+	var nodes [3]*httputil.ReverseProxy
+	var alive [3]atomic.Bool
+	ports := []int{19102, 19109}
+	if os.Getenv("NEXUS_ROLLING_INGRESS") == "1" {
+		ports = append(ports, 19138)
+	}
+	for i, port := range ports {
 		u, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 		p := httputil.NewSingleHostReverseProxy(u)
 		p.FlushInterval = -1
@@ -31,10 +49,10 @@ func runIngress() {
 		}
 		nodes[i] = p
 		go func() {
-			client := http.Client{Timeout: 350 * time.Millisecond}
+			client := http.Client{Timeout: 350 * time.Millisecond, CheckRedirect: noRedirect}
 			for {
 				resp, err := client.Get(u.String() + "/ready")
-				alive[i].Store(err == nil && resp.StatusCode == 204)
+				alive[i].Store(err == nil && resp.StatusCode == 204 && (i != 2 || resp.Header.Get("X-Nexus-Spare") == "ready"))
 				if resp != nil {
 					resp.Body.Close()
 				}
@@ -42,36 +60,34 @@ func runIngress() {
 			}
 		}()
 	}
-	var cursor atomic.Uint64
+	var cursor, spareRoutes atomic.Uint64
 	mux := http.NewServeMux()
-	healthy := func() int {
-		n := 0
-		for i := range alive {
-			if alive[i].Load() {
-				n++
-			}
-		}
-		return n
+	status := func() [3]bool {
+		return [3]bool{alive[0].Load(), alive[1].Load(), alive[2].Load()}
 	}
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		fmt.Fprintln(w, "nexus_healthy_gateways", healthy())
+		up := status()
+		fmt.Fprintln(w, "nexus_healthy_gateways", len(servingNodes(up)))
+		fmt.Fprintln(w, "nexus_gateway_spare_routed_total", spareRoutes.Load())
+		fmt.Fprintf(w, "nexus_gateway_spare_ready %d\nnexus_gateway_spare_serving %d\n", boolNumber(up[2]), boolNumber(up[2] && (!up[0] || !up[1])))
 	})
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
-		n := healthy()
+		n := len(servingNodes(status()))
 		if n == 0 {
 			w.WriteHeader(503)
 		}
 		fmt.Fprintln(w, n)
 	})
 	route := func(w http.ResponseWriter, r *http.Request) {
-		first := int(cursor.Add(1) % 2)
-		for j := range 2 {
-			i := (first + j) % 2
-			if alive[i].Load() {
-				nodes[i].ServeHTTP(w, r)
-				return
+		active := servingNodes(status())
+		if len(active) > 0 {
+			i := active[cursor.Add(1)%uint64(len(active))]
+			if i == 2 {
+				spareRoutes.Add(1)
 			}
+			nodes[i].ServeHTTP(w, r)
+			return
 		}
 		fail(w, 503, "no_healthy_gateway")
 	}
@@ -88,6 +104,13 @@ func runIngress() {
 		log.Fatal(server.Serve(ln))
 	}
 	log.Fatal(server.ListenAndServe())
+}
+
+func boolNumber(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 var draining atomic.Bool
@@ -136,6 +159,13 @@ func ready(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(503)
 			return
 		}
+	}
+	if rollingSpare() {
+		if onlineWorkers() < 2 || budgetOwner() {
+			w.WriteHeader(503)
+			return
+		}
+		w.Header().Set("X-Nexus-Spare", "ready")
 	}
 	w.WriteHeader(204)
 }

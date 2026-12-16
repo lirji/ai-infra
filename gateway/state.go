@@ -131,6 +131,9 @@ func refresh() {
 		return
 	}
 	current.Store(&s)
+	if rollingSpare() {
+		return
+	}
 	internal(fmt.Sprintf("snapshots/acks?version=%d", s.Version), []byte{}, nil)
 }
 

@@ -1,4 +1,5 @@
 """备用环境升级后，逐台重启网关并持续检查唯一公开推理入口，不提交付费请求。"""
+import argparse
 import collections
 import subprocess
 import time
@@ -7,7 +8,19 @@ import urllib.request
 from pathlib import Path
 
 
+def routed():
+    output=subprocess.check_output(["docker","exec","nexus-openai-pod-1","wget","-qO-",
+                                    "http://127.0.0.1:19120/metrics"],text=True,timeout=5)
+    values=dict(line.split() for line in output.splitlines() if line.startswith("nexus_gateway_spare_"))
+    if values.get("nexus_gateway_spare_ready")!="1":
+        raise RuntimeError("备用网关未就绪")
+    return int(values["nexus_gateway_spare_routed_total"])
+
+
 def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--spare",action="store_true")
+    spare=parser.parse_args().spare
     if subprocess.check_output(["docker","context","show"],text=True).strip()!="desktop-linux":
         raise RuntimeError("需要本机 Docker Desktop")
     ready=["bash","deploy/docker/roll-gateways","check"]
@@ -24,6 +37,7 @@ def main():
         if signal != "SIGTERM":
             raise RuntimeError("先部署支持排空信号的网关")
         samples=collections.Counter()
+        before=routed() if spare else 0
         start=time.monotonic()
         task=subprocess.Popen(["docker","restart",f"nexus-openai-{node}-1"],stdout=subprocess.DEVNULL)
         try:
@@ -37,7 +51,7 @@ def main():
                     except urllib.error.HTTPError as e:
                         if e.code!=401:raise
                     samples[n]+=1
-                    if task.poll()==0 and n==2 and samples[1]>0:
+                    if task.poll()==0 and n==2 and (spare or samples[1]>0):
                         break
                 except (OSError,ValueError) as error:
                     print(type(error).__name__,getattr(error,"code",None),flush=True)
@@ -46,7 +60,12 @@ def main():
         finally:
             task.wait(timeout=50)
         print(node,dict(samples),round(time.monotonic()-start,2),flush=True)
-        if task.returncode or samples["errors"] or not samples[1] or n!=2:
+        if spare:
+            delta=routed()-before
+            print("备用网关实际分流次数",delta,flush=True)
+            if delta<=0 or samples[1]:
+                raise RuntimeError("备用网关未接流或冗余降低")
+        if task.returncode or samples["errors"] or (not spare and not samples[1]) or n!=2:
             raise RuntimeError("滚动重启未通过")
         for _ in range(20):
             if subprocess.run(ready).returncode==0: break

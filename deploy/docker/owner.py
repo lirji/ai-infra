@@ -31,7 +31,7 @@ def change(target):
                 sock.bind(("127.0.0.1",port))
         base=["docker","compose"]
         compose=base+["-f","deploy/docker/compose.yaml"]
-        if subprocess.check_output(compose+["ps","-q","gateway","peer","control","control-peer","quality"],timeout=15).strip():
+        if subprocess.check_output(compose+["--profile","rolling","ps","-q","gateway","peer","spare","control","control-peer","quality"],timeout=15).strip():
             raise SystemExit("请先停止 Docker 控制面、评测与网关")
         if not idle(base) or not idle(compose):raise SystemExit("存在活动密钥、评测或批次")
         tmp=owner.with_name("owner.new")

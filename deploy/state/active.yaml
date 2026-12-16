@@ -23,6 +23,8 @@ services:
     profiles: [single-cache]
   gateway:
     environment: {NEXUS_CACHE_MODE: sentinel}
+  spare:
+    environment: {NEXUS_CACHE_MODE: sentinel}
   peer:
     environment: {NEXUS_CACHE_MODE: sentinel}
   # Docker Desktop 争用时优先调度仲裁与主库探测，不改变主库隔离条件。

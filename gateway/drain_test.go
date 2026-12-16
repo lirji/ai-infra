@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 )
@@ -87,5 +88,29 @@ func TestTenantQueueIsolation(t *testing.T) {
 		if g.last != want {
 			t.Fatalf("租户轮转顺序异常 %d", g.last)
 		}
+	}
+}
+
+func TestRollingCapacity(t *testing.T) {
+	for mask, want := range [][]int{nil, {0}, {1}, {0, 1}, {2}, {0, 2}, {1, 2}, {0, 1}} {
+		got := servingNodes([3]bool{mask&1 != 0, mask&2 != 0, mask&4 != 0})
+		if !slices.Equal(got, want) {
+			t.Fatalf("节点状态 %d, 选中 %v, 预期 %v", mask, got, want)
+		}
+	}
+}
+
+func TestSpareCannotImpersonatePrimary(t *testing.T) {
+	t.Setenv("NEXUS_ROLLING_SPARE", "1")
+	t.Setenv("NEXUS_SECONDARY", "1")
+	if nodeName() != "C" {
+		t.Fatal("临时副本身份不独立")
+	}
+	old := current.Swap(&Snapshot{Until: time.Now().Unix() + 60})
+	defer current.Store(old)
+	w := httptest.NewRecorder()
+	ready(w, httptest.NewRequest("GET", "/ready", nil))
+	if w.Code != 503 || w.Header().Get("X-Nexus-Spare") != "" {
+		t.Fatal("未完成预热即接流")
 	}
 }
