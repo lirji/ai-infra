@@ -69,7 +69,7 @@ try {
         if (["cockpit","topology","diagnosis"].includes(key)) {
           const live = panel.getByRole("region", { name: "实时性能诊断" });
           await live.locator(".runtime-nodes").getByText("网关 A", {exact:true}).waitFor();
-          assert.equal(await live.locator("meter").count(),4);
+          assert.equal(await live.locator(".runtime-nodes meter").count(),4);
           const update = page.waitForResponse(r=>r.url().endsWith("/runtime-health") && r.ok());
           await live.getByRole("button",{name:"刷新采样"}).click();
           await update;
@@ -94,7 +94,16 @@ try {
             await panel.getByText("对照 v"+next[0]+" ·",{exact:false}).waitFor();
           }
         }
-        if(key==="settings")assert.equal(await panel.getByText("管理配置 →").count(),5);
+        if(key==="settings"){
+          assert.equal(await panel.getByText("管理配置 →").count(),5);
+          await panel.getByText("当前会话",{exact:true}).waitFor();
+          const filter=panel.getByLabel("筛选登录账号");
+          await filter.fill("admin");
+          await panel.getByText("当前会话",{exact:true}).waitFor();
+          await panel.getByText(/路由策略历史/).waitFor();
+          await panel.getByText(/顺序扫描读取行数/).click();
+          await panel.getByText(/自统计重置起累计/).waitFor();
+        }
         if (key === "cockpit") {
           await panel.getByText("实时服务拓扑",{exact:true}).waitFor();
           await panel.getByText(/条规则 · 每 15 秒更新/).waitFor();
@@ -114,6 +123,23 @@ try {
           const trends = page.waitForResponse(r=>r.url().endsWith("/governance/trends") && r.ok());
           await panel.getByText("刷新分析").click();
           await trends;
+          await panel.getByLabel("运行健康评分",{exact:true}).waitFor();
+          await panel.getByText(/当前项目 · 最近请求/).waitFor();
+          await panel.getByText(/供应商前缀缓存折扣/).waitFor();
+          for(const [value,label] of [["15","15 分钟"],["60","1 小时"],["10080","7 天"],["43200","30 天"],["1440","24 小时"]]){
+            await panel.getByLabel("分析窗口").selectOption(value);
+            await panel.getByText("近 "+label+" · 流量趋势").waitFor();
+            assert.equal(await panel.locator(".hour-bars button").count(),24);
+            assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width,label);
+          }
+          await panel.getByText("全屏大屏").click();
+          await panel.getByText("退出全屏").waitFor();
+          assert(await page.evaluate(()=>!!document.fullscreenElement));
+          assert(await page.evaluate(()=>document.fullscreenElement.scrollWidth===document.fullscreenElement.clientWidth));
+          if(await panel.locator(".live-alerts .ant-tag-red").count())
+            assert(Number(await panel.locator(".score-line meter").getAttribute("value"))<=75);
+          await panel.getByText("退出全屏").click();
+          await panel.getByText("全屏大屏").waitFor();
           const next = page.waitForResponse(r=>r.url().endsWith("/governance/cockpit") && r.ok());
           await panel.getByText("刷新业务数据").click();
           await next;

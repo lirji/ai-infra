@@ -13,6 +13,40 @@ type Health = {
 
 const peak = (seconds?: number) => seconds == null || seconds <= 0 ? "—" : (seconds*1000).toFixed(2)+" ms";
 
+// 采集失败和实测故障分开显示，不能将缺失的指标计为健康。
+function HealthScore({sample:s,clear}:{sample:Health;clear:boolean}){
+  const nodes=Object.values(s.nodes);
+  const expected=import.meta.env.VITE_NEXUS_DOCKER==="1"?4:3;
+  const ready=s.ingress?.nexus_healthy_gateways;
+  const pools=nodes.map(m=>({used:m.nexus_pool_acquired??m.hikaricp_connections_active,
+    max:m.nexus_pool_max??m.hikaricp_connections_max,waiting:m.nexus_pool_max!=null?0:m.hikaricp_connections_pending}));
+  const fresh=Math.abs(Date.now()-Date.parse(s.sampledAt))<30000;
+  if(!fresh||s.ingress?.up!==1||ready==null||nodes.length!==expected||nodes.some(m=>m.up!==1)
+    ||pools.some(m=>m.used==null||m.waiting==null||!(m.max>0))||s.database.blocked==null||s.database.slow==null)
+    return <span>健康评分暂缺 · 采样不完整或超过 30 秒</span>;
+  const checks:[string,number,boolean][]=[
+    ["双网关就绪",30,ready>=2],["连接池无饱和或等待",20,pools.every(m=>m.used<m.max&&!m.waiting)],
+    ["无告警或待确认规则",25,clear],
+    ["主库无锁等待",15,!s.database.blocked],["无超过 300 ms 的查询",10,!s.database.slow],
+  ];
+  const score=checks.reduce((v,[,n,ok])=>v+(ok?n:0),0);
+  return <div className="score-line">
+    <b>运行健康评分　{score} / 100</b>
+    <meter aria-label="运行健康评分" value={score} max={100} low={60} high={90} optimum={100}/>
+    {checks.map(([title,n,ok])=><span key={title} className={ok?"":"fault"}>{title} {ok?n:0}/{n}</span>)}
+  </div>;
+}
+
+/** 共享实时诊断轮询结果，避免驾驶舱重复请求监控与数据库。 */
+export function CockpitScore({base}:{base:string}){
+  const q=useQuery<Health>({queryKey:["runtime-health",base],enabled:false});
+  const alerts=useQuery<{health:string;state:string}[]>({queryKey:["platform-alerts",base],enabled:false});
+  if(!q.data||q.isError||!alerts.data?.length||alerts.isError||Date.now()-alerts.dataUpdatedAt>30000||
+    alerts.data.some(rule=>rule.health!=="ok"||!["inactive","pending","firing"].includes(rule.state)))
+    return <small>运行健康评分暂缺 · 诊断或告警采样不完整</small>;
+  return <HealthScore sample={q.data} clear={alerts.data.every(rule=>rule.state==="inactive")}/>;
+}
+
 export default function RuntimeHealth({ base, auth, detail }: {
   base: string;
   auth: string;

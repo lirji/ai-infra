@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Button, Tag } from "antd";
 import { Link } from "react-router-dom";
 import { localEndpoint } from "./endpoints";
@@ -14,9 +15,25 @@ type Summary = {
 export function Cockpit({ data: d, refresh, loading }: {
   data: Summary; refresh: () => void; loading: boolean;
 }) {
+  const [full,setFull]=useState(false);
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    const sync=()=>setFull(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange",sync);
+    return ()=>document.removeEventListener("fullscreenchange",sync);
+  },[]);
   return <section className="cockpit">
     <div className="line">
       <h2>全局实时驾驶舱</h2>
+      {document.fullscreenEnabled&&<Button size="small" onClick={async e=>{
+        const studio=e.currentTarget.closest(".studio");
+        try{
+          setFailed(false);
+          if(document.fullscreenElement)await document.exitFullscreen();
+          else await studio?.requestFullscreen();
+        }catch{setFailed(true);}
+      }}>{full?"退出全屏":"全屏大屏"}</Button>}
+      {failed&&<small>浏览器未允许全屏</small>}
       <Button size="small" onClick={refresh} loading={loading}>刷新业务数据</Button>
     </div>
     <div className="sample-time">全部项目 · 近 15 分钟 · 北京时间 {clock(d.sampled)}</div>

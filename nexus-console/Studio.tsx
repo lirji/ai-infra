@@ -1,8 +1,9 @@
+import { Operations, Requests } from "./ConsoleOps";
 import { Patrol, Releases, Settings, CapacityPlan } from "./Management";
 import { LiveAlerts } from "./VitalSigns";
 import TrendsPanel from "./Trends";
 import { Cockpit, Diagnosis } from "./Cockpit";
-import RuntimeHealth from "./RuntimeHealth";
+import RuntimeHealth, { CockpitScore } from "./RuntimeHealth";
 import { localEndpoint } from "./endpoints";
 import { useState } from "react";
 import {
@@ -1026,14 +1027,16 @@ export default function Studio({
     if (!d) return <Spin />;
     switch (path) {
       case "/patrol": return <Patrol data={d} base={base} auth={auth} download={()=>exportReport([d],"patrol")}/>;
-      case "/settings": return <Settings data={d}/>;
+      case "/settings": return <><Settings data={d}/><Operations key={base} base={base} auth={auth} data={d}/></>;
       case "/releases": return <Releases data={d}/>;
       case "/capacity": return <CapacityPlan data={d}/>;
       case "/cockpit":
         return <>
           <Cockpit data={d} refresh={() => q.refetch()} loading={q.isFetching}/>
+          <CockpitScore base={base}/>
           <LiveAlerts base={base} auth={auth}/>
           <TrendsPanel base={base} auth={auth}/>
+          <Requests base={base} auth={auth}/>
           <RuntimeHealth base={base} auth={auth} detail={false} />
         </>;
       case "/topology":
@@ -1167,7 +1170,7 @@ export default function Studio({
     }
   }
   return (
-    <div className="studio" data-studio={path}>
+    <div key={path} className="studio" data-studio={path}>
       {content()}
     </div>
   );
