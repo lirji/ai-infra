@@ -71,24 +71,35 @@ public class InsightsApi {
         var names=docker?Map.of("19134","控制面 A","19135","控制面 B"):Map.of("19101","控制面");
         for(String name:names.values())nodes.put(name,new TreeMap<>());
         for(String node:List.of("网关 A","网关 B"))nodes.put(node,new TreeMap<>());
-        String query="{job=~\"java|gateway\",__name__=~\"up|hikaricp_connections_(active|max|pending|timeout_total)|nexus_(pool_acquired|pool_max|pool_cancel_total|admission_limit|workers_online|batch_queued|pending|pulse_query_seconds_max|pulse_owner_seconds_max)\"}";
-        query+=" and on(job,instance) (time()-timestamp(up{job=~\"java|gateway\"}) < 20)";
+        var ingress=new TreeMap<String,Double>();
+        String query="{job=~\"java|gateway|ingress\",__name__=~\"up|process_cpu_usage|disk_free_bytes|disk_total_bytes|jvm_memory_used_bytes|hikaricp_connections_(active|max|pending|timeout_total|acquire_seconds_max)|nexus_(active|policy|healthy_gateways|gateway_spare_serving|gateway_isolations_total|cache_hits_total|cache_misses_total|readiness_db_errors_total|pool_acquired|pool_max|pool_cancel_total|admission_limit|workers_online|batch_queued|pending|pulse_query_seconds_max|pulse_owner_seconds_max)\"}";
+        query+=" and on(job,instance) (time()-timestamp(up{job=~\"java|gateway|ingress\"}) < 20)";
         try{
             var response=prometheus.get().uri("/api/v1/query?query={expr}",query).retrieve().body(JsonNode.class);
             if(response!=null)for(var item:response.at("/data/result")){
                 var metric=item.path("metric");
+                String field=metric.path("__name__").asText();
+                double value=item.at("/value/1").asDouble(Double.NaN);
+                if(!Double.isFinite(value) || value<0)continue;
+                if("ingress".equals(metric.path("job").asText())){
+                    ingress.merge(field,value,Double::sum);
+                    continue;
+                }
                 String addr=metric.path("instance").asText();
                 String key="gateway".equals(metric.path("job").asText())?"网关 "+metric.path("node").asText()
                     :names.get(addr.substring(addr.lastIndexOf(':')+1));
                 if(key==null || !nodes.containsKey(key))continue;
-                double value=item.at("/value/1").asDouble(Double.NaN);
-                if(Double.isFinite(value))nodes.get(key).put(metric.path("__name__").asText(),value);
+                // JVM 堆分代累加，仅保留总量，避免泄漏实例地址或内部路径。
+                if("jvm_memory_used_bytes".equals(field)){
+                    if("heap".equals(metric.path("area").asText()))nodes.get(key).merge(field,value,Double::sum);
+                }else nodes.get(key).put(field,value);
             }
         }catch(org.springframework.web.client.RestClientException unavailable){
             // 监控不可达时仍可查看主库活动，但不得将缺失的指标当成零。
             nodes.values().forEach(Map::clear);
+            ingress.clear();
         }
-        return Map.of("nodes",nodes,"database",database,"sampledAt",Instant.now());
+        return Map.of("nodes",nodes,"ingress",ingress,"database",database,"sampledAt",Instant.now());
     }
 
     /** 全局规则仅供管理员查看，不将 PromQL、主机标签和其它项目详情发给浏览器。 */

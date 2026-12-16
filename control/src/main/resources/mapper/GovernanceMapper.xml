@@ -78,7 +78,10 @@
  </select>
  <!-- 复用项目时间索引，按已落库的决策计数，不把无流量当作全成功。 -->
  <select id="cockpit" resultType="map" timeout="2">
- select statement_timestamp() sampled, count(distinct project) projects, count(*) calls,
+ select statement_timestamp() sampled,
+ count(*) filter(where created>statement_timestamp()-interval '60 seconds') recent_calls,
+ (select coalesce(sum(output_tokens),0) from usage_record where created>statement_timestamp()-interval '60 seconds'
+   and created&lt;=statement_timestamp() and outcome='SUCCEEDED') recent_tokens, count(distinct project) projects, count(*) calls,
  count(*) filter(where status>=500) errors, count(*) filter(where status=429) limited,
  percentile_disc(0.95) within group(order by duration) filter(where status between 200 and 299) p95,
  count(*) filter(where source in ('memory','redis','pgvector','merged')) hits,
@@ -86,11 +89,24 @@
  count(*) filter(where quarantined or rejected_by is not null) blocked,
  coalesce(sum(saved),0)/1000000000.0 saved
  from project p cross join lateral (
- select project,status,duration,source,quarantined,rejected_by,saved
+ select project,created,status,duration,source,quarantined,rejected_by,saved
  from decision_log where project=p.id and created>=statement_timestamp()-interval '15 minutes'
  and created &lt;= statement_timestamp() offset 0) recent
  </select>
  <!-- 同一快照内按一小时分桶与分维度聚合。只返回聚合，不返回请求、密钥和项目名。 -->
+ <select id="efficiency" resultType="map" timeout="2">
+ select count(*) calls,
+ count(*) filter(where cache_task is not null) classified,
+ count(*) filter(where cache_task is not null and source in ('memory','redis','pgvector','merged')) reused,
+ count(*) filter(where rejected_by is not null) disputed,
+ count(*) filter(where quarantined) quarantined,
+ coalesce(sum(saved),0)/1000000000.0 saved,
+ coalesce(sum(embedding_tokens) filter(where embedding_tokens>0),0)*0.00000002 embedding,
+ count(*) filter(where embedding_tokens&lt;0) unknown_embedding,
+ count(*) filter(where reason in ('price','economy')) economy,
+ count(*) filter(where reason in ('latency','pressure','prefer_latency')) performance
+ from decision_log where created>now()-interval '24 hours' and created&lt;=now()
+ </select>
  <select id="traffic" resultType="map" timeout="2">
  with recent as (
    select floor(extract(epoch from now()-created)/3600)::int age,

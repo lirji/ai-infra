@@ -27,7 +27,10 @@ def verify():
     summary=admin("/governance/cockpit")
     assert 0<=summary["vectors"]<=summary["hits"]<=summary["calls"]
     assert summary["errors"]+summary["limited"]<=summary["calls"]
+    assert 0 <= summary["recent_calls"] <= summary["calls"] and summary["recent_tokens"] >= 0
     trends=admin("/governance/trends")
+    efficiency=trends["efficiency"]
+    assert 0<=efficiency["reused"]<=efficiency["classified"]<=efficiency["calls"]
     total,=[r["calls"] for r in trends["traffic"] if r["kind"]=="total"]
     for kind in ("hour","model","reason","source","status"):
         assert sum(r["calls"] for r in trends["traffic"] if r["kind"]==kind)==total
@@ -38,6 +41,12 @@ def verify():
     assert set(runtime["database"])=={"active","blocked","slow","idle_tx"}
     assert set(runtime["nodes"])=={"网关 A","网关 B","控制面 A","控制面 B"}
     assert all(node.get("up")==1 for node in runtime["nodes"].values())
+    assert runtime["ingress"].get("up")==1 and runtime["ingress"].get("nexus_healthy_gateways")==2
+    for label,m in runtime["nodes"].items():
+        if label.startswith("控制面"):
+            assert m["jvm_memory_used_bytes"]>0 and m["disk_free_bytes"]<=m["disk_total_bytes"]
+        else:
+            assert m["nexus_active"]>=0 and m["nexus_cache_hits_total"]>=0
     targets=prom("targets")["activeTargets"]
     assert {t["labels"]["instance"] for t in targets if t["labels"]["job"]=="java"}=={"127.0.0.1:19100","127.0.0.1:19134","127.0.0.1:19135"}
     bus=os.path.exists(".local/event-bus")

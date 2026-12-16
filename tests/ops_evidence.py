@@ -14,16 +14,14 @@ log_rows(id,project,status,duration,source,quarantined,rejected_by,saved,created
  (4,1,200,1400,'generation',false,null,0,now()-interval '16 minutes','B',3,'fixed',''),
  (5,1,502,20,'rejected',false,null,0,now()-interval '25 hours','B',2,'fixed','')
 ),
-decision_log as (select *, 'demo' model from log_rows),
+decision_log as (select *, 'demo' model,'definition' cache_task,10 embedding_tokens from log_rows),
 spend_line(billed,estimated_usd,pending,started) as (
  values ((now() at time zone 'UTC')::date,0.25,null,now()),
  ((now() at time zone 'UTC')::date,null,0.02,now()),
  ((now() at time zone 'UTC')::date-1,0.1,null,now()-interval '24 hours'),
  ((now() at time zone 'UTC')::date-9,5,null,now()-interval '9 days')
 ),
-usage_record(id,project,trace_id,upstream_status,queue_ms,admission_ms,header_ms) as (
- values (3,2,'foreign',500,0,0,0),(3,1,'local',429,0,0,0),(4,1,'slow',200,900,0,0)
-),
+usage_record as (select *,now() created,12 output_tokens,'SUCCEEDED' outcome from (values (3,2,'foreign',500,0,0,0),(3,1,'local',429,0,0,0),(4,1,'slow',200,900,0,0)) as samples(id,project,trace_id,upstream_status,queue_ms,admission_ms,header_ms)),
 audit(project,action,created,version) as (
  values (2,'foreign',now(),6),(1,'future',now()+interval '1 minute',5),
  (1,'local',now()-interval '2 minutes',3),(1,'old',now()-interval '22 minutes',1)
@@ -44,6 +42,9 @@ if __name__ == "__main__":
     assert (summary["projects"],summary["calls"],summary["p95"]) == (2,3,30)
     assert all(summary[k]==1 for k in ("errors","limited","hits","vectors","blocked"))
     assert summary["saved"] == .001
+    assert (summary["recent_calls"],summary["recent_tokens"]) == (3,36)
+    efficiency, = read("efficiency")
+    assert (efficiency["classified"],efficiency["reused"],efficiency["embedding"]) == (4,1,.0000008)
     traffic = read("traffic")
     total, = [r for r in traffic if r["kind"] == "total"]
     assert (total["calls"],total["success"],total["errors"],total["hits"],total["p95"]) == (4,2,2,1,1400)

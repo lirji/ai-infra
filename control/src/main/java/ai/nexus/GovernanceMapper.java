@@ -7,6 +7,8 @@ import org.apache.ibatis.annotations.Mapper;
 public interface GovernanceMapper {
     /** 全平台近十五分钟汇总，仅管理员可读。 */
     Map<String,Object> cockpit();
+    /** 同一时间窗口下的缓存收益和已核生成费用。 */
+    Map<String,Object> efficiency();
     /** 全局决策按小时、模型、状态、路由和缓存来源分别归并。 */
     List<Map<String,Object>> traffic();
     /** 已估费用与待核笔数独立呈现。 */

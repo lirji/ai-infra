@@ -15,8 +15,10 @@ public class GovernanceApi {
     private final Store store;
     private final FleetMapper fleet;
     private final Api api;
+    private final TrendSnapshot trends;
     private final ObjectMapper json=new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    public GovernanceApi(GovernanceMapper db,Store store,FleetMapper fleet,Api api){
+    public GovernanceApi(GovernanceMapper db,Store store,FleetMapper fleet,Api api,TrendSnapshot trends){
+        this.trends=trends;
         this.db=db;this.store=store;this.fleet=fleet;this.api=api;
     }
     private void admin(Principal user,int p,boolean write){
@@ -25,6 +27,12 @@ public class GovernanceApi {
         if(write)Api.require(fleet.lock(p)!=null,NOT_FOUND);
     }
 
+    /** 每次重查管理员和当前项目访问权，快照只包含跨项目的匿名汇总。 */
+    @GetMapping(BASE+"/trends")
+    public Object trends(Principal user,@PathVariable int p){
+        admin(user,p,false);
+        return trends.load();
+    }
     /** 管理页面分开读取，避免高频轮询查询历史账单。 */
     @GetMapping(BASE+"/{area}")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -45,8 +53,6 @@ public class GovernanceApi {
             case "performance" -> db.report(p);
             case "costs" -> db.costs(p);
             case "cockpit" -> db.cockpit();
-            // 独立低频读取历史，避免十秒心跳重复扫描账单。
-            case "trends" -> Map.of("sampled",java.time.Instant.now(),"traffic",db.traffic(),"expenses",db.expenses());
             case "diagnosis" -> Map.of("evidence",db.evidence(p),"clusters",db.failures(p),"database",db.database());
             default -> throw new org.springframework.web.server.ResponseStatusException(NOT_FOUND);
         };
