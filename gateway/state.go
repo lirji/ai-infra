@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,18 +36,22 @@ type Key struct {
 	Expires    time.Time
 }
 type Snapshot struct {
-	byDigest, byID  map[string]int
-	byRoute, byRule map[int]int
-	strategies      map[int]strategy
-	strategyAt      time.Time
-	Version, Until  int64
-	Routes          []Route
-	Rules           []Rules
-	Keys            []Key
+	AuthEpoch, RouteEpoch string
+	byDigest, byID        map[string]int
+	byRoute, byRule       map[int]int
+	strategies            map[int]strategy
+	strategyAt            time.Time
+	Version, Until        int64
+	Routes                []Route
+	Rules                 []Rules
+	Keys                  []Key
 }
 
 // 每轮在私有快照上建索引，只保存下标。重复标识会导致授权或路由歧义，禁止发布。
 func (s *Snapshot) buildIndexes() bool {
+	return s.indexKeys() && s.indexRoutes()
+}
+func (s *Snapshot) indexKeys() bool {
 	s.byDigest = make(map[string]int, len(s.Keys))
 	s.byID = make(map[string]int, len(s.Keys))
 	for i, k := range s.Keys {
@@ -56,6 +61,9 @@ func (s *Snapshot) buildIndexes() bool {
 		s.byDigest[k.Digest] = i
 		s.byID[k.ID] = i
 	}
+	return len(s.byDigest) == len(s.Keys) && len(s.byID) == len(s.Keys)
+}
+func (s *Snapshot) indexRoutes() bool {
 	s.byRoute = make(map[int]int, len(s.Routes))
 	for i, r := range s.Routes {
 		s.byRoute[r.Project] = i
@@ -64,7 +72,7 @@ func (s *Snapshot) buildIndexes() bool {
 	for i, r := range s.Rules {
 		s.byRule[r.Project] = i
 	}
-	return len(s.byDigest) == len(s.Keys) && len(s.byID) == len(s.Keys) && len(s.byRoute) == len(s.Routes) && len(s.byRule) == len(s.Rules)
+	return len(s.byRoute) == len(s.Routes) && len(s.byRule) == len(s.Rules)
 }
 
 // 只缓存定位信息，排队后的二次准入仍用当前时间和当前快照重新判定。
@@ -123,10 +131,10 @@ func internal(path string, body []byte, result any, parents ...string) (status i
 
 var snapshotErrors, strategyErrors atomic.Int64
 
-// 只复用同一策略版本下的观察结果。密钥、有效期、外发权限始终来自新快照。
+// 只复用策略和路由版本均一致的观察结果，独立校验授权和新租约。
 // 实际换模每轮核对批准批次，观察模式最多延迟三十秒看到新评测。
 func reuseShadow(s, old *Snapshot, now time.Time) bool {
-	if old == nil || old.Version != s.Version || len(old.strategies) == 0 || now.Sub(old.strategyAt) >= 30*time.Second || now.Before(old.strategyAt) {
+	if old == nil || old.Version != s.Version || old.RouteEpoch != s.RouteEpoch || len(old.strategies) == 0 || now.Sub(old.strategyAt) >= 30*time.Second || now.Before(old.strategyAt) {
 		return false
 	}
 	for _, v := range old.strategies {
@@ -138,28 +146,62 @@ func reuseShadow(s, old *Snapshot, now time.Time) bool {
 	s.strategyAt = old.strategyAt
 	return true
 }
-func refresh() {
-	var s Snapshot
-	if internal("snapshots/current?rollouts=true&compact=true", nil, &s) != 200 || s.Until <= time.Now().Unix() || s.Version < 1 {
-		snapshotErrors.Add(1)
-		return
+
+var authReused, routesReused atomic.Int64
+
+// null 只允许引用已验证且版本一致的分组。空数组表示清空，不能回退到旧权限。
+func (s *Snapshot) assemble(old *Snapshot) bool {
+	if s.Keys == nil {
+		if old == nil || s.AuthEpoch == "" || old.AuthEpoch != s.AuthEpoch {
+			return false
+		}
+		s.Keys, s.byDigest, s.byID = old.Keys, old.byDigest, old.byID
+		authReused.Add(1)
+	} else if !s.indexKeys() {
+		return false
 	}
-	if old := current.Load(); old != nil && s.Version < old.Version {
-		return
+	if s.Routes == nil || s.Rules == nil {
+		if old == nil || s.RouteEpoch == "" || old.RouteEpoch != s.RouteEpoch || s.Routes != nil || s.Rules != nil {
+			return false
+		}
+		s.Routes, s.Rules, s.byRoute, s.byRule = old.Routes, old.Rules, old.byRoute, old.byRule
+		routesReused.Add(1)
+		return true
 	}
 	for i := range s.Routes {
 		r := &s.Routes[i]
 		if r.Provider == "openai" && r.PriceJSON != "" {
 			if json.Unmarshal([]byte(r.PriceJSON), &r.Price) != nil || json.Unmarshal([]byte(r.BaseJSON), &r.BasePrice) != nil {
-				return
+				return false
 			}
 		}
 		if r.Project <= 0 || r.Revision <= 0 || r.Model == "" || !r.validRollout() {
-			return
+			return false
 		}
 	}
+	return s.indexRoutes()
+}
+
+func refresh() {
+	var s Snapshot
+	old := current.Load()
+	path := "snapshots/current?rollouts=true&compact=true"
+	// 首次启动、旧版控制面或租约已过期都重新全量读取。策略和截止时间始终由控制面重新签发。
+	var base *Snapshot
+	if old != nil && old.Until > time.Now().Unix() && old.AuthEpoch != "" && old.RouteEpoch != "" {
+		base = old
+		path += "&routeEpoch=" + url.QueryEscape(old.RouteEpoch)
+		// 数据库按到期时间倒序下发。最早一条到期后主动清理索引，单次鉴权仍逐次检查有效期。
+		if len(old.Keys) == 0 || old.Keys[len(old.Keys)-1].Expires.After(time.Now()) {
+			path += "&authEpoch=" + url.QueryEscape(old.AuthEpoch)
+		}
+	}
+	if internal(path, nil, &s) != 200 || s.Until <= time.Now().Unix() || s.Version < 1 || (old != nil && s.Version < old.Version) || !s.assemble(base) {
+		snapshotErrors.Add(1)
+		return
+	}
 	// 发布之前核对数据库版本，避免新授权搭配旧提示词或旧缓存阈值。
-	if platform != nil && !reuseShadow(&s, current.Load(), time.Now()) {
+	if platform != nil && !reuseShadow(&s, base, time.Now()) {
 		if err := loadStrategies(&s); err != nil {
 			strategyErrors.Add(1)
 			log.Printf("路由策略刷新失败 class=%s", failureClass(err))
@@ -167,7 +209,7 @@ func refresh() {
 		}
 		s.strategyAt = time.Now()
 	}
-	if !s.buildIndexes() || s.Until <= time.Now().Unix() {
+	if s.Until <= time.Now().Unix() {
 		snapshotErrors.Add(1)
 		return
 	}

@@ -1,5 +1,5 @@
 """仅针对临时空库的本机控制面运行，禁止连接现有工作区。"""
-import base64
+import base64,json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -53,7 +53,21 @@ def intelligence(base):
     assert compact["keys"]==[{k:row[k] for k in ("id","project","expires","digest")}]
     assert compact["routes"]==snapshot["routes"] and compact["rules"]==snapshot["rules"]
     assert row["active"] and not row["revoked"] and row["label"]=="临时快照"
+    delta=url+"?rollouts=true&compact=true&authEpoch="+compact["authEpoch"]+"&routeEpoch="+compact["routeEpoch"]
+    original=check.call(url+"?rollouts=true&compact=true",headers=HEADERS,raw=True).read()
+    delta_bytes=check.call(delta,headers=HEADERS,raw=True).read()
+    assert len(delta_bytes)<len(original)
+    print("快照字节数",len(original),"增量",len(delta_bytes))
+    unchanged=json.loads(delta_bytes)
+    assert all(unchanged[name] is None for name in ("rules","routes","keys"))
+    assert unchanged["version"]==compact["version"] and unchanged["until"]>=compact["until"]
     admin("/keys/"+key["id"]+"/revoke",{})
+    revoked=check.call(delta,headers=HEADERS)
+    assert revoked["keys"]==[] and revoked["routes"] is None and revoked["authEpoch"]!=compact["authEpoch"]
+    rule=admin("/fleet")["settings"]
+    admin("/fleet",dict(rule,rpm=rule["rpm"]+1))
+    changed=check.call(delta.replace(compact["authEpoch"],revoked["authEpoch"]),headers=HEADERS)
+    assert changed["keys"] is None and changed["routes"] and changed["rules"] and changed["routeEpoch"]!=compact["routeEpoch"]
     assert not check.call(url+"?compact=true",headers=HEADERS)["keys"]
     fresh=check.call(url,headers=HEADERS)
     assert not fresh["keys"] and fresh["version"]>key["version"]

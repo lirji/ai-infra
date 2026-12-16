@@ -75,3 +75,31 @@ func BenchmarkBuildSnapshotIndexes(b *testing.B) {
 		}
 	}
 }
+
+func TestDeltaIsolation(t *testing.T) {
+	old := benchmarkSnapshot(2)
+	old.AuthEpoch, old.RouteEpoch = "a", "r"
+	old.buildIndexes()
+	next := Snapshot{AuthEpoch: "a", RouteEpoch: "r"}
+	if !next.assemble(old) {
+		t.Fatal("续租失败")
+	}
+	if _, _, ok := resolve(&next, "Bearer 1"); !ok {
+		t.Fatal("丢失授权")
+	}
+	revoked := Snapshot{AuthEpoch: "b", RouteEpoch: "r", Keys: []Key{}}
+	if !revoked.assemble(&next) {
+		t.Fatal("撤销失败")
+	}
+	if _, _, ok := resolve(&revoked, "Bearer 1"); ok {
+		t.Fatal("撤销后复用")
+	}
+	if _, _, ok := resolve(old, "Bearer 1"); !ok {
+		t.Fatal("在途快照被修改")
+	}
+	for _, bad := range []Snapshot{{}, {AuthEpoch: "b", RouteEpoch: "r"}, {AuthEpoch: "a", RouteEpoch: "s"}, {AuthEpoch: "a", RouteEpoch: "r", Rules: []Rules{}}} {
+		if bad.assemble(old) {
+			t.Fatal("接受无效增量")
+		}
+	}
+}

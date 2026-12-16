@@ -111,6 +111,12 @@ func TestReceiptFlow(t *testing.T) {
 	if current.Load() == nil {
 		t.Fatal("无快照")
 	}
+	previous := current.Load()
+	auth, route := authReused.Load(), routesReused.Load()
+	refresh()
+	if current.Load() == previous || authReused.Load() != auth+1 || routesReused.Load() != route+1 {
+		t.Fatal("增量续租失败")
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/requests/{id}", requestReceipt)
 	test := func(path, key, idem string, status int) {

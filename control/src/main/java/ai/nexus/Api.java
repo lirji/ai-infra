@@ -184,13 +184,15 @@ public class Api {
         return db.previous(p,idem);
     }
 
-    /** 全量一致性快照，以数据库语句开始时间为准，过期后不再受理请求。 */
+    /** 兼容全量和分组增量的一致性快照，以数据库语句开始时间为准，过期后不再受理请求。 */
     @GetMapping(value="/internal/v1/snapshots/current",produces="application/json")
     public String snapshot(@RequestHeader("X-Service") String token,@RequestParam(defaultValue="false") boolean rollouts,
-                           @RequestParam(defaultValue="false") boolean compact){
+                           @RequestParam(defaultValue="false") boolean compact,
+                           @RequestParam(required=false) UUID authEpoch,@RequestParam(required=false) UUID routeEpoch){
         service(token);
-        // 一条语句拥有同一 MVCC 快照，避免跨多次往返持有连接。禁止缓存密钥或延长快照有效期。
-        String snapshot=snapshotQuery.record(()->db.gatewaySnapshot(rollouts,compact));
+        // 一条语句拥有同一 MVCC 快照，避免跨多次往返持有连接。只复用匹配的分组，不能自行延长快照有效期。
+        String snapshot=snapshotQuery.record(()->db.gatewaySnapshot(rollouts,compact,compact?Objects.toString(authEpoch,null):null,
+                compact && rollouts?Objects.toString(routeEpoch,null):null));
         require(snapshot!=null,HttpStatus.SERVICE_UNAVAILABLE);
         return snapshot;
     }

@@ -28,17 +28,19 @@
     select json_build_object(
       'version',version,
       'until',floor(extract(epoch from statement_timestamp()))::bigint+15,
-      'rules',coalesce((select json_agg(r) from (
+      <if test="compact">'authEpoch',a.token,'routeEpoch',rte.token,</if>
+      'rules',case when rte.token=#{routeEpoch}::uuid then null else coalesce((select json_agg(r) from (
         select <include refid="ai.nexus.FleetMapper.fields"/>,p.tenant
         from fleet f join project p on p.id=f.project
-      ) r),'[]'::json),
-      'routes',coalesce((select json_agg(r) from (<include refid="gatewayRoutes"/>) r),'[]'::json),
-      'keys',coalesce((select json_agg(k) from (
+      ) r),'[]'::json) end,
+      'routes',case when rte.token=#{routeEpoch}::uuid then null else coalesce((select json_agg(r) from (<include refid="gatewayRoutes"/>) r),'[]'::json) end,
+      'keys',case when a.token=#{authEpoch}::uuid then null else coalesce((select json_agg(k) from (
         <!-- 新网关仅消费四个字段，旧调用保留原始返回结构和顺序。 -->
         select id,project,<if test="!compact">label,</if>expires,<if test="!compact">revoked,true as active,</if>digest
         from api_key where not revoked and expires>statement_timestamp() order by expires desc
-      ) k),'[]'::json)
-    )::text from policy
+      ) k),'[]'::json) end
+    )::text from policy cross join snapshot_epoch a cross join snapshot_epoch rte
+    where a.scope='AUTH' and rte.scope='ROUTE'
   </select>
   <!-- 控制台列表不论传入什么项目编号都不能包含摘要。 -->
   <select id="keys" resultType="map">
