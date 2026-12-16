@@ -107,7 +107,7 @@ func choose(r Route, c Chat) (Route, string) {
 }
 
 // 封闭的 FAQ 意图语法保留主题与操作。未识别文本仅允许逐字复用。
-var definition = regexp.MustCompile(`^[ 　]*(?:请问[，,]?[ 　]*)?(请介绍一下|请解释一下|解释一下|介绍一下|什么是|啥是)?[ 　]*(语义缓存|语义缓存机制|模型路由|智能路由|异步推理|推理网关|大语言模型|大模型|向量数据库|限流|熔断|微服务|人工智能|机器学习|深度学习|负载均衡|分布式追踪|RAG|LLM|AI)[ 　]*(是什么|是什么东西|是什么意思|的定义|是啥|有什么含义)?[ 　]*[？?。]?[ 　]*$`)
+var definition = regexp.MustCompile(`^[ 　]*(?:请问[，,]?[ 　]*)?(请介绍一下|请解释一下|解释一下|介绍一下|请解释|什么是|什么叫|啥是)?[ 　]*(语义缓存|语义缓存机制|模型路由|智能路由|异步推理|推理网关|大语言模型|大模型|向量数据库|限流|熔断|微服务|人工智能|机器学习|深度学习|负载均衡|分布式追踪|RAG|LLM|AI)[ 　]*(是什么|是什么东西|是什么意思|的定义|的含义|指什么|是啥|有什么含义)?[ 　]*[？?。]?[ 　]*$`)
 
 func intent(text string) string {
 	m := definition.FindStringSubmatch(text)
@@ -195,9 +195,22 @@ func remember(id cacheKey, r Route, e Event, body []byte) answer {
 		a.Priced = true
 		a.Nano = int64(*e.Input-*e.Cached)*r.Price.Input + int64(*e.Cached)*r.Price.Cached + int64(*e.Output)*r.Price.Output
 	}
+	warmLocal(id, a)
+	return a
+}
+
+// 共享命中回填本机，沿用已验证载荷的原始截止时间，迟到的旧结果不能覆盖更新的答案。
+func warmLocal(id cacheKey, a answer) {
+	if len(a.Choices) == 0 || len(a.Choices) > 32768 || !time.Now().Before(a.Until) {
+		return
+	}
 	answers.Lock()
 	defer answers.Unlock()
-	if len(answers.data) >= 256 {
+	previous, exists := answers.data[id]
+	if exists && !a.Until.After(previous.Until) {
+		return
+	}
+	if !exists && len(answers.data) >= 256 {
 		for k := range answers.data {
 			delete(answers.data, k)
 			evicted.Add(1)
@@ -205,7 +218,6 @@ func remember(id cacheKey, r Route, e Event, body []byte) answer {
 		}
 	}
 	answers.data[id] = a
-	return a
 }
 
 // 缓存命中也消耗严格模式的 RPM，但没有新的上游用量和美元预留。

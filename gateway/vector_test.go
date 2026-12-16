@@ -61,3 +61,16 @@ func TestFeedbackIsolation(t *testing.T) {
 		t.Fatal("反馈隔离失效")
 	}
 }
+
+func TestLocalPromotionDoesNotExtendExpiry(t *testing.T) {
+	key := cacheKey{87, 12}
+	defer func() { answers.Lock(); delete(answers.data, key); answers.Unlock() }()
+	a := answer{Choices: json.RawMessage("[{}]"), Until: time.Now().Add(time.Minute)}
+	warmLocal(key, a)
+	older := a
+	older.Until = a.Until.Add(-time.Second)
+	warmLocal(key, older)
+	if got, ok := lookup(key); !ok || !got.Until.Equal(a.Until) {
+		t.Fatal("原始截止时间丢失")
+	}
+}

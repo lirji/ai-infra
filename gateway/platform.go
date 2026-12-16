@@ -195,12 +195,14 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 			switch {
 			case cheapBusy:
 				d.Proposed, d.Reason = full.Model, "pressure"
+			case r.Preference == "COST" && cheaperAtLimit(full.Price, cheap.Price, c):
+				d.Proposed, d.Reason = full.Model, "price"
 			case r.Preference == "LATENCY" && a > 0 && b > 0 && a != b:
 				if b < a {
 					d.Proposed = full.Model
 				}
 				d.Reason = "prefer_latency"
-			case cheap.Price.Input >= full.Price.Input || cheap.Price.Output > full.Price.Output:
+			case r.Preference != "COST" && (cheap.Price.Input >= full.Price.Input || cheap.Price.Output > full.Price.Output):
 				d.Proposed, d.Reason = full.Model, "price"
 			case r.Preference != "COST" && a > 0 && b > 0 && a > 2*b+500:
 				d.Proposed, d.Reason = full.Model, "latency"
@@ -212,6 +214,26 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 	}
 	return r, d
 }
+
+// 费用偏好下比较未享受前缀折扣时的输入与输出上限。仅在单价交叉时才需要分词。
+func cheaperAtLimit(candidate, current Rate, c Chat) bool {
+	if candidate.Input <= 0 || candidate.Output <= 0 || current.Input <= 0 || current.Output <= 0 || c.Max <= 0 {
+		return false
+	}
+	if candidate.Input >= current.Input && candidate.Output >= current.Output {
+		return false
+	}
+	if candidate.Input <= current.Input && candidate.Output <= current.Output {
+		return true
+	}
+	n := amount(c.Messages)
+	if n >= 1<<30 {
+		return false
+	}
+	cost := func(rate Rate) int64 { return int64(n)*rate.Input + int64(c.Max)*rate.Output }
+	return cost(candidate) < cost(current)
+}
+
 func recordDecision(w http.ResponseWriter, rid, trace string, k Key, route Route, d *decision, start time.Time) {
 	if platform == nil {
 		return
@@ -266,7 +288,7 @@ func applyPrompt(c *Chat, v strategy, k Key, d *decision) bool {
 	return len(c.Messages) <= 32 && withinInputLimit(*c)
 }
 func keyVersion(v strategy, d decision, k cacheKey) cacheKey {
-	b, _ := json.Marshal([]any{k, v.Version, d.Prompt})
+	b, _ := json.Marshal([]any{k, v.Version, d.Prompt, v.Cutoff, v.Feedback})
 	return sha256.Sum256(b)
 }
 func bindNode(w http.ResponseWriter, s *Snapshot) {

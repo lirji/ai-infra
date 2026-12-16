@@ -66,12 +66,17 @@ func runIngress() {
 		p.FlushInterval = -1
 		p.Transport = &http.Transport{MaxConnsPerHost: 64, IdleConnTimeout: 20 * time.Second, ResponseHeaderTimeout: 33 * time.Second}
 		p.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-			alive[i].observe(false)
+			// 客户端主动断开不能使整台网关下线。真正的上游故障立即摘流。
+			if r.Context().Err() == nil {
+				alive[i].observe(false)
+			}
 			fail(w, 502, "gateway_outcome_unknown")
 		}
 		nodes[i] = p
 		go func() {
-			client := http.Client{Timeout: 350 * time.Millisecond, CheckRedirect: noRedirect}
+			// 错开 A/B/C，给独立主库探测留 250ms 传输余量。探测间隔加超时仍短于摘流等待。
+			time.Sleep(time.Duration(i) * 110 * time.Millisecond)
+			client := http.Client{Timeout: 750 * time.Millisecond, CheckRedirect: noRedirect}
 			for {
 				resp, err := client.Get(u.String() + "/ready")
 				alive[i].observe(err == nil && resp.StatusCode == 204 && (i != 2 || resp.Header.Get("X-Nexus-Spare") == "ready"))
@@ -167,6 +172,8 @@ func drainGateway(server *http.Server, delay time.Duration) error {
 	return err
 }
 
+var readinessFailures atomic.Int64
+
 func ready(w http.ResponseWriter, r *http.Request) {
 	s := current.Load()
 	if draining.Load() || s == nil || s.Until <= time.Now().Unix() {
@@ -174,13 +181,14 @@ func ready(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if platform != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
+		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
 		defer cancel()
 		db := readinessPool
 		if db == nil {
 			db = platform
 		}
 		if db.Ping(ctx) != nil {
+			readinessFailures.Add(1)
 			w.WriteHeader(503)
 			return
 		}

@@ -8,6 +8,7 @@ import time
 
 class Probe(BaseHTTPRequestHandler):
     def do_GET(self):
+        time.sleep(getattr(self.server,"delay",0))
         self.send_response(204 if self.server.healthy else 503)
         self.end_headers()
         self.server.samples += 1
@@ -45,6 +46,11 @@ if __name__ == "__main__":
     proc = subprocess.Popen(["/gateway", "ingress"])
     try:
         wait(lambda: read("ready") == "2")
+        a.delay=b.delay=.43
+        time.sleep(1.8)
+        assert read("ready")=="2"
+        a.delay=b.delay=0
+        time.sleep(.6)
         a.healthy = False
         wait(lambda: read("ready") == "1")
         for ok in (True, False, True):

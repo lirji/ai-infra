@@ -134,3 +134,21 @@ func TestEconomyBaselineLatency(t *testing.T) {
 		t.Fatal("非流式样本污染路由")
 	}
 }
+
+func TestCrossedPrices(t *testing.T) {
+	c := Chat{Messages: []Message{{"user", "你好"}}, Max: 1}
+	lowInput, lowOutput := Rate{100, 10, 1000}, Rate{500, 20, 200}
+	if cheaperAtLimit(lowOutput, lowInput, c) {
+		t.Fatal("短回答应优先低输入单价")
+	}
+	c.Max = 500
+	if !cheaperAtLimit(lowOutput, lowInput, c) || cheaperAtLimit(Rate{}, lowInput, c) {
+		t.Fatal("长回答或缺价错误")
+	}
+	v := strategy{Version: 1}
+	key := keyVersion(v, decision{}, cacheKey{})
+	v.Feedback = map[string]float64{"purpose": .99}
+	if key == keyVersion(v, decision{}, cacheKey{}) {
+		t.Fatal("反馈变更仍复用旧候选")
+	}
+}

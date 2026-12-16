@@ -433,6 +433,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 			return
 		}
 		if source != "" && safeHit(shared, w) {
+			warmLocal(ck, shared)
 			w.Header().Set("X-Cache-Source", source)
 			serveHit(w, shared, rules, rid, parent)
 			return
@@ -449,6 +450,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 				return
 			}
 			if ok {
+				warmLocal(ck, a)
 				rememberShared(deadline, ck, a)
 				w.Header().Set("X-Cache-Source", "pgvector")
 				if held {
@@ -660,6 +662,7 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"lease_reclaimed_total":          reclaimed.Load(),
 		"batch_retries_total":            jobRetries.Load(),
 		"batch_unknown_total":            jobUnknown.Load(),
+		"readiness_db_errors_total":      readinessFailures.Load(),
 		"cache_hits_total":               hits.Load(),
 		"cache_misses_total":             misses.Load(),
 		"cache_evictions_total":          evicted.Load(),
