@@ -18,7 +18,7 @@ export function LiveAlerts({base,auth}:{base:string;auth:string}) {
   return <section className="live-alerts">
     <div className="line">
       <h2>实时告警</h2>
-      <Link to="/incidents">进入告警处置 →</Link>
+      <span><Link to="/patrol">巡检复盘</Link>　<Link to="/incidents">进入告警处置 →</Link></span>
     </div>
     {q.isError ? <Alert type="warning" message="监控规则暂不可用"/> : !q.data ? "正在采集规则…" :
       <><div><Tag color={alerts.length?"orange":"green"}>{alerts.length} 条需关注</Tag>

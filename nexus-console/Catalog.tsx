@@ -15,12 +15,12 @@ import {
 import { platformTabs } from "./Platform";
 export const centers = [
   ["运行总览", ["/", "/cockpit", "/topology", "/reliability"]],
-  ["模型中心", ["/models", "/catalog", "/profiles"]],
+  ["模型中心", ["/models", "/releases", "/catalog", "/profiles"]],
   ["网关管理", ["/channels", "/fleet", "/nodes", "/tickets"]],
   ["智能路由", ["/routing", "/simulate"]],
   ["Prompt 中心", ["/templates", "/prompts", "/compare"]],
   ["推理管理", ["/queue", "/cache", "/lab"]],
-  ["资源管理", ["/cluster", "/planner", "/tco"]],
+  ["资源管理", ["/cluster", "/capacity", "/planner", "/tco"]],
   ["质量评测", ["/datasets", "/benchmark", "/eval", "/ranking", "/quality"]],
   [
     "成本中心",
@@ -28,9 +28,9 @@ export const centers = [
   ],
   ["安全中心", ["/security", "/risks", "/expiry"]],
   ["可观测中心", ["/health", "/usage", "/latency", "/trace"]],
-  ["运维中心", ["/incidents", "/diagnosis", "/drills", "/events"]],
+  ["运维中心", ["/patrol", "/incidents", "/diagnosis", "/drills", "/events"]],
   ["开发者中心", ["/developer", "/chat", "/keys", "/sdk"]],
-  ["系统管理", ["/access", "/changes"]],
+  ["系统管理", ["/settings", "/access", "/changes"]],
 ] as const;
 export const evolutionTabs = [
   ["/profiles", "能力矩阵", Boxes],
@@ -48,6 +48,10 @@ export const evolutionTabs = [
   ["/sdk", "SDK 下载", Terminal],
 ] as const;
 export const studioTabs = [
+  ["/patrol", "自动巡检", Activity],
+  ["/releases", "发布管理", Layers],
+  ["/capacity", "容量规划", ChartNoAxesCombined],
+  ["/settings", "配置中心", ListChecks],
   ["/cockpit", "全局实时驾驶舱", ChartNoAxesCombined],
   ["/topology", "依赖拓扑", Network],
   ["/catalog", "模型对比", Boxes],

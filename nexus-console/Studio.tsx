@@ -1,3 +1,4 @@
+import { Patrol, Releases, Settings, CapacityPlan } from "./Management";
 import { LiveAlerts } from "./VitalSigns";
 import TrendsPanel from "./Trends";
 import { Cockpit, Diagnosis } from "./Cockpit";
@@ -938,6 +939,10 @@ function Drills({ data }: { data: Row }) {
   );
 }
 const sources: Record<string, string> = {
+  "/patrol": "/patrol",
+  "/releases": "/governance/releases",
+  "/capacity": "/governance/capacity",
+  "/settings": "/governance/settings",
   "/risks": "/governance/guard",
   "/security": "/governance/guard",
   "/channels": "/governance/guard",
@@ -977,7 +982,7 @@ export default function Studio({
       attempt < 1 &&
       axios.isAxiosError(error) &&
       (!error.response || error.response.status >= 500),
-    refetchInterval: ["/topology", "/queue", "/cockpit"].includes(path) ? 10000 : false,
+    refetchInterval: ["/patrol","/releases","/settings","/capacity"].includes(path) ? 30000 : ["/topology", "/queue", "/cockpit"].includes(path) ? 10000 : false,
     queryFn: async ({ signal }) =>
       (await axios.get(base + source, { headers, signal, timeout: 10000 }))
         .data,
@@ -1020,6 +1025,10 @@ export default function Studio({
       );
     if (!d) return <Spin />;
     switch (path) {
+      case "/patrol": return <Patrol data={d} base={base} auth={auth} download={()=>exportReport([d],"patrol")}/>;
+      case "/settings": return <Settings data={d}/>;
+      case "/releases": return <Releases data={d}/>;
+      case "/capacity": return <CapacityPlan data={d}/>;
       case "/cockpit":
         return <>
           <Cockpit data={d} refresh={() => q.refetch()} loading={q.isFetching}/>

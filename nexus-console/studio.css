@@ -166,3 +166,13 @@
   .studio .live-path > span { justify-self: center; transform: rotate(90deg); }
   .studio .path-stack { grid-template-columns: 1fr 1fr; }
 }
+.studio .patrol-strip { display: grid; grid-template-columns: repeat(60,1fr); gap: 2px; }
+.studio .patrol-strip i { background: #c5cfdf; height: 12px; border-radius: 2px; }
+.studio .patrol-strip .healthy { background: #15836c; }
+.studio .patrol-strip .single { background: #e28723; }
+.studio .patrol-strip .outage { background: #c63535; }
+.studio .plan-controls { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr)); gap: 22px; }
+.studio .plan-controls label { display: grid; gap: 10px; }
+.studio .plan-controls input { width: 100%; accent-color: #275dcb; }
+.studio select { max-width: 100%; background: white; padding: 7px; border: 1px solid #bbc9db; border-radius: 6px; }
+@media(max-width:600px) { .studio .patrol-strip { grid-template-columns: repeat(30,1fr); } }

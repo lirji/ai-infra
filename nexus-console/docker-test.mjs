@@ -19,6 +19,7 @@ try {
     for (const key of [
       "profiles",
       "cockpit",
+      "patrol", "capacity", "releases", "settings",
       "topology",
       "diagnosis",
       "tickets",
@@ -60,7 +61,7 @@ try {
             .waitFor();
       } else {
         const panel = page.locator(
-          ["developer","cockpit","topology","diagnosis"].includes(key)
+          ["patrol","capacity","releases","settings","developer","cockpit","topology","diagnosis"].includes(key)
             ? `[data-studio="/${key}"]`
             : '[data-evolution="/' + key + '"]',
         );
@@ -73,6 +74,27 @@ try {
           await live.getByRole("button",{name:"刷新采样"}).click();
           await update;
         }
+        if(key==="patrol"){
+          assert.equal(await panel.locator(".patrol-strip i").count(),240);
+          const download=page.waitForEvent("download");
+          await panel.getByText("导出巡检复盘").click();
+          const file=await download;
+          assert.equal(file.suggestedFilename(),"patrol.json");
+          await file.delete();
+        }
+        if(key==="capacity"){
+          const range=panel.getByLabel("容量预计增长");
+          await range.press("ArrowRight");
+          assert.equal(await range.inputValue(),"30");
+        }
+        if(key==="releases"){
+          const select=panel.getByLabel("对照发布版本");
+          if(await select.count() && await select.locator("option").count()>1) {
+            const next=await select.selectOption({index:1});
+            await panel.getByText("对照 v"+next[0]+" ·",{exact:false}).waitFor();
+          }
+        }
+        if(key==="settings")assert.equal(await panel.getByText("管理配置 →").count(),5);
         if (key === "cockpit") {
           await panel.getByText("实时服务拓扑",{exact:true}).waitFor();
           await panel.getByText(/条规则 · 每 15 秒更新/).waitFor();
