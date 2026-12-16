@@ -1,0 +1,18 @@
+#!/bin/bash
+# 只运行不生成模型回答的门禁，私有测试库和隔离构建目录不影响正在运行的工作区。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+unset OPENAI_API_KEY DASHSCOPE_API_KEY NEXUS_PROVIDER NEXUS_LIVE NEXUS_SMOKE NEXUS_RECEIPT_CONTROL NEXUS_TEST_CONTROL
+umask 077
+mkdir -p .local
+if [[ -x .local/go/bin/go ]];then export PATH="$PWD/.local/go/bin:$PATH";fi
+export GOMAXPROCS=2
+JAVA_TOOL_OPTIONS=-XX:ActiveProcessorCount=2 mvn -B -q package
+(cd gateway && go vet ./... && go test -race -count=1 -run '^Test(ProfileBeforeDispatch|InvalidTicketBeforePolicy|GuardCacheAndRelease|ShadowNeverExtendsAuthorization|RoutingBoundary|EvidenceRequired|GuardedRouting|ProbabilityRoute|HeartbeatFreshness|ScreenProtection|TraceContext|WorkAndMemory|FormatIsNotCode)$' . && go build -o ../.local/evo-gateway .)
+python3 tests/test_identity_plan.py
+python3 tests/reconcile.py
+python3 tests/scale_contract.py
+python3 tests/loop_contract.py
+(cd nexus-console && npm test && node_modules/.bin/vite build --outDir ../.local/evo-dist --emptyOutDir)
+scripts/verify-evolution --ui --receipt
+docker run --rm --network none -v "$PWD/monitor:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules-test.yml

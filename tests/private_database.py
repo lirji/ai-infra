@@ -3,7 +3,7 @@ from pathlib import Path
 import os,socket,secrets,tempfile,subprocess,time
 from budget import run
 
-def isolated(experiment):
+def isolated(experiment,extra=None):
     home=Path(os.environ["NEXUS_TEST_PG_BIN"]).resolve()
     with tempfile.TemporaryDirectory() as directory:
         password=secrets.token_urlsafe(28)
@@ -14,7 +14,7 @@ def isolated(experiment):
         with socket.socket() as s:
             s.bind(("127.0.0.1",0))
             port=s.getsockname()[1]
-        with open(".local/test-postgres.log","w") as log:
+        with open(".local/test-postgres-"+experiment.__name__+".log","w") as log:
             data=str(path/"db")
             subprocess.run([str(home/"initdb"),"-D",data,"-U","nexus","--pwfile="+str(pw),"--auth=scram-sha-256","--encoding=UTF8","--no-locale"],stdout=log,stderr=log,env=env,check=True)
             pw.unlink()
@@ -26,7 +26,7 @@ def isolated(experiment):
                         with socket.create_connection(("127.0.0.1",port),timeout=1):break
                     except OSError:time.sleep(.1)
                 else:raise TimeoutError("数据库未就绪")
-                run(experiment,private=(port,password))
+                run(experiment,extra=extra,private=(port,password))
             finally:
                 service.terminate()
                 service.wait(timeout=30)

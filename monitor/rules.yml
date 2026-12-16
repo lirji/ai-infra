@@ -119,3 +119,13 @@ groups:
         expr: increase(nexus_risk_audit_lost_total[5m]) > 0
         labels: {severity: critical}
         annotations: {summary: "风控事件写入失败，核对控制面可用性"}
+      - alert: NexusEventRelayStalled
+        expr: nexus_relay_oldest_seconds > 60 or (time() - nexus_relay_last_success_seconds > 60)
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "运营事件投递超过一分钟未追平，检查控制面与数据库等待"}
+      - alert: NexusControlPoolPressure
+        expr: hikaricp_connections_pending{job="java"} > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "控制面连接池持续有请求等待，核查慢查询与事务锁"}

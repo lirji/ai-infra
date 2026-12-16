@@ -8,6 +8,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import static org.springframework.security.config.Customizer.withDefaults;
 
 /** 管理接口使用独立身份，内部路由另验服务令牌。 */
+@org.springframework.scheduling.annotation.EnableScheduling
 @SpringBootApplication
 public class Control {
     public static void main(String[] args){ for(String key:new String[]{"ADMIN_PASSWORD","TEAM_PASSWORD"}) {

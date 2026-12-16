@@ -210,6 +210,10 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		return
 	}
 	if r.URL.Path == "/v1/models" {
+		if !route.permitsModel() || (openAIWorkspace() && route.Provider != "openai") {
+			writeJSON(w, 200, map[string]any{"object": "list", "data": []any{}})
+			return
+		}
 		writeJSON(w, 200, map[string]any{"object": "list", "data": []any{map[string]string{"id": alias, "object": "model"}}})
 		return
 	}
@@ -254,6 +258,11 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		fail(w, 401, "invalid_key")
 		return
 	}
+	// 以原始请求语义区分幂等冲突，不存储原文或访问凭据。
+	requestHash := ""
+	if r.Header.Get("Idempotency-Key") != "" {
+		requestHash = hashText(packed([]any{"chat", k.ID, c, r.Header.Get("X-Nexus-Context"), r.Header.Get("X-Nexus-Session"), r.Header.Get("X-Nexus-Route"), r.Header.Get("X-Nexus-Prompt"), r.Header.Get("X-Nexus-Budget"), r.Header.Get("X-Nexus-Recall")}))
+	}
 	if !screenInput(w, route, rid, c.Messages) {
 		return
 	}
@@ -263,12 +272,16 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	}
 	preparing := r.Header.Get("X-Nexus-Context") == "auto"
 	if preparing {
+		if route.NoStream && c.Stream {
+			fail(w, 400, "model_stream_disabled")
+			return
+		}
 		if !route.permitsModel() {
 			risk(k.Project, rid, "MODEL", "BLOCK")
 			fail(w, 403, "model_denied")
 			return
 		}
-		if !claimTicket(w, r.Header, route, k, rid) {
+		if !claimTicket(w, r.Header, route, k, rid, requestHash) {
 			return
 		}
 	}
@@ -332,7 +345,16 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	if (preparing || d.Prompt != 0) && !screenInput(w, route, rid, c.Messages) {
 		return
 	}
-	if !preparing && !claimTicket(w, r.Header, route, k, rid) {
+	// 按最终模型校验，模板和召回内容同样占用上下文。
+	if route.NoStream && c.Stream {
+		fail(w, 400, "model_stream_disabled")
+		return
+	}
+	if route.ContextLimit > 0 && amount(c.Messages)+c.Max > route.ContextLimit {
+		fail(w, 400, "model_context_limit")
+		return
+	}
+	if !preparing && !claimTicket(w, r.Header, route, k, rid, requestHash) {
 		return
 	}
 	w.Header().Set("X-Nexus-Model", route.Model)
@@ -344,7 +366,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	}
 	defer gate.release()
 	queueMS := time.Since(queued).Milliseconds()
-	if s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) {
+	if s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) || current.Load().Version != s.Version {
 		fail(w, 503, "policy_unavailable")
 		return
 	}
@@ -739,6 +761,7 @@ func main() {
 	}
 	mux.HandleFunc("GET /metrics", metrics)
 	mux.HandleFunc("GET /v1/models", infer)
+	mux.HandleFunc("GET /v1/requests/{id}", requestReceipt)
 	mux.HandleFunc("POST /v1/memory", memory)
 	mux.HandleFunc("DELETE /v1/memory", memory)
 	mux.HandleFunc("POST /v1/chat/completions", infer)

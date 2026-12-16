@@ -59,6 +59,7 @@ func latency(r Route, stream bool) int64 {
 	return p.ms
 }
 func (r Route) stableRoute() Route {
+	r.Disabled, r.NoStream, r.ContextLimit = r.BaseDisabled, r.BaseNoStream, r.BaseLimit
 	r.Revision, r.Model, r.Price = r.Baseline, r.Stable, r.BasePrice
 	return r
 }

@@ -16,16 +16,18 @@ import (
 )
 
 type Route struct {
-	GuardVersion, KeyRPM, ModelRPM     int
-	Privacy, AllowedModels, Preference string
-	DenyCloud, Injection, Inspect      bool
-	Automatic                          bool
-	PriceJSON, BaseJSON                string
-	Price, BasePrice                   Rate
-	Project, Revision                  int
-	Provider, Model                    string
-	Percent, Baseline                  int
-	Stable                             string
+	ContextLimit, BaseLimit                        int
+	Disabled, NoStream, BaseDisabled, BaseNoStream bool
+	GuardVersion, KeyRPM, ModelRPM                 int
+	Privacy, AllowedModels, Preference             string
+	DenyCloud, Injection, Inspect                  bool
+	Automatic                                      bool
+	PriceJSON, BaseJSON                            string
+	Price, BasePrice                               Rate
+	Project, Revision                              int
+	Provider, Model                                string
+	Percent, Baseline                              int
+	Stable                                         string
 }
 type Key struct {
 	ID, Digest string

@@ -79,7 +79,7 @@ func memory(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "model_denied")
 		return
 	}
-	if !claimTicket(w, r.Header, route, k, id) {
+	if !claimTicket(w, r.Header, route, k, id, hashText(packed([]any{"memory", k.ID, body}))) {
 		return
 	}
 	body.Text = m[0].Content

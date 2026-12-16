@@ -19,10 +19,26 @@
  select request_id,kind,action,created from gateway_risk where project=#{p} order by created desc limit 100
  </select>
  <delete id="clean">
- delete from gateway_ticket where ctid in (select ctid from gateway_ticket where project=#{p} and created&lt;now()-interval '24 hours' order by created limit 64)
+ delete from gateway_ticket where ctid in (select ctid from gateway_ticket where created&lt;now()-interval '24 hours' order by created limit 2048 for update skip locked)
  </delete>
- <select id="previous" resultType="string">
- select request_id::text from gateway_ticket where project=#{p} and owner_key=#{owner}::uuid and digest=#{digest}
+ <!-- 锁空间与资金预留隔离。同一策略下独立密钥可以并发。 -->
+ <select id="guardLock" resultType="int" flushCache="true" useCache="false">
+ select 1 from <choose><when test="write">pg_advisory_xact_lock</when><otherwise>pg_advisory_xact_lock_shared</otherwise></choose>(-1,#{p})
+ </select>
+ <select id="scopeLock" resultType="int" flushCache="true" useCache="false">
+ select 1 from pg_advisory_xact_lock(case when left(#{scope},6)='model:' then -#{p}-1 else #{p} end,hashtext(#{scope}))
+ </select>
+ <select id="oldest" resultType="long">
+ select coalesce(extract(epoch from clock_timestamp()-(select created from event_outbox order by created limit 1))::bigint,0)
+ </select>
+ <insert id="deliver">
+ with batch as (select seq from event_outbox order by seq limit 1024 for update skip locked),
+ moved as (delete from event_outbox o using batch b where b.seq=o.seq returning o.*)
+ insert into event_history(project,seq,topic,reference,created)
+ select project,seq,topic,reference,created from moved on conflict(project,seq) do nothing
+ </insert>
+ <select id="previous" resultType="map">
+ select request_id::text original,fingerprint from gateway_ticket where project=#{p} and owner_key=#{owner}::uuid and digest=#{digest}
  </select>
  <select id="available" resultType="boolean">
  select not exists(select from gateway_guard g where g.project=#{p} and
@@ -30,8 +46,8 @@
  or (model_rpm>0 and (select count(*) from gateway_ticket t where t.project=g.project and t.model=#{model} and created>=date_trunc('minute',statement_timestamp()))>=model_rpm)))
  </select>
  <insert id="claim">
- insert into gateway_ticket(project,owner_key,digest,request_id,model,created)
- select project,id,#{digest},#{request}::uuid,#{model},statement_timestamp() from api_key
+ insert into gateway_ticket(project,owner_key,digest,request_id,model,created,fingerprint)
+ select project,id,#{digest},#{request}::uuid,#{model},statement_timestamp(),#{fingerprint} from api_key
  where project=#{p} and id=#{owner}::uuid and not revoked and expires>statement_timestamp()
  </insert>
  <select id="documents" resultType="map">
@@ -70,5 +86,96 @@
  count(*) sessions, count(*) filter(where cardinality(pg_blocking_pids(pid))>0) blocked,
  max(round(extract(epoch from clock_timestamp()-query_start)*1000)) filter(where state='active') active_ms
  from pg_stat_activity where datname=current_database() and pid!=pg_backend_pid() group by 1,2,3 order by sessions desc
+ </select>
+ <select id="strategies" resultType="string" timeout="3">
+ select jsonb_object_agg(project,to_jsonb(x)-'project')::text from (
+ select p.project,p.version,p.gap,p.cutoff,p.shadow or not coalesce(e.ready and p.approved_run=e.run,false) shadow,
+ coalesce(t.version,0) prompt,coalesce(t.body,'') body,coalesce(t.percent,0) percent,
+ coalesce(b.version,0) base,coalesce(b.body,'') previous,coalesce(e.scores,'{}'::jsonb) scores,
+ case when e.ready then e.run::text else '' end evidence,
+ 'gpt-4.1' strong,'gpt-4.1-mini' economy,
+ coalesce((select jsonb_object_agg(task,floor) from (
+ select cache_task task,max(similarity)+0.001 as floor from decision_log
+ where project=p.project and cache_task is not null and rejected_by is not null and similarity is not null
+ and created>now()-interval '30 days' group by cache_task) recent),'{}'::jsonb) feedback
+ from routing_policy p left join route_evidence e on e.project=p.project left join lateral(select * from prompt_revision where project=p.project order by version desc limit 1)t on true
+ left join prompt_revision b on b.project=p.project and b.version=t.baseline where (select version from policy)=#{version}) x
+ </select>
+ <insert id="profile">
+ insert into model_profile(project,deployment,version,context_limit,streaming,enabled)
+ select project,id,#{d.version}+1,#{d.limit},#{d.streaming},#{d.enabled} from deployment d
+ where d.project=#{p} and d.id=#{d.deployment} and (#{d.version}=0 or exists(select from model_profile where project=#{p} and deployment=d.id))
+ on conflict(project,deployment) do update set version=excluded.version,context_limit=excluded.context_limit,
+ streaming=excluded.streaming,enabled=excluded.enabled,changed=now() where model_profile.version=#{d.version}
+ </insert>
+ <select id="profiles" resultType="map">
+ select d.id::text deployment,d.provider,d.model,coalesce(m.version,0) version,m.context_limit as ceiling,
+ coalesce(m.enabled,true) enabled,coalesce(m.streaming,true) streaming,m.changed,
+ case when r.deployment=d.id then '当前' when b.deployment=d.id then '基线' else '已登记' end stage,
+ a.input_usd,a.output_usd
+ from deployment d join project p on p.id=d.project join route_revision r on r.project=p.id and r.revision=p.revision
+ left join route_revision b on b.project=p.id and b.revision=r.baseline
+ left join model_profile m on m.project=p.id and m.deployment=d.id
+ left join openai_text_rate a on d.provider='openai' and d.model=a.model
+ where d.project=#{p} order by d.created desc
+ </select>
+ <select id="events" resultType="map">
+ select seq::text seq,topic,reference,created,delivered,round(extract(epoch from delivered-created)*1000) lag_ms
+ from event_history where project=#{p} order by seq desc limit 100
+ </select>
+ <select id="queueHealth" resultType="map">
+ select count(*) waiting,coalesce(round(extract(epoch from now()-min(created))),0) age from event_outbox where project=#{p}
+ </select>
+ <select id="tickets" resultType="map">
+ select t.request_id::text request,t.created,t.model,k.label,coalesce(u.outcome,case when d.status is not null then 'HTTP '||d.status else '待确认' end) outcome
+ from gateway_ticket t join api_key k on k.id=t.owner_key and k.project=t.project
+ left join usage_record u on u.id=t.request_id and u.project=t.project
+ left join decision_log d on d.id=t.request_id and d.project=t.project
+ where t.project=#{p} order by t.created desc limit 100
+ </select>
+ <select id="daily" resultType="map">
+ select (created at time zone 'UTC')::date as day,count(*) calls,count(*) filter(where outcome='SUCCEEDED') succeeded,
+ count(*) filter(where estimated_usd is null) unresolved,sum(estimated_usd) usd,sum(input_tokens) inputs,sum(output_tokens) outputs,
+ percentile_disc(0.95) within group(order by duration_ms) p95,percentile_disc(0.99) within group(order by duration_ms) p99,
+ percentile_disc(0.95) within group(order by first_ms) first_ms
+ from effective_usage where project=#{p} and created>=date_trunc('day',now(),'UTC')-interval '30 days' group by 1 order by 1 desc
+ </select>
+ <select id="traces" resultType="map">
+ select u.id::text request,trace_id,u.created,u.outcome,queue_ms,admission_ms,header_ms,first_ms,duration_ms,upstream_status,d.node,d.reason,coalesce(d.model,m.model) model,d.category
+ from usage_record u join route_revision r on r.project=u.project and r.revision=u.revision
+ join deployment m on m.id=r.deployment and m.project=r.project left join decision_log d on u.project=d.project and u.id=d.id where u.project=#{p}
+ <if test="search.length()==32">and u.trace_id=#{search}</if>
+ <if test="search.length()==36">and u.id=#{search}::uuid</if>
+ order by u.created desc limit 100
+ </select>
+ <select id="quality" resultType="map">
+ select r.created,s.model,s.category,s.correct,s.total,s.invalid,round(100.0*s.correct/nullif(s.total,0),2) accuracy,r.id::text reference
+ from suite_summary s join suite_run r on s.id=r.id where r.project=#{p} order by r.created desc,s.category,s.model limit 320
+ </select>
+ <select id="changes" resultType="map">
+ select version,created,actor,action,target::text reference from audit where project=#{p} order by created desc limit 100
+ </select>
+ <select id="expiry" resultType="map">
+ select label,issued_by,expires,case when revoked then '已撤销' when expires&lt;=now() then '已过期'
+ when expires&lt;=now()+interval '24 hours' then '即将过期' else '有效' end stage
+ from api_key where project=#{p} order by (not revoked and expires>now()) desc,expires limit 100
+ </select>
+ <select id="savings" resultType="map">
+ select d.model,d.category,count(*) calls,count(*) filter(where d.status>=400) errors,
+ count(*) filter(where d.source not in ('generation','rejected') and d.status&lt;400) hits,
+ sum(d.saved)/1000000000.0 saved,sum(case when d.embedding_tokens>=0 then d.embedding_tokens end) embeddings,
+ count(*) filter(where d.embedding_tokens&lt;0) unresolved
+ from decision_log d where project=#{p} and created>now()-interval '30 days' group by 1,2 order by saved desc nulls last
+ </select>
+ <!-- 只返回同一项目、同一未过期凭证签发的请求元数据。 -->
+ <select id="receipt" resultType="map">
+ select #{request} as request,coalesce(u.outcome,'UNCONFIRMED') outcome,u.trace_id,u.duration_ms,
+ u.input_tokens,u.output_tokens,d.status as gateway_status
+ from api_key k
+ left join gateway_ticket t on t.project=k.project and t.owner_key=k.id and t.request_id=#{request}::uuid
+ left join usage_record u on u.project=k.project and u.key_id=k.id and u.id=#{request}::uuid
+ left join decision_log d on d.project=k.project and d.id=#{request}::uuid
+ where k.project=#{p} and k.id=#{owner}::uuid and not k.revoked and k.expires>statement_timestamp()
+ and (u.id is not null or t.request_id is not null)
  </select>
 </mapper>

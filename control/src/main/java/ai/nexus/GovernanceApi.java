@@ -31,6 +31,14 @@ public class GovernanceApi {
     public Object read(Principal user,@PathVariable int p,@PathVariable String area){
         admin(user,p,false);
         return switch(area){
+            case "profiles" -> db.profiles(p);
+            case "events" -> Map.of("recent",db.events(p),"queue",db.queueHealth(p));
+            case "tickets" -> db.tickets(p);
+            case "daily" -> db.daily(p);
+            case "changes" -> db.changes(p);
+            case "expiry" -> db.expiry(p);
+            case "quality" -> db.quality(p);
+            case "savings" -> db.savings(p);
             case "guard" -> Map.of("guard",Optional.ofNullable(db.guard(p)).orElse(Map.of()),"events",db.risks(p));
             case "templates" -> db.documents(p,"PROMPT");
             case "datasets" -> db.documents(p,"DATASET");
@@ -40,6 +48,34 @@ public class GovernanceApi {
             default -> throw new org.springframework.web.server.ResponseStatusException(NOT_FOUND);
         };
     }
+    /** 策略聚合独立于授权续期，版本不符时由网关重新获取快照。 */
+    @GetMapping(value="/internal/v1/strategies",produces="application/json")
+    public String strategies(@RequestHeader("X-Service") String token,@RequestParam long version){
+        Api.service(token);
+        String value=db.strategies(version);
+        Api.require(value!=null,CONFLICT);
+        return value;
+    }
+
+    /** 精确检索请求或链路，不读取用户正文。 */
+    @GetMapping(BASE+"/trace/search")
+    public Object trace(Principal user,@PathVariable int p,@RequestParam(defaultValue="") String search){
+        admin(user,p,false);
+        Api.require(search.isEmpty()||search.matches("(?i)[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"),BAD_REQUEST);
+        return db.traces(p,search.toLowerCase(Locale.ROOT));
+    }
+
+    public record Profile(UUID deployment,int version,int limit,Boolean streaming,Boolean enabled){}
+    /** 只允许限制已登记的模型，发布渠道、凭据及真实灰度仍走原审批入口。 */
+    @PostMapping(value=BASE+"/profiles",headers="X-Nexus=console")
+    @Transactional
+    public Map<String,Object> profile(Principal user,@PathVariable int p,@RequestBody Profile d){
+        admin(user,p,true);
+        Api.require(d.deployment!=null&&d.limit>0&&d.limit<=10000000&&d.version>=0&&d.streaming!=null&&d.enabled!=null,BAD_REQUEST);
+        Api.require(db.profile(p,d)==1,CONFLICT);
+        return Map.of("version",store.change(p,user.getName(),"MODEL_PROFILE",d.deployment.toString()));
+    }
+
     public record Guard(int version,String mode,Boolean outbound,Boolean injection,Boolean inspect,
                         int keyRpm,int modelRpm,String allow,String preference){}
     /** 新建必须从零开始，更新必须命中当前版本，策略和审计同时提交。 */
@@ -55,6 +91,7 @@ public class GovernanceApi {
             var models=store.models(p).stream().map(x->x.get("model")).toList();
             Api.require(Arrays.stream(g.allow.split(",",-1)).allMatch(models::contains),BAD_REQUEST);
         }
+        db.guardLock(p,true);
         var old=db.guard(p);
         Api.require((old==null?0:((Number)old.get("version")).intValue())==g.version,CONFLICT);
         Api.require(db.save(p,g)==1,CONFLICT);
@@ -90,7 +127,7 @@ public class GovernanceApi {
         store.change(p,user.getName(),"STUDIO_"+d.kind,UUID.randomUUID().toString());
     }
 
-    public record Ticket(int project,UUID owner,String digest,UUID request,String model,int version){}
+    public record Ticket(int project,UUID owner,String digest,UUID request,String model,int version,String fingerprint){}
     /** 入口间串行核验。重复请求只返回原编号，绝不重放有付费可能的请求。 */
     @PostMapping("/internal/v1/gateway-ticket")
     @Transactional
@@ -98,16 +135,43 @@ public class GovernanceApi {
         Api.service(token);
         Api.require(t.owner!=null&&t.request!=null&&t.digest!=null&&t.digest.matches("[0-9a-f]{64}")
             &&t.model!=null&&!t.model.isBlank()&&t.model.length()<=128,BAD_REQUEST);
-        Api.require(fleet.lock(t.project)!=null,FORBIDDEN);
+        Api.require(t.fingerprint==null||t.fingerprint.matches("[0-9a-f]{64}"),BAD_REQUEST);
+        // 读锁仅与策略写入互斥。各维度固定顺序取锁，避免无关凭证与预算事务排队。
+        db.guardLock(t.project,false);
         var g=db.guard(t.project);
         Api.require((g==null?0:((Number)g.get("version")).intValue())==t.version,CONFLICT);
-        db.clean(t.project);
         String owner=t.owner.toString();
-        String prior=db.previous(t.project,owner,t.digest);
-        if(prior!=null)return Map.of("state","DUPLICATE","original",prior);
+        if(g!=null&&((Number)g.get("keyRpm")).intValue()>0)db.scopeLock(t.project,"key:"+owner);
+        else db.scopeLock(t.project,"idem:"+owner+":"+t.digest);
+        if(g!=null&&((Number)g.get("modelRpm")).intValue()>0)db.scopeLock(t.project,"model:"+t.model);
+        var prior=db.previous(t.project,owner,t.digest);
+        if(prior!=null){
+            boolean mismatch=t.fingerprint!=null&&prior.get("fingerprint")!=null&&!t.fingerprint.equals(prior.get("fingerprint"));
+            return Map.of("state",mismatch?"MISMATCH":"DUPLICATE","original",prior.get("original").toString());
+        }
         if(!db.available(t.project,owner,t.model))return Map.of("state","LIMIT");
-        Api.require(db.claim(t.project,owner,t.digest,t.request.toString(),t.model)==1,FORBIDDEN);
+        Api.require(db.claim(t.project,owner,t.digest,t.request.toString(),t.model,t.fingerprint)==1,FORBIDDEN);
         return Map.of("state","OK");
+    }
+
+    public record Lookup(int project,UUID owner,UUID request,String digest){}
+    /** 请求状态按原始凭证隔离。没有用量不推断为失败，不触发补发。 */
+    @PostMapping("/internal/v1/gateway-receipt")
+    public Map<String,Object> receipt(@RequestHeader("X-Service") String token,@RequestBody Lookup q){
+        Api.service(token);
+        Api.require(q.owner!=null&&(q.request!=null ^ q.digest!=null)
+            &&(q.digest==null||q.digest.matches("[a-f0-9]{64}")),BAD_REQUEST);
+        String owner=q.owner.toString();
+        String request;
+        if(q.request!=null)request=q.request.toString();
+        else{
+            var ticket=db.previous(q.project,owner,q.digest);
+            Api.require(ticket!=null,NOT_FOUND);
+            request=ticket.get("original").toString();
+        }
+        var result=db.receipt(q.project,owner,request);
+        Api.require(result!=null,NOT_FOUND);
+        return result;
     }
 
     public record Risk(int project,UUID request,String kind,String action){}

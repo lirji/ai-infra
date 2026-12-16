@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: NexusAI 文本推理子集
-  version: 2.1.0
+  version: 2.2.0
 servers:
   - url: http://127.0.0.1:19120
     description: OpenAI 双网关入口
@@ -9,6 +9,48 @@ servers:
 security:
   - projectKey: []
 paths:
+  /v1/requests/by-key:
+    get:
+      summary: 未收到请求编号时查询仍在保留期内的幂等占位，不重新提交推理
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[a-zA-Z0-9._:-]{1,128}$'}
+      responses:
+        '200':
+          $ref: '#/paths/~1v1~1requests~1{id}/get/responses/200'
+        '400': {description: 缺少或重复传入幂等键}
+        '401': {description: 密钥无效}
+        '404': {description: 未找到原凭证范围内的占位，不证明供应商未执行}
+        '503': {description: 暂不可查询}
+  /v1/requests/{id}:
+    get:
+      summary: 用原项目密钥查询请求用量状态
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: 仅返回元数据，未确认时不要重发
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request, outcome]
+                properties:
+                  request: {type: string, format: uuid}
+                  outcome: {type: string, enum: [UNCONFIRMED, SUCCEEDED, FAILED, CANCELLED, UNKNOWN]}
+                  trace_id: {type: string, nullable: true}
+                  duration_ms: {type: integer, nullable: true}
+                  input_tokens: {type: integer, nullable: true}
+                  output_tokens: {type: integer, nullable: true}
+                  gateway_status: {type: integer, nullable: true}
+        '401': {description: 密钥无效}
+        '404': {description: 请求不存在或超出可见范围}
+        '503': {description: 授权或状态服务暂不可用}
   /v1/models:
     get:
       responses:
@@ -21,7 +63,7 @@ paths:
       parameters:
         - name: Idempotency-Key
           in: header
-          description: 同项目同密钥至少保留 24 小时。相同键拒绝重复调用，含结果未知的首次请求。
+          description: 同项目同密钥至少保留 24 小时。相同键拒绝重复调用，含结果未知的首次请求。内容不同返回 idempotency_conflict，内容相同返回 duplicate_request。
           schema: {type: string, pattern: '^[a-zA-Z0-9._:-]{1,128}$'}
         - name: X-Nexus-Route
           in: header

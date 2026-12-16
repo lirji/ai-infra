@@ -1,0 +1,22 @@
+#!/bin/bash
+# 缺省不推理，只有显式 --openai 才为网关测试传入凭据。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export NEXUS_TEST_PG_BIN="${NEXUS_TEST_PG_BIN:-$PWD/.local/private-pg/package/native/bin}"
+if [[ -x .local/go/bin/go ]]; then export PATH="$PWD/.local/go/bin:$PATH"; fi
+umask 077
+case " $* " in
+ *" --openai "*) test -n "${OPENAI_API_KEY:-}" || exit 2;;
+ *) unset OPENAI_API_KEY;;
+esac
+exec python3 - "$@" <<'PY'
+import os,secrets,sys
+for key in list(os.environ):
+    if key not in ("PATH","HOME","NEXUS_TEST_PG_BIN","OPENAI_API_KEY","HTTPS_PROXY","NO_PROXY"):del os.environ[key]
+
+sys.path.insert(0,"tests")
+for name in ("DB_PASSWORD","ADMIN_PASSWORD","TEAM_PASSWORD"):os.environ[name]=secrets.token_hex(20)
+from private_database import isolated
+from governance_studio import studio
+isolated(studio,{"NEXUS_LIVE":"1"})
+PY

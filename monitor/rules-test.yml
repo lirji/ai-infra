@@ -232,3 +232,26 @@ tests:
       - eval_time: 11m
         alertname: NexusBatchStorageDelay
         exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_relay_oldest_seconds{job="java"}'
+        values: '0 62 75 90 105 120 0'
+      - series: 'hikaricp_connections_pending{job="java"}'
+        values: '0 1 1 2 2 1 0'
+    alert_rule_test:
+      - eval_time: 75s
+        alertname: NexusEventRelayStalled
+        exp_alerts:
+          - exp_labels: {job: java, severity: warning}
+            exp_annotations: {summary: "运营事件投递超过一分钟未追平，检查控制面与数据库等待"}
+      - eval_time: 75s
+        alertname: NexusControlPoolPressure
+        exp_alerts:
+          - exp_labels: {job: java, severity: warning}
+            exp_annotations: {summary: "控制面连接池持续有请求等待，核查慢查询与事务锁"}
+      - eval_time: 90s
+        alertname: NexusEventRelayStalled
+        exp_alerts: []
+      - eval_time: 90s
+        alertname: NexusControlPoolPressure
+        exp_alerts: []

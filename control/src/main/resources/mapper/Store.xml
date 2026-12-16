@@ -2,7 +2,9 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.Store">
   <select id="routes" resultType="map">
-    select r.project,d.provider,coalesce(g.version,0) as "guardVersion",g.mode as "privacy",
+    select r.project,d.provider,mp.context_limit as "contextLimit",not mp.enabled as disabled,
+    not mp.streaming as "noStream",bp.context_limit as "baseLimit",not bp.enabled as "baseDisabled",
+    not bp.streaming as "baseNoStream",coalesce(g.version,0) as "guardVersion",g.mode as "privacy",
     coalesce(not g.outbound,false) as "denyCloud",g.injection,g.inspect,g.key_rpm as "keyRpm",
     g.model_rpm as "modelRpm",g.model_allow as "allowedModels",g.preference,
     <choose>
@@ -16,6 +18,8 @@
     left join gateway_guard g on g.project=p.id
     left join route_revision old on old.project=r.project and old.revision=r.baseline
     left join deployment b on b.id=old.deployment
+    left join model_profile mp on mp.project=p.id and mp.deployment=d.id
+    left join model_profile bp on bp.project=p.id and bp.deployment=b.id
     left join openai_text_rate a on d.provider='openai' and a.model=d.model
     left join openai_text_rate z on b.provider='openai' and z.model=b.model order by p.id
   </select>

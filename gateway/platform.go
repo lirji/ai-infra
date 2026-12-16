@@ -20,6 +20,7 @@ import (
 var platform *pgxpool.Pool
 
 type strategy struct {
+	Strong, Economy                     string
 	Feedback                            map[string]float64
 	Version, Gap, Prompt, Percent, Base int
 	Cutoff                              float64
@@ -37,39 +38,22 @@ func nodeName() string {
 	return "A"
 }
 
-// 网关只读取已发布配置。项目策略与最新一次完整评测一起作为决策快照。
+// 路由证据由控制面按同一版本聚合，网关不直接查询评测或模板表。
 func loadStrategies(s *Snapshot) error {
-	// 聚合查询遇到短暂排队时避免每秒销毁连接，发布前仍检查控制面的原始有效期。
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	rows, e := platform.Query(ctx, `select p.project,p.version,p.gap,p.cutoff,
- p.shadow or not coalesce(e.ready and p.approved_run=e.run,false),
- coalesce(t.version,0),coalesce(t.body,''),coalesce(t.percent,0),coalesce(b.version,0),coalesce(b.body,''),
- coalesce(e.scores,'{}'::jsonb),case when e.ready then e.run::text else '' end,
- coalesce((select jsonb_object_agg(task,floor) from (
- select cache_task task,max(similarity)+0.001 as floor from decision_log
- where project=p.project and cache_task is not null and rejected_by is not null and similarity is not null
- and created>now()-interval '30 days' group by cache_task) recent),'{}'::jsonb)
- from routing_policy p left join route_evidence e on e.project=p.project left join lateral(select * from prompt_revision where project=p.project order by version desc limit 1)t on true
- left join prompt_revision b on b.project=p.project and b.version=t.baseline where (select version from policy)=$1`, s.Version)
-	if e != nil {
-		return e
+	var result map[int]strategy
+	status := internal(fmt.Sprintf("strategies?version=%d", s.Version), nil, &result)
+	if status != 200 || len(result) == 0 {
+		return fmt.Errorf("策略获取失败 HTTP %d", status)
 	}
-	defer rows.Close()
-	result := map[int]strategy{}
-	for rows.Next() {
-		var p int
-		var v strategy
-		if e = rows.Scan(&p, &v.Version, &v.Gap, &v.Cutoff, &v.Shadow, &v.Prompt, &v.Body, &v.Percent, &v.Base, &v.Previous, &v.Scores, &v.Evidence, &v.Feedback); e != nil {
-			return e
+	for p, v := range result {
+		if p <= 0 || v.Version < 1 || v.Strong == "" || v.Economy == "" || v.Economy == v.Strong || (!v.Shadow && v.Evidence == "") {
+			return fmt.Errorf("策略证据不完整")
 		}
-		result[p] = v
 	}
-	if e = rows.Err(); e != nil {
-		return e
-	}
-	if len(result) == 0 {
-		return fmt.Errorf("控制面版本已更新")
+	for _, r := range s.Routes {
+		if r.Provider == "openai" && result[r.Project].Version == 0 {
+			return fmt.Errorf("项目缺少策略")
+		}
 	}
 	s.strategies = result
 	return nil
@@ -143,10 +127,15 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 		d.Proposed = out.Model
 		return out, d
 	}
+	// 旧版离线回放保留历史成对数据，线上策略从证据契约读取模型名。
+	strong, economy := v.Strong, v.Economy
+	if strong == "" && economy == "" {
+		strong, economy = "gpt-4.1", "gpt-4.1-mini"
+	}
 	// 缺证据时不让自动路由将未覆盖的题型交给轻量候选。观察模式和固定路由保持原样。
 	if _, ok := v.Scores[d.Category]; !ok {
 		d.Reason = "no_evidence"
-		if !v.Shadow && r.Baseline != 0 && r.Revision != r.Baseline && r.Model == "gpt-4.1-mini" && r.Stable == "gpt-4.1" && r.BasePrice.Input > 0 {
+		if !v.Shadow && r.Baseline != 0 && r.Revision != r.Baseline && r.Model == economy && r.Stable == strong && r.BasePrice.Input > 0 {
 			d.Proposed = r.Stable
 			d.Reason = "baseline_unscored"
 			return r.stableRoute(), d
@@ -154,17 +143,17 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 		return r, d
 	}
 	d.Evidence = v.Evidence
-	d.Proposed = "gpt-4.1-mini"
+	d.Proposed = economy
 	d.Reason = "economy"
 	if gap, ok := v.Scores[d.Category]; ok && gap > float64(v.Gap) {
-		d.Proposed = "gpt-4.1"
+		d.Proposed = strong
 		d.Reason = "quality"
 	} else if needsReasoning(c) {
-		d.Proposed = "gpt-4.1"
+		d.Proposed = strong
 		d.Reason = "complex"
 	}
 	if r.Preference == "QUALITY" && d.Reason == "economy" {
-		d.Proposed = "gpt-4.1"
+		d.Proposed = strong
 		d.Reason = "prefer_quality"
 	}
 	// 灰度外不给候选增量。只有已批准的双版本可实际换模。
@@ -173,7 +162,7 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 		return r, d
 	}
 	base := r.stableRoute()
-	if !((r.Model == "gpt-4.1" && base.Model == "gpt-4.1-mini") || (r.Model == "gpt-4.1-mini" && base.Model == "gpt-4.1")) {
+	if !((r.Model == strong && base.Model == economy) || (r.Model == economy && base.Model == strong)) {
 		d.Reason = "unsupported_pair"
 		return r, d
 	}
