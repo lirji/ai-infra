@@ -45,6 +45,8 @@ public class GovernanceApi {
             case "performance" -> db.report(p);
             case "costs" -> db.costs(p);
             case "cockpit" -> db.cockpit();
+            // 独立低频读取历史，避免十秒心跳重复扫描账单。
+            case "trends" -> Map.of("sampled",java.time.Instant.now(),"traffic",db.traffic(),"expenses",db.expenses());
             case "diagnosis" -> Map.of("evidence",db.evidence(p),"clusters",db.failures(p),"database",db.database());
             default -> throw new org.springframework.web.server.ResponseStatusException(NOT_FOUND);
         };

@@ -9,6 +9,8 @@ type Health = {
   database: { active: number; blocked: number; slow: number; idle_tx: number };
 };
 
+const peak = (seconds?: number) => seconds == null || seconds <= 0 ? "—" : (seconds*1000).toFixed(2)+" ms";
+
 export default function RuntimeHealth({ base, auth, detail }: {
   base: string;
   auth: string;
@@ -53,6 +55,14 @@ export default function RuntimeHealth({ base, auth, detail }: {
               <small>{name.startsWith("网关")
                 ? "并发上限 " + (valid ? m.nexus_admission_limit ?? "—" : "—")
                 : "等待连接 " + (valid ? m.hikaricp_connections_pending ?? "—" : "—")}</small>
+              {name.startsWith("控制面") && valid && <>
+                <small>心跳查询峰值 {peak(m.nexus_pulse_query_seconds_max)}</small>
+                <small>预算归属读取峰值 {peak(m.nexus_pulse_owner_seconds_max)}</small>
+              </>}
+              {name.startsWith("网关") && valid && <>
+                <small>在线工作节点 {m.nexus_workers_online ?? "—"}　排队 {m.nexus_batch_queued ?? "—"}</small>
+                <small>待投递事件 {m.nexus_pending ?? "—"}</small>
+              </>}
             </article>
           );
         })}
@@ -64,7 +74,7 @@ export default function RuntimeHealth({ base, auth, detail }: {
       {(db.blocked > 0 || db.slow > 0) && <Alert type="warning" message={db.blocked > 0
         ? "检测到锁等待，请先检查长事务与阻塞关系。" : "存在运行超过 300 ms 的查询，请结合请求链路检查执行计划。"} />}
       <div className="line">
-        <small>每 10 秒更新一次。采集状态反映监控可达性，连接占用为当前快照。</small>
+        <small>每 10 秒更新一次。采集状态反映监控可达性，连接占用为当前快照。心跳分段峰值来自监控滚动窗口，不能相加。</small>
         <Link to={detail ? "/topology" : "/diagnosis"}>{detail ? "查看依赖拓扑" : "查看故障诊断"}</Link>
       </div>
     </section>

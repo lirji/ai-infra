@@ -8,7 +8,7 @@ type Day = {
   unresolved: number;
 };
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
-export function forecast(rows: Day[], now = new Date()) {
+export function forecast(rows: Omit<Day,"succeeded">[], now = new Date()) {
   const closed = rows.filter((r) => r.day < dayKey(now));
   const days = Array.from({ length: 7 }, (_, i) =>
     dayKey(new Date(now.getTime() - (i + 1) * 86400000)),

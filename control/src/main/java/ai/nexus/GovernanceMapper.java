@@ -7,6 +7,10 @@ import org.apache.ibatis.annotations.Mapper;
 public interface GovernanceMapper {
     /** 全平台近十五分钟汇总，仅管理员可读。 */
     Map<String,Object> cockpit();
+    /** 全局决策按小时、模型、状态、路由和缓存来源分别归并。 */
+    List<Map<String,Object>> traffic();
+    /** 已估费用与待核笔数独立呈现。 */
+    List<Map<String,Object>> expenses();
     /** 关联同一项目、同一请求的决策与链路，变更仅提供时间线索。 */
     List<Map<String,Object>> evidence(int p);
     Map<String,Object> guard(int p);

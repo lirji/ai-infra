@@ -1,3 +1,4 @@
+import TrendsPanel from "./Trends";
 import { Cockpit, Diagnosis } from "./Cockpit";
 import RuntimeHealth from "./RuntimeHealth";
 import { localEndpoint } from "./endpoints";
@@ -1021,6 +1022,7 @@ export default function Studio({
       case "/cockpit":
         return <>
           <Cockpit data={d} refresh={() => q.refetch()} loading={q.isFetching}/>
+          <TrendsPanel base={base} auth={auth}/>
           <RuntimeHealth base={base} auth={auth} detail={false} />
         </>;
       case "/topology":

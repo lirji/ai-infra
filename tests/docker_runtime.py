@@ -22,11 +22,16 @@ def verify():
     check.manage("/runtime-health",p=2,user="team",status=403)
     check.manage("/pulse",p=1,user="team",status=403)
     assert set(check.manage("/pulse",p=2,user="team")["policy"])=={"version","ack","seen"}
-    for area in ("cockpit","diagnosis"):
+    for area in ("cockpit","diagnosis","trends"):
         check.manage("/governance/"+area,p=2,user="team",status=403)
     summary=admin("/governance/cockpit")
     assert 0<=summary["vectors"]<=summary["hits"]<=summary["calls"]
     assert summary["errors"]+summary["limited"]<=summary["calls"]
+    trends=admin("/governance/trends")
+    total,=[r["calls"] for r in trends["traffic"] if r["kind"]=="total"]
+    for kind in ("hour","model","reason","source","status"):
+        assert sum(r["calls"] for r in trends["traffic"] if r["kind"]==kind)==total
+    assert all(0<=r["unresolved"]<=r["calls"] for r in trends["expenses"])
     evidence=admin("/governance/diagnosis")["evidence"]
     assert len(evidence)<=20 and all(e["status"]>=400 or e["duration"]>=1000 for e in evidence)
     runtime=admin("/runtime-health")

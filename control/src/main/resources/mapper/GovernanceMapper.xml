@@ -90,6 +90,37 @@
  from decision_log where project=p.id and created>=statement_timestamp()-interval '15 minutes'
  and created &lt;= statement_timestamp() offset 0) recent
  </select>
+ <!-- 同一快照内按一小时分桶与分维度聚合。只返回聚合，不返回请求、密钥和项目名。 -->
+ <select id="traffic" resultType="map" timeout="2">
+ with recent as (
+   select floor(extract(epoch from now()-created)/3600)::int age,
+     model,status,source,reason,duration
+   from decision_log where created>now()-interval '24 hours' and created&lt;=now()
+ )
+ select case when grouping(age)=0 then 'hour' when grouping(model)=0 then 'model'
+   when grouping(status)=0 then 'status' when grouping(source)=0 then 'source'
+   when grouping(reason)=0 then 'reason' else 'total' end kind,
+   coalesce(age::text,model,status::text,source,reason,'all') label,
+   count(*) calls,count(*) filter(where status between 200 and 299) success,
+   count(*) filter(where status>=400) errors,
+   count(*) filter(where source in ('memory','redis','pgvector','merged')) hits,
+   percentile_disc(.95) within group(order by duration) filter(where status between 200 and 299) p95
+ from recent group by grouping sets ((),(age),(model),(status),(source),(reason))
+ order by calls desc,label
+ </select>
+ <!-- 与对账使用相同的生成费用明细。按完整 UTC 日预测，滚动一天单独统计，不把待核价当免费。 -->
+ <select id="expenses" resultType="map" timeout="2">
+ with lines as (
+   select billed,estimated_usd,pending,started>now()-interval '24 hours' recent
+   from spend_line where started>=date_trunc('day',now(),'UTC')-interval '7 days' and started&lt;=now()
+ )
+ select case when grouping(billed)=0 then billed::text else 'rolling' end as day,
+   count(*) calls,sum(estimated_usd) usd,count(*) filter(where estimated_usd is null) unresolved,
+   coalesce(sum(pending),0) pending
+ from lines group by grouping sets ((billed),(recent))
+ having grouping(billed)=0 or recent
+ order by day desc
+ </select>
  <select id="evidence" resultType="map" timeout="2">
  with recent as (
  select id,project,node,status,policy,created,reason,duration,trace

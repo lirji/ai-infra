@@ -74,6 +74,20 @@ try {
           await update;
         }
         if (key === "cockpit") {
+          const hours = panel.getByRole("group",{name:"每小时指标"});
+          await hours.waitFor();
+          assert.equal(await hours.getByRole("button").count(),24);
+          for(const label of ["错误量","缓存命中","P95 耗时","请求量"]) {
+            await panel.locator(".ant-segmented").getByText(label,{exact:true}).click();
+            await hours.getByRole("button").last().click();
+            assert.equal(await hours.getByRole("button").last().getAttribute("aria-pressed"),"true");
+            assert((await hours.getByRole("button").last().getAttribute("aria-label")).includes(label));
+          }
+          await panel.getByText("生成费用 · 全部项目").waitFor();
+          await panel.getByText(/在线工作节点/).first().waitFor();
+          const trends = page.waitForResponse(r=>r.url().endsWith("/governance/trends") && r.ok());
+          await panel.getByText("刷新分析").click();
+          await trends;
           const next = page.waitForResponse(r=>r.url().endsWith("/governance/cockpit") && r.ok());
           await panel.getByText("刷新业务数据").click();
           await next;
