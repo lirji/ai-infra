@@ -102,6 +102,38 @@ public class InsightsApi {
         return Map.of("nodes",nodes,"ingress",ingress,"database",database,"sampledAt",Instant.now());
     }
 
+    /** 只允许固定入口和固定一小时窗口，不把内部标签与 PromQL 传给控制台。 */
+    @GetMapping("/admin/v1/projects/{p}/patrol")
+    public Map<String,Object> patrol(Principal user,@PathVariable int p){
+        Api.require("admin".equals(user.getName()),HttpStatus.FORBIDDEN);
+        api.access(user,p);
+        int step=15;
+        long end=Instant.now().getEpochSecond()/step*step;
+        int[] samples=new int[240];
+        long start=end-(samples.length-1L)*step;
+        Arrays.fill(samples,-1);
+        // 不把抓取失败当成零台在线，也不使用过期样本补空。
+        String query="min_over_time(nexus_healthy_gateways{job=\"ingress\"}[15s])"
+            +" and on(instance) (min_over_time(up{job=\"ingress\"}[15s]) == 1)"
+            +" and on(instance) (count_over_time(nexus_healthy_gateways{job=\"ingress\"}[15s]) >= 2)";
+        try{
+            var response=prometheus.get().uri("/api/v1/query_range?query={q}&start={s}&end={e}&step={d}",query,start,end,step)
+                .retrieve().body(JsonNode.class);
+            Api.require(response!=null && response.path("status").asText().equals("success")
+                && response.at("/data/result").size()<=1,HttpStatus.SERVICE_UNAVAILABLE);
+            for(var point:response.at("/data/result/0/values")){
+                long t=point.path(0).asLong(-1);
+                int v=point.path(1).asInt(-1);
+                if(t>=start && t<=end && (t-start)%step==0 && v>=0 && v<=2)
+                    samples[(int)((t-start)/step)]=v;
+            }
+        }catch(org.springframework.web.client.RestClientException e){
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        return Map.of("start",Instant.ofEpochSecond(start),"step",step,"samples",samples,
+            "events",RecoveryWindow.incidents(start,step,samples));
+    }
+
     /** 全局规则仅供管理员查看，不将 PromQL、主机标签和其它项目详情发给浏览器。 */
     @GetMapping("/admin/v1/projects/{p}/alerts")
     public List<Map<String,String>> alerts(Principal user,@PathVariable int p,

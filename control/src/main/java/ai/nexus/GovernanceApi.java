@@ -16,8 +16,10 @@ public class GovernanceApi {
     private final FleetMapper fleet;
     private final Api api;
     private final TrendSnapshot trends;
+    private final PlatformMapper platform;
     private final ObjectMapper json=new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    public GovernanceApi(GovernanceMapper db,Store store,FleetMapper fleet,Api api,TrendSnapshot trends){
+    public GovernanceApi(GovernanceMapper db,Store store,FleetMapper fleet,Api api,TrendSnapshot trends,PlatformMapper platform){
+        this.platform=platform;
         this.trends=trends;
         this.db=db;this.store=store;this.fleet=fleet;this.api=api;
     }
@@ -39,6 +41,10 @@ public class GovernanceApi {
     public Object read(Principal user,@PathVariable int p,@PathVariable String area){
         admin(user,p,false);
         return switch(area){
+            case "capacity" -> Map.of("usage",db.capacity(p),"limits",fleet.settings(p));
+            case "releases" -> Map.of("versions",db.releases(p),"nodes",platform.nodes(),"changes",db.changes(p));
+            case "settings" -> Map.of("limits",fleet.settings(p),"routing",platform.policy(p),
+                "guard",Optional.ofNullable(db.guard(p)).orElse(Map.of()),"changes",db.changes(p));
             case "profiles" -> db.profiles(p);
             case "events" -> Map.of("recent",db.events(p),"queue",db.queueHealth(p));
             case "tickets" -> db.tickets(p);

@@ -22,8 +22,18 @@ def verify():
     check.manage("/runtime-health",p=2,user="team",status=403)
     check.manage("/pulse",p=1,user="team",status=403)
     assert set(check.manage("/pulse",p=2,user="team")["policy"])=={"version","ack","seen"}
-    for area in ("cockpit","diagnosis","trends"):
+    for area in ("cockpit","diagnosis","trends","settings","capacity","releases"):
         check.manage("/governance/"+area,p=2,user="team",status=403)
+    check.manage("/patrol",p=2,user="team",status=403)
+    patrol=admin("/patrol")
+    assert len(patrol["samples"])==240 and set(patrol["samples"])<={-1,0,1,2}
+    assert patrol["step"]==15 and any(s>=0 for s in patrol["samples"])
+    cap=admin("/governance/capacity")["usage"]
+    assert cap["calls"]>=cap["timed"]>=0 and 0<=cap["occupied"]<=1440
+    assert admin("/governance/settings")["limits"]["project"]==1
+    versions=admin("/governance/releases")["versions"]
+    assert versions[0]["revision"]==project["history"][0]["revision"]
+    assert all(r["calls"]>=r["succeeded"]+r["failed"] for r in versions)
     summary=admin("/governance/cockpit")
     assert 0<=summary["vectors"]<=summary["hits"]<=summary["calls"]
     assert summary["errors"]+summary["limited"]<=summary["calls"]

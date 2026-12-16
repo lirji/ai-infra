@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 unset OPENAI_API_KEY DASHSCOPE_API_KEY NEXUS_LIVE NEXUS_VECTOR_SUITE NEXUS_SCALE
 if [[ -x .local/go/bin/go ]]; then export PATH="$PWD/.local/go/bin:$PATH"; fi
 mvn -B -q package
+javac -cp control/target/classes -d control/target/test-classes tests/RecoveryWindowTest.java
+java -ea -cp control/target/classes:control/target/test-classes ai.nexus.RecoveryWindowTest
 (cd gateway && go vet ./... && go test -race ./...)
 python3 cluster/test_plan.py
 python3 runtime/test_compare_gpu.py

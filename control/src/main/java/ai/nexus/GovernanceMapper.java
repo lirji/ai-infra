@@ -15,6 +15,9 @@ public interface GovernanceMapper {
     List<Map<String,Object>> expenses();
     /** 关联同一项目、同一请求的决策与链路，变更仅提供时间线索。 */
     List<Map<String,Object>> evidence(int p);
+    /** 完整分钟的项目负载和近七日按版本的结果。 */
+    Map<String,Object> capacity(int p);
+    List<Map<String,Object>> releases(int p);
     Map<String,Object> guard(int p);
     int save(int p,GovernanceApi.Guard g);
     int event(int p,String request,String kind,String action);

@@ -1,6 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.GovernanceMapper">
+ <!-- 分钟内完成的请求耗时折算为负载，排除当前未闭合分钟。 -->
+ <select id="capacity" resultType="map" timeout="2">
+ with minutes as (
+ select date_trunc('minute',created) bucket,count(*) calls,count(duration_ms) timed,
+ sum(duration_ms)/60000.0 slots,sum(input_tokens::bigint+output_tokens) tokens
+ from usage_record where project=#{p} and created>=date_trunc('minute',now())-interval '24 hours'
+ and created&lt;date_trunc('minute',now()) group by 1)
+ select count(*) occupied,coalesce(sum(calls),0) calls,coalesce(sum(timed),0) timed,
+ max(slots) peak,max(calls) rpm,max(tokens) tpm,
+ percentile_disc(.95) within group(order by slots) p95 from minutes
+ </select>
+ <select id="releases" resultType="map" timeout="2">
+ select r.revision,d.model,r.created,r.percent,r.baseline,r.automatic,
+ count(u.id) calls,count(*) filter(where u.outcome='FAILED') failed,
+ count(*) filter(where u.outcome='SUCCEEDED') succeeded,
+ percentile_disc(.95) within group(order by u.duration_ms) filter(where u.outcome='SUCCEEDED') p95
+ from (select * from route_revision where project=#{p} order by revision desc limit 12) r
+ join deployment d on d.project=r.project and d.id=r.deployment
+ left join usage_record u on u.project=r.project and u.revision=r.revision and u.created>=now()-interval '7 days'
+ group by r.revision,d.model,r.created,r.percent,r.baseline,r.automatic order by r.revision desc
+ </select>
  <select id="guard" resultType="map">
  select version,mode,outbound,injection,inspect,key_rpm as "keyRpm",model_rpm as "modelRpm",
  model_allow as "allow",preference,changed from gateway_guard where project=#{p}
