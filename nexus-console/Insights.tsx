@@ -115,6 +115,14 @@ function Health({data,base,auth}:{data:Data;base:string;auth:string}){
         </div>;
       }):<Spin/>}
     </section>}
+    {data.admin && import.meta.env.VITE_NEXUS_DOCKER === "1" && <section>
+      <h2>平台运维 <Tag>本机 Docker · 全局</Tag></h2>
+      <p>查看双网关、工作节点、事件副本和备份状态。展开访问日志，点击 TraceID 查看对应链路。</p>
+      <div className={css.links}>
+        <a target="_blank" rel="noreferrer" href={localEndpoint("06")+"/d/nexus-ops"}>统一运维看板 ↗</a>
+        <a target="_blank" rel="noreferrer" href={localEndpoint("06")+"/d/nexus-job-pool"}>数据库连接池 ↗</a>
+      </div>
+    </section>}
     <section>
       <h2>故障排查</h2>
       <p>从请求记录查看上游状态、排队及响应头耗时。短窗口告警覆盖整个网关，可能与项目全天状态不同。</p>

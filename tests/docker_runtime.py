@@ -32,6 +32,10 @@ def verify():
     assert {x["metric"]["database"] for x in pools}=={"nexus","nexus_vectors"}
     names={r["name"] for g in prom("rules")["groups"] for r in g["rules"] if r["health"]=="ok"}
     assert {"NexusEventRelayStalled","NexusControlPoolPressure","NexusSingleWorkerLost","NexusBudgetOwnerMismatch"}<=names
+    if os.path.exists(".local/quorum"):
+        assert "NexusJetStreamDegraded" in names
+        for metric,expected in (("nexus_bus_cluster_enabled",1),("nexus_bus_current_replicas",3)):
+            assert [float(r["value"][1]) for r in prom("query?query="+metric)["result"]]==[expected]
     if bus:
         assert {"NexusBusUnavailable","NexusBusBacklog"}<=names
         for metric in ("nexus_bus_connected","nexus_bus_oldest_seconds"):
@@ -53,6 +57,11 @@ def verify():
     pool_panels=check.call(base+"dashboards/uid/nexus-job-pool",headers=auth)["dashboard"]["panels"]
     assert len(pool_panels)==6
     panels=panels+pool_panels
+    if os.path.exists(".local/quorum") and os.path.exists(".local/observe"):
+        ops=check.call(base+"dashboards/uid/nexus-ops",headers=auth)["dashboard"]["panels"]
+        assert len(ops)==12 and ops[-1]["datasource"]["uid"]=="nexus-loki"
+        panels+=ops[:-1]
+        print("已配置 Loki 日志面板，具体日志由关联测试检查")
     for panel in panels:
         expr=urllib.parse.quote_plus(panel["targets"][0]["expr"])
         assert check.call(base+"datasources/proxy/uid/nexus/api/v1/query?query="+expr,headers=auth)["data"]["result"],panel["title"]

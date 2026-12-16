@@ -34,6 +34,12 @@ try {
       "health",
     ]) {
       await page.locator('nav a[href="#/' + key + '"]').click();
+      if (key === "health") {
+        const ops = page.getByRole("link", {name: /统一运维看板/});
+        await ops.waitFor();
+        assert.equal(await ops.getAttribute("href"), "http://127.0.0.1:19206/d/nexus-ops");
+        assert.equal(await ops.getAttribute("target"), "_blank");
+      }
       if (key === "profiles" && width === 1360) {
         const full = [];
         const observe = r => { if (/projects\/1(\?|$)/.test(r.url())) full.push(r.url()); };
