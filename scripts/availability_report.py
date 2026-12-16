@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 
 
-def summarize(rows, now):
+def summarize(rows, now, duration=86400):
     counts={name:Counter() for name in ("ready","pulse")}
     latency={name:[] for name in counts}
     first=last=None
@@ -38,7 +38,7 @@ def summarize(rows, now):
                 incidents.append(active[name])
     if not total:
         raise ValueError("尚无逐秒采样")
-    end=first+86400
+    end=first+duration
     if min(now,end)-last>2:
         gaps+=1
     p95={k:sorted(v)[math.ceil(.95*len(v))-1] if v else None for k,v in latency.items()}

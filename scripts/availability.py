@@ -38,11 +38,11 @@ def probe(kind, header):
     return dict(status=status,ms=round((time.monotonic()-start)*1000))
 
 
-def run(seconds=86400, *, post_upgrade=False):
+def run(seconds=86400, *, post_upgrade=False, output=None):
     os.umask(0o077)
     header={"Authorization":"Basic "+base64.b64encode(("team:"+os.environ.pop("TEAM_PASSWORD")).encode()).decode(),
             "X-Nexus":"console"}
-    path=Path(".local/post-upgrade.jsonl" if post_upgrade else ".local/availability.jsonl")
+    path=output or Path(".local/post-upgrade.jsonl" if post_upgrade else ".local/availability.jsonl")
     with path.open("x") as out, concurrent.futures.ThreadPoolExecutor(2) as pool:
         end=time.time()+seconds
         while time.time()<end:

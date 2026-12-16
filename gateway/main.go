@@ -325,6 +325,12 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	// 自动摘要在前置占位之后可能改变分类。有限流的请求固定在已计数的原模型上。
 	route, d := plan(policy, route, c, auto && !(preparing && route.ModelRPM > 0))
 	if auto {
+		if alternate, ok := failoverLocal(route); ok {
+			route = alternate
+			d.Reason = "local_failover"
+			failovers.Add(1)
+			w.Header().Set("X-Nexus-Provider", route.Provider)
+		}
 		smartCalls.Add(1)
 		w.Header().Set("X-Route-Reason", d.Reason)
 	}
@@ -418,6 +424,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 			w.Header().Set("X-Phrase-Group", hashText(k.ID + "/" + c.Messages[0].Content)[:20])
 		}
 		if a, ok := lookup(ck); ok && safeHit(a, w) {
+			hotHit(ck)
 			w.Header().Set("X-Cache-Source", "memory")
 			serveHit(w, a, rules, rid, parent)
 			return
@@ -433,6 +440,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 			return
 		}
 		if source != "" && safeHit(shared, w) {
+			hotHit(ck)
 			warmLocal(ck, shared)
 			w.Header().Set("X-Cache-Source", source)
 			serveHit(w, shared, rules, rid, parent)
@@ -573,6 +581,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	}
 	defer resp.Body.Close()
 	headerMS := time.Since(sentAt).Milliseconds()
+	observeHeader(headerMS)
 	e.Header = &headerMS
 	e.Status = resp.StatusCode
 	if resp.StatusCode >= 500 {
@@ -647,6 +656,9 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"decision_errors_total":          lostDecisions.Load(),
 		"redis_errors_total":             cacheFaults.Load(),
 		"merged_total":                   merged.Load(),
+		"preheated_total":                preheated.Load(),
+		"local_failover_total":           failovers.Load(),
+		"header_pressure_total":          headerPressure.Load(),
 		"rollback_active":                rollback,
 		"budget_owner":                   map[bool]int64{true: 1}[budgetOwner()],
 		"workers_online":                 onlineWorkers(),

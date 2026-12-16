@@ -27,8 +27,18 @@ public class Edge {
         // 账号由控制面统一管理，边缘进程无需持有任何管理密码。
         SpringApplication.run(Edge.class,args);
     }
+    /** 原生滚动期间仅接受启动器配置的本地标记，不接受请求指定的地址。 */
+    private static final String STANDBY="http://127.0.0.1:19141";
+    private boolean rolling(){
+        String file=System.getenv("NEXUS_ROLLING_FILE");
+        return file!=null && java.nio.file.Files.isRegularFile(java.nio.file.Path.of(file));
+    }
+    private java.net.URI identity(){
+        return java.net.URI.create((rolling()?STANDBY:control)+"/admin/v1/identity");
+    }
     @Bean RouteLocator routes(RouteLocatorBuilder b) {
-        return b.routes().route("admin",r->r.path("/admin/v1/**").uri(control)).build();
+        return b.routes().route("standby",r->r.path("/admin/v1/**").and().predicate(e->rolling()).uri(STANDBY))
+            .route("admin",r->r.path("/admin/v1/**").uri(control)).build();
     }
     /** 身份检查的空闲连接先于上游代理淘汰。固定总连接数，禁止底层隐式叠加重试。 */
     @Bean(destroyMethod="dispose")
@@ -48,7 +58,7 @@ public class Edge {
     }
     /** 边缘层只校验身份，不缓存租户权限。转发后控制面独立鉴权并按目标资源校验。 */
     @Bean ReactiveAuthenticationManager accounts(WebClient identityClient){
-        return auth->identityClient.get().uri("/admin/v1/identity")
+        return auth->identityClient.get().uri(identity())
             .headers(headers->headers.setBasicAuth(auth.getName(),auth.getCredentials().toString()))
             .retrieve().toBodilessEntity().retryWhen(identityRetry()).timeout(Duration.ofSeconds(4))
             .<org.springframework.security.core.Authentication>map(ok->UsernamePasswordAuthenticationToken.authenticated(auth.getName(),null,java.util.List.of()))
@@ -62,7 +72,7 @@ public class Edge {
         // 企业令牌逐次交给控制面验证，业务请求继续转发原始令牌。
         // 刷新会话时只向内部身份接口转发与当前标签对应的 Cookie。
         var bearer=new org.springframework.security.web.server.authentication.AuthenticationWebFilter(
-            (ReactiveAuthenticationManager) auth->identityClient.get().uri("/admin/v1/identity")
+            (ReactiveAuthenticationManager) auth->identityClient.get().uri(identity())
             .header("Authorization",auth.getCredentials().toString())
             .cookies(c->{if(auth.getDetails() instanceof org.springframework.http.HttpCookie cookie)
                 c.add(cookie.getName(),cookie.getValue());}).retrieve().toBodilessEntity().retryWhen(identityRetry()).timeout(Duration.ofSeconds(4))

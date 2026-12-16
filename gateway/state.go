@@ -56,7 +56,13 @@ func internal(path string, body []byte, result any, parents ...string) (status i
 	if body != nil {
 		method = "POST"
 	}
-	req, err := http.NewRequest(method, control+path, bytes.NewReader(body))
+	target := control
+	if marker := os.Getenv("NEXUS_ROLLING_FILE"); marker != "" && control == "http://127.0.0.1:19101/internal/v1/" {
+		if _, err := os.Stat(marker); err == nil {
+			target = "http://127.0.0.1:19141/internal/v1/"
+		}
+	}
+	req, err := http.NewRequest(method, target+path, bytes.NewReader(body))
 	if err != nil {
 		return 0
 	}

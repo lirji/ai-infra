@@ -28,12 +28,13 @@ if live and sys.argv[1]=="restart" and not sys.argv[2:]:
 if os.getenv("NEXUS_LIVE")=="1" and sys.argv[1]!="stop":
     if os.getenv("NEXUS_PROVIDER")!="openai":raise RuntimeError("真实模式仅允许 OpenAI")
     default=[name for name in default if not name.startswith("mock")]
+commands["standby-control"]=commands["control"]
 commands["soak"]=["python3","-u","scripts/soak.py"]
 if sys.argv[1]=="stop":default.append("soak")
 commands["operator"]=["python3","cluster/controller.py","--watch"]
 # 单独重启服务时也必须保留已选定的真实工作区配置，校验先于停止进程。
 targets=sys.argv[2:] or default
-if sys.argv[1]!="stop" and (root/".local/openai-profile").exists() and not live and set(targets)&{"control","gateway","peer","console","mock","mock2","mock3"}:
+if sys.argv[1]!="stop" and (root/".local/openai-profile").exists() and not live and set(targets)&{"control","standby-control","gateway","peer","console","mock","mock2","mock3"}:
     raise RuntimeError("真实工作区请使用 scripts/nexus restart，禁止降级启动")
 for name in targets:
     command=commands[name]
@@ -41,7 +42,7 @@ for name in targets:
     if path.exists():
         pid=int(path.read_text())
         proc=subprocess.run(["ps","-p",str(pid),"-o","command="],capture_output=True,text=True)
-        if proc.returncode==0 and ((" ".join(command[1:]) in proc.stdout if len(command)>1 else command[0] in proc.stdout) or (name in ("edge","control") and str(root/".local"/(name+".jar")) in proc.stdout)):
+        if proc.returncode==0 and ((" ".join(command[1:]) in proc.stdout if len(command)>1 else command[0] in proc.stdout) or (name in ("edge","control","standby-control") and str(root/".local"/(name+".jar")) in proc.stdout)):
             if sys.argv[1]=="start":
                 continue
             os.kill(pid,15)
@@ -55,13 +56,20 @@ for name in targets:
     if sys.argv[1]=="stop":
         continue
     env={k:os.environ[k] for k in ("PATH","HOME","JAVA_HOME","TMPDIR","LANG") if k in os.environ}
-    role="gateway" if name=="peer" else name
+    role="gateway" if name=="peer" else "control" if name=="standby-control" else name
+    if name=="standby-control":
+        env["SERVER_PORT"]="19141"
+        env["SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE"]="1"
+    if live and role in ("edge","gateway"):
+        env["NEXUS_ROLLING_FILE"]=str(root/".local"/"standby.active")
+    if not live and role=="gateway" and os.getenv("NEXUS_LOCAL_STANDBY") in ("vllm","sglang"):
+        env["NEXUS_LOCAL_STANDBY"]=os.environ["NEXUS_LOCAL_STANDBY"]
     for k in {"quality":["DB_PASSWORD","ADMIN_PASSWORD","CONTROL_SERVICE_TOKEN"],"billing":["DB_PASSWORD"],"control":["ADMIN_PASSWORD","TEAM_PASSWORD","DB_PASSWORD","CONTROL_SERVICE_TOKEN"],"gateway":["CONTROL_SERVICE_TOKEN","NEXUS_WORKER_TOKEN","DB_PASSWORD"],"worker1":["NEXUS_WORKER_TOKEN"],"worker2":["NEXUS_WORKER_TOKEN"]}.get(role,[]):
         env[k]=os.environ[k]
     if name=="billing":
         for key in ("NEXUS_INVOICE_URL","NEXUS_INVOICE_TOKEN"):
             if os.getenv(key):env[key]=os.environ[key]
-    if name=="control":
+    if role=="control":
         for key in ("VIEWER_PASSWORD","FINANCE_PASSWORD","NEXUS_OIDC_ISSUER","NEXUS_OIDC_CLIENT","NEXUS_OIDC_AUDIENCE","NEXUS_OIDC_GROUP","NEXUS_OIDC_SCOPE"):
             if os.getenv(key):env[key]=os.environ[key]
     if role=="gateway":env["NEXUS_BATCH_STORE"]=os.getenv("NEXUS_BATCH_STORE","local")
@@ -115,7 +123,7 @@ for name in targets:
         if name=="gateway":subprocess.run([".local/gateway","transfer"],env=env,check=True)
     if live and name.startswith("worker"):env["NEXUS_COORDINATOR"]="http://127.0.0.1:19120"
     if live and name=="console":env["NEXUS_LIVE"]="1"
-    if name in ("edge","control"):
+    if name in ("edge","control","standby-control"):
         # 运行中的 JVM 延迟读取依赖，不能让后续 Maven 打包覆盖当前 JAR。
         target=root/".local"/(name+".jar")
         shutil.copyfile(command[-1],target)
@@ -123,4 +131,6 @@ for name in targets:
     with open(root/".local"/(name+".log"),"ab") as out:
         proc=subprocess.Popen(command,env=env,start_new_session=True,stdin=subprocess.DEVNULL,stdout=out,stderr=out)
         path.write_text(str(proc.pid))
+        if "NEXUS_ROLLING_FILE" in env:
+            (root/".local"/(name+".rolling")).write_text(str(proc.pid))
         print(name,proc.pid)

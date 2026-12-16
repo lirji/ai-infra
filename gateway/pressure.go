@@ -66,7 +66,11 @@ func (g *scheduler) observePool(pool *pgxpool.Pool) {
 	for range ticker.C {
 		stats := pool.Stat()
 		slow := slowAcquires(stats.EmptyAcquireCount()-previous.EmptyAcquireCount(), stats.EmptyAcquireWaitTime()-previous.EmptyAcquireWaitTime())
-		g.adjust(slow || stats.AcquiredConns() >= stats.MaxConns(), stats.CanceledAcquireCount() > previous.CanceledAcquireCount())
+		high := downstreamPressure(headerSamples.Swap(0), slowHeaders.Swap(0))
+		if high {
+			headerPressure.Add(1)
+		}
+		g.adjust(high || slow || stats.AcquiredConns() >= stats.MaxConns(), stats.CanceledAcquireCount() > previous.CanceledAcquireCount())
 		previous = stats
 	}
 }

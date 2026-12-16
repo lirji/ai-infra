@@ -25,3 +25,5 @@ assert report["gaps"]==1 and report["recent"][0]["recovery_seconds"] is None
 assert not summarize([sample(0),sample(86399)],86400)["passed"]
 assert summarize((sample(i) for i in range(86400)),86400)["passed"]
 print("PASS short outage, recovery, missing interval, 24h coverage")
+assert not summarize([sample(0),sample(86399)],86400,259200)["completed"]
+assert summarize((sample(i) for i in range(259200)),259200,259200)["passed"]

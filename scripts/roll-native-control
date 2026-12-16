@@ -1,0 +1,47 @@
+#!/bin/bash
+# 仅当网关和边缘都已升级为支持滚动标记的版本时运行。切换后主节点启动失败则保留临时控制面。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. scripts/env.sh
+[[ -e .local/openai-profile && $(cat .local/budget/owner) == native && ! -e .local/standby.active ]]
+export NEXUS_LIVE=1 NEXUS_PROVIDER=openai NEXUS_EMBEDDINGS=1
+for name in edge gateway peer;do
+  kill -0 "$(cat ".local/$name.pid")"
+  cmp ".local/$name.pid" ".local/$name.rolling"
+done
+mkdir .local/roll.lock
+trap 'rmdir .local/roll.lock' EXIT
+python3 - <<'PY'
+import socket
+with socket.socket() as sock:sock.bind(("127.0.0.1",19141))
+PY
+python3 scripts/process.py start standby-control
+ready(){
+  local count=0
+  for attempt in {1..90}; do
+    if kill -0 "$(cat ".local/$2.pid")" && python3 - "$1" <<'PY'
+import os,json,urllib.request,sys,base64
+h={"Authorization":"Basic "+base64.b64encode(("team:"+os.environ["TEAM_PASSWORD"]).encode()).decode()}
+try:
+    with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:"+sys.argv[1]+"/admin/v1/projects/2/pulse",headers=h),timeout=1.5) as r:
+        p=json.load(r)["policy"]
+        assert p["version"]==p["ack"]>0
+except (OSError,AssertionError):sys.exit(1)
+PY
+    then
+      count=$((count+1))
+      if ((count==3));then return 0;fi
+    else count=0;fi
+    sleep 1
+  done
+  return 1
+}
+if ! ready 19141 standby-control;then python3 scripts/process.py stop standby-control; exit 1;fi
+cp .local/standby-control.pid .local/standby.active
+ready 19100 edge
+python3 scripts/process.py restart control
+ready 19101 control
+rm .local/standby.active
+ready 19100 edge
+python3 scripts/process.py stop standby-control
+echo '原生控制面切换并回切完成'

@@ -614,6 +614,10 @@ func registerJobs(mux *http.ServeMux) error {
 		platform = q.pool
 		go gate.observePool(platform)
 		initLayer()
+		if l2 != nil && vectors != nil {
+			go trackHot()
+			go preheat()
+		}
 		// 每个共享网关另留一个心跳连接，调度事务饱和时仍可发布存活状态。
 		cfg := q.pool.Config()
 		cfg.MaxConns = 1
