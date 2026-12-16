@@ -1,6 +1,6 @@
 import { localEndpoint } from "./endpoints";
 import { useState } from "react";
-import { Alert, App, Button, Empty, Segmented, Select, Spin, Table, Tag } from "antd";
+import { Alert, App, Button, Empty, Input, List, Segmented, Select, Spin, Table, Tag } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
 import css from "./insights.module.css";
@@ -82,10 +82,63 @@ function CostView({data,days,change}:{data:Data;days:number;change:(n:number)=>v
   </>;
 }
 
-type Rule = {name:string; state:string; health:string; summary:string};
+type Rule = {name:string; state:string; health:string; summary:string;group:string;severity:string;instances:string};
+function AlertCenter({base,auth}:{base:string;auth:string}){
+  const [category,select]=useState("全部")
+  const [keyword,search]=useState("")
+  const rules=useQuery({queryKey:["platform-alerts",base],refetchInterval:15000,
+    queryFn:async ({signal})=>(await axios.get<Rule[]>(base+"/alerts?runtime=true",{signal,headers:{Authorization:auth},timeout:5000})).data});
+  const rank=(r:Rule)=>r.state==="firing"?0:r.health!=="ok"?1:r.state==="pending"?2:r.state==="inactive"?3:1
+  const names=["告警中","需检查","观察中","正常"]
+  const rows=rules.data??[]
+  const active=rows.filter(r=>rank(r)!==3)
+  const selected=rows.filter(r=>(category==="全部"||(category==="待处理"?rank(r)!==3:
+    category==="网关"?r.group==="nexus-gateway":r.group==="nexus-runtime"))&&
+    (r.summary+" "+r.name).toLowerCase().includes(keyword.trim().toLowerCase())).sort((a,b)=>rank(a)-rank(b))
+  return <section>
+    <h2>统一告警中心 <Tag>全局 · 15 秒刷新</Tag></h2>
+    <p>共 {rows.length} 条规则，{active.length} 条待处理。<a href="#/incidents">查看并认领告警 →</a></p>
+    <div className={css.links}>
+      <Segmented options={["全部","待处理","网关","运行组件"]} value={category} onChange={select}/>
+      <Input allowClear aria-label="搜索告警" placeholder="搜索规则或内容" value={keyword}
+        onChange={e=>search(e.target.value)} style={{maxWidth:250}}/>
+    </div>
+    {rules.isError?<Alert type="warning" message="告警状态暂不可用" action={<Button onClick={()=>rules.refetch()}>重试</Button>}/>:
+      !rules.data?<Spin/>:!selected.length?<Empty description="没有匹配的告警规则"/>:
+      <List dataSource={selected} pagination={{pageSize:8,size:"small",showSizeChanger:false,hideOnSinglePage:true}}
+        renderItem={r=><List.Item key={r.name}>
+          <div className={css.rule}>
+            <div><Tag color={["red","orange","gold","green"][rank(r)]}>{names[rank(r)]}</Tag>
+              {r.severity==="critical"&&<Tag>严重</Tag>}{r.group==="nexus-runtime"?"运行组件":"网关"}
+              {Number(r.instances)>0?" · "+r.instances+" 个实例":""}</div>
+            <b>{r.summary.replace(/\{\{.*?\}\}/g,"对应组件")}</b>
+            <small>{r.name}</small>
+          </div>
+        </List.Item>}/>}
+  </section>
+}
+
+type Rollup={day:string;model:string;calls:number;priced:number;nano:number;failed:number;p95:number}
+function Analytics({base,auth,days,today}:{base:string;auth:string;days:number;today:string}){
+  const report=useQuery({queryKey:["analytics",base],refetchInterval:60000,queryFn:async({signal})=>
+    (await axios.get<{available:boolean;created:string;rows:Rollup[]}>(base+"/analytics",
+      {headers:{Authorization:auth},timeout:5000,signal})).data})
+  if(!report.data?.available)return report.isError?<Alert type="warning" message="离线分析暂不可用，账本查询不受影响"/>:null
+  const start=new Date(Date.parse(today)-(days-1)*86400000).toISOString().slice(0,10)
+  const rows=report.data.rows.filter(r=>r.day>=start&&r.day<=today)
+  return <section>
+    <h2>OpenAI 请求分析 <Tag>ClickHouse · 离线快照</Tag></h2>
+    <p>生成于 {new Date(report.data.created).toLocaleString("zh-CN")}。按 UTC 日期和模型统计，费用只含已估算请求。</p>
+    <Table<Rollup> rowKey={r=>r.day+"/"+r.model} size="small" dataSource={rows} scroll={{x:650}}
+      pagination={{pageSize:8,hideOnSinglePage:true}} columns={[
+        {title:"日期",dataIndex:"day"},{title:"模型",dataIndex:"model"},
+        {title:"已估算 / 请求",render:(_,r)=>r.priced+" / "+r.calls},
+        {title:"失败",dataIndex:"failed"},{title:"耗时 P95",render:(_,r)=>r.p95+" ms"},
+        {title:"估算 USD",render:(_,r)=>r.priced?usd(r.nano/1e9):"—"}
+      ]}/>
+  </section>
+}
 function Health({data,base,auth}:{data:Data;base:string;auth:string}){
-  const rules=useQuery({queryKey:["alerts",base],enabled:data.admin,refetchInterval:15000,
-    queryFn:async ({signal})=>(await axios.get<Rule[]>(base+"/alerts",{signal,headers:{Authorization:auth},timeout:3000})).data});
   const q=data.quality;
   const ok=q.eligible ? 1-q.failed/q.eligible:null;
   const checks=[
@@ -104,17 +157,7 @@ function Health({data,base,auth}:{data:Data;base:string;auth:string}){
       </div>)}
       <footer>每项满 20 条才判断是否达标。可用失败次数 {Math.max(0,Math.floor(q.eligible/100)-q.failed)} 次，按当前有效请求数计算。</footer>
     </section>
-    {data.admin && <section>
-      <h2>网关告警 <Tag>全局 · 15 秒刷新</Tag></h2>
-      {rules.isError?<Alert type="warning" message="无法读取告警规则，请检查 Prometheus 服务"/>:
-       rules.data?rules.data.map(rule=>{
-        const label=rule.health!=="ok"?"规则异常":rule.state==="inactive"?"正常":rule.state==="pending"?"观察中":rule.state==="firing"?"告警中":"未知";
-        return <div className={css.check} key={rule.name}>
-          <div>{rule.summary}</div>
-          <Tag color={label==="正常"?"green":label==="观察中"?"orange":"red"}>{label}</Tag>
-        </div>;
-      }):<Spin/>}
-    </section>}
+    {data.admin&&<AlertCenter base={base} auth={auth}/>}
     {data.admin && import.meta.env.VITE_NEXUS_DOCKER === "1" && <section>
       <h2>平台运维 <Tag>本机 Docker · 全局</Tag></h2>
       <p>查看双网关、工作节点、事件副本和备份状态。展开访问日志，点击 TraceID 查看对应链路。</p>
@@ -162,6 +205,7 @@ export function Insights({base,auth,path,live}:{live:boolean;base:string;auth:st
   if(!q.data)return <Spin/>;
   const data=q.data;
   if(path==="/cost")return <><CostView data={data} days={days} change={setDays}/>
+    {data.admin&&<Analytics base={base} auth={auth} days={days} today={data.today}/>}
     <section><h2>向量缓存 · 独立计量</h2>
     {vector.data?<><p>{vector.data.model} · {vector.data.online?"允许在线嵌入":"仅本地向量"} · 今日 {vector.data.tokens} Token · {usd(vector.data.nano/1e9)} · 待确认 {vector.data.reserved} Token</p>
       <p>{vector.data.policy?"阈值 "+vector.data.policy.cutoff+" · 留出集命中 "+vector.data.policy.holdout.Hits+" / "+vector.data.policy.holdout.Pairs+" · 误命中 "+vector.data.policy.holdout.FalseHits:"未校准，回退到普通缓存"}</p>

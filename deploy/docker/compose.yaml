@@ -79,7 +79,7 @@ services:
   control:
     cpu_shares: 3072
     <<: *java
-    volumes: ["../../.local/budget:/budget:ro"]
+    volumes: ["../../.local/budget:/budget:ro","../../.local/analytics/docker:/analytics:ro"]
     command: ["-Xmx256m","-jar","control.jar"]
     secrets: [{source: control, target: settings}]
     depends_on:

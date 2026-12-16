@@ -153,7 +153,7 @@ public class OpsApi {
         Api.require(event.id!=null,BAD_REQUEST);
         String id=event.id.toString();
         if(event.resolution==null){
-            Api.require(valid(event.rule,100)&&insights.alerts(user,p).stream().anyMatch(r->event.rule.equals(r.get("name"))&&!"inactive".equals(r.get("state"))),CONFLICT);
+            Api.require(valid(event.rule,100)&&insights.alerts(user,p,true).stream().anyMatch(r->event.rule.equals(r.get("name"))&&!"inactive".equals(r.get("state"))),CONFLICT);
             Api.require(data.accept(p,id,event.rule,user.getName())==1,CONFLICT);
             store.change(p,user.getName(),"INCIDENT_ACK",id);
         }else{

@@ -77,3 +77,19 @@ Docker 采样每次分别记录 ready_ms、metrics_ms、freshness_ms 和 issues�
 nexus_admission_limit 表示当前网关推理并发上限，初值 8。每秒观察业务连接池。连续两次满载或出现获取连接取消时将上限减半，最低 2。连续五次平稳时恢复一个名额，队列容量随上限调整。在途请求自然完成，超出等待预算的推理请求返回 429 和 Retry-After。不会延长策略有效期或重放模型请求。
 
 运行真实连接隔离测试前加载本机环境，执行 `(cd gateway && NEXUS_TEST_POOL=1 go test -race -run 'TestPoolIsolation|TestPressureDrainAndRecover' -count=1)`。测试只占用自身创建的连接，不耗尽服务的在线连接池。
+
+### 登录恢复、告警与按需分析
+
+登录成功复用首次权限查询，刷新时重新校验。等待超过 3 秒可以重新加载或退出。401、403 请重新登录并核对项目授权。其余首次工作区请求故障可以直接重试。管理员在「服务目标」搜索网关与运行组件告警，可通过事件页面认领。旧版 alerts 接口默认只返回网关组，传入 runtime=true 扩展范围。
+
+费用页可以读取最近 30 个 UTC 自然日的 OpenAI 快照。在仓库根目录使用本机 Docker Desktop，首次安装嵌入式 ClickHouse 查询引擎，后续只需执行最后一行。
+
+```sh
+python3.11 -m venv .local/chcheck
+.local/chcheck/bin/python -m pip install --no-deps --only-binary=:all: chdb==3.7.2
+nice -n 15 .local/chcheck/bin/python scripts/analytics.py docker native
+```
+
+两个环境各自从本机 PostgreSQL 只读提取，单独更新时仅传 docker 或 native。数据可能同源，禁止相加。读取范围只包含用量、耗时、模型、项目、日期、状态和估算金额。单线程聚合后核对请求数、输入输出 Token、已估算数和金额，超过 25 万笔或快照达到 4 MiB 时保留原报告。费用以账本为准。未生成时隐藏，生成后页面每分钟重新读取，生成时间以页面标注为准。控制面只向有项目访问权的管理员返回该项目快照。
+
+加载本机测试环境后，在 nexus-console 目录分别执行 node session-test.mjs、node loading-test.mjs 和 node analytics-test.mjs。默认访问 Docker，追加 native 测原生入口。分析测试需先生成快照。

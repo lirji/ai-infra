@@ -62,7 +62,8 @@ public class InsightsApi {
 
     /** 全局规则仅供管理员查看，不将 PromQL、主机标签和其它项目详情发给浏览器。 */
     @GetMapping("/admin/v1/projects/{p}/alerts")
-    public List<Map<String,String>> alerts(Principal user,@PathVariable int p){
+    public List<Map<String,String>> alerts(Principal user,@PathVariable int p,
+            @RequestParam(defaultValue="false") boolean runtime){
         api.access(user,p);
         Api.require("admin".equals(user.getName()),HttpStatus.FORBIDDEN);
         try {
@@ -70,15 +71,38 @@ public class InsightsApi {
             Api.require(response!=null && response.path("status").asText().equals("success"),HttpStatus.SERVICE_UNAVAILABLE);
             var rules=new ArrayList<Map<String,String>>();
             for(var group:response.at("/data/groups")){
-                if(!group.path("name").asText().equals("nexus-gateway"))continue;
+                String name=group.path("name").asText();
+                if(!name.equals("nexus-gateway")&&!(runtime&&name.equals("nexus-runtime")))continue;
                 for(var rule:group.path("rules")){
-                    rules.add(Map.of("name",rule.path("name").asText(),"state",rule.path("state").asText(),
+                    if(!"alerting".equals(rule.path("type").asText()))continue;
+                    rules.add(Map.of("group",name,"severity",rule.at("/labels/severity").asText(),
+                        "instances",Integer.toString(rule.path("alerts").size()),"name",rule.path("name").asText(),"state",rule.path("state").asText(),
                         "health",rule.path("health").asText(),"summary",rule.at("/annotations/summary").asText()));
                 }
             }
             Api.require(!rules.isEmpty(),HttpStatus.SERVICE_UNAVAILABLE);
             return rules;
         } catch(org.springframework.web.client.RestClientException e){
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    /** 分析只读已核对快照，按服务端工作区和项目逐行隔离，不占用账本事务。 */
+    @GetMapping("/admin/v1/projects/{p}/analytics")
+    public Map<String,Object> analytics(Principal user,@PathVariable int p){
+        Api.require("admin".equals(user.getName()),HttpStatus.FORBIDDEN);
+        api.access(user,p);
+        String workspace=System.getenv("NEXUS_WORKSPACE");
+        if(!"native".equals(workspace)&&!"docker".equals(workspace))return Map.of("available",false);
+        var file=java.nio.file.Path.of("docker".equals(workspace)?"/analytics":".local/analytics/native","summary.json");
+        try{
+            if(!java.nio.file.Files.isRegularFile(file))return Map.of("available",false);
+            Api.require(java.nio.file.Files.size(file)<4194304,HttpStatus.SERVICE_UNAVAILABLE);
+            var report=json.readTree(file.toFile());
+            var rows=new ArrayList<JsonNode>();
+            for(var row:report.path("rows"))if(row.path("project").asInt(-1)==p)rows.add(row);
+            return Map.of("available",true,"created",report.path("created").asText(),"rows",rows);
+        }catch(java.io.IOException e){
             throw new org.springframework.web.server.ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         }
     }

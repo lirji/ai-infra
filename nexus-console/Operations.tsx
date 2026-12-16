@@ -549,7 +549,7 @@ export default function Operations({
       const data = await get("/ops/" + area, signal);
       if (admin&&base.endsWith("/1")&&["/billing","/benchmark"].includes(path)) data.lab=await get("/ops/lab",signal)
       if (admin&&path==="/access") data.deployment=await get("/ops/live",signal)
-      if (area === "incidents") data.alerts = await get("/alerts", signal);
+      if (area === "incidents") data.alerts = await get("/alerts?runtime=true", signal);
       if (path === "/prompts")
         data.prompts = (await get("/platform", signal)).prompts;
       return data;
