@@ -1,6 +1,7 @@
 # 仅完成数据核对后启用。保留原 db 的服务名与入口，不挂载旧数据目录。
 services:
   db:
+    cpu_shares: 4096
     image: nexus-local/state-proxy:16
     entrypoint: ["haproxy","-W","-db","-f","/etc/nexus.cfg"]
     command: !reset []
@@ -24,3 +25,9 @@ services:
     environment: {NEXUS_CACHE_MODE: sentinel}
   peer:
     environment: {NEXUS_CACHE_MODE: sentinel}
+  # Docker Desktop 争用时优先调度仲裁与主库探测，不改变主库隔离条件。
+  pg1: {cpu_shares: 4096}
+  pg2: {cpu_shares: 4096}
+  dcs1: {cpu_shares: 2048}
+  dcs2: {cpu_shares: 2048}
+  dcs3: {cpu_shares: 2048}

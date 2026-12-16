@@ -1,0 +1,36 @@
+"""入口异常时保留独立的节点指标，不让历史值或缺失字段通过。"""
+from pathlib import Path
+import sys
+import urllib.error
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from scripts import soak
+
+
+def exercise():
+    data = {"up":1,"nexus_workers_online":2,"nexus_policy":7,"nexus_budget_owner":0,
+            "nexus_batch_queue_age_seconds":0,"nexus_usage_oldest_seconds":0}
+    def query(url,timeout):
+        if url.endswith("/ready"):
+            raise urllib.error.HTTPError(url,503,"unavailable",{},None)
+        values={"up":1} if "timestamp" in url else data
+        rows=[dict(metric={"node":node,"__name__":key},value=[0,str(value)])
+              for node in ("A","B") for key,value in values.items()]
+        return {"data":{"result":rows}}
+    diag={"ready":2}
+    with patch.object(soak,"fetch",query):
+        reports,ok=soak.docker_sample(diag)
+        assert not ok and "ready" not in diag and "ready:http_503" in diag["issues"]
+        assert all(x["workers_online"]==2 for x in reports.values())
+        data.pop("nexus_budget_owner")
+        soak.docker_sample(diag)
+        assert "owner" in diag["issues"]
+    with patch.object(soak,"fetch",side_effect=TimeoutError):
+        assert not soak.docker_sample(diag)[1]
+        assert all(s+":TimeoutError" in diag["issues"] for s in ("ready","metrics","freshness"))
+    print("PASS readiness, retained evidence, missing owner, timeout")
+
+
+if __name__=="__main__":
+    exercise()

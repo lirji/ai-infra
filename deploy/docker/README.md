@@ -65,3 +65,7 @@ scripts/docker-openai stop 保留数据。OpenAI 密钥经标准输入写入内�
 ## 本机运行组件
 
 工作节点迁移后由 Kubernetes 管理，原两台 Docker 工作节点不再创建。保留 Docker 应用栈及独立 Vault，原生长测所用数据库和监控另行管理。临时 [Patroni 验证集群](../ha/README.md) 每次演练后自动清理。
+
+## 长测故障排查
+
+Docker 采样每次分别记录 ready_ms、metrics_ms、freshness_ms 和 issues。入口失败时仍采集双网关数据。看到 ready:http_503 时，按 UTC 时间对齐入口就绪数、HAProxy 主库状态和 Patroni 日志。保留原始失败样本。仅当当前日志属于本轮且采样进程已退出时，使用 python3 scripts/soak.py --docker --resume 按原始首样本和既定时长续跑。新一轮应先归档原文件。权限压测由 scripts/endurance 独立运行，因网关降级停止后须从新的一轮计时。
