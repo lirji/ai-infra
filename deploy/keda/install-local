@@ -1,0 +1,19 @@
+#!/bin/bash
+# 仅在明确授权的本机上下文安装，限制监视范围，不接管既有集群组件。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+ctx=docker-desktop
+k(){ kubectl --context "$ctx" "$@"; }
+[[ $(k get nodes -o name) == node/docker-desktop ]]
+mkdir -p .local
+chart=.local/keda.tgz
+if [[ ! -e "$chart" ]];then
+  curl -fsSL --max-time 90 https://kedacore.github.io/charts/keda-2.21.1.tgz -o "$chart"
+fi
+echo "76b45621e48e18c9872cdc0c46295e4cbac1236fd379d06bca38ef91d8fb883e  $chart" | shasum -a 256 -c -
+helm lint "$chart" -f deploy/keda/local.yaml
+if [[ -z $(k get namespace nexus-runtime --ignore-not-found -o name) ]];then
+  k create namespace nexus-runtime
+fi
+helm upgrade --install keda "$chart" --kube-context "$ctx" -n keda --create-namespace -f deploy/keda/local.yaml --wait --timeout 6m
+k wait --for=condition=Available apiservice/v1beta1.external.metrics.k8s.io --timeout=90s

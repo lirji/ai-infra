@@ -90,8 +90,6 @@ spec:
     name: {{ $name }}
   minReplicaCount: {{ .Values.minReplicas }}
   maxReplicaCount: {{ .Values.maxReplicas }}
-  pollingInterval: 15
-  cooldownPeriod: 180
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
@@ -103,7 +101,7 @@ spec:
     - type: prometheus
       metadata:
         serverAddress: {{ .Values.autoscaling.prometheus | quote }}
-        query: 'max(nexus_batch_queued{job="gateway"})'
+        query: 'max(nexus_batch_queued{job="gateway"} and on(job,instance) (up{job="gateway"} == 1) and on(job,instance) (time() - timestamp(nexus_batch_queued{job="gateway"}) < 30))'
         threshold: {{ .Values.autoscaling.queuePerWorker | quote }}
         ignoreNullValues: "false"
 {{- end }}

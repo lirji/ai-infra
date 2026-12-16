@@ -1,0 +1,10 @@
+watchNamespace: nexus-runtime
+rbac:
+  enabledCustomScaledRefKinds: false
+permissions:
+  operator:
+    restrict:
+      secret: true
+  metricServer:
+    restrict:
+      secret: true

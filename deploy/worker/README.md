@@ -13,9 +13,15 @@
 ```sh
 bash tests/worker-chart.sh
 helm template nexus deploy/worker --set coordinator=https://coordinator.internal |
-  kubectl --context docker-desktop apply --dry-run=server -f -
+  kubectl --context docker-desktop -n nexus-runtime apply --dry-run=server -f -
 ```
 
 固定配置默认两个副本。启用 autoscaling.enabled 前需要安装 KEDA，并配置 autoscaling.prometheus 为专属 HTTPS 数据源。Prometheus 应只包含目标集群的 gateway 任务。共享队列按最大值去重，默认每个节点 3 个排队任务，上限 6 个节点。指标缺失应触发错误。缩容先稳定 180 秒，之后每分钟最多移除一个节点。
 
-当前只验证 Helm 渲染、拒绝错误配置和本地服务端试运行。扩缩容、证书、镜像拉取、跨节点容灾需在具备上述条件后验证。
+## 本机 KEDA
+
+本机使用 [官方 Helm Chart](https://keda.sh/docs/2.21/deploy/)，固定 2.21.1 及 SHA-256。bash deploy/keda/install-local 只针对 docker-desktop，安装命名空间为 keda，监视 nexus-runtime，限制 Secret 访问并关闭自定义伸缩资源通配权限。此操作涉及集群级资源，普通 Docker 构建、更新不会执行。
+
+python3 tests/keda_local.py 在 nexus-runtime 创建临时 pause Deployment 和 cron ScaledObject，检查副本 1 → 2 → 1 后删除临时资源。bash tests/worker-chart.sh --live 从渲染配置中提取 PromQL，向本机真实 Prometheus 验证队列和指标缺失两种情况。查询仅采用采集健康、样本不超过 30 秒的网关。
+
+上述验证分别检查控制器伸缩和任务指标。实际业务节点接入仍需要私有 HTTPS 协调器、可信指标服务和目标命名空间的工作令牌。当前 Docker 继续处理批次。
