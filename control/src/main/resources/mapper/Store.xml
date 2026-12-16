@@ -34,7 +34,8 @@
       ) r),'[]'::json),
       'routes',coalesce((select json_agg(r) from (<include refid="gatewayRoutes"/>) r),'[]'::json),
       'keys',coalesce((select json_agg(k) from (
-        select id,project,label,expires,revoked,true as active,digest
+        <!-- 新网关仅消费四个字段，旧调用保留原始返回结构和顺序。 -->
+        select id,project,<if test="!compact">label,</if>expires,<if test="!compact">revoked,true as active,</if>digest
         from api_key where not revoked and expires>statement_timestamp() order by expires desc
       ) k),'[]'::json)
     )::text from policy

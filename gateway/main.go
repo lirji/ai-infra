@@ -55,15 +55,10 @@ func (r Route) forKey(key string) Route {
 func resolve(s *Snapshot, h string) (Key, Route, bool) {
 	if strings.HasPrefix(h, "Bearer ") {
 		sum := sha256.Sum256([]byte(h[7:]))
-		for _, k := range s.Keys {
-			if k.Digest == hex.EncodeToString(sum[:]) && k.Expires.After(time.Now()) {
-				for _, r := range s.Routes {
-					if r.Project == k.Project {
-						return k, r.forKey(k.ID), true
-					}
-				}
-			}
-		}
+		var digest [2 * sha256.Size]byte
+		hex.Encode(digest[:], sum[:])
+		i, ok := s.byDigest[string(digest[:])]
+		return s.target(i, ok)
 	}
 	return Key{}, Route{}, false
 }

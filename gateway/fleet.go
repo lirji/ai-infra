@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -25,10 +26,8 @@ type Rules struct {
 }
 
 func (s *Snapshot) rules(p int) Rules {
-	for _, v := range s.Rules {
-		if v.Project == p {
-			return v
-		}
+	if i, ok := s.byRule[p]; ok {
+		return s.Rules[i]
 	}
 	return Rules{Project: p, A: 1, B: 1, C: 1, Strategy: "round"}
 }
@@ -293,9 +292,11 @@ func (g *scheduler) wakeLocked() {
 	} else {
 		g.interactive = min(3, g.interactive+1)
 	}
-	g.pending = append(g.pending[:chosen], g.pending[chosen+1:]...)
+	g.pending = slices.Delete(g.pending, chosen, chosen+1)
 	// 同租户移到队尾，刚服务的项目排在该租户其他项目之后，保持各项目内顺序。
-	rest := make([]*ticket, 0, len(g.pending))
+	// 队列最多两倍并发上限，在栈上重排并复用原队列。
+	var scratch [2 * maxSlots]*ticket
+	rest := scratch[:0]
 	for priority := range 3 {
 		for _, q := range g.pending {
 			rank := 0
@@ -310,7 +311,7 @@ func (g *scheduler) wakeLocked() {
 			}
 		}
 	}
-	g.pending = rest
+	copy(g.pending, rest)
 	g.lastTenant = tenant
 	g.last = t.project
 	close(t.ready)
@@ -363,7 +364,7 @@ func (g *scheduler) enterTenant(ctx context.Context, p int, tenant string) bool 
 	g.Lock()
 	for i, q := range g.pending {
 		if t == q {
-			g.pending = append(g.pending[:i], g.pending[i+1:]...)
+			g.pending = slices.Delete(g.pending, i, i+1)
 			g.Unlock()
 			return false
 		}

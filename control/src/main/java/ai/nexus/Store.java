@@ -10,7 +10,7 @@ public interface Store extends BaseMapper<Store.Project> {
     @TableName("project")
     class Project { @TableId public Integer id; public String tenant,name; public Long revision; }
     /** 单次读取版本、准入规则、路由和仍有效的密钥。 */
-    String gatewaySnapshot(boolean rollouts);
+    String gatewaySnapshot(boolean rollouts,boolean compact);
     List<Map<String,Object>> keys(int p);
     List<Map<String,Object>> models(int p);
     List<Map<String,Object>> history(int p);

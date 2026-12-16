@@ -49,7 +49,12 @@ def intelligence(base):
         row,=snapshot["keys"]
         assert row["id"]==key["id"] and row["digest"]==hashlib.sha256(key["secret"].encode()).hexdigest()
         assert datetime.fromisoformat(row["expires"]).timestamp()>time.time()
+    compact=check.call(url+"?rollouts=true&compact=true",headers=HEADERS)
+    assert compact["keys"]==[{k:row[k] for k in ("id","project","expires","digest")}]
+    assert compact["routes"]==snapshot["routes"] and compact["rules"]==snapshot["rules"]
+    assert row["active"] and not row["revoked"] and row["label"]=="临时快照"
     admin("/keys/"+key["id"]+"/revoke",{})
+    assert not check.call(url+"?compact=true",headers=HEADERS)["keys"]
     fresh=check.call(url,headers=HEADERS)
     assert not fresh["keys"] and fresh["version"]>key["version"]
     print("快照兼容、鉴权、租约、撤销和策略版本通过")

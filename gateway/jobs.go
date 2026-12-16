@@ -392,19 +392,10 @@ func authorize(r *http.Request, s *Snapshot) (Key, Route, bool) {
 	if !internal {
 		return resolve(s, r.Header.Get("Authorization"))
 	}
-	for _, k := range s.Keys {
-		if k.ID != owner.Key || k.Project != owner.Project || !k.Expires.After(time.Now()) {
-			continue
-		}
-		for _, route := range s.Routes {
-			if route.Project != k.Project {
-				continue
-			}
-			target := route.forKey(k.ID)
-			if target.Revision == owner.Revision && target.Provider == owner.Provider {
-				return k, target, true
-			}
-		}
+	i, found := s.byID[owner.Key]
+	k, target, ok := s.target(i, found)
+	if ok && k.Project == owner.Project && target.Revision == owner.Revision && target.Provider == owner.Provider {
+		return k, target, true
 	}
 	return Key{}, Route{}, false
 }

@@ -85,6 +85,7 @@ func TestWorkerSafety(t *testing.T) {
 	}
 	s.Routes[0].Revision--
 	s.Keys = nil
+	s.buildIndexes()
 	if _, _, ok := authorize(req, s); ok {
 		t.Fatal("队列密钥已撤销")
 	}

@@ -19,7 +19,11 @@ import (
 func fixture(t *testing.T, provider, model string) {
 	dir = t.TempDir()
 	paid.Store(0)
-	current.Store(&Snapshot{Version: 5, Until: time.Now().Unix() + 100, Routes: []Route{{Project: 1, Revision: 1, Provider: provider, Model: model}}, Keys: []Key{{ID: "test", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte("test"))), Project: 1, Expires: time.Now().Add(time.Hour)}}})
+	s := &Snapshot{Version: 5, Until: time.Now().Unix() + 100, Routes: []Route{{Project: 1, Revision: 1, Provider: provider, Model: model}}, Keys: []Key{{ID: "test", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte("test"))), Project: 1, Expires: time.Now().Add(time.Hour)}}}
+	if !s.buildIndexes() {
+		t.Fatal("测试快照无效")
+	}
+	current.Store(s)
 }
 func simulate(stream bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":"nexus-chat","stream":%v,"max_tokens":32,"messages":[{"role":"user","content":"请只回复 OK"}]}`, stream)))
@@ -108,6 +112,7 @@ func TestLive(t *testing.T) {
 	// 独立冒烟使用临时控制面，避免将两次固定短句写入实际工作区。
 	if p == "openai" {
 		current.Load().Rules = []Rules{{Project: 1, Generation: 1}}
+		current.Load().buildIndexes()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/reserve" {
 				w.WriteHeader(404)

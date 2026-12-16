@@ -35,12 +35,47 @@ type Key struct {
 	Expires    time.Time
 }
 type Snapshot struct {
-	strategies     map[int]strategy
-	strategyAt     time.Time
-	Version, Until int64
-	Routes         []Route
-	Rules          []Rules
-	Keys           []Key
+	byDigest, byID  map[string]int
+	byRoute, byRule map[int]int
+	strategies      map[int]strategy
+	strategyAt      time.Time
+	Version, Until  int64
+	Routes          []Route
+	Rules           []Rules
+	Keys            []Key
+}
+
+// 每轮在私有快照上建索引，只保存下标。重复标识会导致授权或路由歧义，禁止发布。
+func (s *Snapshot) buildIndexes() bool {
+	s.byDigest = make(map[string]int, len(s.Keys))
+	s.byID = make(map[string]int, len(s.Keys))
+	for i, k := range s.Keys {
+		if k.ID == "" || k.Digest == "" || k.Project <= 0 {
+			return false
+		}
+		s.byDigest[k.Digest] = i
+		s.byID[k.ID] = i
+	}
+	s.byRoute = make(map[int]int, len(s.Routes))
+	for i, r := range s.Routes {
+		s.byRoute[r.Project] = i
+	}
+	s.byRule = make(map[int]int, len(s.Rules))
+	for i, r := range s.Rules {
+		s.byRule[r.Project] = i
+	}
+	return len(s.byDigest) == len(s.Keys) && len(s.byID) == len(s.Keys) && len(s.byRoute) == len(s.Routes) && len(s.byRule) == len(s.Rules)
+}
+
+// 只缓存定位信息，排队后的二次准入仍用当前时间和当前快照重新判定。
+func (s *Snapshot) target(i int, found bool) (Key, Route, bool) {
+	if found {
+		k := s.Keys[i]
+		if j, ok := s.byRoute[k.Project]; ok && k.Expires.After(time.Now()) {
+			return k, s.Routes[j].forKey(k.ID), true
+		}
+	}
+	return Key{}, Route{}, false
 }
 
 var current atomic.Pointer[Snapshot]
@@ -105,7 +140,7 @@ func reuseShadow(s, old *Snapshot, now time.Time) bool {
 }
 func refresh() {
 	var s Snapshot
-	if internal("snapshots/current?rollouts=true", nil, &s) != 200 || s.Until <= time.Now().Unix() || s.Version < 1 {
+	if internal("snapshots/current?rollouts=true&compact=true", nil, &s) != 200 || s.Until <= time.Now().Unix() || s.Version < 1 {
 		snapshotErrors.Add(1)
 		return
 	}
@@ -132,7 +167,7 @@ func refresh() {
 		}
 		s.strategyAt = time.Now()
 	}
-	if s.Until <= time.Now().Unix() {
+	if !s.buildIndexes() || s.Until <= time.Now().Unix() {
 		snapshotErrors.Add(1)
 		return
 	}
