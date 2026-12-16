@@ -1,0 +1,35 @@
+services:
+  jetstream:
+    image: nats@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
+    network_mode: service:pod
+    entrypoint: ["/usr/local/bin/nats-server","-c","/run/secrets/nats-conf"]
+    secrets: [nats-conf]
+    user: "10001"
+    read_only: true
+    volumes: ["events:/tmp"]
+    mem_limit: 128m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:19282/healthz?js-enabled-only=true"]
+      interval: 10s
+      retries: 6
+  event-bridge:
+    image: nexus-local/bridge:current
+    network_mode: service:pod
+    secrets: [bus-token,bus-db]
+    read_only: true
+    restart: unless-stopped
+    mem_limit: 96m
+    depends_on:
+      db: {condition: service_healthy}
+      jetstream: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","python3","-c","import urllib.request;urllib.request.urlopen('http://127.0.0.1:19283/ready',timeout=3)"]
+      interval: 10s
+      retries: 6
+volumes:
+  events: {}
+secrets:
+  nats-conf: {file: ../../.local/docker-secrets/nats-conf}
+  bus-token: {file: ../../.local/docker-secrets/bus-token}
+  bus-db: {file: ../../.local/docker-secrets/bus-db}

@@ -1,0 +1,18 @@
+#!/bin/bash
+# 只在本机创建独立数据库，避免演练记录进入业务审计。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $(docker context show) == desktop-linux && -e .local/event-bus ]]
+port=$(docker exec nexus-openai-db-1 psql -XAtc 'select inet_server_port()')
+[[ $port == 19531 || $port == 19532 ]]
+admin(){ docker exec "nexus-openai-pg${port: -1}-1" psql -p "$port" -U postgres -XqAt -v ON_ERROR_STOP=1 -c "$1"; }
+trial=trial_$(openssl rand -hex 8)
+admin "create database $trial owner nexus"
+trap 'admin "drop database $trial"' EXIT
+{
+ echo "create table public.event_history(project int,seq bigint,topic text,primary key(project,seq)) partition by hash(project);
+ create table part partition of public.event_history for values with(modulus 1,remainder 0);
+ insert into public.event_history values(1,9,'USAGE');"
+ cat deploy/bus/schema.sql
+} |docker exec -i nexus-openai-db-1 psql -d "$trial" -XqAt -v ON_ERROR_STOP=1
+docker exec -i nexus-openai-event-bridge-1 python3 - "$trial" < tests/bus_drill.py

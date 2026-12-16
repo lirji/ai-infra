@@ -20,11 +20,19 @@ def verify():
     assert pulse["policy"]["version"]==project["policy"]["version"]
     print("billingActive",pulse["billingActive"])
     targets=prom("targets")["activeTargets"]
-    assert len(targets)==6 and all(x["health"]=="up" for x in targets)
+    bus=os.path.exists(".local/event-bus")
+    assert len(targets)==6+int(bus) and all(x["health"]=="up" for x in targets)
     pools=prom("query?query=nexus_pgbouncer_total_xact_count")["result"]
     assert {x["metric"]["database"] for x in pools}=={"nexus","nexus_vectors"}
     names={r["name"] for g in prom("rules")["groups"] for r in g["rules"] if r["health"]=="ok"}
     assert {"NexusEventRelayStalled","NexusControlPoolPressure","NexusSingleWorkerLost","NexusBudgetOwnerMismatch"}<=names
+    if bus:
+        assert {"NexusBusUnavailable","NexusBusBacklog"}<=names
+        for metric in ("nexus_bus_connected","nexus_bus_oldest_seconds"):
+            values=prom("query?query="+metric)["result"]
+            assert len(values)==1
+            value=float(values[0]["value"][1])
+            assert (value==1 if metric=="nexus_bus_connected" else value<60)
     for metric in ["nexus_budget_owner","nexus_workers_online","nexus_policy","nexus_pending","nexus_relay_oldest_seconds","nexus_healthy_gateways"]:
         v=[float(x["value"][1]) for x in prom("query?query="+metric)["result"]]
         print(metric,v)

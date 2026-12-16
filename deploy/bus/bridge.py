@@ -1,0 +1,142 @@
+"""将已入库的运营事件可靠投递至本机 JetStream，只传递标识。"""
+import asyncio
+import json
+import time
+from pathlib import Path
+
+import nats
+import psycopg
+from nats.js.api import AckPolicy, ConsumerConfig, StorageType, StreamConfig
+from nats.js.errors import NotFoundError
+
+SECRETS = Path("/run/secrets")
+STATS = dict(errors_total=0, published_total=0, received_total=0, rejected_total=0,
+             pending=0, oldest_seconds=0)
+last_ok = 0
+
+
+async def database(name="nexus"):
+    """独立账户只能领取和确认，自动提交保证网络操作期间不持有行锁。"""
+    return await psycopg.AsyncConnection.connect(
+        host="127.0.0.1", port=19432, dbname=name, user="nexus_bridge",
+        password=(SECRETS/"bus-db").read_text().strip(), autocommit=True,
+        connect_timeout=4, options="-c statement_timeout=4000")
+
+
+async def report(error):
+    STATS["errors_total"] += 1
+    print("事件通道异常", type(error).__name__)
+
+
+async def connect():
+    return await nats.connect("nats://127.0.0.1:19242", connect_timeout=2,
+                              token=(SECRETS/"bus-token").read_text().strip(),
+                              allow_reconnect=False, max_reconnect_attempts=1, error_cb=report)
+
+
+async def subscribe(js, stream, prefix):
+    """重启后复用流和持久消费位置，禁止自动覆盖已有流。"""
+    subjects = [prefix + ".*"]
+    try:
+        info = await js.stream_info(stream)
+    except NotFoundError:
+        info = await js.add_stream(StreamConfig(
+            name=stream, subjects=subjects, storage=StorageType.FILE,
+            max_age=604800, max_bytes=128*1024*1024, duplicate_window=30))
+    if info.config.subjects != subjects or info.config.storage != StorageType.FILE:
+        raise ValueError("流配置不匹配")
+    return await js.pull_subscribe(subjects[0], stream=stream, durable="receipts",
+        config=ConsumerConfig(durable_name="receipts", ack_policy=AckPolicy.EXPLICIT, ack_wait=10))
+
+
+async def publish(db, js, stream, prefix):
+    """未收到消费回执的行在租约过期后重发，后提交的小序号也能领取。"""
+    rows = await db.execute("""
+        with picked as (
+          select project,seq from nexus_bus.delivery
+          where consumed is null and retry_after<=now()
+          order by retry_after,seq limit 32 for update skip locked)
+        update nexus_bus.delivery d set attempts=attempts+1,retry_after=now()+interval '10 seconds'
+        from picked p where (d.project,d.seq)=(p.project,p.seq)
+        returning d.project,d.seq,d.topic""")
+    for project, seq, topic in await rows.fetchall():
+        data = json.dumps(dict(project=project, seq=seq, topic=topic)).encode()
+        await js.publish(f"{prefix}.{project}", data, stream=stream,
+                         headers={"Nats-Msg-Id": f"{stream}:{project}:{seq}"})
+        STATS["published_total"] += 1
+
+
+async def receive(db, msg, prefix):
+    """先提交条件更新再确认消息。回执丢失后的重投不会覆盖首次收件时间。"""
+    try:
+        obj = json.loads(msg.data)
+        project, seq, topic = obj["project"], obj["seq"], obj["topic"]
+        if (type(project) is not int or type(seq) is not int or not isinstance(topic, str)
+                or msg.subject != f"{prefix}.{project}" or len(obj) != 3
+                or not -2**31 <= project < 2**31 or not -2**63 <= seq < 2**63
+                or "\x00" in topic):
+            raise ValueError()
+        topic.encode()
+    except (KeyError, TypeError, ValueError, RecursionError):
+        STATS["rejected_total"] += 1
+        await msg.term()
+        return
+    result = await db.execute("""update nexus_bus.delivery set consumed=clock_timestamp()
+        where project=%s and seq=%s and topic=%s and consumed is null""", (project, seq, topic))
+    STATS["received_total"] += result.rowcount
+    await msg.ack_sync(timeout=2)
+
+
+async def worker():
+    global last_ok
+    delay = 1
+    while True:
+        try:
+            async with await database() as db, await connect() as nc:
+                js = nc.jetstream(timeout=3)
+                sub = await subscribe(js, "NEXUS_OPS", "nexus.ops")
+                while nc.is_connected:
+                    await publish(db, js, "NEXUS_OPS", "nexus.ops")
+                    try:
+                        messages = await sub.fetch(32, timeout=1)
+                    except nats.errors.TimeoutError:
+                        messages = []
+                    for msg in messages:
+                        await receive(db, msg, "nexus.ops")
+                    row = await db.execute("""select count(*),coalesce(extract(epoch from
+                        now()-min(queued)),0) from nexus_bus.delivery where consumed is null""")
+                    STATS["pending"], STATS["oldest_seconds"] = await row.fetchone()
+                    await nc.flush(timeout=2)
+                    last_ok = time.monotonic()
+                    delay = 1
+        except Exception as error:
+            await report(error)
+        last_ok = 0
+        await asyncio.sleep(delay)
+        delay = min(delay*2, 10)
+
+
+async def health(reader, writer):
+    """只在共享网络命名空间内暴露状态，连接失效时仍可查询错误计数。"""
+    try:
+        request = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 2)
+        ok = int(last_ok > 0 and time.monotonic()-last_ok < 15)
+        code, body = "404 Not Found", ""
+        if request.startswith(b"GET /ready "):
+            code = "200 OK" if ok else "503 Unavailable"
+        elif request.startswith(b"GET /metrics "):
+            code = "200 OK"
+            body = "".join(f"nexus_bus_{k} {v}\n" for k,v in dict(STATS,connected=ok).items())
+        writer.write(f"HTTP/1.1 {code}\r\nContent-Type: text/plain; version=0.0.4\r\nConnection: close\r\n\r\n{body}".encode())
+        await writer.drain()
+    finally:
+        writer.close()
+
+
+async def main():
+    async with await asyncio.start_server(health, "127.0.0.1", 19283):
+        await worker()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

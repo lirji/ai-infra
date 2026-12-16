@@ -152,3 +152,13 @@ groups:
         for: 30s
         labels: {severity: warning}
         annotations: {summary: "后台任务持续等待数据库连接"}
+      - alert: NexusBusUnavailable
+        expr: up{job="event-bridge"} == 0 or nexus_bus_connected == 0
+        for: 45s
+        labels: {severity: critical}
+        annotations: {summary: "运营事件通道不可用"}
+      - alert: NexusBusBacklog
+        expr: nexus_bus_oldest_seconds > 60
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "运营事件收件延迟超过一分钟"}

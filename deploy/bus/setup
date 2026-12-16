@@ -1,0 +1,42 @@
+#!/bin/bash
+# 仅安装本机内部事件通道。应用和事件消费账户相互独立。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $(docker context show) == desktop-linux && -e .local/state-ha ]]
+umask 077
+dir=.local/docker-secrets
+for name in bus-token bus-db;do
+  if [[ ! -s $dir/$name ]];then
+    [[ ! -f .local/event-bus ]]
+    openssl rand -hex 32 > "$dir/$name"
+    chmod 444 "$dir/$name"
+  fi
+done
+if [[ ! -s $dir/nats-conf ]];then
+ cat > "$dir/nats-conf" <<CONF
+listen: 127.0.0.1:19242
+http: 127.0.0.1:19282
+authorization { token: "$(cat "$dir/bus-token")" }
+jetstream {
+  store_dir: /tmp/jetstream-data
+  max_memory_store: 16MB
+  max_file_store: 192MB
+}
+CONF
+ chmod 444 "$dir/nats-conf"
+fi
+port=$(docker exec nexus-openai-db-1 psql -XAtc 'select inet_server_port()')
+[[ $port == 19531 || $port == 19532 ]]
+admin(){ docker exec -i "nexus-openai-pg${port: -1}-1" psql -p "$port" -U postgres -XqAt -v ON_ERROR_STOP=1; }
+if [[ $(echo "select count(*) from pg_roles where rolname='nexus_bridge'"|admin) == 0 ]];then
+  { printf 'create role nexus_bridge login;\n\\password nexus_bridge\n';cat "$dir/bus-db" "$dir/bus-db"; } | admin
+fi
+docker exec -i nexus-openai-db-1 psql -XqAt -v ON_ERROR_STOP=1 <deploy/bus/schema.sql
+docker compose -f deploy/docker/compose.yaml -f deploy/bus/compose.yaml up --no-deps --wait --wait-timeout 60 -d jetstream
+docker build -t nexus-local/bridge:current deploy/bus
+docker compose -f deploy/docker/compose.yaml -f deploy/bus/compose.yaml up --no-deps --wait --wait-timeout 60 -d event-bridge
+touch .local/event-bus
+echo '[{"targets":["127.0.0.1:19283"]}]' >deploy/docker/monitoring/local-bus-active.json
+chmod 644 deploy/docker/monitoring/local-bus-active.json
+docker exec nexus-openai-prometheus-1 promtool check config /etc/nexus/prometheus.yml
+docker exec nexus-openai-prometheus-1 sh -c 'kill -HUP 1'

@@ -6,10 +6,12 @@ compose(){
   local options=(-f deploy/docker/compose.yaml)
   if [[ -e .local/cluster-workers ]];then options+=(-f deploy/docker/cluster.yaml);fi
   if [[ -e .local/state-ha ]];then options+=(-f .local/docker-secrets/services.json -f deploy/state/active.yaml);fi
+  if [[ -e .local/event-bus ]];then options+=(-f deploy/bus/compose.yaml);fi
   docker compose "${options[@]}" "$@"
 }
 case ${1:-status} in
- build) if [[ -e .local/state-ha ]];then bash deploy/state/build;fi; bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
+ build) if [[ -e .local/event-bus ]];then docker build -t nexus-local/bridge:current deploy/bus;fi
+  if [[ -e .local/state-ha ]];then bash deploy/state/build;fi; bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
  verify) . scripts/env.sh; python3 tests/state_runtime.py; python3 tests/runtime_ha.py; python3 tests/docker_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
  status) compose ps;exit;;
  stop) python3 deploy/docker/key_session.py stop; compose stop;exit;;
