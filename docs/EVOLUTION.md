@@ -79,7 +79,7 @@
 |运行总览 / 错误预算|#/reliability|调整目标，核对剩余失败次数|
 |资源管理 / 算力成本对比|#/tco|输入自建与托管报价比较月成本|
 |Prompt 中心 / 模板对比|#/compare|选择两个版本逐行比较|
-|开发者中心 / SDK 下载|#/sdk|下载不携带凭据的 Python 模块|
+|开发者中心 / SDK 下载|#/sdk|下载 Python、Java、Go、JavaScript 客户端，不包含凭据|
 
 无生成验证使用 `scripts/check-openai-workspace`，依赖预装的前端依赖、私有 PostgreSQL 发行包、Chrome 和本地 Prometheus 镜像。包含 Maven 构建、Go vet、定向竞态、Python 合约、TypeScript 与隔离打包、数据库、请求回执、浏览器和规则测试。测试构建输出到 .local/evo-dist 和 .local/evo-gateway，不替换运行中的二进制和页面。仍有前端主包大小警告。此入口不运行旧的模拟推理套件，也不产生 OpenAI 请求。
 
@@ -90,3 +90,32 @@
 本次未切换运行中的长测工作区。长测使用 55d98c3 的隔离授权实例与原双入口监控，记录在 .local/gov-24h.log。完整 24 小时和 V24 的长稳结果须分别验收。工作区换版需保留现有环境及账本，检查无进行中的推理、批次或评测，先备份并验证恢复，再更新控制面、网关与控制台，复查 V24 迁移、两个入口策略版本及告警。未部署生产。
 
 仍需实测或开发的项目包括策略增量推送、全面隔离共享数据库访问、Responses 等协议、账号级熔断和故障切换、真实多模型评测和灰度、业务双盲与漂移、完整审批与密钥轮换、日志和性能数据集中化、历史归档恢复、外部渠道及多机和 GPU 调度。候选组件清单不代表已安装，未验证的备选供应商不参与当前 OpenAI 验收。
+
+## 本地运维、事件归档与隔离测试
+
+在仓库根目录执行。管理命令使用本机管理员身份，先在可信的本机终端载入 `. scripts/env.sh`。默认工作区为 native，Docker 加 `--workspace docker`。下列示例中的项目编号需与目标项目一致。服务地址固定为所在工作区的回环入口，不重定向。每次命令只执行一轮。
+
+### 运维问答与复核
+
+在故障诊断页 `#/diagnosis` 选择真实异常请求，核对状态码、故障阶段、节点与变更时间后，记录实际采取的措施和结果。按阶段和状态码匹配同类案例。记录不可变，不能直接触发运维操作。只允许本项目平台管理员访问。
+
+- `python3 scripts/ops_local.py summary --project 2` 读取近七个自然日汇总、最近一次自动回退和最近五条处置经验。
+- `python3 scripts/ops_local.py brief --project 2` 调用本机已安装的 Ollama 与 qwen3:8b。仅发送计数、版本、处置与状态码，不带用户正文、请求编号或项目凭据。同机冷启动曾伴随管理心跳超时。建议在本机用 summary 重定向输出到私有文件，在独立推理机使用同一项目和工作区运行 brief 并追加 --snapshot 文件路径。此模式不需要 ADMIN_PASSWORD，不访问管理服务。输出需人工复核，尤其要区分七日统计与回退版本最近五个终态。
+
+### 本机密钥分发与交接
+
+`python3 scripts/ops_local.py distribute --project 2 --client example` 会签发有效期最多 24 小时的真实密钥。在同一用户私有目录 `.local/ops/native/2/clients/example/` 原子写入权限为 0600 的 credential.json。应用从文件读 id、secret 字段，不应将文件纳入日志或备份。首次执行用于初始化，再次执行会签发接替密钥。交接待确认时禁止继续签发。
+
+应用加载新文件、确认网关已同步且新凭证可用后，再用同一命令追加 `--confirm 新密钥编号`。确认后旧密钥最多再有效 15 分钟。原有效期不足 15 分钟时交接接口会拒绝，等旧密钥自然到期后核实。保留的 issuing.json 表明签发结果需核实。按其中的 label 对照后台签发记录和当前文件编号，先处理未交付凭证，确认结果后再移走标记。
+
+### 事件与 Webhook
+
+- `#/settings` 可预览和导出已投递超过 30、90、180 或 365 天的事件副本。命令 `python3 scripts/ops_local.py archive --project 2 --days 90` 将最早一批副本归档到 `.local/ops/native/2/<摘要>.json`，最多 500 条。该命令本身不会清理。只有取得清理授权并核对文件后，才可在命令中追加 `--confirm 文件摘要`。文件校验、项目、环境、保留期或当前批次不一致时停止。计费、审计与待投递队列保留。
+- 本机接收端需显式配置环境变量 NEXUS_WEBHOOK_SECRET，至少 32 字节。用 `python3 scripts/ops_local.py webhook --project 2 --port 18080` 投递近期最多 100 条事件的编号、主题与时间，地址固定为回环端口的 /nexus/events。只接受 2xx，遇到失败停止，下次调用重试。每个端口保留最近 500 个成功编号。长时间未运行可能错过旧事件，需另查历史。
+- 接收端核对 X-Nexus-Time 的 Unix 秒时间戳与当前时间差，建议限制在 5 分钟内。以共享密钥对时间戳、英文句点和原始报文字节的拼接计算 HMAC-SHA256，使用恒定时间比较十六进制摘要与 X-Nexus-Signature。验证签名后核对正文 id 与 Idempotency-Key 一致，再按 id 去重。
+
+### 开发者沙箱
+
+`#/developer` 可离线校验基础请求格式。运行 `python3 scripts/sandbox.py --serve` 创建独立 Go 测试网关、临时事件目录与回环模拟上游。只使用模拟凭据和测试文本。按回车或等待五分钟退出。运行 `python3 scripts/sandbox.py` 验证拒绝、限流、流式结束标志、不同并发档位和本地上游执行线程扩缩容。上游沿用集群目标计算函数，冷却时钟加速 50 倍。结果不代表 Kubernetes 实例启动时间或真实模型容量。
+
+`python3 tests/local_delivery.py` 和 `python3 tests/archive_batch.py` 使用临时 PostgreSQL 与独立控制面，运行前需打包控制面并准备与 scripts/verify-evolution 相同的数据库测试依赖。后者还需 psql。
