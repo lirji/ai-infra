@@ -411,7 +411,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		return true
 	}
 	if cacheable && !volatileQuestion.MatchString(c.Messages[0].Content) && !contamination.MatchString(c.Messages[0].Content) {
-		ck = keyVersion(policy, d, fingerprint(k, route, c))
+		ck = keyVersion(policy, d, scopedFingerprint(k, route, c, policy.Feedback))
 		if task, topic, _ := taskScope(c.Messages[0].Content); topic != "" {
 			w.Header().Set("X-Vector-Task", task)
 			w.Header().Set("X-Topic-Group", hashText(k.ID + "/" + task + "/" + topic)[:20])

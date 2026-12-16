@@ -111,7 +111,17 @@ var definition = regexp.MustCompile(`^[ 　]*(?:请问[，,]?[ 　]*)?(请介绍
 
 func intent(text string) string {
 	m := definition.FindStringSubmatch(text)
-	if m == nil || (m[1] == "" && m[3] == "") {
+	if m == nil {
+		// 用途和原理仅复用已知 FAQ 主题，不将自由文本直接折叠到同一键。
+		task, topic, _ := taskScope(text)
+		if task == "purpose" || task == "mechanism" {
+			if parts := definition.FindStringSubmatch(topic); parts != nil && parts[2] == topic {
+				return task + ":" + topic
+			}
+		}
+		return "exact:" + text
+	}
+	if m[1] == "" && m[3] == "" {
 		return "exact:" + text
 	}
 	topic := m[2]
@@ -129,7 +139,18 @@ func intent(text string) string {
 type cacheKey [32]byte
 
 func fingerprint(k Key, r Route, c Chat) cacheKey {
-	b, _ := json.Marshal([]any{k.Project, k.ID, r.Provider, r.Model, r.Revision, r.GuardVersion, c.Max, intent(c.Messages[0].Content)})
+	return scopedFingerprint(k, r, c, nil)
+}
+
+// 人工反馈收紧某个意图时，内存和 Redis 同样退回逐字匹配，避免绕开向量阈值。
+func scopedFingerprint(k Key, r Route, c Chat, feedback map[string]float64) cacheKey {
+	text := c.Messages[0].Content
+	group := intent(text)
+	task, _, _ := strings.Cut(group, ":")
+	if feedback[task] > 0 {
+		group = "exact:" + text
+	}
+	b, _ := json.Marshal([]any{k.Project, k.ID, r.Provider, r.Model, r.Revision, r.GuardVersion, c.Max, group})
 	return sha256.Sum256(b)
 }
 

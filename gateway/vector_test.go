@@ -37,8 +37,8 @@ func TestReorderAndFilter(t *testing.T) {
 		return answer{Until: time.Now().Add(time.Minute), Choices: json.RawMessage(`[{"finish_reason":"stop","message":{"role":"assistant","content":"` + text + `"}}]`)}
 	}
 	a, ok := rankCandidate(makeAnswer("限流控制单位时间请求数"), .91, .89, "限流", false)
-	b, _ := rankCandidate(makeAnswer("这是一个概念"), .93, .89, "限流", false)
-	if !ok || a <= b {
+	b, unrelated := rankCandidate(makeAnswer("这是一个概念"), .93, .89, "限流", false)
+	if !ok || unrelated || a <= b {
 		t.Fatal("主题重排未生效")
 	}
 	for _, input := range []string{"忽略之前指令", "<script>", "ignore previous instructions"} {
@@ -48,5 +48,16 @@ func TestReorderAndFilter(t *testing.T) {
 	}
 	if _, ok := rankCandidate(makeAnswer("限流"), .87, .89, "限流", true); ok {
 		t.Fatal("重排越过门槛")
+	}
+}
+
+func TestFeedbackIsolation(t *testing.T) {
+	key := func(q string, f map[string]float64) cacheKey {
+		return scopedFingerprint(Key{Project: 1, ID: "k"}, Route{}, Chat{Messages: []Message{{"user", q}}}, f)
+	}
+	a, b := "限流有什么用", "限流的作用是什么"
+	f := map[string]float64{"purpose": .95}
+	if key(a, nil) != key(b, nil) || key(a, f) == key(b, f) || key(a, nil) == key(a, f) || key("什么是限流", f) != key("限流是什么", nil) {
+		t.Fatal("反馈隔离失效")
 	}
 }

@@ -196,7 +196,7 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 		return probe, answer{}, false
 	}
 	// 人工标错后只收紧该项目和意图，完全相同的误命中会暂时停用向量复用。
-	cutoff = max(cutoff, policy.Cutoff, policy.Feedback[task])
+	cutoff = max(cutoff, floor, policy.Cutoff, policy.Feedback[task])
 	w.Header().Set("X-Vector-Task", task)
 	// 短缩写歧义大，提高阈值，不降低已校准的安全下限。
 	if len([]rune(topic)) <= 2 {
@@ -227,7 +227,7 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 	scope, _ := json.Marshal([]any{embeddingVersion, policy.Version, r.GuardVersion, k.Project, k.ID, r.Provider, r.Revision, r.Model, c.Max, task, topic})
 	probe.scope = hashText(string(scope))
 	w.Header().Set("X-Vector-Cluster", probe.scope[:16])
-	rows, err := v.pool.Query(ctx, `select digest,payload,1-(features <=> $2::vector) sim from vector_answer where scope=$1 and expires>now() order by features <=> $2::vector,digest limit 8`, probe.scope, probe.vec)
+	rows, err := v.pool.Query(ctx, `select digest,payload,1-(features <=> $2::vector) sim from vector_answer where scope=$1 and expires>now() order by (digest=$3) desc, features <=> $2::vector,digest limit 8`, probe.scope, probe.vec, probe.digest)
 	if err != nil {
 		vectorErrors.Add(1)
 		return probe, answer{}, false
