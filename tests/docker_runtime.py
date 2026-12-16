@@ -29,7 +29,7 @@ def verify():
         v=[float(x["value"][1]) for x in prom("query?query="+metric)["result"]]
         print(metric,v)
         assert v
-        if metric=="nexus_workers_online":assert v==[2,2]
+        if metric=="nexus_workers_online":assert len(v)==2 and 2<=v[0]==v[1]<=6
         if metric=="nexus_budget_owner":assert v==[float(pulse["billingActive"])]*2
         if metric=="nexus_policy":assert v==[project["policy"]["version"]]*2
         if metric=="nexus_healthy_gateways":assert v==[2]

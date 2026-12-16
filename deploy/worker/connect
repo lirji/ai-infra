@@ -1,0 +1,83 @@
+#!/bin/bash
+# 只连接本机备用副本。先验证新节点，再交接旧执行槽。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+. scripts/env.sh
+[[ $(cat .local/budget/owner) == native ]]
+k(){ kubectl --context docker-desktop "$@"; }
+[[ $(k get nodes -o name) == node/docker-desktop ]]
+dc(){ docker compose -f deploy/docker/compose.yaml "$@"; }
+idle(){ [[ $(dc exec -T db psql -U nexus -XAtc "select count(*) from batch_cipher where waiting>0 or worker is not null") == 0 ]]; }
+idle
+ip=$(docker inspect "$(dc ps -q pod)" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
+python3 -c 'import ipaddress,sys;assert ipaddress.IPv4Address(sys.argv[1]).is_private' "$ip"
+tls=.local/worker-tls
+mkdir -p "$tls"
+if ! openssl x509 -in "$tls/web.crt" -noout -checkend 86400 2>/dev/null || ! grep -qx "$ip" "$tls/ip";then
+  refresh=true
+  ca=$(mktemp -d)
+  trap 'rm -f "$ca/key" "$ca/req" "$ca/ext";rmdir "$ca"' EXIT
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$ca/key" -subj /CN=nexus-runtime -days 365 -out "$tls/ca.crt"
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$tls/web.key" -subj /CN=nexus-worker -out "$ca/req"
+  printf 'subjectAltName=IP:%s\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' "$ip" > "$ca/ext"
+  openssl x509 -req -in "$ca/req" -CA "$tls/ca.crt" -CAkey "$ca/key" -set_serial "0x$(openssl rand -hex 16)" -days 180 -extfile "$ca/ext" -out "$tls/web.crt"
+  echo "$ip" >"$tls/ip"
+fi
+# 只允许 KEDA 查询固定的聚合值，禁止透传任意 PromQL。
+python3 - <<'PY'
+from pathlib import Path
+from urllib.parse import quote
+query=next(s.split("'",2)[1] for s in Path("deploy/worker/templates/worker.yaml").read_text().splitlines() if s.strip().startswith("query: "))
+Path(".local/worker-tls/private.conf").write_text("""server {
+  listen 127.0.0.1:19444 ssl;
+  ssl_certificate /etc/nexus-worker/web.crt;
+  ssl_certificate_key /etc/nexus-worker/web.key;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  location ~ ^/internal/batch/(heartbeat|claim-set|renew|dispatch|commit)$ {
+    limit_except POST { deny all; }
+    proxy_pass http://127.0.0.1:19120;
+  }
+  location = /api/v1/query {
+    limit_except GET { deny all; }
+    set $args "";
+    proxy_pass http://127.0.0.1:19105/api/v1/query?query="""+quote(query,safe="")+""";
+  }
+  location / { return 404; }
+}
+""")
+PY
+# 仅私有父目录下的证书目录供容器只读挂载。私钥使用 Docker 命名卷以外的本地文件。
+chmod 700 "$tls";chmod 600 "$tls/web.key" "$tls/web.crt" "$tls/private.conf"
+dc -f deploy/docker/cluster.yaml up -d --no-deps --wait web
+dc exec -T web nginx -t
+dc exec -T web nginx -s reload
+for ns in keda nexus-runtime;do
+ k -n "$ns" create configmap nexus-worker-ca --from-file=ca.crt="$tls/ca.crt" --dry-run=client -o yaml | k apply -f -
+done
+printf %s "$NEXUS_WORKER_TOKEN" | k -n nexus-runtime create secret generic nexus-worker --from-file=token=/dev/stdin --dry-run=client -o yaml | k apply --server-side -f -
+if [[ ${refresh:-} == true ]] && helm --kube-context docker-desktop get values -n keda keda | grep -q nexus-ca;then
+  k rollout restart deployment/keda-operator -n keda
+  k rollout status deployment/keda-operator -n keda --timeout=180s
+fi
+if ! helm --kube-context docker-desktop get values -n keda keda | grep -q nexus-ca;then
+  bash deploy/keda/install-local
+fi
+helm upgrade --install nexus deploy/worker --kube-context docker-desktop -n nexus-runtime --wait --timeout 3m \
+ --set caConfigMap=nexus-worker-ca --set coordinator="https://$ip:8081" --set autoscaling.enabled=true --set autoscaling.prometheus="https://$ip:8081"
+k -n nexus-runtime wait --for=condition=Ready scaledobject/nexus-worker --timeout=90s
+k -n nexus-runtime wait --for=condition=ScalingActive hpa/keda-hpa-nexus-worker --timeout=150s
+idle
+if [[ -e .local/cluster-workers ]];then
+  bash deploy/docker/roll-gateways check
+  exit
+fi
+touch .local/cluster-workers
+dc stop worker1 worker2
+sleep 9
+if bash deploy/docker/roll-gateways check;then
+ dc rm -f worker1 worker2
+else
+ rm -f .local/cluster-workers
+ dc start worker1 worker2
+ exit 1
+fi

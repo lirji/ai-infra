@@ -1,4 +1,5 @@
 """只为当前本地 Docker 会话恢复内存卷。进程退出或主机重启后须重新 up。"""
+import local_vault
 import os
 import re
 import secrets
@@ -45,15 +46,16 @@ def watch(context, pod, token):
     if not key or not re.fullmatch("[a-f0-9]{64}", pod):
         raise SystemExit(1)
     source=os.getenv("NEXUS_VAULT_AGENT_FILE")
+    vault=os.getenv("NEXUS_LOCAL_VAULT")=="1"
     while current(token):
         time.sleep(20)
         if not current(token):
             break
         try:
-            if source:
+            if source or vault:
                 try:
-                    latest=read_agent(source)
-                except (OSError,ValueError):
+                    latest=local_vault.read_key() if vault else read_agent(source)
+                except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError):
                     if current(token) and docker(context,pod,"rm -f /keys/openai")==0:
                         if key:print("凭据来源不可用，已暂停付费出口",flush=True)
                         key=b""
@@ -71,17 +73,21 @@ def watch(context, pod, token):
 
 def start(pod):
     source=os.getenv("NEXUS_VAULT_AGENT_FILE")
-    key=read_agent(source) if source else os.environ.pop("OPENAI_API_KEY","").encode()
+    vault=local_vault.MARKER.exists()
+    if vault and source:raise SystemExit("不能同时指定本机 Vault 与外部 Agent")
+    key=local_vault.read_key() if vault else read_agent(source) if source else os.environ.pop("OPENAI_API_KEY","").encode()
     if not key: raise SystemExit("缺少 OpenAI 凭据")
     context = subprocess.check_output(["docker","context","show"],text=True).strip()
     endpoint = subprocess.check_output(["docker","context","inspect",context,
         "--format","{{.Endpoints.docker.Host}}"],text=True).strip()
+    if vault and context!="desktop-linux":raise SystemExit("本机 Vault 限定 Docker Desktop")
     if not endpoint.startswith("unix://") or not re.fullmatch("[a-f0-9]{64}",pod):
         raise SystemExit("仅支持本机 Docker 会话")
     if docker(context,pod,WRITE,key)!=0:raise SystemExit("无法更新本机内存卷")
     token = secrets.token_hex(16)
     SESSION.write_text(token)
     env = {k:os.environ[k] for k in ("HOME","PATH","DOCKER_CONFIG","TMPDIR") if k in os.environ}
+    if vault:env["NEXUS_LOCAL_VAULT"]="1"
     if source:env["NEXUS_VAULT_AGENT_FILE"]=str(Path(source).absolute())
     with open(".local/docker-key-session.log","a") as log:
         proc = subprocess.Popen([sys.executable,__file__,"watch",context,pod,token],

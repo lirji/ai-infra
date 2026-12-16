@@ -2,19 +2,32 @@
 # 本机 Docker 独立实例。初次导入必须显式指定 seed，已有数据库拒绝覆盖。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compose(){ docker compose -f deploy/docker/compose.yaml "$@"; }
+compose(){
+  local options=(-f deploy/docker/compose.yaml)
+  if [[ -e .local/cluster-workers ]];then options+=(-f deploy/docker/cluster.yaml);fi
+  docker compose "${options[@]}" "$@"
+}
 case ${1:-status} in
  build) bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
- verify) . scripts/env.sh; python3 tests/docker_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
+ verify) . scripts/env.sh; python3 tests/runtime_ha.py; python3 tests/docker_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
  status) compose ps;exit;;
  stop) python3 deploy/docker/key_session.py stop; compose stop;exit;;
  owner) shift; . scripts/env.sh; python3 deploy/docker/owner.py "$@"; exit;;
- seed|up) ;;
- *) echo 'scripts/docker-openai build | seed | up | verify | owner | status | stop';exit 2;;
+ seed|up|vault) ;;
+ *) echo 'scripts/docker-openai build | seed | up | vault | verify | owner | status | stop';exit 2;;
 esac
 . scripts/env.sh
 test -f .local/openai-profile
-test -n "${NEXUS_VAULT_AGENT_FILE:-${OPENAI_API_KEY:-}}" || { echo "需要 OpenAI 运行凭据";exit 1; }
+if [[ $1 == vault || -e .local/use-vault ]];then
+  [[ $(docker context show) == desktop-linux ]] || exit 1
+  docker --context desktop-linux compose -f deploy/vault/compose.yaml up -d
+  python3 deploy/docker/local_vault.py
+  if [[ $1 == vault ]];then
+    python3 deploy/docker/key_session.py start "$(compose ps -q pod)"
+    exit
+  fi
+fi
+test -e .local/use-vault || test -n "${NEXUS_VAULT_AGENT_FILE:-${OPENAI_API_KEY:-}}" || { echo "需要 OpenAI 运行凭据";exit 1; }
 python3 deploy/docker/settings.py
 compose up -d --wait --wait-timeout 150 pod db vectors
 sql(){ compose exec -T "$1" psql -U nexus -d "$2" -XAtq -v ON_ERROR_STOP=1 -c "$3"; }

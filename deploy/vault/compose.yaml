@@ -1,0 +1,21 @@
+name: nexus-vault
+services:
+  vault:
+    image: hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6
+    network_mode: none
+    restart: unless-stopped
+    user: "100:1000"
+    entrypoint: ["/bin/vault","server","-config=/etc/nexus.hcl"]
+    environment: {VAULT_ADDR: "http://127.0.0.1:8200", VAULT_DISABLE_MLOCK: "true"}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    volumes:
+      - vault:/vault/file
+      - ./server.hcl:/etc/nexus.hcl:ro
+    healthcheck:
+      test: ["CMD","vault","status"]
+      interval: 30s
+      timeout: 5s
+volumes:
+  vault: {}

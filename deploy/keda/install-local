@@ -15,5 +15,7 @@ helm lint "$chart" -f deploy/keda/local.yaml
 if [[ -z $(k get namespace nexus-runtime --ignore-not-found -o name) ]];then
   k create namespace nexus-runtime
 fi
-helm upgrade --install keda "$chart" --kube-context "$ctx" -n keda --create-namespace -f deploy/keda/local.yaml --wait --timeout 6m
+extra=()
+if [[ -n $(k -n keda get configmap nexus-worker-ca --ignore-not-found -o name) ]];then extra=(-f deploy/keda/trust.yaml);fi
+helm upgrade --install keda "$chart" --kube-context "$ctx" -n keda --create-namespace -f deploy/keda/local.yaml "${extra[@]}" --wait --timeout 6m
 k wait --for=condition=Available apiservice/v1beta1.external.metrics.k8s.io --timeout=90s

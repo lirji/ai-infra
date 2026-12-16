@@ -7,3 +7,4 @@ autoscaling:
   enabled: false
   prometheus: ""
   queuePerWorker: 3
+caConfigMap: ""

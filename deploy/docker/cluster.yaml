@@ -1,0 +1,9 @@
+services:
+  web:
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../.local/worker-tls:/etc/nexus-worker:ro
+  worker1:
+    profiles: [local-workers]
+  worker2:
+    profiles: [local-workers]

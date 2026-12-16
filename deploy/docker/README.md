@@ -56,8 +56,12 @@ scripts/docker-openai stop 保留数据。OpenAI 密钥经标准输入写入内�
 
 ## 凭据轮换与滚动更新
 
-默认使用终端的 OPENAI_API_KEY。已有 Vault Agent 时，可将 NEXUS_VAULT_AGENT_FILE 指向 Agent 在宿主机原子更新的单行文件，文件必须为当前用户所有，权限 0600 或 0400。该变量优先，不回退环境值。切换来源后重新执行 scripts/docker-openai up。只读取本地输出，不传递 Vault 管理令牌。部署不负责安装 Vault 服务或为上游创建凭据。
+默认使用终端的 OPENAI_API_KEY。已有 Vault Agent 时，可将 NEXUS_VAULT_AGENT_FILE 指向 Agent 在宿主机原子更新的单行文件，文件必须为当前用户所有，权限 0600 或 0400。该变量优先，不回退环境值。切换来源后重新执行 scripts/docker-openai up。只读取本地输出，不传递 Vault 管理令牌。外部 Agent 配置和[本机 Vault](../vault/README.md)只能选其一。启用本机 Vault 后由其提供密钥。
 
 会话进程每 20 秒检查一次源文件，发生变化时原子更新内存卷。运行中发现文件缺失或权限过宽，会尝试删除当前卷内凭据，直到源文件恢复。若会话进程退出或 Docker 不可达，不能保证旧密钥即时失效，需要在供应商侧撤销。网关每次发起推理及嵌入前读取最新文件，在途请求不重放。
 
 备用环境空闲时可用 bash deploy/docker/roll-gateways 按 peer、gateway 顺序更新网关。bash deploy/docker/roll-gateways check 只检查入口和两个网关各自观察到的工作节点数。更新时可能产生单侧指标空档，保留所有原始采样。
+
+## 本机运行组件
+
+工作节点迁移后由 Kubernetes 管理，原两台 Docker 工作节点不再创建。保留 Docker 应用栈及独立 Vault，原生长测所用数据库和监控另行管理。临时 [Patroni 验证集群](../ha/README.md) 每次演练后自动清理。

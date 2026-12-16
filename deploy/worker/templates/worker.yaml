@@ -38,6 +38,10 @@ spec:
           image: {{ .Values.image | quote }}
           args: ["worker", "$(NODE_ID)"]
           env:
+            {{- if .Values.caConfigMap }}
+            - name: SSL_CERT_FILE
+              value: /etc/nexus-ca/ca.crt
+            {{- end }}
             - name: NODE_ID
               valueFrom: {fieldRef: {fieldPath: metadata.uid}}
             - name: NEXUS_PULSE
@@ -58,6 +62,9 @@ spec:
             limits: {cpu: "1", memory: 128Mi}
           volumeMounts:
             - {name: pulse, mountPath: /tmp}
+            {{- if .Values.caConfigMap }}
+            - {name: nexus-ca, mountPath: /etc/nexus-ca, readOnly: true}
+            {{- end }}
           readinessProbe:
             exec:
               command: ["/gateway", "probe-worker"]
@@ -65,6 +72,10 @@ spec:
             failureThreshold: 2
             timeoutSeconds: 3
       volumes:
+        {{- if .Values.caConfigMap }}
+        - name: nexus-ca
+          configMap: {name: {{ .Values.caConfigMap | quote }}}
+        {{- end }}
         - name: pulse
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
 ---

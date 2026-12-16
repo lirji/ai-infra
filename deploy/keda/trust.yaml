@@ -1,0 +1,10 @@
+volumes:
+  keda:
+    extraVolumes:
+      - name: nexus-ca
+        configMap: {name: nexus-worker-ca}
+    extraVolumeMounts:
+      - {name: nexus-ca, mountPath: /etc/nexus-ca, readOnly: true}
+certificates:
+  operator:
+    caDirs: [/etc/nexus-ca]
