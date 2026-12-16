@@ -116,3 +116,49 @@
 
 - 本仓库的 [登录组件](../nexus-console/Enterprise.tsx)、[控制面验证](../control/src/main/java/ai/nexus/Enterprise.java)、[会话实现](../control/src/main/java/ai/nexus/ConsoleSessions.java)、[租户契约](TENANCY.md)和 [项目校验](../control/src/main/java/ai/nexus/Api.java)。
 - auth-platform ebda21e 的 docs/design/wms-auth-integration/CONTRACTS.md、auth-platform-governance/README.md、docs/implementation/oa-auth/phase-1/CASDOOR_COMPATIBILITY_UPGRADE.md、GovernanceContextController、InternalContextService 和 CentralAccessClient。
+
+## 隔离验收操作手册
+
+需要 JDK 21、Maven、Docker、Python 3、Chrome、控制台锁定依赖和包含 initdb、postgres 的本机 PostgreSQL 发行目录。两个仓库分别检出上述基线或本次实现提交。请从 Ai-Infra 根目录运行，先把 AUTH_PLATFORM_SOURCE 指向本机受信任的 auth-platform 检出目录。脚本将直接执行该检出的治理工具。
+
+```bash
+export AUTH_PLATFORM_SOURCE=/path/to/auth-platform
+export NEXUS_TEST_PG_BIN=/path/to/postgresql/bin
+(cd "$AUTH_PLATFORM_SOURCE" && mvn -B -pl auth-platform-server -am -DskipTests package)
+scripts/ci
+scripts/verify-auth-platform
+```
+
+- 回环端口 19468、18090、18091、19258 和 19259 需空闲。网络默认使用 10.227.213.0/28，冲突时用 NEXUS_PILOT_SUBNET 指定本机未使用的私有网段。脚本不会启动或复用共享治理管理台。
+- 平台 CLI 创建独立主体及成员，测试在新的临时 Ai-Infra 库创建 lab 项目。只有显式绑定后才允许试点登录。依次验证应用、用途、只读授权、会话上限、浏览器登录、刷新、跨项目、撤权、中央停用、治理故障和本地登录。
+- 脚本成功仅代表隔离试点通过。独立登录升级验收仍按 auth-platform 的 CASDOOR_COMPATIBILITY_UPGRADE.md 执行，不能用 tokens 阶段代替完整 code-flow 结果。
+- 验收退出停止本次资源。若进程意外中断，先核对运行目录、容器及网络标签。临时目录含私密测试资料，不可上传、打包或加入 Git。
+
+## 已验证的兼容性与发布限制
+
+2026-12-16 在独立 PostgreSQL 和 Casdoor v4.11.0 上执行平台的 code-flow 验收。镜像摘要为 sha256:138b5e46d49ad678ea2d53487fa74f8aae6e3ee3a670fc1b62ebe981c2a9d964。JWT-Custom 实测 aud 仅含本应用，azp 同客户端，owner 和 sub 与隔离目录一致，tokenType 区分 access-token 和 id-token。
+
+| 平台验收项 | 结果 |
+|---|---|
+| 错误 PKCE verifier | 拒绝，通过 |
+| 重复兑换已使用授权码 | 拒绝，通过 |
+| 兑换时回调地址不一致 | 未拒绝，阻止共享切换 |
+
+保持默认关闭，未升级共享实例。下一步先由身份源维护方提供已修复并可固定摘要的候选版本，复核治理验证器的版本兼容性，完整重跑平台 code-flow、控制面、浏览器、会话撤销与回退，记录全部通过后再决定是否扩展试点。不得通过关闭上述断言或放宽通用 OIDC 校验切换共享环境。
+
+## 中央试点的前置代码改动
+
+auth-platform 的 ScopeResourceBindings.supports 当前不接受 Ai-Infra 项目类型。仅发布目录会导致 SDK 拒绝响应。按以下顺序独立提交并验收。
+
+1. 在 auth-platform-protocol 的 ScopeDtos 增加 AI_INFRA_PROJECT_RESOURCE_TYPE，值为 ai_infra_project。ScopeResourceBindings.supports 显式登记，allows 只接受 SPECIFIED_RESOURCES，validFacts 拒绝门店、仓库或部门归属字段。ScopeResourceBindingsTest 遍历 Kind 验证全租户和未知类型均拒绝。同步验证服务端 Owner 白名单、目录发布、授权图投影和 SDK 序列化。
+2. 固定 app 为 ai-infra、环境为目标分区，中央 tenant UUID 由服务配置选择。资源键为本地租户代码、冒号和项目数字 ID，例如 lab:3。项目租户从 project 表取值。应用、环境和中央租户参与分区。同名不同租户不可互通。资源删除后禁止旧键重用。
+3. 在 Control 增加请求级判定组件，构造 CentralAccessDtos.Check(tenantId, expectedMembershipGeneration, requestId, capability, resourceType)，通过 CentralAccessClient.scopePlan 调用。主体用验证后的成员代际，requestId 每次独立生成。仅接受 SDK 验证后的当前版本和有效范围。不同授权之间取并集，同条授权的条件取交集，再与本地项目集合取交集。未知条件、缺漏字段和过期决定均拒绝。
+4. MONITOR 首批覆盖 InsightsApi 的 GET /admin/v1/projects/{p}/overview、OpsApi 的 GET /admin/v1/projects/{p}/ops/live。本人入口同步覆盖 GET /admin/v1/tenancy 和会话 bootstrap。Workspace 的 pulse 与项目详情仍单独要求 WORKSPACE。原先隐含 MONITOR 的角色若两边动作不一致，先消除差异再切换。
+5. 每个租户和动作按 local → shadow → 双重校验 → 中央授权 切换，版本变更需记录操作者、旧值、新值、目录版本与时间。验证条件包括同一成员在项目 A 允许而 B 拒绝、跨租户同号项目拒绝、项目新增默认拒绝、全量拒绝时列表为空、撤权后旧会话下次读取即失败。灰度中任何未解释的权限扩大都停止推进。
+
+### Ai-Infra 隔离试点验收记录
+
+- 真实平台 CLI 初始化独立组织、成员及服务，context/resolve 返回对应中央成员。未绑定主体、错误应用和 ID Token 被拒绝。绑定后仅可查看指定项目，跨项目访问与签发密钥均被拒绝。
+- Chrome 通过 Edge 完成 Casdoor 授权码和 PKCE 登录，桌面显示运行只读，390 像素宽刷新恢复。撤销本地授权后原会话不能访问项目。中央停用后原 Bearer 被拒绝。停止治理服务后新 Bearer 校验返回 503，本地管理员仍可登录。通用 Keycloak 同样完成浏览器回归。
+- 冷启动和高负载复跑出现过中央依赖不可用与 503，另有一次浏览器等待超时。隔离脚本增加真实成员就绪验证，治理侧只在测试环境将读取期限设为 2500 毫秒，限定测试 JVM 处理器数量并优先回环 IPv4。新环境从创建到自动清理完整通过。未确认间歇性异常根因，未证明高并发、双节点或长时间稳定性。
+- 上述验证不覆盖生产登录、实时中央撤销已签会话、中央项目授权或存量账号迁移。未通过的回调检查仍阻止共享切换。
