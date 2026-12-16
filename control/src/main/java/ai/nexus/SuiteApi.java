@@ -75,6 +75,14 @@ public class SuiteApi {
         admin(user,p);
         return db.compare();
     }
+    /** 运维问答、用量热图与模型雷达使用同一份项目统计，仅管理员可读。 */
+    @GetMapping("/insights")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=6)
+    public Object insights(Principal user,@PathVariable int p){
+        admin(user,p);
+        return Map.of("rows",db.insights(p),"quality",db.drift(p),"rollbacks",db.rollbacks(p),"now",Instant.now());
+    }
+
     /** 最近一日按五分钟回放，空档由前端明确标为无记录。 */
     @GetMapping("/history")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=6)

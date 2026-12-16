@@ -53,7 +53,20 @@ def intelligence(base):
     fresh=check.call(url,headers=HEADERS)
     assert not fresh["keys"] and fresh["version"]>key["version"]
     print("快照兼容、鉴权、租约、撤销和策略版本通过")
-    for area in ("history","cost","board","recovery"):
+    old,new=[admin("/keys",dict(label=name,hours=1))["id"] for name in ("旧","新")]
+    path="/keys/"+old+"/transition/"
+    admin(path+old,{},400)
+    check.manage(path+new,{},409)
+    admin(path+new,{})
+    admin(path+new,{},409)
+    admin("/keys/"+new+"/transition/"+old,{},409)
+    rotated=next(k for k in admin("")["keys"] if k["id"]==old)
+    assert rotated["replaced_by"]==new and rotated["prior_expiry"]>rotated["expires"]
+    assert 850<datetime.fromisoformat(rotated["expires"]).timestamp()-time.time()<=901
+    assert len(check.call(url,headers=HEADERS)["keys"])==2
+    for token in (old,new):admin("/keys/"+token+"/revoke",{})
+    print("同项目密钥交接、双凭证窗口、跨项目拒绝及重复提交保护通过")
+    for area in ("insights","history","cost","board","recovery"):
         admin("/suite/"+area)
         if area!="recovery":check.manage("/suite/"+area,p=2,status=403)
     admin("/suite/cost?month=2030-14",None,400)

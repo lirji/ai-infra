@@ -41,7 +41,7 @@
   </select>
   <!-- 控制台列表不论传入什么项目编号都不能包含摘要。 -->
   <select id="keys" resultType="map">
-    select id,project,label,expires,revoked,issued_by,(not revoked and expires>now()) active
+    select id,project,label,expires,revoked,issued_by,replaced_by,prior_expiry,(not revoked and expires>now()) active
     from api_key where project=#{p} order by expires desc
   </select>
   <select id="models" resultType="map">select * from deployment where project=#{p} order by created desc</select>
@@ -89,6 +89,15 @@
     from project p join tenant t on t.code=p.tenant left join effective_member m on m.project=p.id and m.login=#{actor}
     where t.enabled and p.id=#{p} and (#{actor}='admin' or m.role in ('OWNER','OPERATOR','MAINTAINER') or 'KEYS'=any(m.actions))
   </insert>
+  <update id="transition">
+    with pair as materialized (
+      select id from api_key where project=#{p} and id in (#{oldId}::uuid,#{nextId}::uuid)
+      and issued_by=#{actor} and not revoked and replaced_by is null
+      and expires>statement_timestamp()+interval '15 minutes' order by id for update
+    )
+    update api_key set prior_expiry=expires,expires=statement_timestamp()+interval '15 minutes',replaced_by=#{nextId}::uuid
+    where project=#{p} and id=#{oldId}::uuid and (select count(*) from pair)=2
+  </update>
   <update id="revoke">update api_key set revoked=true where project=#{p} and id=#{id}::uuid and not revoked <if test="issuer!=null">and issued_by=#{issuer}</if></update>
   <update id="cas">update project set revision=revision+1 where id=#{p} and revision=#{expected}</update>
   <insert id="publish">

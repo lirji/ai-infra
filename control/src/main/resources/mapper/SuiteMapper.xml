@@ -53,6 +53,28 @@
     sum(estimated_usd) usd,count(*) filter(where provider='openai' and estimated_usd is null) missing
   from recent group by grouping sets((),(project),(node),(model)) order by calls desc,label
  </select>
+ <!-- 同时生成七个自然日的小时矩阵、模型概览和昨日同时段基线。缺少计量时保留空值。 -->
+ <select id="insights" resultType="map" timeout="4">
+  with raw as (
+    select d.model,d.status,d.duration,d.source,d.created at time zone 'Asia/Shanghai' as local_time,
+      u.input_tokens::bigint+u.output_tokens tokens,u.estimated_usd,u.provider,
+      (now() at time zone 'Asia/Shanghai')::date-(d.created at time zone 'Asia/Shanghai')::date age,
+      (d.created at time zone 'Asia/Shanghai')::time &lt;= (now() at time zone 'Asia/Shanghai')::time elapsed
+    from decision_log d left join effective_usage u using(project,id)
+    where d.project=#{p} and d.created>=date_trunc('day',now(),'Asia/Shanghai')-interval '144 hours' and d.created&lt;=now()
+  ), samples as (
+    select *,date_trunc('hour',local_time) bucket,case when elapsed and age in (0,1) then age end period from raw
+  )
+  select case when grouping(bucket)=0 then 'hour' when grouping(period)=0 then 'day' else 'model' end kind,
+    to_char(bucket,'YYYY-MM-DD HH24') slot,model,period,count(*) calls,
+    count(*) filter(where status>=500) faults,count(*) filter(where status>=400) errors,
+    count(*) filter(where source in ('memory','merged','redis','pgvector')) hits,
+    percentile_disc(.95) within group(order by duration) filter(where status between 200 and 299) p95,
+    sum(tokens) tokens,sum(estimated_usd) usd,count(*) filter(where provider='openai' and estimated_usd is null) missing,
+    sum(tokens) filter(where estimated_usd is not null) priced_tokens
+  from samples group by grouping sets((bucket),(period,model),(model))
+  having grouping(period)=1 or period is not null order by kind,slot,model,period
+ </select>
  <select id="timeline" resultType="map" timeout="3">
   select date_bin('5 minutes',d.created,timestamptz '2000-01-01 UTC') bucket,
     count(*) calls,count(*) filter(where status>=400) errors,count(*) filter(where status=429) limited,

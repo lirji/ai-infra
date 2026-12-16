@@ -108,6 +108,16 @@ public class Api {
         return Map.of("id",key,"secret",secret,"version",audit(p,user,"ISSUE",key));
     }
 
+    /** 调用方已完成新密钥分发后才确认切换。只缩短旧凭证的有效期，不代发或保存明文。 */
+    @PostMapping(value="/admin/v1/projects/{p}/keys/{oldId}/transition/{nextId}",headers="X-Nexus=console")
+    @Transactional
+    public Map<String,Object> transition(Principal user,@PathVariable int p,@PathVariable UUID oldId,@PathVariable UUID nextId){
+        permit(user,p,"KEYS",true);
+        require(!oldId.equals(nextId),HttpStatus.BAD_REQUEST);
+        require(db.transition(p,oldId.toString(),nextId.toString(),user.getName())==1,HttpStatus.CONFLICT);
+        return Map.of("version",audit(p,user,"KEY_TRANSITION",oldId.toString()));
+    }
+
     /** 撤销与版本递增同事务，重复撤销无副作用。 */
     @PostMapping(value="/admin/v1/projects/{p}/keys/{key}/revoke",headers="X-Nexus=console")
     @Transactional

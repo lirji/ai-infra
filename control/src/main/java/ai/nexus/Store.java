@@ -20,6 +20,8 @@ public interface Store extends BaseMapper<Store.Project> {
     Map<String,Object> clusterPolicy();
     int register(int p,String provider,String model,String id);
     int issue(int p,String digest,String label,String id,int hours,String actor);
+    /** 同一签发人的两把有效密钥按固定顺序加锁，旧密钥到期时间只能缩短一次。 */
+    int transition(int p,String oldId,String nextId,String actor);
     int revoke(int p,String id,String issuer);
     int cas(int p,long expected);
     int publish(int p,long rev,String id,String idem,int percent,boolean automatic);

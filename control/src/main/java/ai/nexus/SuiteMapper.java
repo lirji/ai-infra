@@ -12,6 +12,8 @@ public interface SuiteMapper {
     String author(int p,String env,String id);
     int decide(int p,String env,String id,String actor,String decision,int version);
     List<Map<String,Object>> compare();
+    /** 按北京时间聚合项目调用，不返回正文或密钥。 */
+    List<Map<String,Object>> insights(int p);
     List<Map<String,Object>> timeline(int p);
     List<Map<String,Object>> drift(int p);
     List<Map<String,Object>> tuning(int p);
