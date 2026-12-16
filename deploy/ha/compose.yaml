@@ -11,6 +11,10 @@ x-postgres: &postgres
     PATRONI_RESTAPI_LISTEN: 0.0.0.0:8008
   volumes: ["${DRILL_DIR:?}/patroni.yml:/etc/patroni.yml:ro"]
 services:
+  proxy:
+    image: nexus-local/state-proxy:16
+    volumes: ["${DRILL_DIR:?}/proxy.cfg:/etc/nexus.cfg:ro"]
+    mem_limit: 64m
   etcd:
     image: registry.k8s.io/etcd:3.6.8-0
     entrypoint: ["/usr/local/bin/etcd"]

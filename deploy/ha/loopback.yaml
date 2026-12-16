@@ -1,0 +1,22 @@
+# 与工作区一致，PostgreSQL、Patroni API 和代理共用同一网络命名空间。
+services:
+  pg1:
+    network_mode: service:etcd
+    environment:
+      PGPORT: "19531"
+      PATRONI_ETCD3_HOSTS: 127.0.0.1:2379
+      PATRONI_POSTGRESQL_LISTEN: 127.0.0.1:19531
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: 127.0.0.1:19531
+      PATRONI_RESTAPI_LISTEN: 127.0.0.1:19541
+      PATRONI_RESTAPI_CONNECT_ADDRESS: 127.0.0.1:19541
+  pg2:
+    network_mode: service:etcd
+    environment:
+      PGPORT: "19532"
+      PATRONI_ETCD3_HOSTS: 127.0.0.1:2379
+      PATRONI_POSTGRESQL_LISTEN: 127.0.0.1:19532
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: 127.0.0.1:19532
+      PATRONI_RESTAPI_LISTEN: 127.0.0.1:19542
+      PATRONI_RESTAPI_CONNECT_ADDRESS: 127.0.0.1:19542
+  proxy:
+    network_mode: service:etcd

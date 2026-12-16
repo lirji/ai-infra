@@ -6,23 +6,33 @@ umask 077
 mkdir -p .local
 export DRILL_DIR=$(mktemp -d "$PWD/.local/patroni.XXXXXXXX")
 project="nexus-drill-$(openssl rand -hex 6)"
-dc(){ docker compose -f deploy/ha/compose.yaml -p "$project" "$@"; }
+files=(-f deploy/ha/compose.yaml)
+proxy=proxy
+if [[ ${DRILL_LOOPBACK:-1} == 1 ]];then
+  files+=(-f deploy/ha/loopback.yaml)
+  proxy=127.0.0.1
+fi
+dc(){ docker compose "${files[@]}" -p "$project" "$@"; }
 cleanup(){
   if [[ $? -ne 0 ]]; then dc logs --tail=15 pg1 pg2 |grep -Ei 'error|failed|fatal|exception' |cut -c1-145 || true;fi
   dc down -v --timeout 10
-  rm -f "$DRILL_DIR/patroni.yml"
+  rm -f "$DRILL_DIR/patroni.yml" "$DRILL_DIR/proxy.cfg"
   rmdir "$DRILL_DIR"
 }
 trap cleanup EXIT
 # 仅对临时集群比较租约时长，真实 DCS 保持原值。
 ttl=${DRILL_TTL:-20}
-[[ $ttl == 20 || $ttl == 15 ]]
+case "$ttl" in
+  20|15) loop=3;retry=5;;
+  12) loop=2;retry=3;;
+  *) exit 2;;
+esac
 cat > "$DRILL_DIR/patroni.yml" <<YAML
 bootstrap:
   dcs:
     ttl: $ttl
-    loop_wait: 3
-    retry_timeout: 5
+    loop_wait: $loop
+    retry_timeout: $retry
     maximum_lag_on_failover: 0
     synchronous_mode: true
     postgresql:
@@ -46,7 +56,16 @@ postgresql:
       username: replica
       password: $(openssl rand -hex 24)
 YAML
-chmod 444 "$DRILL_DIR/patroni.yml"
+# 默认沿用工作区代理配置。容器 DNS 对照组只替换地址，保留探测和摘除条件。
+if [[ $proxy == 127.0.0.1 ]];then
+  cp deploy/state/proxy.cfg "$DRILL_DIR/proxy.cfg"
+else
+  sed -e 's/bind 127.0.0.1:19432/bind 0.0.0.0:19432/' \
+    -e 's/127.0.0.1:19531 check port 19541/pg1:5432 check port 8008/' \
+    -e 's/127.0.0.1:19532 check port 19542/pg2:5432 check port 8008/' \
+    deploy/state/proxy.cfg > "$DRILL_DIR/proxy.cfg"
+fi
+chmod 444 "$DRILL_DIR/patroni.yml" "$DRILL_DIR/proxy.cfg"
 # 容器内读取临时凭据，不在进程参数或日志中暴露密码。
 db(){ dc exec -T "$1" sh -ec 'export PGPASSWORD="$(python3 -c "import yaml;print(yaml.safe_load(open(\"/etc/patroni.yml\"))[\"postgresql\"][\"authentication\"][\"superuser\"][\"password\"])")"; exec psql -h 127.0.0.1 -U postgres -d postgres -XAtq -v ON_ERROR_STOP=1 -c "$1"' sh "$2"; }
 await_sql(){
@@ -59,6 +78,7 @@ await_sql(){
 dc up -d pg1
 await_sql pg1 'select pg_is_in_recovery()' f
 dc up -d pg2
+dc up -d proxy
 await_sql pg1 "select count(*) from pg_stat_replication where state='streaming' and sync_state='sync'" 1
 db pg1 "create table ha_check(id int primary key); comment on table ha_check is '临时切换验证';comment on column ha_check.id is '验证序号'; insert into ha_check values (1)"
 await_sql pg2 'select count(*) from ha_check' 1
@@ -70,12 +90,12 @@ eligible(){
 for _ in {1..30};do if eligible;then break;fi;sleep 1;done
 eligible
 echo '已确认同步复制与 Patroni 候选资格'
-start=$SECONDS
+# 停主前先确认代理可达。计时覆盖终止、选主、HAProxy 重新接入和客户端提交。
+dc exec -T pg2 pg_isready -h "$proxy" -p 19432 -U postgres
+start=$(python3 -c 'import time;print(time.monotonic())')
 dc kill -s SIGKILL pg1
-await_sql pg2 'select pg_is_in_recovery()' f
-db pg2 'insert into ha_check values (2)'
-await_sql pg2 'select count(*) from ha_check' 2
-echo "新主库可写，已提交记录保留，耗时 $((SECONDS-start)) 秒"
+dc exec -T pg2 python3 - <deploy/ha/probe.py
+python3 -c 'import sys,time;print("TTL",sys.argv[2],"代理恢复耗时",round(time.monotonic()-float(sys.argv[1]),3),"秒")' "$start" "$ttl"
 dc start pg1
 await_sql pg1 'select pg_is_in_recovery()' t
 await_sql pg1 'select count(*) from ha_check' 2
