@@ -77,7 +77,7 @@ python3 scripts/import_scale.py "$RUN_DIR"
 - V14 添加账单、万题报告和事件，V15 添加向量复核。部署顺序为排空旧执行器、控制面迁移、网关、执行器、控制台。旧写入端不能维护新索引，回退前先停止写入并备份，禁止新旧协调器同时领取。仅本机执行过迁移。
 - 生成走现有美元预留与结算。记忆压缩走真实生成路径，保存和搜索走独立项目嵌入日限额。摘要正文认证加密，向量保留用于相似度检索，过期七天清除。同一密钥可共享，避免保存敏感信息。召回最多三条，审核置顶后才随普通对话发送。删除不再调用供应商。收益扣除项目全部嵌入，含会话功能，属于保守估算。
 - 账本进程每分钟同步嵌入并原子替换 .local/billing.json。授权账单按 UTC 导出，表头为 project,day,model,kind,currency,usd，kind 取 chat 或 embedding，币种 USD。在加载 scripts/env.sh 的项目根目录执行 python3 scripts/billing.py 文件路径。同额重复导入幂等，不同金额整批回滚。无供应商账单或缺用量保持 INCOMPLETE，不自动释放冻结。
-- scripts/verify --live 进行真实计费回归。scripts/verify --resilience 覆盖隔离主备、旧主隔离、提升、新副本重建、入口切换、浏览器与监控。演练使用独立 Docker 内部网络，没有切换业务库。scripts/ci 执行无模型凭据的构建和回归，首次检出先在 nexus-console 执行 npm ci。GitHub Actions [配置模板](ci/verify.yml)尚未激活，当前令牌无 workflow 权限。
+- scripts/verify --live 进行真实计费回归。scripts/verify --resilience 覆盖隔离主备、旧主隔离、提升、新副本重建、入口切换、浏览器与监控。演练使用独立 Docker 内部网络，没有切换业务库。scripts/ci 执行无模型凭据的构建和回归，首次检出先在 nexus-console 执行 npm ci。远程检查见[GitHub Actions](../.github/workflows/verify.yml)。
 
 ## 硬件和外部验收
 

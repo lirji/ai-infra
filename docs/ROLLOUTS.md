@@ -52,4 +52,4 @@ source scripts/env.sh
 
 ## GitHub Actions
 
-[工作流模板](ci/verify.yml)使用只读仓库权限，在 Ubuntu 上执行构建、离线测试及告警规则验证，不需要注入供应商密钥，不包含部署任务。当前 OAuth 凭据缺少 workflow 权限，GitHub 拒绝创建工作流，因此模板尚未启用。获得对应仓库工作流写权限后，核对本地 bca4b4d 与模板一致后提交 `.github/workflows/verify.yml`，先在 improve/openai-ci 分支验证。托管运行器的工具链、Chrome、Docker 和公网依赖下载仍须实跑。模板不会在 docs 目录执行。
+[GitHub Actions](../.github/workflows/verify.yml) 在推送到 main、提交拉取请求或手动触发时使用只读仓库权限，在 Ubuntu 上运行 scripts/ci，无需模型凭据，不执行部署。

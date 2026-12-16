@@ -113,7 +113,7 @@ The sandbox uses the [Python mock](runtime/mock.py) and a [test control endpoint
 
 ## Contributing
 
-Run `python3 scripts/sandbox.py` for a focused gateway check. The full suite requires Python 3.10+ for `int.bit_count()`. After a full build, run [`scripts/ci`](scripts/ci) for Java, Go, Python, [console](nexus-console/) and Prometheus rule checks. The [workflow example](docs/ci/verify.yml) documents the environment.
+Run `python3 scripts/sandbox.py` for a focused gateway check. The full suite requires Python 3.10+ for `int.bit_count()`. After a full build, run [`scripts/ci`](scripts/ci) for Java, Go, Python, [console](nexus-console/) and Prometheus rule checks. [GitHub Actions](.github/workflows/verify.yml) runs the same checks on pull requests and pushes to `main`. It also supports manual runs.
 
 Include the mode, reproduction steps and expected result in issues. For pull requests, describe the change and include test results. Remove keys, prompts and private logs before sharing.
 
