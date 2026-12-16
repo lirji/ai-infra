@@ -127,6 +127,18 @@ python3 scripts/soak.py --docker --control-ha
 
 两个代理使用同一 Linux 网络命名空间的端口复用，分别在 19136、19137 检查自己的后端状态。代理接收 SIGUSR1 后停止接入并等待现有连接退出，单个代理退出时另一个仍可建立新连接。突然终止或宿主机故障仍可能中断在途请求。首次升级旧的单代理时先启动 control-router-peer，再更新 control-router。使用 `( . scripts/env.sh && python3 tests/control_failover.py --routers )` 验证。
 
-网关容器使用 SIGTERM，先撤销就绪信号，给入口 1.2 秒完成摘除，然后最多等待 38 秒排空。单台退出后只剩一台承接流量，入口继续服务，冗余度暂时下降。仅在备用环境空闲时用 `python3 tests/gateway_roll.py` 顺序重启并抽测入口与鉴权。新快照以项目所属租户分组，每租户最多使用一半的等待队列，既有总并发和预算约束保留。旧快照按项目限制。
+网关容器使用 SIGTERM，先撤销就绪信号，给入口 1.2 秒完成摘除，然后最多等待 38 秒排空。直接重启时只剩单台承接流量。用下面的预热流程保持两个可选节点。新快照以项目所属租户分组，每租户最多使用一半的等待队列，既有总并发和预算约束保留。旧快照按项目限制。
 
 管理员可在依赖拓扑和故障诊断页查看网关与控制面连接池数据，以及主库当前账号的活跃查询、慢查询、锁等待和空闲事务。不返回 SQL 正文或主机标签。运行 `python3 scripts/soak_report.py` 汇总本轮长测，返回 2 表示窗口未完成，1 表示完整窗口有异常，0 表示完整通过。历史计数器缺失不能作为连接超时证据。
+
+### 滚动更新时保留两个接流节点
+
+仅适用于 Docker Desktop 空闲备用环境。首次部署先更新 ingress 以识别临时副本，入口进程自身更换仍需维护窗口。后续构建新镜像后在仓库根执行 `bash deploy/docker/roll-gateways`。单独演练用 `bash deploy/docker/roll-gateways drill`，会逐台重启并核对未认证模型列表请求被拒绝、入口就绪数保持为 2、备用网关确有分流。直接运行 `python3 tests/gateway_roll.py` 保留旧版无预热对照方式。
+
+更新与预算切换共用锁。确认无有效密钥、在途批次和评测后，临时副本 C 在共享网络的 19138 端口预热，独立使用 spare-events 事件卷。入口只在 A 或 B 不可用时选择 C。C 不替正式节点确认策略。工作节点、策略、数据库与备用环境检查通过后才可接入。入口指标 nexus_gateway_spare_ready、nexus_gateway_spare_serving 和 nexus_gateway_spare_routed_total 分别表示预热就绪、进入可选集合及转发尝试次数。正式网关就绪后自动回收 C，保留事件卷。若异常退出保留了 C，先修复正式网关，通过 `bash deploy/docker/roll-gateways check` 后核对容器归属再停止和移除 spare。不要直接清空事件卷。
+
+### 逐秒可用性记录
+
+运行 `( . scripts/env.sh && python3 scripts/availability.py )` 开始独立 24 小时采样。用团队账号只读检查项目 2 的策略心跳，同时读取 Docker 推理入口就绪数。仅保存采样时间、状态和耗时，拒绝重定向。若授权失效自动退出，已有 .local/availability.jsonl 需先归档。执行 `python3 scripts/availability_report.py` 查看摘要，追加 --watch 每分钟原子更新 .local/availability.report.json，直至窗口结束。返回 2 表示未完成，1 表示完整窗口有异常，0 表示通过。
+
+单节点、策略未同步与 HTTP 错误分别记录，采样间隔超过 1.5 秒视为缺口。异常到下一次成功的时间是恢复估计，缺口两侧不连接推断。逐秒检查无法证明亚秒故障不存在，也不包含真实推理。30 秒资源长测及其原始异常仍独立保留。

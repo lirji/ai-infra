@@ -1,0 +1,59 @@
+"""独立秒级采样管理心跳和推理入口，不保存响应、认证头或项目明细。"""
+import base64
+import concurrent.futures
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+class LocalOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def probe(kind, header):
+    start=time.monotonic()
+    url=("http://127.0.0.1:19204/admin/v1/projects/2/pulse" if kind=="pulse"
+         else "http://127.0.0.1:19220/ready")
+    req=urllib.request.Request(url,headers=header if kind=="pulse" else {})
+    try:
+        client=urllib.request.build_opener(urllib.request.ProxyHandler({}),LocalOnly())
+        with client.open(req,timeout=1.5) as response:
+            data=json.loads(response.read(8192))
+        if kind=="pulse":
+            policy=data["policy"]
+            status="ok" if policy["version"]==policy["ack"]>0 else "unsynced"
+        else:
+            status="ok" if type(data) is int and data>=2 else "single" if type(data) is int and data==1 else "invalid"
+    except urllib.error.HTTPError as exc:
+        status="http_"+str(exc.code)
+        exc.close()
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        status=type(exc).__name__
+    return dict(status=status,ms=round((time.monotonic()-start)*1000))
+
+
+def run(seconds=86400):
+    os.umask(0o077)
+    header={"Authorization":"Basic "+base64.b64encode(("team:"+os.environ.pop("TEAM_PASSWORD")).encode()).decode(),
+            "X-Nexus":"console"}
+    path=Path(".local/availability.jsonl")
+    with path.open("x") as out, concurrent.futures.ThreadPoolExecutor(2) as pool:
+        end=time.time()+seconds
+        while time.time()<end:
+            start=time.monotonic()
+            stamp=datetime.now(timezone.utc).isoformat()
+            jobs={name:pool.submit(probe,name,header) for name in ("ready","pulse")}
+            row={k:v.result() for k,v in jobs.items()}
+            print(json.dumps(dict(time=stamp,**row)),file=out,flush=True)
+            if row["pulse"]["status"] in {"http_401","http_403"}:
+                raise RuntimeError("探针账号授权失效，已停止采样")
+            time.sleep(max(0,1-(time.monotonic()-start)))
+
+
+if __name__=="__main__":
+    run()
