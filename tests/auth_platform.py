@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -35,7 +37,8 @@ def main():
     runtime = json.loads((root / "casdoor-isolated/runtime-result.json").read_text())
     assert runtime["base"] == smoke.ISSUER == "http://localhost:18090"
     assert runtime["version"] == "v4.11.0" and not runtime["shared_instance_modified"]
-    assert db.startswith("jdbc.url=jdbc:postgresql://127.0.0.1:19468/auth_gov_p1_test_")
+    port = int(os.environ["NEXUS_PILOT_DB_PORT"])
+    assert db.startswith(f"jdbc.url=jdbc:postgresql://127.0.0.1:{port}/auth_gov_p1_test_")
     ops = root / "casdoor-isolated/management-client.json"
     admin = json.loads(smoke.read_private(ops))
     run = Path(tempfile.mkdtemp(dir=root, prefix="probe-"))
@@ -57,6 +60,15 @@ def main():
               "service.1.environment": "isolated", "service.1.operation": "context.resolve",
               "service.1.credential-sha256": hashlib.sha256(service.encode()).hexdigest()}
     server.update({"service.1.user." + key: value for key, value in authority.items()})
+    graph = os.getenv("NEXUS_SCOPE_GRAPH")
+    if graph:
+        graph_url = "http://" + graph
+        graph_key = smoke.read_private(root / "graph.env").strip().split("=", 1)[1]
+        schema = (source / "auth-platform-core/src/main/resources/schemas/governance-p3.zed").read_text()
+        call(graph_url + "/v1/schema/write", {"schema": schema}, {"Authorization": "Bearer " + graph_key})
+        server.update({"graph.http": graph_url, "graph.key": graph_key, "scope.graph.http": graph_url,
+                       "scope.graph.key": graph_key, "access.check.callers": "ai-infra-control",
+                       "scope.check.callers": "ai-infra-control", "scope.owner.ai-infra": "ai_infra_project"})
     smoke.private(run / "server.properties", db + smoke.props(server))
 
     def command(cli, action, config, fields):
@@ -77,8 +89,51 @@ def main():
     jvm = "-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"
     settings = dict(JAVA_TOOL_OPTIONS=jvm, NEXUS_OIDC_MODE="auth-platform-pilot", NEXUS_OIDC_CLIENT=client["name"],
                     NEXUS_OIDC_AUDIENCE=client["name"], NEXUS_OIDC_ISSUER=smoke.ISSUER,
+                    NEXUS_AUTH_SESSION_KEYS="pilot:" + base64.b64encode(secrets.token_bytes(32)).decode(),
                     NEXUS_AUTH_ORG=org, NEXUS_AUTH_TENANT=tenant, NEXUS_AUTH_SERVICE_TOKEN=service,
                     NEXUS_AUTH_URL="http://127.0.0.1:18091")
+
+    # 只接受本次临时 PostgreSQL 的回环地址及随机口令。
+    pg = {}
+    def bind_database(port, password):
+        pg.update(PGPORT=str(port), PGPASSWORD=password)
+
+    def sql(statement):
+        assert pg
+        psql = shutil.which("psql") or "/opt/homebrew/opt/libpq/bin/psql"
+        return subprocess.check_output([psql, "-XAtq", "-h", "127.0.0.1", "-U", "nexus", "-d", "postgres",
+                                        "-v", "ON_ERROR_STOP=1"], input=statement, text=True,
+                                       env=dict(pg, PATH=os.environ["PATH"]), timeout=10).strip()
+
+    def verify_rotation(api, local, bearer):
+        # 第二节点共用临时主库。旧密钥仅用于读取，新会话使用另一版本写入。
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        env = {name: os.environ[name] for name in ("PATH", "HOME", "ADMIN_PASSWORD", "TEAM_PASSWORD",
+                                                   "VIEWER_PASSWORD", "FINANCE_PASSWORD")}
+        env.update(settings, DB_PASSWORD=pg["PGPASSWORD"], CONTROL_SERVICE_TOKEN=secrets.token_hex(32),
+                   NEXUS_PROVIDER="openai")
+        env["NEXUS_AUTH_SESSION_KEYS"] = "next:" + base64.b64encode(secrets.token_bytes(32)).decode() + "," + settings["NEXUS_AUTH_SESSION_KEYS"]
+        url = f"http://127.0.0.1:{port}"
+        with (run / "second.log").open("x") as log:
+            node = subprocess.Popen(["java", "-Xmx192m", "-jar", "control/target/control-1.0-SNAPSHOT.jar",
+                                     f"--server.port={port}",
+                                     f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:{pg['PGPORT']}/postgres"],
+                                    env=env, stdout=log, stderr=log)
+            try:
+                ready(url + "/actuator/health", node)
+                second = url + "/admin/v1"
+                call(second + "/identity", headers=local)
+                session = call(second + "/session?bootstrap=true", {}, bearer, raw=True)
+                rotated = {"Authorization": "Nexus " + json.load(session)["id"],
+                           "Cookie": session.headers["Set-Cookie"].split(";")[0]}
+                call(api + "/identity", headers=rotated, status=503)
+                call(second + "/identity", headers=rotated)
+                assert sql("select count(*) from console_session_proof where key_id='next'") == "1"
+            finally:
+                smoke.stop(node)
+        print("PASS cross-node session, rotation, missing-key denial and recovery", flush=True)
 
     def verify_pilot(base):
         api = base + "/admin/v1"
@@ -98,9 +153,31 @@ def main():
         assert 299 <= int(cookie.split("Max-Age=")[1].split(";")[0]) <= 300
         sid = json.load(session)["id"]
         local = {"Authorization": "Nexus " + sid, "Cookie": cookie.split(";")[0], "X-Nexus": "console"}
+        assert sql("select count(*) from console_session_proof where key_id='pilot' and octet_length(nonce)=12") == "1"
+        encrypted = bytes.fromhex(sql("select encode(ciphertext,'hex') from console_session_proof"))
+        assert tokens["business"]["access_token"].encode() not in encrypted
+        # 直接在隔离库模拟损坏的认证标签，拒绝后恢复原密文验证会话可继续使用。
+        flip = "update console_session_proof set ciphertext=set_byte(ciphertext,0,get_byte(ciphertext,0) # 1)"
+        sql(flip)
+        call(api + "/identity", headers=local, status=401)
+        sql(flip)
         call(api + "/projects/1/overview", headers=local, status=403)
         call(api + f"/projects/{project}/overview", headers=local)
         call(api + f"/projects/{project}/keys", {}, local, 403)
+        verify_rotation(api, local, bearer)
+        if graph:
+            runner = root / "runner"
+            with (run / "scope.log").open("x") as log:
+                subprocess.run(["java", "-cp", f"{runner}:{runner}/sdk.jar:{runner}/BOOT-INF/lib/*",
+                                "ai.nexus.ProjectScopeProbe", str(run / "server.properties"), str(project)],
+                               env=dict(PATH=os.environ["PATH"], HOME=os.environ["HOME"], JAVA_TOOL_OPTIONS=jvm,
+                                        PILOT_TENANT=tenant, PILOT_MEMBER=member, PILOT_SERVICE=service,
+                                        PILOT_OWNER=spec["users"]["external"]["id"],
+                                        PILOT_USER=tokens["business"]["access_token"]),
+                               stdout=log, stderr=subprocess.STDOUT, check=True, timeout=75)
+            # 中央撤权不应改写本地试点角色，本阶段只对照两边结果。
+            call(api + f"/projects/{project}/overview", headers=local)
+            print("PASS SDK scope plan, cross-tenant denial, central revoke and unchanged local decision", flush=True)
         print("PASS central identity, explicit binding, token purpose, audience, project, key denial, session TTL", flush=True)
         env = dict(JAVA_TOOL_OPTIONS=jvm, PATH=os.environ["PATH"], HOME=os.environ["HOME"], NEXUS_CONTROL_PORT=base.split(":")[-1])
         with (run / "edge.log").open("x") as log:
@@ -119,13 +196,18 @@ def main():
         command("LifecycleCli", "suspend-member", run / "lifecycle.properties", {
             "command.id": str(uuid.uuid4()), "target.id": member, "expected.version": 1, "reason": "pilot completed"})
         call(api + "/identity", headers=bearer, status=401)
+        call(api + "/identity", headers=local, status=401)
         smoke.stop(governance)
+        call(api + "/identity", headers=local, status=503)
+        sql("delete from console_session where subject is not null")
+        assert sql("select count(*) from console_session_proof") == "0"
         call(api + "/identity", headers=bearer, status=503)
         call(api + "/identity", headers=headers)
         print("PASS central suspension, governance outage and independent local login")
 
     try:
-        governance = smoke.start(jar, 18091, run / "server.log", config=run / "server.properties")
+        governance = smoke.start(jar, 18091, run / "server.log", config=run / "server.properties",
+                                 access=bool(graph), scope=bool(graph))
         # 健康端点就绪不代表签发方、JWKS、治理库及成员映射均已可用。
         # 先使用受控成员核对真实上下文，后续业务请求不做重试。
         context = call(settings["NEXUS_AUTH_URL"] + "/internal/governance/v1/context/resolve",
@@ -133,7 +215,7 @@ def main():
                                               "X-User-Access-Token": tokens["business"]["access_token"]})
         assert context["membership_id"] == member and context["tenant_id"] == tenant
         print("PASS governance context readiness", flush=True)
-        isolated(verify_pilot, settings)
+        isolated(verify_pilot, settings, database_ready=bind_database)
     finally:
         for process in smoke.PROCESSES:
             smoke.stop(process)

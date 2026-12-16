@@ -1,12 +1,12 @@
-# Ai-Infra 接入 auth-platform 详细设计与实施计划 V2
+# Ai-Infra 接入 auth-platform 详细设计与实施计划 V3
 
-2026-12-16 · 实施基线 · Ai-Infra 9bcb9f0 / auth-platform ebda21e
+2026-12-16 · 实施基线 · Ai-Infra 272eac2 / auth-platform 3b1151b
 
 ## 建议与边界
 
 先让一个试点租户的只读成员通过 Casdoor 登录，仍由 Ai-Infra 控制项目授权。再接入 auth-platform 的治理接口，对比两边判定。差异解释清楚、撤权和故障演练通过后，按租户和动作启用中央授权。首个可独立交付的成果是统一登录。只需要统一登录时可以停在第二阶段。
 
-本方案假设目标是控制台人类账号。推理 API Key、控制面内部服务令牌、推理请求计费与调度不接入交互登录。只在隔离实例实施试点，共享部署、用户、权限、密钥均不变。试点应用名 ai-infra、环境 local、首个动作 MONITOR 均为建议值。
+本方案假设目标是控制台人类账号。推理 API Key、控制面内部服务令牌、推理请求计费与调度不接入交互登录。只在隔离实例实施试点，共享部署、用户、权限、密钥均不变。试点应用名 ai-infra、环境 isolated、首个动作 MONITOR 均为建议值。
 
 ## 现状和接入前提
 
@@ -16,7 +16,7 @@
 | Enterprise.java 要求受众与客户端分离且校验 azp 或 client_id。平台登录手册描述的 Casdoor 受众为客户端 ID | 先验真实令牌。独立 Casdoor 校验配置，保留既有通用 OIDC 严格规则，禁止仅删除受众限制 |
 | 本机公开发现接口返回 http://localhost:8000 和 S256。Ai-Infra 明文仅允许 127.0.0.1。历史治理候选端口 18090 本次连接失败，治理验收容器已退出 | 不能原样填入现有配置。隔离环境优先统一 HTTPS 地址，确保浏览器、容器、发现文档和令牌 issuer 一致。不可只替换主机名 |
 | 平台治理验证器要求固定发行方、用途 tokenType=access-token 和实时 introspection。平台兼容性记录指出候选 v4.11.0 曾未拒绝不匹配的 redirect_uri | 先复核目标镜像与配置。未证明回调、用途和撤销负例通过前，保持隔离，不切换共享登录。历史结果不代表当前运行镜像 |
-| ConsoleSessions 只存会话校验信息。治理 SDK 需要独立服务凭据和用户访问令牌 | SSO 阶段保持现有会话。中央判权前单独设计令牌保管，不能把本地 login、sub 或 Nexus 会话当作上游令牌 |
+| 默认会话只存校验信息和身份元数据。治理 SDK 需要独立服务凭据和用户访问令牌 | SSO 阶段保持现有会话。隔离试点可开启加密保管和逐请求复核，不能把本地 login、sub 或 Nexus 会话当作上游令牌 |
 | Api.java 既有共用授权入口，也有直接读权限的工作区、心跳分支。TenantApi 独立处理成员写入 | 仅改菜单或单个拦截点无法覆盖全部操作。需要逐个盘点入口及旁路 |
 
 ## 目标分工
@@ -36,17 +36,21 @@
 1. auth-platform 为试点建立独立公开 PKCE 应用，登记精确回调和允许来源，关闭不需要的授权方式。核对签名算法、JWKS、issuer、aud、sub、exp、tokenType、组织、客户端声明及真实请求头大小。先用隔离账号完成正反例。
 2. Ai-Infra 保留 /admin/v1/sso、企业单点登录和 /admin/v1/session?bootstrap=true。优先复用现有通用模式。若令牌只支持同受众，增加显式 Casdoor 模式，固定发行方、应用、组织、令牌用途和有效期，并做服务端活性验证。无法可靠区分 ID Token 和 Access Token 时停止接入。模式和组织纳入 ConsoleSessions 的配置指纹。
 3. 新成员沿用“绑定企业新账号”。已有账号先生成只读映射清单，校验唯一性及原有项目、密钥和审计归属。存量绑定另做带版本校验和审计的管理操作，冲突拒绝，绑定后失效旧会话。现有 digest 查询会禁用已绑定账号的本地密码，因此保留单独的受控应急管理员，禁止自动恢复旧密码。
-4. 明确单点退出范围。当前退出只撤销本地会话。SSO 阶段上游停用对已建立会话可能延迟至令牌过期，试点建议短令牌并演练紧急本地撤权。要求下次请求立即生效的租户需先完成实时校验。
+4. 明确单点退出范围。当前退出只撤销本地会话。未开启复核时上游停用对已建立会话可能延迟至令牌过期，试点建议短令牌并演练紧急本地撤权。要求下次请求立即生效的租户需先完成实时校验。
 
 ### 二、中央判权
 
 优先复用 WMS 已采用的治理服务及 CentralAccessClient，固定 SDK 源码版本和 CI 构建来源。服务端接入 /internal/governance/v1/context/resolve、/access/navigation、/access/scope-plan、/access/check-resource（后面三项同属 /internal/governance/v1）。使用服务 Bearer 和 X-User-Access-Token，边缘丢弃浏览器伪造的内部头。客户端不访问治理内部接口，不直连 SpiceDB。
 
-跨请求令牌建议采用控制面专用加密保管。在现有共享 PostgreSQL 里以独立表保存按会话绑定的密文、密钥版本和最早失效时间。使用带认证的加密，密钥独立托管，绑定工作区、会话、主体与发行方。两个控制节点均能恢复，只有调用治理服务时短暂解密。退出、解绑、到期、撤销及会话淘汰同步清理，不存刷新令牌。先评审密钥轮换、数据库恢复和泄露影响。若不能批准保管，停留在 SSO，另评估平台签发短期委托凭证。不得以服务身份代替用户判权。
+隔离试点可显式开启会话复核。控制面在 PostgreSQL 的 console_session_proof 保管短期访问令牌及中央主体、成员和成员代际的 AES-256-GCM 密文。每次写入生成 12 字节随机 nonce，认证数据包含联合摘要、会话绑定值和密钥版本。绑定值覆盖工作区、主体、身份源配置和到期时间。V34 子表与会话同事务写入，以父表时间为准，到期立即拒绝，物理删除父记录时级联清理。不存刷新令牌。恢复备份后开放流量前清空恢复库会话。
+
+每次使用企业会话先验证本地绑定，再在事务外调用 context/resolve，逐项核对中央身份。无凭据记录、密文被修改、成员停用或代际变化返回 401。缺少对应版本的密钥、治理服务不可达或请求超限返回 503。不会使用上次允许结果。Edge 预检与 Control 请求可能分别调用治理服务，容量评估需计入两次调用。
+
+密钥由独立秘密管理系统注入。所有控制节点先配置旧、新两把密钥，确认都能读新版本后改为新、旧顺序。最后一个旧写入节点切换后至少等待 5 分钟，确认无未到期旧会话再移除旧版本。不要给不同密钥复用版本名。启停复核改变会话配置指纹，需重新登录。回退前撤销试点会话，统一切换所有节点，保留 V34 表。
 
 | Ai-Infra 动作 | 拟定中央能力 | 资源及约束 |
 |---|---|---|
-| MONITOR | project.monitor | 指定项目，先覆盖运行只读及列表 |
+| MONITOR | ai-infra.project.monitor | 指定项目，先覆盖运行只读及列表 |
 | BILLING | project.billing.read | 指定项目，聚合与导出同范围 |
 | WORKSPACE | project.workspace.use | 工作区及调试，仍检查预算与模型状态 |
 | KEYS | project.key.issue / project.key.revoke | 分开签发、撤销。校验本人所有权和时限 |
@@ -93,21 +97,22 @@
 | NEXUS_OIDC_ISSUER / CLIENT / AUDIENCE | 试点为 http://localhost:18090 和独立应用 ID，受众仅含该 ID。通用模式继续要求受众分离 |
 | NEXUS_AUTH_URL | 试点治理服务根地址 http://127.0.0.1:18091 |
 | NEXUS_AUTH_TENANT / NEXUS_AUTH_ORG | 中央租户 UUID 与 Casdoor 组织精确匹配，不从浏览器接收 |
-| NEXUS_AUTH_SERVICE_TOKEN | 独立服务凭据，环境注入。服务标识 ai-infra-control，应用 ai-infra，环境 isolated。仅绑定 context.resolve |
+| NEXUS_AUTH_SERVICE_TOKEN | 独立服务凭据，环境注入。服务标识 ai-infra-control，应用 ai-infra，环境 isolated。身份试点只绑定 context.resolve。范围验收另配置 access.check.callers、scope.check.callers 和 scope.owner.ai-infra=ai_infra_project |
+| NEXUS_AUTH_SESSION_KEYS | 仅 auth-platform-pilot 使用。未设置时维持 P1，设置后格式为版本名:Base64密钥，最多两组以英文逗号分隔。版本名为 1–32 位字母、数字、下划线或短横线，密钥解码为 32 字节，首组写入。空值、重复版本或格式错误阻止启动 |
 
 1. 浏览器只读 GET /admin/v1/sso。沿用现有 PKCE、state、nonce，回调路径为 /。首次 POST /admin/v1/session?bootstrap=true 使用用户 Bearer 及 X-Nexus 头。Edge 调 /admin/v1/identity 后原样转发，Control 独立认证。两个入口都不信任外部身份头。
 2. Control 向治理服务 POST /internal/governance/v1/context/resolve。Content-Type 为 application/json，Authorization 为服务 Bearer，X-User-Access-Token 为原始用户访问令牌。请求体仅含 tenant_id。验证 HTTP 200、HUMAN、tenant_id、application_id、environment、caller_service_id、principal_id、membership_id 和正数 membership_generation。连接和请求设截止时间，限制并行，禁重定向。身份无效 401，治理故障 503，未绑定拒绝。中央成员拒绝在登录处按身份不通过处理，登录成功后的本地项目拒绝保持 403。
-3. 身份以本地 enterprise_identity 的 issuer 和 sub 解析。沿用 FEDERATE 原子创建，不修改现有表。试点会话寿命取令牌剩余时长和 5 分钟较小值。每次请求按现有机制重查本地绑定及项目，旧会话不能续签。试点期间中央停用在新 Bearer 校验时立即生效，已签会话最迟 5 分钟后失效。要求实时撤权的业务不能启用此阶段。
+3. 身份以本地 enterprise_identity 的 issuer 和 sub 解析。沿用 FEDERATE 原子创建，不修改现有表。试点会话寿命取令牌剩余时长和 5 分钟较小值。每次请求按现有机制重查本地绑定及项目，旧会话不能续签。未配置密钥时中央停用在新 Bearer 校验时立即生效，已签会话最迟 5 分钟后失效。要求实时撤权的业务不能启用此阶段。
 4. 关闭试点恢复原设置并重启所有控制面，撤销试点会话和本地试点成员，核对无密钥。回退不改共享身份源。没有全量登录切换、自动开户、管理员授予或密码迁移。
 
 ### P2–P5 开发拆分
 
 | 交付单元 | 实现与数据契约 | 必须覆盖的失败路径 |
 |---|---|---|
-| P2a 会话凭据 | 新 Flyway 版本，按 SessionMapper 现有工作区和摘要联合键关联，一对一外键级联删除。列含密文、随机 nonce、密钥版本和过期时间。采用 AES-GCM，关联数据绑定会话与主体，密钥不落库。创建和清理进入现有会话事务 | 回档、跨工作区、旧密钥轮换、篡改、并发退出、节点切换、密钥不可用 |
+| P2a 会话凭据 | 新 Flyway 版本，按 SessionMapper 现有工作区和摘要联合键关联，一对一外键级联删除。列含密文、随机 nonce 和密钥版本，复用父表过期时间。采用 AES-GCM，关联数据绑定会话与主体，密钥不落库。创建和清理进入现有会话事务 | 回档、跨工作区、旧密钥轮换、篡改、并发退出、节点切换、密钥不可用 |
 | P2b 注册和发布 | 平台侧登记服务、目录、中央组织成员、能力、项目资源和策略。映射唯一键为环境、应用、本地租户、项目。资源 ID 由服务端根据映射生成。发布版本和撤销状态可查询 | 重复发布、跨租户重名、过期成员、投影未完成、资源误删 |
 | P3 只读对照 | Control 的项目权限入口、Api 中工作区相关直接判断、租户项目列表、监控页与导出建立逐项路由清单。requestId 关联本地动作、中央决定和耗时。按原因汇总差异，不记录主体为指标标签 | 本地拒绝中央允许、相反方向、空范围、超时、列表统计泄漏 |
-| P4 强制只读 | 使用 CentralAccessClient.scopePlan，按租户、动作、资源类型及策略有效期验证响应。仅支持已实现的指定项目范围，未知规则拒绝。本人可见导航由 GET /admin/v1/tenancy 的 permissions 反映。切换单位为服务端租户加动作 | 客户端伪造项目、直接深链、旧会话、Basic 旁路、两节点配置不一致、断网及恢复 |
+| P4 强制只读 | 使用 CentralAccessClient.requireScope，按租户、动作、资源类型及策略有效期验证响应。仅支持已实现的指定项目范围，未知规则拒绝。本人可见导航由 GET /admin/v1/tenancy 的 permissions 反映。切换单位为服务端租户加动作 | 客户端伪造项目、直接深链、旧会话、Basic 旁路、两节点配置不一致、断网及恢复 |
 | P5 写操作 | 先 WORKSPACE，再 RELEASE，最后 KEYS。撤销事件以租户、授权版本和主体去重，重复执行不得重发密钥。对账确认网关已应用目标版本，异常期间冻结相关操作 | 并发撤权、提交后响应丢失、重复投影、网关落后、密钥越期 |
 
 每阶段完成后核对 scripts/ci、隔离数据库与真实 HTTP 结果。真实浏览器验收需覆盖桌面和手机，退出后刷新不能恢复，失败提示可重试。正式域名、证书、组织、SDK 版本、密钥托管及生产发布独立审批。
@@ -119,17 +124,17 @@
 
 ## 隔离验收操作手册
 
-需要 JDK 21、Maven、Docker、Python 3、Chrome、控制台锁定依赖和包含 initdb、postgres 的本机 PostgreSQL 发行目录。两个仓库分别检出上述基线或本次实现提交。请从 Ai-Infra 根目录运行，先把 AUTH_PLATFORM_SOURCE 指向本机受信任的 auth-platform 检出目录。脚本将直接执行该检出的治理工具。
+需要 JDK 21、Maven、Docker、Python 3、Chrome、控制台锁定依赖和包含 initdb、postgres 和可从 PATH 调用的 psql 的本机 PostgreSQL 发行目录。两个仓库分别检出上述基线或本次实现提交。请从 Ai-Infra 根目录运行，先把 AUTH_PLATFORM_SOURCE 指向本机受信任的 auth-platform 检出目录。脚本将直接执行该检出的治理工具。
 
 ```bash
 export AUTH_PLATFORM_SOURCE=/path/to/auth-platform
 export NEXUS_TEST_PG_BIN=/path/to/postgresql/bin
-(cd "$AUTH_PLATFORM_SOURCE" && mvn -B -pl auth-platform-server -am -DskipTests package)
+(cd "$AUTH_PLATFORM_SOURCE" && mvn -B -pl auth-platform-server,auth-platform-sdk -am -DskipTests clean package)
 scripts/ci
-scripts/verify-auth-platform
+scripts/verify-auth-platform --scope
 ```
 
-- 回环端口 19468、18090、18091、19258 和 19259 需空闲。网络默认使用 10.227.213.0/28，冲突时用 NEXUS_PILOT_SUBNET 指定本机未使用的私有网段。脚本不会启动或复用共享治理管理台。
+- 治理数据库和图服务随机分配回环端口。回环端口 18090、18091、19258 和 19259 需空闲。网络默认使用 10.227.213.0/28，冲突时用 NEXUS_PILOT_SUBNET 指定本机未使用的私有网段。脚本不会启动或复用共享治理管理台。
 - 平台 CLI 创建独立主体及成员，测试在新的临时 Ai-Infra 库创建 lab 项目。只有显式绑定后才允许试点登录。依次验证应用、用途、只读授权、会话上限、浏览器登录、刷新、跨项目、撤权、中央停用、治理故障和本地登录。
 - 脚本成功仅代表隔离试点通过。独立登录升级验收仍按 auth-platform 的 CASDOOR_COMPATIBILITY_UPGRADE.md 执行，不能用 tokens 阶段代替完整 code-flow 结果。
 - 验收退出停止本次资源。若进程意外中断，先核对运行目录、容器及网络标签。临时目录含私密测试资料，不可上传、打包或加入 Git。
@@ -148,17 +153,26 @@ scripts/verify-auth-platform
 
 ## 中央试点的前置代码改动
 
-auth-platform 的 ScopeResourceBindings.supports 当前不接受 Ai-Infra 项目类型。仅发布目录会导致 SDK 拒绝响应。按以下顺序独立提交并验收。
+第 1 项已在 auth-platform 3b1151b 实现。第 2 项已通过临时目录和授权图验证。第 3–5 项为后续线上请求接入计划，当前控制面仍按本地项目授权。
 
 1. 在 auth-platform-protocol 的 ScopeDtos 增加 AI_INFRA_PROJECT_RESOURCE_TYPE，值为 ai_infra_project。ScopeResourceBindings.supports 显式登记，allows 只接受 SPECIFIED_RESOURCES，validFacts 拒绝门店、仓库或部门归属字段。ScopeResourceBindingsTest 遍历 Kind 验证全租户和未知类型均拒绝。同步验证服务端 Owner 白名单、目录发布、授权图投影和 SDK 序列化。
 2. 固定 app 为 ai-infra、环境为目标分区，中央 tenant UUID 由服务配置选择。资源键为本地租户代码、冒号和项目数字 ID，例如 lab:3。项目租户从 project 表取值。应用、环境和中央租户参与分区。同名不同租户不可互通。资源删除后禁止旧键重用。
-3. 在 Control 增加请求级判定组件，构造 CentralAccessDtos.Check(tenantId, expectedMembershipGeneration, requestId, capability, resourceType)，通过 CentralAccessClient.scopePlan 调用。主体用验证后的成员代际，requestId 每次独立生成。仅接受 SDK 验证后的当前版本和有效范围。不同授权之间取并集，同条授权的条件取交集，再与本地项目集合取交集。未知条件、缺漏字段和过期决定均拒绝。
+3. 在 Control 增加请求级判定组件，构造 CentralAccessDtos.Check(tenantId, expectedMembershipGeneration, requestId, capability, resourceType)，通过 CentralAccessClient.requireScope 调用。主体用验证后的成员代际，requestId 每次独立生成。仅接受 SDK 验证后的当前版本和有效范围。不同授权之间取并集，同条授权的条件取交集，再与本地项目集合取交集。未知条件、缺漏字段和过期决定均拒绝。
 4. MONITOR 首批覆盖 InsightsApi 的 GET /admin/v1/projects/{p}/overview、OpsApi 的 GET /admin/v1/projects/{p}/ops/live。本人入口同步覆盖 GET /admin/v1/tenancy 和会话 bootstrap。Workspace 的 pulse 与项目详情仍单独要求 WORKSPACE。原先隐含 MONITOR 的角色若两边动作不一致，先消除差异再切换。
 5. 每个租户和动作按 local → shadow → 双重校验 → 中央授权 切换，版本变更需记录操作者、旧值、新值、目录版本与时间。验证条件包括同一成员在项目 A 允许而 B 拒绝、跨租户同号项目拒绝、项目新增默认拒绝、全量拒绝时列表为空、撤权后旧会话下次读取即失败。灰度中任何未解释的权限扩大都停止推进。
 
-### Ai-Infra 隔离试点验收记录
+### P1 隔离试点验收记录
 
 - 真实平台 CLI 初始化独立组织、成员及服务，context/resolve 返回对应中央成员。未绑定主体、错误应用和 ID Token 被拒绝。绑定后仅可查看指定项目，跨项目访问与签发密钥均被拒绝。
 - Chrome 通过 Edge 完成 Casdoor 授权码和 PKCE 登录，桌面显示运行只读，390 像素宽刷新恢复。撤销本地授权后原会话不能访问项目。中央停用后原 Bearer 被拒绝。停止治理服务后新 Bearer 校验返回 503，本地管理员仍可登录。通用 Keycloak 同样完成浏览器回归。
 - 冷启动和高负载复跑出现过中央依赖不可用与 503，另有一次浏览器等待超时。隔离脚本增加真实成员就绪验证，治理侧只在测试环境将读取期限设为 2500 毫秒，限定测试 JVM 处理器数量并优先回环 IPv4。新环境从创建到自动清理完整通过。未确认间歇性异常根因，未证明高并发、双节点或长时间稳定性。
 - 上述验证不覆盖生产登录、实时中央撤销已签会话、中央项目授权或存量账号迁移。未通过的回调检查仍阻止共享切换。
+
+### P2 与 P3 首轮隔离对照记录
+
+- 固定 auth-platform 3b1151b。SDK 与服务端来自同一次干净构建。旧服务包可能仍嵌入不支持 ai_infra_project 的协议，启动时会拒绝 Owner 配置。遇到此情况检查构建来源，禁止放宽资源白名单。
+- scripts/verify-auth-platform 不带参数验证会话复核和浏览器闭环。加 --scope 后另起一次性内存 SpiceDB，加载平台 P3 schema，用 tests/ProjectScopeProbe.java 在专用库发布 ai-infra.project.monitor，创建只读角色与单项目授权，等待目录和策略投影就绪。仅测试进程使用平台治理运行时，Control 不直连授权图或治理库。
+- 两个 Control 进程共用独立 PostgreSQL。旧会话可跨节点读取，新写入使用新版本，旧节点缺少版本返回 503，另一节点仍可使用该会话。改变密文后拒绝访问。中央停用后原 Bearer 和会话均返回 401。断开治理服务后均返回 503，本地管理员仍可用。清除父会话后凭据记录为零。
+- 真实 SDK 的 requireScope 返回唯一指定项目，checkResource 对该项目允许，对异租户同号和未指定编号拒绝。中央撤权并完成投影后原令牌判定拒绝。本地 overview 仍允许，证明对照没有改写本地角色。中央成员停用与单个项目撤权是两种独立操作。
+- 验收中一次临时数据库准备失败，增加数据库可查询检查。部署前仍需进行备份恢复、并发撤销、长时间稳定性和容量验证。中央故障时需要认证的企业退出请求也可能失败，可由本地管理员撤销会话。P0 回调检查仍阻止共享切换。
+- 下一步将固定版本 SDK 接到 Control 的 MONITOR 只读请求，按租户和动作默认关闭对照。记录双方决定、超时、策略版本和耗时，按项目详情、列表和汇总分别验收。至少观察 24 小时并解释全部差异，未通过前保持本地判定。

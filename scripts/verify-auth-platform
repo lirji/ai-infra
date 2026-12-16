@@ -8,6 +8,8 @@ export AUTH_PLATFORM_SOURCE="$(cd "$AUTH_PLATFORM_SOURCE" && pwd)"
 export NEXUS_TEST_PG_BIN=${NEXUS_TEST_PG_BIN:-"$PWD/.local/private-pg/package/native/bin"}
 test -x "$NEXUS_TEST_PG_BIN/initdb"
 test -f "$AUTH_PLATFORM_SOURCE/deploy/governance-context-smoke.py"
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--scope" ) ]]; then exit 2; fi
+unset NEXUS_SCOPE_GRAPH
 mkdir -p .local
 root=$(mktemp -d "$PWD/.local/iam-XXXXXXXX")
 export NEXUS_PILOT_DIR="$root"
@@ -33,18 +35,56 @@ PY
     docker stop "$idp" >/dev/null && docker rm -v "$idp" >/dev/null
     docker volume rm "$idp-config" >/dev/null
   fi
+  if [[ -n "${scope_graph:-}" ]]; then docker stop "$scope_graph" >/dev/null && docker rm -v "$scope_graph" >/dev/null; fi
   if [[ -n "${pg:-}" ]]; then docker stop "$pg" >/dev/null && docker rm -v "$pg" >/dev/null; fi
   docker network rm "$name" >/dev/null
+  # 只清除 mktemp 专属目录中的测试令牌、密钥和解包依赖，保留脱敏运行日志。
+  python3 - "$root" <<'PY'
+from pathlib import Path
+import shutil, sys
+root=Path(sys.argv[1])
+for file in root.rglob("*"):
+    if file.is_file() and (file.name in {"password","app.conf","casdoor.json","tokens.json","token-probe.json","database.json",
+                                         "management-client.json","graph.env"} or file.suffix==".properties"):
+        file.unlink()
+if (root/"runner").is_dir():
+    shutil.rmtree(root/"runner")
+PY
 }
+pg=
+scope_graph=
 trap cleanup EXIT
+if [[ "${1:-}" == --scope ]]; then
+  # 使用独立内存图。数据库、服务与 SDK 必须来自同一受信任检出。
+  mkdir "$root/runner"
+  (cd "$root/runner" && jar xf "$AUTH_PLATFORM_SOURCE"/auth-platform-server/target/auth-platform-server-*.jar BOOT-INF/lib)
+  cp "$AUTH_PLATFORM_SOURCE"/auth-platform-sdk/target/auth-platform-sdk-*.jar "$root/runner/sdk.jar"
+  javac -proc:none -cp "$root/runner/sdk.jar:$root/runner/BOOT-INF/lib/*" -d "$root/runner" tests/ProjectScopeProbe.java
+  printf 'SPICEDB_GRPC_PRESHARED_KEY=%s\n' "$(openssl rand -hex 32)" > "$root/graph.env"
+  scope_graph=$(docker run -d --network "$name" --label "nexus.pilot=$name" --env-file "$root/graph.env" \
+    -p 127.0.0.1::8443 authzed/spicedb@sha256:aa96009a0477f8a759149823407d47ad16d1a74390bae3102b3b0b7143502764 \
+    serve --datastore-engine=memory --http-enabled --http-addr=:8443)
+  export NEXUS_SCOPE_GRAPH="$(docker port "$scope_graph" 8443/tcp)"
+  [[ "$NEXUS_SCOPE_GRAPH" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+fi
 openssl rand -hex 28 > "$root/password"
 pg=$(docker run -d --name "$name-pg" --network "$name" --label "nexus.pilot=$name" \
   --mount "type=bind,src=$root/password,dst=/run/pg-password,readonly" \
-  -e POSTGRES_PASSWORD_FILE=/run/pg-password -e POSTGRES_USER=postgres -p 127.0.0.1:19468:5432 postgres:16)
+  -e POSTGRES_PASSWORD_FILE=/run/pg-password -e POSTGRES_USER=postgres -p 127.0.0.1::5432 postgres:16)
+endpoint=$(docker port "$pg" 5432/tcp)
+[[ "$endpoint" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+export NEXUS_PILOT_DB_PORT="${BASH_REMATCH[1]}"
+# 初始化期间临时实例可能还没切换到正式监听，确认 TCP 和治理工具使用的本地连接均可查询。
+ready=false
 for i in {1..45}; do
-  docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break
+  if docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null &&
+     docker exec "$pg" psql -U postgres -d postgres -Atqc "select 1" | grep -qx 1; then
+    ready=true
+    break
+  fi
   sleep 1
 done
-python3 "$tools/governance-test-db.py" --directory "$root" --container "$name-pg" --port 19468
+if [[ "$ready" != true ]]; then echo "隔离 PostgreSQL 未就绪" >&2; exit 1; fi
+python3 "$tools/governance-test-db.py" --directory "$root" --container "$name-pg" --port "$NEXUS_PILOT_DB_PORT"
 python3 "$tools/governance-casdoor-isolation.py" --directory "$root" --postgres-container "$name-pg" --postgres-host "$name-pg" --network "$name"
 JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Djava.net.preferIPv4Stack=true" python3 tests/auth_platform.py

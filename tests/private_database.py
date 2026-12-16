@@ -3,7 +3,7 @@ from pathlib import Path
 import os,socket,secrets,tempfile,subprocess,time
 from budget import run
 
-def isolated(experiment,extra=None):
+def isolated(experiment,extra=None,*,database_ready=None):
     home=Path(os.environ["NEXUS_TEST_PG_BIN"]).resolve()
     with tempfile.TemporaryDirectory() as directory:
         password=secrets.token_urlsafe(28)
@@ -26,6 +26,7 @@ def isolated(experiment,extra=None):
                         with socket.create_connection(("127.0.0.1",port),timeout=1):break
                     except OSError:time.sleep(.1)
                 else:raise TimeoutError("数据库未就绪")
+                if database_ready:database_ready(port,password)
                 run(experiment,extra=extra,private=(port,password))
             finally:
                 service.terminate()

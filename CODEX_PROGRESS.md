@@ -1,5 +1,7 @@
 # Ai-Infra 进度
 
+2026-12-16｜[中央会话复核与项目对照](docs/AUTH_PLATFORM.md)。基线 272eac2，feat/auth-platform-scope，310b583 增加 V34 和可选会话复核。auth-platform 的 feat/ai-infra-scope 已合入 main 3b1151b。平台治理、真实投影、公共 API、scripts/ci 和 scripts/verify-auth-platform --scope 通过。双节点轮换、中央停用、断网拒绝、跨租户隔离和单项目撤权通过。对照仅在隔离脚本执行，项目权限仍由本地控制。下一步接入 MONITOR 请求对照和长稳观察。P0 回调负例仍未通过，未切共享或生产。
+
 2026-12-16｜[auth-platform 接入](docs/AUTH_PLATFORM.md)。从 9bcb9f0 开始，分支 feat/auth-platform-pilot。平台 ebda21e。隔离试点使用 .local/auth-pilot、nexus-auth-pilot 网络、独立 PostgreSQL 和 Casdoor。511621e 详细设计，04c0958 试点身份适配。scripts/ci、独立 auth-platform 验收脚本、Keycloak 回归通过。临时服务和网络已清理。试点默认关闭，保留原持续负载。Casdoor v4.11.0 兑换回调负例失败，治理曾间歇 503，禁止共享切换。后续先复验修复版本和稳定性，P2 需新增 ai_infra_project 资源协议及令牌保管。
 
 2026-12-16｜[持续优化与验收](docs/OPERATIONS_CLOSURE.md)。从 b0e41c2 和控制台 ec42c3c 在 feat/operations-closure 开始。保留原长稳进程和真实账务。先做心跳隔离、过载恢复，再做项目诊断、调度与费用、评测及外部验收。使用并发、缓存、容量、治理和追踪规范。未授权生产发布、扩大权限或新付费。 ecef2aa 心跳与公平调度，5b2eb5f 路由回放和容灾，2b2b3b5 控制台与持续压测（独立前端 7a97b1a），36e8e50 缓存与引擎对照。CI、隔离账务、登录、断网、30,447 次分段压测及两种宽度通过。保留原 soak，独立 24 小时压测 00:31:23 开始，核对 .local/closure-24h.log 与 .local/endurance.pid，不重复启动。六笔待核，外部条件见验收表。
