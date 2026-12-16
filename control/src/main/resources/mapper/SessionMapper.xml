@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.SessionMapper">
+  <select id="lockWorkspace" resultType="int" timeout="2">
+    select 1 from pg_advisory_xact_lock(26001,hashtext(#{workspace}))
+  </select>
+  <delete id="purge">
+    delete from console_session where workspace=#{workspace} and expires_at &lt;= now()
+  </delete>
+  <insert id="insert">
+    insert into console_session(workspace,fingerprint,login,subject,binding,expires_at)
+    select #{workspace},#{fingerprint},#{entry.login},#{entry.subject},#{entry.binding},#{entry.expires}
+    where (select count(*) from console_session where workspace=#{workspace}) &lt; 1024
+  </insert>
+  <select id="find" resultType="ai.nexus.SessionMapper$Entry" timeout="2">
+    select login,subject,binding,expires_at as expires from console_session
+    where workspace=#{workspace} and fingerprint=#{fingerprint} and expires_at &gt; now()
+  </select>
+  <delete id="revoke">
+    delete from console_session where workspace=#{workspace} and fingerprint=#{fingerprint}
+  </delete>
+</mapper>

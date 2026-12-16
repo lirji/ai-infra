@@ -6,7 +6,11 @@ import java.io.IOException;
 import java.security.*;
 import java.time.*;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.http.*;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.*;
@@ -25,13 +29,12 @@ public class ConsoleSessions {
     private static final Duration TTL=Duration.ofHours(8);
     private static final String PREFIX="nexus_sid_";
     private final SecureRandom random=new SecureRandom();
-    private final Map<String,Session> sessions=new ConcurrentHashMap<>();
+    private final SessionStore sessions;
     private final TenantMapper tenants;
     private final UserDetailsService users;
-    private record Session(String login, Instant expires, byte[] proof, String subject,
-                           byte[] version, List<GrantedAuthority> roles) {}
 
-    public ConsoleSessions(TenantMapper tenants,UserDetailsService users){
+    public ConsoleSessions(TenantMapper tenants,UserDetailsService users,SessionStore sessions){
+        this.sessions=sessions;
         this.tenants=tenants;
         this.users=users;
     }
@@ -66,20 +69,17 @@ public class ConsoleSessions {
         }
         Instant now=Instant.now(),expires=now.plus(TTL);
         String subject=null;
-        byte[] version=null;
         if(auth instanceof JwtAuthenticationToken jwt){
             subject=jwt.getToken().getSubject();
             if(jwt.getToken().getExpiresAt().isBefore(expires))expires=jwt.getToken().getExpiresAt();
-        }else{
-            version=hash(users.loadUserByUsername(auth.getName()).getPassword());
         }
-        String id=nonce(),secret=nonce();
-        var session=new Session(auth.getName(),expires,hash(secret),subject,version,List.copyOf(auth.getAuthorities()));
-        synchronized(sessions){
-            sessions.values().removeIf(s->!s.expires().isAfter(now));
-            if(sessions.size()>=1024)throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
-            sessions.put(id,session);
-        }
+        // 以秒为精度，防止数据库时间精度转换导致绑定校验失败。
+        expires=Instant.ofEpochSecond(expires.getEpochSecond());
+        if(!expires.isAfter(now))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        String id=nonce(),secret=nonce(),login=auth.getName();
+        String version=subject==null?users.loadUserByUsername(login).getPassword():enterpriseVersion();
+        var entry=new SessionMapper.Entry(login,subject,binding(secret,login,subject,expires,version),expires);
+        if(!sessions.create(hash(id+secret),entry))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
         cookie(req,res,id,secret,Duration.between(now,expires));
         return bootstrap?Map.of("id",id,"identity",identity):Map.of("id",id);
     }
@@ -88,20 +88,75 @@ public class ConsoleSessions {
     @DeleteMapping(value=PATH,headers="X-Nexus=console")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(HttpServletRequest req,HttpServletResponse res){
-        if(req.getAttribute(PATH) instanceof String id){
-            sessions.remove(id);
-            cookie(req,res,id,"",Duration.ZERO);
+        if(req.getAttribute(PATH) instanceof byte[] fingerprint){
+            sessions.revoke(fingerprint);
+            cookie(req,res,req.getHeader(HttpHeaders.AUTHORIZATION).substring(6),"",Duration.ZERO);
         }
     }
 
-    /** 密码变更、账号删除和企业解绑立即失效。项目权限仍由原接口逐次读取。 */
-    private boolean valid(Session session){
-        if(!session.expires().isAfter(Instant.now()))return false;
-        if(session.subject()!=null)
-            return session.login().equals(tenants.resolve(Enterprise.issuer(),session.subject()));
+    /** 企业身份配置变化后必须重新登录，避免跨签发方复用同名主体。 */
+    private static String enterpriseVersion(){
+        return Arrays.stream(new String[]{"ISSUER","CLIENT","AUDIENCE","GROUP","SCOPE"})
+                .map(key->System.getenv("NEXUS_OIDC_"+key)).map(value->value==null?"-":value.length()+":"+value)
+                .collect(java.util.stream.Collectors.joining());
+    }
+
+    /** 使用仅浏览器持有的随机值做密钥，持久化记录不含密码摘要或可直接重放的凭据。 */
+    private static byte[] binding(String secret,String login,String subject,Instant expires,String version){
         try{
-            return MessageDigest.isEqual(session.version(),hash(users.loadUserByUsername(session.login()).getPassword()));
-        }catch(UsernameNotFoundException missing){return false;}
+            var mac=Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret.getBytes(UTF_8),"HmacSHA256"));
+            for(String value:new String[]{System.getenv("NEXUS_WORKSPACE"),login,subject,expires.toString(),version}){
+                String part=value==null?"-":value.length()+":"+value;
+                mac.update(part.getBytes(UTF_8));
+            }
+            return mac.doFinal();
+        }catch(GeneralSecurityException e){throw new IllegalStateException(e);}
+    }
+
+    /** 角色来自当前账号，企业主体每次核对绑定。拒绝改密、删除、解绑和超期会话。 */
+    private Collection<? extends GrantedAuthority> roles(SessionMapper.Entry entry,String secret){
+        if(!entry.expires().isAfter(Instant.now()))return null;
+        String version;
+        Collection<? extends GrantedAuthority> authorities;
+        if(entry.subject()!=null){
+            if(!Enterprise.enabled()||!entry.login().equals(tenants.resolve(Enterprise.issuer(),entry.subject())))return null;
+            version=enterpriseVersion();
+            authorities=List.of(new SimpleGrantedAuthority("ROLE_MEMBER"));
+        }else{
+            try{
+                UserDetails user=users.loadUserByUsername(entry.login());
+                version=user.getPassword();
+                authorities=user.getAuthorities();
+            }catch(UsernameNotFoundException missing){return null;}
+        }
+        return MessageDigest.isEqual(entry.binding(),binding(secret,entry.login(),entry.subject(),entry.expires(),version))
+            ?authorities:null;
+    }
+
+    /** 存储暂不可用时不误判为会话过期，也不携带旧身份放行。 */
+    @ExceptionHandler({DataAccessException.class,TransactionException.class})
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public void unavailable(){}
+
+    private boolean authenticate(HttpServletRequest req,String id){
+        if(!id.matches("[a-f0-9]{48}")||req.getCookies()==null)return false;
+        for(Cookie cookie:req.getCookies()){
+            if(!cookie.getName().equals(PREFIX+id)||!cookie.getValue().matches("[a-f0-9]{48}"))continue;
+            byte[] fingerprint=hash(id+cookie.getValue());
+            var entry=sessions.find(fingerprint);
+            if(entry==null)return false;
+            var authorities=roles(entry,cookie.getValue());
+            if(authorities==null){
+                sessions.revoke(fingerprint);
+                return false;
+            }
+            req.setAttribute(PATH,fingerprint);
+            SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(entry.login(),null,authorities));
+            return true;
+        }
+        return false;
     }
 
     OncePerRequestFilter filter(){
@@ -110,22 +165,12 @@ public class ConsoleSessions {
                     FilterChain chain) throws IOException,ServletException {
                 String header=req.getHeader(HttpHeaders.AUTHORIZATION);
                 if(header!=null&&header.startsWith("Nexus ")){
-                    String id=header.substring(6);
-                    Session session=sessions.get(id);
-                    Cookie[] cookies=req.getCookies();
-                    if(session==null||cookies==null||Arrays.stream(cookies).noneMatch(c->
-                          c.getName().equals(PREFIX+id)&&MessageDigest.isEqual(session.proof(),hash(c.getValue())))){
-                        res.setStatus(401);
+                    try{
+                        if(!authenticate(req,header.substring(6))){res.setStatus(401);return;}
+                    }catch(DataAccessException|TransactionException failure){
+                        res.setStatus(503);
                         return;
                     }
-                    if(!valid(session)){
-                        sessions.remove(id,session);
-                        res.setStatus(401);
-                        return;
-                    }
-                    req.setAttribute(PATH,id);
-                    SecurityContextHolder.getContext().setAuthentication(
-                        UsernamePasswordAuthenticationToken.authenticated(session.login(),null,session.roles()));
                 }
                 chain.doFilter(req,res);
             }
