@@ -17,18 +17,18 @@ export const centers = [
   ["运行总览", ["/", "/cockpit", "/topology", "/reliability"]],
   ["模型中心", ["/models", "/releases", "/catalog", "/profiles"]],
   ["网关管理", ["/channels", "/fleet", "/nodes", "/tickets"]],
-  ["智能路由", ["/routing", "/simulate"]],
+  ["智能路由", ["/routing", "/simulate","/lab-routing"]],
   ["Prompt 中心", ["/templates", "/prompts", "/compare"]],
   ["推理管理", ["/queue", "/cache", "/lab"]],
   ["资源管理", ["/cluster", "/capacity", "/planner", "/tco"]],
   ["质量评测", ["/datasets", "/benchmark", "/eval", "/ranking", "/quality"]],
   [
     "成本中心",
-    ["/cost", "/finops", "/budgets", "/billing", "/forecast", "/savings"],
+    ["/cost", "/finops","/monthly", "/budgets", "/billing", "/forecast", "/savings"],
   ],
   ["安全中心", ["/security", "/risks", "/expiry"]],
   ["可观测中心", ["/health", "/usage", "/latency", "/trace"]],
-  ["运维中心", ["/patrol", "/incidents", "/diagnosis", "/drills", "/events"]],
+  ["运维中心", ["/patrol", "/incidents","/recovery", "/diagnosis", "/drills", "/events"]],
   ["开发者中心", ["/developer", "/chat", "/keys", "/sdk"]],
   ["系统管理", ["/settings", "/access", "/changes"]],
 ] as const;
@@ -48,6 +48,9 @@ export const evolutionTabs = [
   ["/sdk", "SDK 下载", Terminal],
 ] as const;
 export const studioTabs = [
+  ["/recovery", "恢复与审批", Layers],
+  ["/lab-routing", "路由实验室", GitCompare],
+  ["/monthly", "运营月报", Wallet],
   ["/patrol", "自动巡检", Activity],
   ["/releases", "发布管理", Layers],
   ["/capacity", "容量规划", ChartNoAxesCombined],
@@ -76,7 +79,9 @@ export function visible(
   live: boolean,
   issue: boolean,
   billing: boolean,
+  release=false,
 ) {
+  if(to==="/recovery")return platform||release;
   if (evolutionTabs.some((x) => x[0] === to)) return platform || to === "/sdk";
   if (studioTabs.some((x) => x[0] === to))
     return platform || to === "/developer";

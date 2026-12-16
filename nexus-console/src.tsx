@@ -62,7 +62,7 @@ type Route = Model & {
   stable: string | null;
   stable_id: string | null;
   automatic: boolean;
-  window?: {samples: number; failures: number};
+  window?: {samples: number; failures: number}; recovery?:{required:number;threshold:number};
 };
 type Credential = {
   id: string;
@@ -514,7 +514,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
         <button className="expandNav" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?"收起":"全部功能"}</button>
         <nav className={expanded?"expanded":""}>
           {centers.map(([group,paths])=>{
-            const entries=paths.flatMap(url=>tabs.filter(([to])=>to===url&&visible(to,platform,data.live,canIssue,allowed("/billing"))))
+            const entries=paths.flatMap(url=>tabs.filter(([to])=>to===url&&visible(to,platform,data.live,canIssue,allowed("/billing"),canRelease)))
             return entries.length?<React.Fragment key={group}>
               <span className="navGroup">{group}</span>
               {entries.map(([to,label,Icon])=><NavLink key={to} to={to}><Icon size={18}/>{label}</NavLink>)}
@@ -577,10 +577,10 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
           {q.isError && (
             <Alert message="更新失败，正在显示上次结果" type="warning" />
           )}
-          {evolutionTabs.some(t=>t[0]===path)&&(visible(path,platform,data.live,canIssue,allowed("/billing"))?
+          {evolutionTabs.some(t=>t[0]===path)&&(visible(path,platform,data.live,canIssue,allowed("/billing"),canRelease)?
             <React.Suspense fallback={<Spin/>}><Evolution key={base+path} path={path} base={base} auth={auth} live={data.live}/></React.Suspense>:
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
-          {studioTabs.some(t=>t[0]===path)&&(visible(path,platform,data.live,canIssue,allowed("/billing"))?
+          {studioTabs.some(t=>t[0]===path)&&(visible(path,platform,data.live,canIssue,allowed("/billing"),canRelease)?
             <React.Suspense fallback={<Spin/>}><Studio key={base+path} path={path} base={base} auth={auth} project={data}/></React.Suspense>:
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
           {data.live && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}><Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/></React.Suspense>}
@@ -660,7 +660,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
                   message={active.model + " · 灰度 " + active.percent + "%"}
                   description={<>
                     <div>稳定版本 v{active.baseline} · {active.stable} 占 {100-active.percent}% 密钥桶。</div>
-                    <p>候选样本 {active.window?.samples ?? 0} / 5，失败 {active.window?.failures ?? 0} 次。最近 5 次有效结果中失败达到 3 次时自动回退。</p>
+                    <p>候选样本 {active.window?.samples ?? 0} / {active.recovery?.required??5}，失败 {active.window?.failures ?? 0} 次。失败达到 {active.recovery?.threshold??3} 次时自动回退。</p>
                     <Popconfirm title="将候选模型全量发布？" onConfirm={() => change("/revisions", {deployment:active.id,expected:active.revision,idem:crypto.randomUUID()})}>
                       <Button disabled={busy || !rolloutEnabled || !synced} type="primary">全量发布</Button>
                     </Popconfirm>{" "}
@@ -686,7 +686,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
                         options={[5,10,25,50,75].map(value=>({value,label:value+"%"}))}/>
                     </Form.Item>
                   </Form>
-                  <p>最近 5 条成功或失败结果中有 3 条失败会自动回退。不会自动扩量。</p>
+                  <p>按项目已批准的恢复策略自动回退，不会自动扩量。</p>
                   {active.revision!==rollout.revision && <Alert type="warning" message="版本已变化，请重新选择。"/>}
                 </Modal>}
                 <p>

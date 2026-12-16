@@ -19,6 +19,7 @@ try {
     for (const key of [
       "profiles",
       "cockpit",
+      "recovery","monthly","lab-routing",
       "patrol", "capacity", "releases", "settings",
       "topology",
       "diagnosis",
@@ -61,7 +62,7 @@ try {
             .waitFor();
       } else {
         const panel = page.locator(
-          ["patrol","capacity","releases","settings","developer","cockpit","topology","diagnosis"].includes(key)
+          ["recovery","monthly","lab-routing","patrol","capacity","releases","settings","developer","cockpit","topology","diagnosis"].includes(key)
             ? `[data-studio="/${key}"]`
             : '[data-evolution="/' + key + '"]',
         );
@@ -93,6 +94,32 @@ try {
             const next=await select.selectOption({index:1});
             await panel.getByText("对照 v"+next[0]+" ·",{exact:false}).waitFor();
           }
+        }
+        if(key==="recovery"){
+          const sequence=panel.getByLabel("演练结果序列");
+          await sequence.fill("1".repeat(20));
+          await panel.getByText(/达到回退条件/).waitFor();
+          await sequence.fill("0".repeat(20));
+          await panel.getByText(/保持当前灰度/).waitFor();
+          assert(await panel.getByText("发起审批").isDisabled());
+        }
+        if(key==="monthly"){
+          const selector=panel.getByLabel("费用分组");
+          for(const value of ["key","client","owner","model"])await selector.selectOption(value);
+          const download=page.waitForEvent("download");
+          await panel.getByText("导出月报").click();
+          const report=await download;
+          assert(report.suggestedFilename().startsWith("operations-"));
+          await report.delete();
+          await panel.getByLabel("报表月份").selectOption({index:1});
+          await panel.getByText("自动对账 · 生成与嵌入").waitFor();
+        }
+        if(key==="lab-routing"){
+          await panel.getByLabel("模拟质量差").press("ArrowRight");
+          await panel.getByText(/允许质量差 3/).waitFor();
+          await panel.getByLabel("本地检查提示词").fill("示例\n示例");
+          await panel.getByText(/重复行约 2/).waitFor();
+          await panel.getByText("清空正文").click();
         }
         if(key==="settings"){
           assert.equal(await panel.getByText("管理配置 →").count(),5);
@@ -143,10 +170,22 @@ try {
           const next = page.waitForResponse(r=>r.url().endsWith("/governance/cockpit") && r.ok());
           await panel.getByText("刷新业务数据").click();
           await next;
+          await panel.getByLabel("排行排序").selectOption("p95");
+          const playback=panel.getByLabel("回放时间");
+          if(await playback.count())await playback.press("Home");
+          await panel.getByText("自定义驾驶舱").click();
+          await panel.getByRole("checkbox",{name:"近期请求"}).uncheck();
+          assert.equal(await panel.getByText(/当前项目 · 最近请求/).count(),0);
+          await panel.getByText("恢复默认布局").click();
+          await panel.getByText("自定义驾驶舱").click();
+          await panel.getByLabel("大屏轮播").selectOption("10");
+          await panel.getByText(/下一屏/).click();
+          await panel.getByText(/实时调用拓扑/).waitFor();
+          await panel.getByLabel("大屏轮播").selectOption("0");
         }
         if (key === "diagnosis") {
           await panel.getByText("当前项目 · 故障线索").waitFor();
-          const first = panel.locator("details").first();
+          const first = panel.locator(".evidence details").first();
           if (await first.count()) {
             await first.locator("summary").click();
             await first.getByText(/请求编号/).waitFor();

@@ -1,3 +1,4 @@
+import {ForecastRisk,Board,Deck,Replay,Daily,CostReport,Recovery,RoutingLab,Signals} from "./Suite";
 import { Operations, Requests } from "./ConsoleOps";
 import { Patrol, Releases, Settings, CapacityPlan } from "./Management";
 import { LiveAlerts } from "./VitalSigns";
@@ -940,6 +941,7 @@ function Drills({ data }: { data: Row }) {
   );
 }
 const sources: Record<string, string> = {
+  "/recovery": "/suite/recovery",
   "/patrol": "/patrol",
   "/releases": "/governance/releases",
   "/capacity": "/governance/capacity",
@@ -983,7 +985,7 @@ export default function Studio({
       attempt < 1 &&
       axios.isAxiosError(error) &&
       (!error.response || error.response.status >= 500),
-    refetchInterval: ["/patrol","/releases","/settings","/capacity"].includes(path) ? 30000 : ["/topology", "/queue", "/cockpit"].includes(path) ? 10000 : false,
+    refetchInterval: ["/recovery","/patrol","/releases","/settings","/capacity"].includes(path) ? 30000 : ["/topology", "/queue", "/cockpit"].includes(path) ? 10000 : false,
     queryFn: async ({ signal }) =>
       (await axios.get(base + source, { headers, signal, timeout: 10000 }))
         .data,
@@ -1014,6 +1016,8 @@ export default function Studio({
   };
   const d = q.data;
   function content() {
+    if(path==="/monthly")return <CostReport base={base} auth={auth}/>;
+    if(path==="/lab-routing")return <RoutingLab base={base} auth={auth}/>;
     if (path === "/planner") return <Planner />;
     if (path === "/developer") return <Developer project={project} />;
     if (q.isError)
@@ -1026,18 +1030,21 @@ export default function Studio({
       );
     if (!d) return <Spin />;
     switch (path) {
-      case "/patrol": return <Patrol data={d} base={base} auth={auth} download={()=>exportReport([d],"patrol")}/>;
+      case "/recovery":return <Recovery key={d.plan.version} data={d} base={base} auth={auth}/>;
+      case "/patrol": return <><Patrol data={d} base={base} auth={auth} download={()=>exportReport([d],"patrol")}/><Daily base={base} auth={auth}/></>;
       case "/settings": return <><Settings data={d}/><Operations key={base} base={base} auth={auth} data={d}/></>;
       case "/releases": return <Releases data={d}/>;
-      case "/capacity": return <CapacityPlan data={d}/>;
+      case "/capacity": return <><CapacityPlan data={d}/><ForecastRisk base={base} auth={auth}/></>;
       case "/cockpit":
         return <>
           <Cockpit data={d} refresh={() => q.refetch()} loading={q.isFetching}/>
           <CockpitScore base={base}/>
           <LiveAlerts base={base} auth={auth}/>
-          <TrendsPanel base={base} auth={auth}/>
-          <Requests base={base} auth={auth}/>
-          <RuntimeHealth base={base} auth={auth} detail={false} />
+          <Deck base={base} panels={[
+            <TrendsPanel base={base} auth={auth}/>,<Board base={base} auth={auth}/>,
+            <Replay base={base} auth={auth}/>,<Requests base={base} auth={auth}/>,
+            <RuntimeHealth base={base} auth={auth} detail={false}/>
+          ]}/>
         </>;
       case "/topology":
         return <><Topology data={d} /><RuntimeHealth base={base} auth={auth} detail={false} /></>;
@@ -1129,7 +1136,7 @@ export default function Studio({
       case "/diagnosis":
         return (
           <>
-            {d.evidence && <Diagnosis rows={d.evidence} />}
+            {d.evidence && <><Signals rows={d.evidence}/><Diagnosis rows={d.evidence} /></>}
             <RuntimeHealth base={base} auth={auth} detail />
             <section>
               <div className="line">
