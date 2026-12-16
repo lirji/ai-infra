@@ -633,3 +633,11 @@ function Rules({
     </details>
   );
 }
+
+export function ProjectSelector({select,...props}:React.ComponentProps<typeof TenantPanel>&{select:(id:number)=>void}){
+  return <>
+    <Select aria-label="切换项目" value={props.scope.id} style={{width:185}} onChange={select}
+      options={props.identity.projects.filter(x=>x.enabled).map(x=>({value:x.id,label:x.title+" / "+x.name+" · #"+x.id}))}/>
+    <TenantPanel {...props}/>
+  </>
+}

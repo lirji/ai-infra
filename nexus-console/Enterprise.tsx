@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Alert } from "antd";
 import axios from "axios";
-import { OidcClient, WebStorageStateStore } from "oidc-client-ts";
+import type { OidcClient } from "oidc-client-ts";
 
 export function Enterprise({
   accept,
@@ -24,6 +24,7 @@ export function Enterprise({
           if (callback) fail(true);
           return;
         }
+        const {OidcClient, WebStorageStateStore}=await import("oidc-client-ts");
         const c = new OidcClient({
           authority: data.issuer,
           client_id: data.client,

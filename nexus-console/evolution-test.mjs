@@ -24,6 +24,13 @@ try {
       "http://127.0.0.1:" + server.httpServer.address().port + "/#/profiles",
     );
     await page.locator("input[type=password]").fill(process.env.ADMIN_PASSWORD);
+    const scripts=()=>page.evaluate(()=>performance.getEntriesByType("resource")
+      .filter(r=>new URL(r.name).pathname.endsWith(".js")).map(r=>[new URL(r.name).pathname,r.decodedBodySize]));
+    const login=await scripts();
+    assert(!login.some(([path])=>/\/(Chat|Workspace|Table|oidc-client-ts)-/.test(path)));
+    const bytes=login.reduce((n,[,size])=>n+size,0);
+    assert(bytes>0 && bytes<900000, "登录页 JS 加载超出预算 "+bytes);
+    console.log(width,"login JS",bytes);
     await page.locator("button[type=submit]").click();
     for (const key of [
       "profiles",
@@ -81,6 +88,10 @@ try {
       );
       console.log(width, key);
     }
+    assert(!(await scripts()).some(([path])=>path.includes("/Chat-")));
+    await page.locator('nav a[href="#/chat"]').click();
+    await page.getByPlaceholder("项目密钥 nx_…").waitFor();
+    assert((await scripts()).some(([path])=>path.includes("/Chat-")));
     assert.deepEqual(errors, []);
     await page.close();
   }
