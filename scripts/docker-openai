@@ -1,0 +1,40 @@
+#!/bin/bash
+# 本机 Docker 独立实例。初次导入必须显式指定 seed，已有数据库拒绝覆盖。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+compose(){ docker compose -f deploy/docker/compose.yaml "$@"; }
+case ${1:-status} in
+ build) bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
+ verify) . scripts/env.sh; python3 tests/docker_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
+ status) compose ps;exit;;
+ stop) compose stop;exit;;
+ seed|up) ;;
+ *) echo 'scripts/docker-openai build | seed | up | verify | status | stop';exit 2;;
+esac
+. scripts/env.sh
+test -f .local/openai-profile
+test -n "${OPENAI_API_KEY:-}" || { echo "需要 OpenAI 运行凭据";exit 1; }
+python3 deploy/docker/settings.py
+compose up -d --wait --wait-timeout 150 pod db vectors
+sql(){ compose exec -T "$1" psql -U nexus -d "$2" -XAtq -v ON_ERROR_STOP=1 -c "$3"; }
+idle="select (select count(*) from api_key where not revoked and expires>now())+(select count(*) from quality_job where state in ('queued','running'))+(select count(*) from batch_cipher where waiting>0 or worker is not null)"
+if [[ $1 == seed ]];then
+  [[ $(docker compose exec -T db psql -U nexus -XAtq -c "$idle") == 0 ]] || { echo "源工作区有活动任务或密钥，停止复制";exit 1; }
+  for service in db vectors;do
+    name=nexus
+    if [[ $service == vectors ]];then name=nexus_vectors;fi
+    [[ $(sql "$service" "$name" "select count(*) from pg_tables where schemaname='public'") == 0 ]] || { echo "$name 已有数据，拒绝覆盖";exit 1; }
+  done
+  for service in db vectors;do
+    name=nexus
+    if [[ $service == vectors ]];then name=nexus_vectors;fi
+    docker compose exec -T "$service" pg_dump -U nexus -d "$name" -Fc --no-owner --no-acl |
+      compose exec -T "$service" pg_restore -U nexus -d "$name" --no-owner --no-acl --single-transaction --exit-on-error
+  done
+  [[ $(sql db nexus "$idle") == 0 ]] || exit 1
+  echo '已完成独立快照。'
+  exit
+fi
+[[ $(sql db nexus "select d.provider from project p join route_revision r on r.project=p.id and r.revision=p.revision join deployment d on d.id=r.deployment where p.id=1") == openai ]] || exit 1
+printf '%s' "$OPENAI_API_KEY" | compose exec -T pod sh -ec 'umask 077;cat >/keys/new;test -s /keys/new;chown 10001 /keys/new;mv /keys/new /keys/openai'
+compose up -d --wait --wait-timeout 240

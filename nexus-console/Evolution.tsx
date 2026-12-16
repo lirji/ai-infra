@@ -1,3 +1,4 @@
+import { localEndpoint } from "./endpoints";
 import { useState } from "react";
 import {
   App,
@@ -222,7 +223,7 @@ def chat(text, request_key):
     headers = {"Authorization":"Bearer "+os.environ["NEXUS_KEY"],
                "Content-Type":"application/json","Idempotency-Key":request_key,
                "X-Expected-Project":os.environ["NEXUS_PROJECT"]}
-    req = urllib.request.Request("http://127.0.0.1:19120/v1/chat/completions",
+    req = urllib.request.Request("${localEndpoint("20")}/v1/chat/completions",
                                  json.dumps(body).encode(), headers)
     with urllib.request.urlopen(req,timeout=35) as res:
         return res.headers.get("X-Request-Id"), json.load(res)
@@ -231,7 +232,7 @@ def status(request_key):
     headers = {"Authorization":"Bearer "+os.environ["NEXUS_KEY"],
                "X-Expected-Project":os.environ["NEXUS_PROJECT"],
                "Idempotency-Key":request_key}
-    req = urllib.request.Request("http://127.0.0.1:19120/v1/requests/by-key",headers=headers)
+    req = urllib.request.Request("${localEndpoint("20")}/v1/requests/by-key",headers=headers)
     with urllib.request.urlopen(req,timeout=10) as res:
         return json.load(res)
 `;

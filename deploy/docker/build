@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+d=.local/docker-build
+mkdir -p "$d"/{java,go,web}
+if [[ -x .local/go/bin/go ]]; then export PATH="$PWD/.local/go/bin:$PATH";fi
+JAVA_TOOL_OPTIONS=-XX:ActiveProcessorCount=2 mvn -B -q package
+cp control/target/control-1.0-SNAPSHOT.jar "$d/java/control.jar"
+cp edge/target/edge-1.0-SNAPSHOT.jar "$d/java/edge.jar"
+cp deploy/docker/start.sh "$d/java"
+docker build --network=none -f deploy/docker/Java.Dockerfile -t nexus-local/java:current "$d/java"
+arch=$(docker version -f '{{.Server.Arch}}')
+(cd gateway; GOOS=linux GOARCH="$arch" CGO_ENABLED=0 GOMAXPROCS=3 go build -trimpath -o ../"$d/go/gateway" .)
+cp deploy/docker/start.sh "$d/go"
+docker build --network=none -f deploy/docker/Gateway.Dockerfile -t nexus-local/gateway:current "$d/go"
+(cd nexus-console; test -x node_modules/.bin/vite || npm ci; npm test; VITE_NEXUS_DOCKER=1 node_modules/.bin/vite build --outDir ../"$d/web/site" --emptyOutDir)
+cp deploy/docker/nginx.conf "$d/web/"
+docker build --network=none -f deploy/docker/Web.Dockerfile -t nexus-local/web:current "$d/web"

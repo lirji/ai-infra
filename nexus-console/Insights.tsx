@@ -1,3 +1,4 @@
+import { localEndpoint } from "./endpoints";
 import { useState } from "react";
 import { Alert, App, Button, Empty, Segmented, Select, Spin, Table, Tag } from "antd";
 import { useQuery } from "@tanstack/react-query";
@@ -120,9 +121,9 @@ function Health({data,base,auth}:{data:Data;base:string;auth:string}){
       <div className={css.links}>
         <a href="#/usage">请求记录 →</a>
         {data.admin && <>
-          <a target="_blank" rel="noreferrer" href="http://127.0.0.1:19105/alerts">Prometheus 告警 ↗</a>
-          <a target="_blank" rel="noreferrer" href="http://127.0.0.1:19106/d/nexus">Grafana 看板 ↗</a>
-          <a target="_blank" rel="noreferrer" href="http://127.0.0.1:19115/">Jaeger 链路 ↗</a>
+          <a target="_blank" rel="noreferrer" href={localEndpoint("05")+"/alerts"}>Prometheus 告警 ↗</a>
+          <a target="_blank" rel="noreferrer" href={localEndpoint("06")+"/d/nexus"}>Grafana 看板 ↗</a>
+          <a target="_blank" rel="noreferrer" href={localEndpoint("15")+"/"}>Jaeger 链路 ↗</a>
         </>}
       </div>
     </section>

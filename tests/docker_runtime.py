@@ -1,0 +1,44 @@
+"""只读验证 Docker 入口、监控、项目隔离与用量，不发起模型生成。"""
+import base64,os,statistics,time,urllib.parse
+import check
+check.admin="http://127.0.0.1:19204/admin/v1/projects/"
+def admin(path=""):
+    return check.manage(path,p=1,user="admin")
+def prom(path):
+    return check.call("http://127.0.0.1:19205/api/v1/"+path)["data"]
+def verify():
+    project=admin()
+    assert project["live"] and project["enabled"]=="openai" and project["history"][0]["provider"]=="openai"
+    assert project["policy"]["version"]==project["policy"]["ack"]
+    print("OpenAI",project["history"][0]["model"],"policy",project["policy"]["version"])
+    check.manage("/governance/profiles",p=1,status=403)
+    assert check.call("http://127.0.0.1:19220/ready")==2
+    check.call("http://127.0.0.1:19220/v1/models",status=401)
+    check.call("http://127.0.0.1:19220/internal/v1/snapshots/current",status=404,raw=True)
+    targets=prom("targets")["activeTargets"]
+    assert len(targets)==5 and all(x["health"]=="up" for x in targets)
+    names={r["name"] for g in prom("rules")["groups"] for r in g["rules"] if r["health"]=="ok"}
+    assert {"NexusEventRelayStalled","NexusControlPoolPressure"}<=names
+    for metric in ["nexus_workers_online","nexus_policy","nexus_pending","nexus_relay_oldest_seconds","nexus_healthy_gateways"]:
+        v=[float(x["value"][1]) for x in prom("query?query="+metric)["result"]]
+        print(metric,v)
+        assert v
+        if metric=="nexus_workers_online":assert v==[2,2]
+        if metric=="nexus_policy":assert v==[project["policy"]["version"]]*2
+        if metric=="nexus_healthy_gateways":assert v==[2]
+    auth={"Authorization":"Basic "+base64.b64encode(("admin:"+os.environ["GRAFANA_PASSWORD"]).encode()).decode()}
+    base="http://127.0.0.1:19206/api/"
+    panels=check.call(base+"dashboards/uid/nexus",headers=auth)["dashboard"]["panels"]
+    for panel in panels:
+        expr=urllib.parse.quote_plus(panel["targets"][0]["expr"])
+        assert check.call(base+"datasources/proxy/uid/nexus/api/v1/query?query="+expr,headers=auth)["data"]["result"],panel["title"]
+    print("Prometheus",len(targets),"Grafana",len(panels),"Jaeger",check.call("http://127.0.0.1:19215/api/services")["data"])
+    for path in ("","/governance/profiles","/governance/trace/search","/governance/daily","/governance/quality","/governance/savings","/ops/incidents"):
+        admin(path)
+        times=[]
+        for _ in range(7):
+            start=time.perf_counter()
+            admin(path)
+            times.append(round((time.perf_counter()-start)*1000))
+        print(path or "workspace","median_ms",statistics.median(times),"max_ms",max(times),flush=True)
+if __name__=="__main__":verify()

@@ -1,0 +1,203 @@
+name: nexus-openai
+x-app: &app
+  network_mode: service:pod
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    options: {max-size: 10m, max-file: "3"}
+x-java: &java
+  <<: *app
+  image: nexus-local/java:current
+  mem_limit: 640m
+x-gateway: &gateway
+  <<: *app
+  image: nexus-local/gateway:current
+  depends_on:
+    control: {condition: service_healthy}
+    vectors: {condition: service_healthy}
+  entrypoint: ["/bin/sh","-ec"]
+  command:
+    - 'until test -s /keys/openai; do sleep 2; done; export OPENAI_API_KEY="$$(cat /keys/openai)"; exec /start /gateway'
+  secrets: [{source: gateway, target: settings}]
+  mem_limit: 384m
+  stop_grace_period: 45s
+x-worker: &worker
+  <<: *app
+  image: nexus-local/gateway:current
+  secrets: [{source: worker, target: settings}]
+  depends_on: [ingress]
+  mem_limit: 128m
+  healthcheck:
+    test: ["CMD-SHELL","kill -0 1 && wget -qO- http://127.0.0.1:19120/ready | grep -q '[12]'"]
+    interval: 15s
+    retries: 5
+    start_period: 60s
+services:
+  # 各进程共享同一网络空间，只向本机公开控制台、推理入口和监控。
+  pod:
+    image: nginx:1.27-alpine
+    entrypoint: ["sleep","2147483647"]
+    restart: unless-stopped
+    volumes: ["keys:/keys"]
+    ports:
+      - "127.0.0.1:19204:8080"
+      - "127.0.0.1:19220:8081"
+      - "127.0.0.1:19205:19105"
+      - "127.0.0.1:19206:3000"
+      - "127.0.0.1:19215:16686"
+  db:
+    <<: *app
+    image: postgres:16-alpine
+    environment: {POSTGRES_DB: nexus, POSTGRES_USER: nexus, POSTGRES_PASSWORD_FILE: /run/secrets/db, PGPORT: "19432"}
+    secrets: [db]
+    command: ["postgres","-c","listen_addresses=127.0.0.1","-p","19432"]
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -p 19432 -U nexus -d nexus"]
+      interval: 5s
+      retries: 24
+  vectors:
+    <<: *app
+    image: pgvector/pgvector:pg16
+    environment: {POSTGRES_DB: nexus_vectors, POSTGRES_USER: nexus, POSTGRES_PASSWORD_FILE: /run/secrets/db, PGPORT: "19433"}
+    secrets: [db]
+    command: ["postgres","-c","listen_addresses=127.0.0.1","-p","19433"]
+    volumes: ["vectors:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -p 19433 -U nexus -d nexus_vectors"]
+      interval: 5s
+      retries: 24
+  redis:
+    <<: *app
+    image: redis:7-alpine
+    secrets: [redis]
+    command: ["redis-server","/run/secrets/redis"]
+    mem_limit: 160m
+  control:
+    <<: *java
+    command: ["-Xmx256m","-jar","control.jar"]
+    secrets: [{source: control, target: settings}]
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","curl","-fs","http://127.0.0.1:19101/actuator/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  edge:
+    <<: *java
+    command: ["-Xmx192m","-jar","edge.jar"]
+    healthcheck:
+      test: ["CMD","curl","-fs","http://127.0.0.1:19100/actuator/health"]
+      interval: 10s
+      retries: 12
+  gateway:
+    <<: *gateway
+    volumes: ["keys:/keys:ro","dispatch:/app/.local/events"]
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:19102/ready"]
+      interval: 10s
+      retries: 12
+  peer:
+    <<: *gateway
+    environment: {NEXUS_SECONDARY: "1"}
+    volumes: ["keys:/keys:ro","secondary:/app/.local/secondary"]
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:19109/ready"]
+      interval: 10s
+      retries: 12
+  ingress:
+    <<: *app
+    image: nexus-local/gateway:current
+    command: [ingress]
+    healthcheck:
+      test: ["CMD-SHELL","wget -qO- http://127.0.0.1:19120/ready | grep -qx 2"]
+      interval: 10s
+      retries: 12
+  worker1:
+    <<: *worker
+    command: [worker,node-1]
+  worker2:
+    <<: *worker
+    command: [worker,node-2]
+  web:
+    <<: *app
+    image: nexus-local/web:current
+    healthcheck:
+      test: ["CMD","wget","-qO","/dev/null","http://127.0.0.1:8080/"]
+      interval: 15s
+  quality:
+    <<: *app
+    image: nexus-local/jobs:current
+    command: [tests/quality_gate.py,--watch]
+    healthcheck:
+      test: ["CMD-SHELL","kill -0 1 && test -r tests/quality_gate.py && python3 -c 'import socket; socket.create_connection((\"127.0.0.1\",19432),3).close()'"]
+      interval: 30s
+      retries: 3
+    secrets: [{source: quality, target: settings}]
+    depends_on:
+      ingress: {condition: service_healthy}
+      edge: {condition: service_healthy}
+  billing:
+    <<: *app
+    image: nexus-local/jobs:current
+    command: [scripts/billing.py,--watch]
+    healthcheck:
+      test: ["CMD-SHELL","test -s .local/billing.json && test -n \"$$(find .local/billing.json -mmin -3)\""]
+      interval: 30s
+      retries: 4
+    secrets: [{source: billing, target: settings}]
+    volumes: ["reports:/app/.local"]
+    depends_on:
+      control: {condition: service_healthy}
+      vectors: {condition: service_healthy}
+  prometheus:
+    <<: *app
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml","--storage.tsdb.path=/prometheus","--web.listen-address=:19105","--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../monitor/rules.yml:/etc/prometheus/rules.yml:ro
+      - metrics:/prometheus
+  jaeger:
+    <<: *app
+    image: jaegertracing/all-in-one:1.57
+    environment: {COLLECTOR_OTLP_ENABLED: "true", MEMORY_MAX_TRACES: "1500"}
+  grafana:
+    <<: *app
+    image: grafana/grafana:12.1.1
+    secrets: [grafana]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ../../monitor/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./datasources.yml:/etc/grafana/provisioning/datasources/nexus.yml:ro
+      - ../../monitor/boards:/var/lib/grafana/dashboards:ro
+      - boards:/var/lib/grafana
+volumes:
+  keys:
+    driver_opts: {type: tmpfs, device: tmpfs, o: "size=64k,mode=0755"}
+  database: {}
+  vectors: {}
+  dispatch: {}
+  secondary: {}
+  reports: {}
+  metrics: {}
+  boards: {}
+secrets:
+  db: {file: ../../.local/docker-secrets/db}
+  redis: {file: ../../.local/docker-secrets/redis}
+  gateway: {file: ../../.local/docker-secrets/gateway}
+  control: {file: ../../.local/docker-secrets/control}
+  worker: {file: ../../.local/docker-secrets/worker}
+  quality: {file: ../../.local/docker-secrets/quality}
+  billing: {file: ../../.local/docker-secrets/billing}
+  grafana: {file: ../../.local/docker-secrets/grafana}
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${NEXUS_POD_SUBNET:-10.219.95.0/28}

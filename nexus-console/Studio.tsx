@@ -1,3 +1,4 @@
+import { localEndpoint } from "./endpoints";
 import { useState } from "react";
 import {
   Alert,
@@ -847,7 +848,7 @@ function Developer({ project }: { project: Row }) {
         onChange={set}
         options={["Python", "Node.js"].map((value) => ({ value }))}
       />
-      <pre>{project.live ? sample : sample.replace("19120", "19102")}</pre>
+      <pre>{project.live ? sample.replaceAll("http://127.0.0.1:19120",localEndpoint("20")) : sample.replace("19120", "19102")}</pre>
       <h3>重试与追踪</h3>
       <p>
         业务操作首次请求前保存幂等键，重试时复用。重复请求返回 409 与

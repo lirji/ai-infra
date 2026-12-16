@@ -1,0 +1,67 @@
+// 仅访问本机 Docker 实例，不发起模型调用或写操作。
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+try {
+  for (const width of [1360, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: 940 } });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("response", (r) => {
+      if (r.status() >= 400 && r.url().includes("/admin/v1/projects/"))
+        errors.push([r.status(), new URL(r.url()).pathname]);
+    });
+    page.setDefaultTimeout(20000);
+    await page.goto("http://127.0.0.1:19204/");
+    await page.locator("input[type=password]").fill(process.env.ADMIN_PASSWORD);
+    await page.locator("button[type=submit]").click();
+    await page.locator('[data-area="live"]').waitFor();
+    for (const key of [
+      "profiles",
+      "tickets",
+      "trace",
+      "events",
+      "changes",
+      "expiry",
+      "quality",
+      "forecast",
+      "savings",
+      "reliability",
+      "tco",
+      "compare",
+      "sdk",
+      "developer",
+      "health",
+    ]) {
+      await page.locator('nav a[href="#/' + key + '"]').click();
+      if (key === "health") {
+        for (const port of ["19205", "19206", "19215"])
+          await page
+            .locator('a[href^="http://127.0.0.1:' + port + '/"]')
+            .first()
+            .waitFor();
+      } else {
+        const panel = page.locator(
+          key === "developer"
+            ? '[data-studio="/developer"]'
+            : '[data-evolution="/' + key + '"]',
+        );
+        await panel.locator("section h2").first().waitFor();
+        if (key === "profiles")
+          await panel.getByText("gpt-4.1", { exact: true }).first().waitFor();
+        if (["developer", "sdk"].includes(key))
+          assert((await panel.innerText()).includes("127.0.0.1:19220"));
+      }
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        width,
+        key,
+      );
+      console.log(width, key);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}
