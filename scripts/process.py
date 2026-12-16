@@ -85,6 +85,16 @@ for name in targets:
             for k in ("HTTPS_PROXY","NO_PROXY"):
                 if k in os.environ:
                     env[k]=os.environ[k]
+    if live and role in ("gateway","control"):
+        owner=root/".local/budget/owner"
+        if not owner.parent.exists():
+            owner.parent.mkdir(mode=0o755,exist_ok=True)
+            try:
+                with owner.open("x") as f:f.write("native\n")
+            except FileExistsError:pass
+        if role=="gateway" and owner.read_text().strip()!="native":
+            raise RuntimeError("原生实例无付费调用权，拒绝启动可能尚未升级的网关")
+        env.update(NEXUS_WORKSPACE="native",NEXUS_OWNER_FILE=str(owner))
     if live and role=="gateway":
         env["NEXUS_BATCH_STORE"]="postgres"
         if name=="peer":env["NEXUS_SECONDARY"]="1"

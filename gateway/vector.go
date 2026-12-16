@@ -90,7 +90,7 @@ func initVectors() {
 // 嵌入按 UTC 日独立限额，出站前串行预留，失败不重发。
 func (v *vectorStore) embed(ctx context.Context, id string, p int, inputs []string) ([]string, int, error) {
 	key := os.Getenv("OPENAI_API_KEY")
-	if key == "" {
+	if key == "" || !budgetOwner() {
 		return nil, 0, errors.New("未启用嵌入")
 	}
 	budget := 0

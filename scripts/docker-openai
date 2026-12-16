@@ -7,9 +7,10 @@ case ${1:-status} in
  build) bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
  verify) . scripts/env.sh; python3 tests/docker_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
  status) compose ps;exit;;
- stop) compose stop;exit;;
+ stop) python3 deploy/docker/key_session.py stop; compose stop;exit;;
+ owner) shift; . scripts/env.sh; python3 deploy/docker/owner.py "$@"; exit;;
  seed|up) ;;
- *) echo 'scripts/docker-openai build | seed | up | verify | status | stop';exit 2;;
+ *) echo 'scripts/docker-openai build | seed | up | verify | owner | status | stop';exit 2;;
 esac
 . scripts/env.sh
 test -f .local/openai-profile
@@ -38,3 +39,4 @@ fi
 [[ $(sql db nexus "select d.provider from project p join route_revision r on r.project=p.id and r.revision=p.revision join deployment d on d.id=r.deployment where p.id=1") == openai ]] || exit 1
 printf '%s' "$OPENAI_API_KEY" | compose exec -T pod sh -ec 'umask 077;cat >/keys/new;test -s /keys/new;chown 10001 /keys/new;mv /keys/new /keys/openai'
 compose up -d --wait --wait-timeout 240
+python3 deploy/docker/key_session.py start "$(compose ps -q pod)"

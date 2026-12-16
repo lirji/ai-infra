@@ -129,3 +129,16 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "控制面连接池持续有请求等待，核查慢查询与事务锁"}
+  - name: nexus-runtime
+    interval: 15s
+    rules:
+      - alert: NexusSingleWorkerLost
+        expr: nexus_workers_online{job="gateway"} < 2 and on() (nexus_healthy_gateways == 2)
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "工作节点不足两个，请检查各节点心跳及领取状态"}
+      - alert: NexusBudgetOwnerMismatch
+        expr: max(nexus_budget_owner) != min(nexus_budget_owner)
+        for: 15s
+        labels: {severity: critical}
+        annotations: {summary: "网关的付费实例归属不一致"}

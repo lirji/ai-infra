@@ -15,15 +15,20 @@ def verify():
     assert check.call("http://127.0.0.1:19220/ready")==2
     check.call("http://127.0.0.1:19220/v1/models",status=401)
     check.call("http://127.0.0.1:19220/internal/v1/snapshots/current",status=404,raw=True)
+    check.call(check.admin+"1/pulse",status=401)
+    pulse=admin("/pulse")
+    assert pulse["policy"]["version"]==project["policy"]["version"]
+    print("billingActive",pulse["billingActive"])
     targets=prom("targets")["activeTargets"]
     assert len(targets)==5 and all(x["health"]=="up" for x in targets)
     names={r["name"] for g in prom("rules")["groups"] for r in g["rules"] if r["health"]=="ok"}
-    assert {"NexusEventRelayStalled","NexusControlPoolPressure"}<=names
-    for metric in ["nexus_workers_online","nexus_policy","nexus_pending","nexus_relay_oldest_seconds","nexus_healthy_gateways"]:
+    assert {"NexusEventRelayStalled","NexusControlPoolPressure","NexusSingleWorkerLost","NexusBudgetOwnerMismatch"}<=names
+    for metric in ["nexus_budget_owner","nexus_workers_online","nexus_policy","nexus_pending","nexus_relay_oldest_seconds","nexus_healthy_gateways"]:
         v=[float(x["value"][1]) for x in prom("query?query="+metric)["result"]]
         print(metric,v)
         assert v
         if metric=="nexus_workers_online":assert v==[2,2]
+        if metric=="nexus_budget_owner":assert v==[float(pulse["billingActive"])]*2
         if metric=="nexus_policy":assert v==[project["policy"]["version"]]*2
         if metric=="nexus_healthy_gateways":assert v==[2]
     auth={"Authorization":"Basic "+base64.b64encode(("admin:"+os.environ["GRAFANA_PASSWORD"]).encode()).decode()}
@@ -33,7 +38,7 @@ def verify():
         expr=urllib.parse.quote_plus(panel["targets"][0]["expr"])
         assert check.call(base+"datasources/proxy/uid/nexus/api/v1/query?query="+expr,headers=auth)["data"]["result"],panel["title"]
     print("Prometheus",len(targets),"Grafana",len(panels),"Jaeger",check.call("http://127.0.0.1:19215/api/services")["data"])
-    for path in ("","/governance/profiles","/governance/trace/search","/governance/daily","/governance/quality","/governance/savings","/ops/incidents"):
+    for path in ("","/pulse","/governance/profiles","/governance/trace/search","/governance/daily","/governance/quality","/governance/savings","/ops/incidents"):
         admin(path)
         times=[]
         for _ in range(7):

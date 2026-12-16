@@ -2,13 +2,13 @@ import { localEndpoint } from "./endpoints";
 import {Enterprise} from "./Enterprise"
 import {TenantPanel,type Identity,type Scope} from "./Tenancy"
 import {SessionPanel} from "./Workbench"
-import {AssistantTools} from "./AssistantTools";
+
 import sqlProfile from "./sql-profile.json";
 import {Platform,platformTabs} from "./Platform";
 import { Batch, reason } from "./Batch";
-import { Insights } from "./Insights";
+
 import { ChartNoAxesCombined, Wallet, ListChecks } from "lucide-react";
-import { Fleet } from "./Fleet";
+
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter, NavLink, useLocation } from "react-router-dom";
@@ -116,6 +116,9 @@ type Data = {
   };
 };
 import {centers,studioTabs,evolutionTabs,visible} from "./Catalog";
+const Insights=React.lazy(async()=>({default:(await import("./Insights")).Insights}))
+const Fleet=React.lazy(async()=>({default:(await import("./Fleet")).Fleet}))
+const AssistantTools=React.lazy(async()=>({default:(await import("./AssistantTools")).AssistantTools}))
 const Evolution=React.lazy(()=>import("./Evolution"))
 const Studio=React.lazy(()=>import("./Studio"))
 const Operations=React.lazy(()=>import("./Operations"))
@@ -294,6 +297,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
   },[search,p,path]);
   const trace = path === "/usage" ? filter : "";
   const offset = path === "/usage" ? page - 1 : 0;
+  const detailed = ["/", "/usage", "/keys", "/models"].includes(path);
   const q = useQuery({
     queryKey: ["project", p, offset, trace],
     queryFn: async ({ signal }) =>
@@ -304,9 +308,23 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
           params: { page: offset, trace: trace || undefined },
         })
       ).data,
-    refetchInterval: 4000,
+    refetchInterval: detailed ? 4000 : 60000,
+  });
+  // 明细页沿用短周期刷新。其他路由只查策略，在策略更新时重新同步完整数据。
+  const pulse = useQuery({
+    queryKey: ["pulse", p],
+    enabled: !!q.data && q.data.live,
+    queryFn: async ({signal}) => (await http.get<{policy: Data["policy"]; billingActive:boolean}>(
+      base + "/pulse", {headers, signal})).data,
+    refetchInterval: detailed ? 15000 : 4000,
+    retry: false,
   });
   const data = q.data;
+  const refreshProject = q.refetch;
+  useEffect(() => {
+    if (data && pulse.data && pulse.data.policy.version > data.policy.version)
+      void refreshProject();
+  }, [pulse.data, data?.policy.version, refreshProject]);
   async function change(url: string, payload: object) {
     setBusy(true);
     try {
@@ -327,7 +345,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
       setBusy(false);
     }
   }
-  if (!data || (axios.isAxiosError(q.error)&&q.error.response?.status===403))
+  if (!data || (axios.isAxiosError(pulse.error)&&pulse.error.response?.status===403) || (axios.isAxiosError(q.error)&&q.error.response?.status===403))
     return (
       <div className="center">
         {q.isError ? (
@@ -341,7 +359,9 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
         )}
       </div>
     );
-  const { totals: t, policy, history, models, keys, usage } = data;
+  const { totals: t, history, models, keys, usage } = data;
+  const policy = pulse.data && !pulse.isError && pulse.dataUpdatedAt > q.dataUpdatedAt &&
+    pulse.data.policy.version >= data.policy.version ? pulse.data.policy : data.policy;
   const active = history[0],
     fresh = Date.now() - Date.parse(policy.seen) < 15000,
     synced = fresh && policy.ack === policy.version;
@@ -467,6 +487,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
           />
         </header>
         <article>
+          {pulse.data?.billingActive === false && <Alert showIcon type="warning" message="当前为备用副本，付费推理与评测已暂停。"/>}
           <div className="title">
             <h1>{tabs.find((a) => a[0] === path)?.[1] || "运行概览"}</h1>
             {path === "/" && (
@@ -511,7 +532,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
           {data.live && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}><Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/></React.Suspense>}
           {data.live && platformTabs.some(t=>t[0]===path) && <Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/>}
-          {["/health","/cost","/eval"].includes(path) && <Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/>}
+          {["/health","/cost","/eval"].includes(path) && <React.Suspense fallback={<Spin/>}><Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/></React.Suspense>}
           {path === "/" && (
             <>
               <section className="stats">
@@ -708,7 +729,7 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
             </section>
           )}
           {["/fleet", "/lab", "/cluster"].includes(path) && (
-            <Fleet live={data.live} key={path} path={path} base={base} auth={auth} />
+            <React.Suspense fallback={<Spin/>}><Fleet live={data.live} key={path} path={path} base={base} auth={auth} /></React.Suspense>
           )}
           {path === "/usage" && (
             <>
@@ -1110,7 +1131,7 @@ function Chat({
             value={text}
             onChange={(e) => input(e.target.value)}
           />
-          {live&&p===1&&!scalar&&<AssistantTools key={session} pin={pin} setPin={setPin} token={key} turns={turns} text={text} disabled={busy||!ready}/>}
+          {live&&p===1&&!scalar&&<React.Suspense fallback={<Spin/>}><AssistantTools key={session} pin={pin} setPin={setPin} token={key} turns={turns} text={text} disabled={busy||!ready}/></React.Suspense>}
           {busy ? (
             <Button onClick={() => ref.current?.abort()}>停止生成</Button>
           ) : (

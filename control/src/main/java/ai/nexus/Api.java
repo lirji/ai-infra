@@ -38,6 +38,23 @@ public class Api {
         return db.change(p,user.getName(),action,target);
     }
 
+    /** 仅展示策略同步状态及本地预算归属。权限每次重查，不复用历史工作区授权。 */
+    @GetMapping("/admin/v1/projects/{p}/pulse")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> pulse(Principal user,@PathVariable int p){
+        access(user,p);
+        return Map.of("policy",visiblePolicy(),"billingActive",billingActive());
+    }
+
+    /** 归属文件不可读时与网关一致，禁止在快照副本上发起评测。 */
+    static boolean billingActive(){
+        String role=System.getenv("NEXUS_WORKSPACE"), file=System.getenv("NEXUS_OWNER_FILE");
+        if(role==null && file==null)return true;
+        if(file==null || !("native".equals(role)||"docker".equals(role)))return false;
+        try{return role.equals(java.nio.file.Files.readString(java.nio.file.Path.of(file)).strip());}
+        catch(java.io.IOException e){return false;}
+    }
+
     /** 工作区数据在同一快照内读取，不下发验证摘要。 */
     @GetMapping("/admin/v1/projects/{p}")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)

@@ -425,7 +425,12 @@ func beatLoop(stop context.Context, base, node string) {
 	defer ticker.Stop()
 	for {
 		ctx, cancel := context.WithTimeout(stop, 750*time.Millisecond)
-		rpc(ctx, base, "heartbeat", assignment{Node: node}, nil)
+		status := rpc(ctx, base, "heartbeat", assignment{Node: node}, nil)
+		if path := os.Getenv("NEXUS_PULSE"); path != "" && status == http.StatusNoContent {
+			if err := os.WriteFile(path, []byte(node), 0600); err != nil {
+				log.Printf("节点探针写入失败: %v", err)
+			}
+		}
 		cancel()
 		select {
 		case <-stop.Done():

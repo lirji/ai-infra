@@ -107,7 +107,10 @@ public class OpsApi {
                 data.addCase(p,x.question.strip(),x.expected);
             }
             case "retire" -> Api.require(data.retire(p,x.id)==1,CONFLICT);
-            case "run" -> Api.require(data.enqueue(p)==1,CONFLICT);
+            case "run" -> {
+                Api.require(Api.billingActive(),CONFLICT);
+                Api.require(data.enqueue(p)==1,CONFLICT);
+            }
             default -> throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);
         }
         store.change(p,user.getName(),"EXAM_"+x.action.toUpperCase(Locale.ROOT),UUID.randomUUID().toString());

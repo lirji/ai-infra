@@ -30,6 +30,7 @@ FIXED=[
 def process():
     if not __debug__:raise RuntimeError("必须保留核验")
     if not query('db',"select 1 from quality_job where project=1 and state='queued'"):return False
+    if not api("/pulse")["billingActive"]:return False
     s=api()
     if not s["live"] or any(k["active"] for k in s["keys"]) or s["history"][0]["baseline"] or not api("/platform")["policy"]["shadow"]:return False
     raw=query("db","update quality_job set state='running' where project=1 and state='queued' returning json_build_array(id,cases)")

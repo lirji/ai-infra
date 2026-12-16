@@ -34,6 +34,15 @@ try {
       "health",
     ]) {
       await page.locator('nav a[href="#/' + key + '"]').click();
+      if (key === "profiles" && width === 1360) {
+        const full = [];
+        const observe = r => { if (/projects\/1(\?|$)/.test(r.url())) full.push(r.url()); };
+        page.on("request",observe);
+        const pulse = await page.waitForResponse(r => r.url().endsWith("/1/pulse") && r.ok());
+        if (!(await pulse.json()).billingActive) await page.getByText(/当前为备用副本/).waitFor();
+        page.off("request", observe);
+        assert.equal(full.length,0);
+      }
       if (key === "health") {
         for (const port of ["19205", "19206", "19215"])
           await page

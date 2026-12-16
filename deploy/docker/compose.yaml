@@ -26,12 +26,15 @@ x-worker: &worker
   image: nexus-local/gateway:current
   secrets: [{source: worker, target: settings}]
   depends_on: [ingress]
+  environment: {NEXUS_PULSE: /tmp/worker-alive}
+  tmpfs: ["/tmp:mode=1777,size=1m"]
+  stop_grace_period: 45s
   mem_limit: 128m
   healthcheck:
-    test: ["CMD-SHELL","kill -0 1 && wget -qO- http://127.0.0.1:19120/ready | grep -q '[12]'"]
-    interval: 15s
-    retries: 5
-    start_period: 60s
+    test: ["CMD","/gateway","probe-worker"]
+    interval: 5s
+    retries: 3
+    start_period: 20s
 services:
   # 各进程共享同一网络空间，只向本机公开控制台、推理入口和监控。
   pod:
@@ -75,6 +78,7 @@ services:
     mem_limit: 160m
   control:
     <<: *java
+    volumes: ["../../.local/budget:/budget:ro"]
     command: ["-Xmx256m","-jar","control.jar"]
     secrets: [{source: control, target: settings}]
     depends_on:
@@ -93,7 +97,7 @@ services:
       retries: 12
   gateway:
     <<: *gateway
-    volumes: ["keys:/keys:ro","dispatch:/app/.local/events"]
+    volumes: ["keys:/keys:ro","../../.local/budget:/budget:ro","dispatch:/app/.local/events"]
     healthcheck:
       test: ["CMD","wget","-qO-","http://127.0.0.1:19102/ready"]
       interval: 10s
@@ -101,7 +105,7 @@ services:
   peer:
     <<: *gateway
     environment: {NEXUS_SECONDARY: "1"}
-    volumes: ["keys:/keys:ro","secondary:/app/.local/secondary"]
+    volumes: ["keys:/keys:ro","../../.local/budget:/budget:ro","secondary:/app/.local/secondary"]
     healthcheck:
       test: ["CMD","wget","-qO-","http://127.0.0.1:19109/ready"]
       interval: 10s

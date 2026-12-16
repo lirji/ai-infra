@@ -30,14 +30,20 @@ verify 在指标采集完成后执行，检查双网关、工作节点、权限�
 
 ## 停止与恢复
 
-scripts/docker-openai stop 保留数据。OpenAI 密钥经标准输入写入内存卷，Docker 重启或全部容器停止后，应在已加载密钥的终端重新执行 scripts/docker-openai up。更换密钥时先 stop 再 up，使两个网关重新读取。其他服务设置位于本机私有目录 .local/docker-secrets，随数据卷一起保护。不要提交本机设置或数据库快照。
+scripts/docker-openai stop 保留数据。OpenAI 密钥经标准输入写入内存卷，up 启动本机 Python 会话进程，每 20 秒检查同一 Docker 上下文、同一容器 ID 的内存卷。卷为空时才补写。stop 注销会话。宿主机重启、会话进程退出或容器替换后，需在已加载密钥的终端重新执行 scripts/docker-openai up。更换密钥时先 stop 再 up，使两个网关重新读取。其他服务设置位于本机私有目录 .local/docker-secrets，随数据卷一起保护。不要提交本机设置或数据库快照。
 
 该部署共享单机网络命名空间。两个网关仅提供进程级冗余。不要把端口直接对公网开放。原生实例的长测与 Docker 实例分开统计。
 
-## 后续优化与验收
+## 预算与切换
 
-1. 先增加网关等待密钥的告警、工作节点各自心跳检查及跨实例预算保护。用冷启动和单节点中断演练验证，确保告警能指出具体故障。
-2. 将工作区每 4 秒全量刷新拆成轻量版本检查和按需查询。追踪每分钟查询量、返回字节数与变更可见延迟。
-3. 控制台按路由拆包，对比首次加载的脚本体积、解析时间和首屏渲染时间。
-4. 核对 decision_log 的 decision_project_time、decision_by_time 及 usage_record 的 usage_by_time、usage_by_project。两组索引定义分别相同，先在副本检查约束依赖、查询计划和写入吞吐，再用独立迁移去重。
-5. 在独立副本对当前版本执行持续稳定性、过载恢复与跨主机故障演练，分开记录本地控制请求和真实 OpenAI 推理结果。
+首次创建 .local/budget/owner 时写入 native。原生实例保留付费调用权。备用 Docker 副本仍可查阅控制台，推理返回 503 budget_owner_inactive，嵌入和启动质量评测同样受限。两套网关分别读取相同的归属文件，缺失或异常时拒绝放行。独立启动的其他工具不受这一工作区保护。
+
+切换必须先在两套工作区停发新请求、撤销有效调用密钥、清空批次与评测、完成账单核对，确认目标余额已按真实消费调整。保留两个数据库在线，停止两套控制面、质量进程与网关，暂停自动拉起。执行 scripts/docker-openai owner docker --reconciled 后再用 scripts/docker-openai up 启动。反向切换使用 native。切换不复制或合并账本，不要直接编辑归属文件。原生版首次恢复前须构建升级后的代码。
+
+## 运行验证
+
+- scripts/docker-openai verify 检查两台网关预算归属、控制面策略、工作节点、采集与浏览器。备用状态仍可验证，不会提交推理。
+- python3 scripts/soak.py --docker 默认每 30 秒采样一次，持续 24 小时，追加 .local/docker-soak.jsonl。独立锁防止重复启动。检查入口、指标新鲜度、双网关策略、预算归属、工作节点与队列年龄。无推理流量，不能替代压力测试。
+- python3 tests/docker_key_session.py 用一次性断网容器验证空卷恢复和已有值保护。节点探针按自身最近一次成功上报计时，6 秒过期。Prometheus 规则变更后先 promtool check rules，通过后向 Prometheus 发送 HUP 重新加载。
+- V25 保留 decision_project_time、usage_by_project，仅在定义相同且有效时移除重复索引。控制台概览、用量、模型、密钥页保留 4 秒明细刷新；其他页面每 4 秒检查 /pulse，版本变化时刷新，最长 60 秒更新一次完整数据。
+- [Kubernetes 工作节点与弹性伸缩](../worker/README.md) 需要私有 HTTPS 调度入口。

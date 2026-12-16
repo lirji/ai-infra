@@ -258,6 +258,11 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		fail(w, 401, "invalid_key")
 		return
 	}
+	// 提前拒绝备用副本，避免产生计费预留或自动摘要。
+	if openAIWorkspace() && !budgetOwner() {
+		fail(w, 503, "budget_owner_inactive")
+		return
+	}
 	// 以原始请求语义区分幂等冲突，不存储原文或访问凭据。
 	requestHash := ""
 	if r.Header.Get("Idempotency-Key") != "" {
@@ -639,6 +644,7 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"redis_errors_total":             cacheFaults.Load(),
 		"merged_total":                   merged.Load(),
 		"rollback_active":                rollback,
+		"budget_owner":                   map[bool]int64{true: 1}[budgetOwner()],
 		"workers_online":                 onlineWorkers(),
 		"batch_maintenance_errors_total": maintenanceFailures.Load(),
 		"batch_maintenance_ms":           maintenanceMS.Load(),
@@ -685,6 +691,12 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "probe-worker" {
+		if !pulseFresh(os.Getenv("NEXUS_PULSE"), time.Now()) {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "ingress" {
 		runIngress()
 		return
