@@ -1,0 +1,10 @@
+#!/bin/bash
+# 本机浏览器、数据库和构建共享 CPU。限制 esbuild 与 libuv 并行度，仅降低前端构建进程的调度优先级。
+set -euo pipefail
+cd "$(dirname "$0")/../nexus-console"
+export GOMAXPROCS=2 UV_THREADPOOL_SIZE=2
+if (($#));then
+  nice -n 10 npm test
+  exec nice -n 10 node_modules/.bin/vite build "$@"
+fi
+exec nice -n 10 npm run build

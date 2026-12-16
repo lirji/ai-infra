@@ -43,7 +43,7 @@ case "${1:-help}" in
    command -v go >/dev/null || { echo '请安装 Go 1.27.5 或放到 .local/go/bin'; exit 1; }
    mvn -B package
    (cd gateway && go test -race ./... && go build -o ../.local/gateway .)
-   (cd nexus-console && npm ci --ignore-scripts --prefer-offline --no-audit --no-fund && npm run build)
+   (cd nexus-console && npm ci --ignore-scripts --prefer-offline --no-audit --no-fund && ../scripts/web-build)
    ;;
  up|restart|manual|openai)
    if [[ ${NEXUS_LIVE:-} = 1 ]]; then
