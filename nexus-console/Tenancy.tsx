@@ -1,3 +1,4 @@
+import { MemberDirectory, type Member, type Project } from "./MemberDirectory";
 import { useState } from "react";
 import {
   App,
@@ -10,7 +11,7 @@ import {
   InputNumber,
   Popconfirm,
   Select,
-  Space,
+  Spin,
   Tag,
   Typography,
 } from "antd";
@@ -34,14 +35,9 @@ type Detail = {
   scope: Scope;
   roles: Custom[];
   enterprise: boolean;
-  members: {
-    login: string;
-    role: string;
-    project_id?: number;
-    projects?: string;
-    starts?: string;
-    expires?: string;
-  }[];
+  members: Member[];
+  builtins?: Record<string, string[]>;
+  projects?: Project[];
   events: { actor: string; action: string; subject: string; created: string }[];
 };
 function localTime(value?: string) {
@@ -100,7 +96,7 @@ export function TenantPanel({
   const headers = { Authorization: auth, "X-Nexus": "console" };
   const base = "/admin/v1/tenancy";
   const root = identity.platform;
-  const projects = identity.projects.filter((x) => x.tenant === code);
+
   const options = Array.from(
     new Map(
       identity.projects
@@ -122,6 +118,23 @@ export function TenantPanel({
       (await axios.get<Detail>(base + "/" + code, { headers, signal })).data,
   });
   const detail = q.data;
+  const projects =
+    detail?.projects ?? identity.projects.filter((x) => x.tenant === code);
+  function describe(role: string) {
+    const custom = detail?.roles.find((r) => r.code === role);
+    const actions = custom?.actions.split(",") ?? detail?.builtins?.[role];
+    return {
+      title: custom?.title ?? roles[role] ?? role,
+      permissions:
+        actions
+          ?.map((x) =>
+            x === "MEMBERS"
+              ? "管理成员与角色"
+              : (grants[x as keyof typeof grants] ?? x),
+          )
+          .join("、") || "暂无权限明细",
+    };
+  }
   async function save(values: Record<string, unknown>, create = false) {
     lock(true);
     show("");
@@ -170,13 +183,14 @@ export function TenantPanel({
           </Button>
           <Drawer
             title="租户与权限"
-            width="min(550px,100vw)"
+            width="min(660px,100vw)"
             open={open}
             destroyOnClose
             closable={!busy}
             maskClosable={!busy}
             keyboard={!busy}
             onClose={() => {
+              form.resetFields();
               setOpen(false);
               show("");
             }}
@@ -193,8 +207,13 @@ export function TenantPanel({
                 form.resetFields();
               }}
             />
+            {q.isLoading && <Spin />}
             {q.isError ? (
-              <Alert type="error" message="无法读取租户授权" />
+              <Alert
+                type="error"
+                message="无法读取租户授权"
+                action={<Button onClick={() => q.refetch()}>重试</Button>}
+              />
             ) : (
               detail && (
                 <div key={code}>
@@ -245,66 +264,65 @@ export function TenantPanel({
                       save={save}
                     />
                   )}
-                  <h3>成员 · {detail.members.length}</h3>
-                  {detail.members.map((m) => (
-                    <div key={m.login}>
-                      <Space wrap>
-                        <b>{m.login}</b>
-                        {roles[m.role] ||
-                          detail.roles.find((x) => x.code === m.role)
-                            ?.title}{" "}
-                        · {m.projects ? "项目 #" + m.projects : "全部项目"}{" "}
-                        {m.starts &&
-                          new Date(m.starts).toLocaleString() + " 起"}{" "}
-                        ·{" "}
-                        {m.expires
-                          ? new Date(m.expires).toLocaleString()
-                          : "长期"}
-                        {detail.scope.enabled &&
-                          m.login !== identity.login &&
-                          !["team", "viewer", "finance"].includes(m.login) &&
-                          (root || m.role !== "OWNER") && (
-                            <>
-                              <Button
-                                size="small"
-                                disabled={busy}
-                                onClick={() => {
-                                  show("");
-                                  form.setFieldsValue({
-                                    action: "ASSIGN",
-                                    login: m.login,
-                                    role: m.role,
-                                    range: m.projects ? "select" : "all",
-                                    projects: m.projects
-                                      ?.split(",")
-                                      .map(Number),
-                                    starts: localTime(m.starts),
-                                    expires: localTime(m.expires),
-                                  });
-                                }}
-                              >
-                                编辑授权
-                              </Button>
-                              <Popconfirm
-                                title="移除成员并撤销其在本租户签发的密钥？"
-                                onConfirm={() =>
-                                  save({ action: "REMOVE", login: m.login })
-                                }
-                              >
-                                <Button size="small" danger disabled={busy}>
-                                  移除
-                                </Button>
-                              </Popconfirm>
-                            </>
-                          )}
-                      </Space>
-                    </div>
-                  ))}
+                  <MemberDirectory
+                    members={detail.members}
+                    projects={projects}
+                    enabled={detail.scope.enabled}
+                    describe={describe}
+                    actions={(m) =>
+                      detail.scope.enabled &&
+                      m.login !== identity.login &&
+                      !["team", "viewer", "finance"].includes(m.login) &&
+                      (root || m.role !== "OWNER") && (
+                        <>
+                          <Button
+                            size="small"
+                            disabled={busy}
+                            onClick={() => {
+                              show("");
+                              form.resetFields();
+                              form.setFieldsValue({
+                                action: "ASSIGN",
+                                login: m.login,
+                                role: m.role,
+                                range: m.projects ? "select" : "all",
+                                projects: m.projects?.split(",").map(Number),
+                                starts: localTime(m.starts),
+                                expires: localTime(m.expires),
+                              });
+                              requestAnimationFrame(() =>
+                                form.scrollToField("login", {
+                                  block: "center",
+                                  focus: true,
+                                }),
+                              );
+                            }}
+                          >
+                            编辑授权
+                          </Button>
+                          <Popconfirm
+                            title={
+                              "移除 " +
+                              m.login +
+                              " 并撤销其在本租户签发的密钥？"
+                            }
+                            onConfirm={() =>
+                              save({ action: "REMOVE", login: m.login })
+                            }
+                          >
+                            <Button size="small" danger disabled={busy}>
+                              移除
+                            </Button>
+                          </Popconfirm>
+                        </>
+                      )
+                    }
+                  />
                   {detail.scope.enabled && (
                     <>
-                      <p>
-                        运营可调试与管理自己的密钥。负责人另可发布、查看账单和管理普通成员。更改授权将撤销该成员在本租户签发的密钥。
-                      </p>
+                      <h3>
+                        {action === "ASSIGN" ? "调整账号授权" : "添加成员"}
+                      </h3>
                       <Form
                         name="membership"
                         form={form}
@@ -340,7 +358,20 @@ export function TenantPanel({
                             ]}
                           />
                         </Form.Item>
-                        {field("login", "账号（小写字母开头，3 至 40 位）", 40)}
+                        <Form.Item
+                          name="login"
+                          label="账号（小写字母开头，3 至 40 位）"
+                          rules={[
+                            {
+                              required: true,
+                              pattern: /^[a-z][a-z0-9_.-]{2,39}$/,
+                              message:
+                                "请输入 3 至 40 位账号，可含小写字母、数字、点、短横线和下划线",
+                            },
+                          ]}
+                        >
+                          <Input maxLength={40} />
+                        </Form.Item>
                         {action === "FEDERATE" &&
                           field("subject", "企业用户标识（sub）", 255)}
                         <Form.Item name="role" label="角色">
@@ -410,6 +441,25 @@ export function TenantPanel({
                             </Form.Item>
                             <Form.Item
                               name="expires"
+                              dependencies={["starts"]}
+                              rules={[
+                                ({ getFieldValue }) => ({
+                                  async validator(_, value) {
+                                    if (!value) return;
+                                    if (Date.parse(value) <= Date.now())
+                                      throw new Error(
+                                        "到期时间必须晚于当前时间",
+                                      );
+                                    if (
+                                      Date.parse(value) <=
+                                      Date.parse(getFieldValue("starts"))
+                                    )
+                                      throw new Error(
+                                        "到期时间必须晚于生效时间",
+                                      );
+                                  },
+                                }),
+                              ]}
                               preserve={false}
                               label="到期时间（本地时间，留空长期有效）"
                             >
@@ -440,27 +490,34 @@ export function TenantPanel({
                                   valid
                                     ? (start > Date.now()
                                         ? "等待生效"
-                                        : "当前允许") +
+                                        : "立即生效") +
                                       " · " +
                                       chosen.length +
                                       " 个项目"
                                     : "请检查项目与授权时段"
                                 }
-                                description={projects.map((x) => (
-                                  <Tag
-                                    key={x.id}
-                                    color={
-                                      valid && chosen.includes(x)
-                                        ? "blue"
-                                        : "default"
-                                    }
-                                  >
-                                    {valid && chosen.includes(x)
-                                      ? "允许"
-                                      : "拒绝"}{" "}
-                                    · {x.name}
-                                  </Tag>
-                                ))}
+                                description={
+                                  <>
+                                    <div>{describe(v.role).permissions}</div>
+                                    <div>
+                                      {v.role === "OWNER" ||
+                                      v.range !== "select"
+                                        ? "全部项目（含未来新增）"
+                                        : chosen
+                                            .map((p) => p.name + " #" + p.id)
+                                            .join("、")}
+                                    </div>
+                                    {v.action === "ASSIGN" &&
+                                      detail.members.some(
+                                        (m) => m.login === v.login,
+                                      ) && (
+                                        <Typography.Text type="danger">
+                                          变更将撤销 {v.login}{" "}
+                                          在本租户签发的密钥。
+                                        </Typography.Text>
+                                      )}
+                                  </>
+                                }
                               />
                             );
                           }}
@@ -468,6 +525,14 @@ export function TenantPanel({
                         <Button type="primary" htmlType="submit">
                           {action === "CREATE" ? "创建成员" : "保存授权"}
                         </Button>
+                        {action === "ASSIGN" && (
+                          <Button
+                            type="link"
+                            onClick={() => form.resetFields()}
+                          >
+                            取消编辑
+                          </Button>
+                        )}
                       </Form>
                       {password && (
                         <Alert
