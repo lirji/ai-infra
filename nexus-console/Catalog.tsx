@@ -14,20 +14,38 @@ import {
 } from "lucide-react";
 import { platformTabs } from "./Platform";
 export const centers = [
-  ["运行总览", ["/", "/topology"]],
-  ["模型中心", ["/models", "/catalog"]],
-  ["网关管理", ["/channels", "/fleet", "/nodes"]],
+  ["运行总览", ["/", "/topology", "/reliability"]],
+  ["模型中心", ["/models", "/catalog", "/profiles"]],
+  ["网关管理", ["/channels", "/fleet", "/nodes", "/tickets"]],
   ["智能路由", ["/routing", "/simulate"]],
-  ["Prompt 中心", ["/templates", "/prompts"]],
+  ["Prompt 中心", ["/templates", "/prompts", "/compare"]],
   ["推理管理", ["/queue", "/cache", "/lab"]],
-  ["资源管理", ["/cluster", "/planner"]],
-  ["质量评测", ["/datasets", "/benchmark", "/eval", "/ranking"]],
-  ["成本中心", ["/cost", "/finops", "/budgets", "/billing"]],
-  ["安全中心", ["/security", "/risks"]],
-  ["可观测中心", ["/health", "/usage", "/latency"]],
-  ["运维中心", ["/incidents", "/diagnosis", "/drills"]],
-  ["开发者中心", ["/developer", "/chat", "/keys"]],
-  ["系统管理", ["/access"]],
+  ["资源管理", ["/cluster", "/planner", "/tco"]],
+  ["质量评测", ["/datasets", "/benchmark", "/eval", "/ranking", "/quality"]],
+  [
+    "成本中心",
+    ["/cost", "/finops", "/budgets", "/billing", "/forecast", "/savings"],
+  ],
+  ["安全中心", ["/security", "/risks", "/expiry"]],
+  ["可观测中心", ["/health", "/usage", "/latency", "/trace"]],
+  ["运维中心", ["/incidents", "/diagnosis", "/drills", "/events"]],
+  ["开发者中心", ["/developer", "/chat", "/keys", "/sdk"]],
+  ["系统管理", ["/access", "/changes"]],
+] as const;
+export const evolutionTabs = [
+  ["/profiles", "能力矩阵", Boxes],
+  ["/tickets", "幂等请求", Layers],
+  ["/trace", "链路检索", Network],
+  ["/events", "事件投递", Activity],
+  ["/changes", "变更时间线", ListChecks],
+  ["/expiry", "密钥到期", KeyRound],
+  ["/quality", "质量趋势", ChartNoAxesCombined],
+  ["/forecast", "费用预测", Wallet],
+  ["/savings", "节约分析", Wallet],
+  ["/tco", "算力成本对比", GitCompare],
+  ["/reliability", "错误预算", Activity],
+  ["/compare", "模板对比", GitCompare],
+  ["/sdk", "SDK 下载", Terminal],
 ] as const;
 export const studioTabs = [
   ["/topology", "依赖拓扑", Network],
@@ -54,6 +72,7 @@ export function visible(
   issue: boolean,
   billing: boolean,
 ) {
+  if (evolutionTabs.some((x) => x[0] === to)) return platform || to === "/sdk";
   if (studioTabs.some((x) => x[0] === to))
     return platform || to === "/developer";
   if (to === "/keys") return issue;

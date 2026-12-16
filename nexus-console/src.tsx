@@ -114,7 +114,8 @@ type Data = {
     ttft: number | null;
   };
 };
-import {centers,studioTabs,visible} from "./Catalog";
+import {centers,studioTabs,evolutionTabs,visible} from "./Catalog";
+const Evolution=React.lazy(()=>import("./Evolution"))
 const Studio=React.lazy(()=>import("./Studio"))
 const Operations=React.lazy(()=>import("./Operations"))
 const privateOps=["/billing","/incidents","/access"]
@@ -132,6 +133,7 @@ const tabs = [
   ["/eval", "模型评测", ListChecks],
   ...platformTabs,
   ...studioTabs,
+  ...evolutionTabs,
   ["/billing","费用对账",Wallet],
   ["/incidents","告警处置",Activity],
   ["/access","组织与审计",KeyRound],
@@ -500,6 +502,9 @@ function Workspace({auth,p,selector,scope,platform,login,logout}:{
           {q.isError && (
             <Alert message="更新失败，正在显示上次结果" type="warning" />
           )}
+          {evolutionTabs.some(t=>t[0]===path)&&(visible(path,platform,data.live,canIssue,allowed("/billing"))?
+            <React.Suspense fallback={<Spin/>}><Evolution key={base+path} path={path} base={base} auth={auth} live={data.live}/></React.Suspense>:
+            <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
           {studioTabs.some(t=>t[0]===path)&&(visible(path,platform,data.live,canIssue,allowed("/billing"))?
             <React.Suspense fallback={<Spin/>}><Studio key={base+path} path={path} base={base} auth={auth} project={data}/></React.Suspense>:
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
