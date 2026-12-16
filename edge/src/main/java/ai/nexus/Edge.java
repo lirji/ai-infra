@@ -34,21 +34,35 @@ public class Edge {
     }
     @Bean SecurityWebFilterChain auth(ServerHttpSecurity h,ReactiveAuthenticationManager accounts) {
         // 企业令牌逐次交给控制面验证，业务请求继续转发原始令牌。
+        // 刷新会话时只向内部身份接口转发与当前标签对应的 Cookie。
         var bearer=new org.springframework.security.web.server.authentication.AuthenticationWebFilter(
             (ReactiveAuthenticationManager) auth->WebClient.create(control).get().uri("/admin/v1/identity")
-            .header("Authorization",auth.getCredentials().toString()).retrieve().toBodilessEntity().timeout(java.time.Duration.ofSeconds(4))
+            .header("Authorization",auth.getCredentials().toString())
+            .cookies(c->{if(auth.getDetails() instanceof org.springframework.http.HttpCookie cookie)
+                c.add(cookie.getName(),cookie.getValue());}).retrieve().toBodilessEntity().timeout(java.time.Duration.ofSeconds(4))
             .<org.springframework.security.core.Authentication>map(ok->UsernamePasswordAuthenticationToken.authenticated("enterprise",null,java.util.List.of()))
-            .onErrorMap(e->new BadCredentialsException("企业身份校验失败")));
+            .onErrorMap(e->e instanceof org.springframework.web.reactive.function.client.WebClientResponseException.Unauthorized
+                ?new BadCredentialsException("身份校验失败")
+                :new AuthenticationServiceException("身份服务暂时不可用")));
         // Bearer 失败不得触发浏览器的本地 Basic 账号弹窗。
         bearer.setAuthenticationFailureHandler((exchange,failure)->{
             var response=exchange.getExchange().getResponse();
+            if(failure instanceof AuthenticationServiceException){
+                response.setStatusCode(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE);
+                return response.setComplete();
+            }
             response.setStatusCode(org.springframework.http.HttpStatus.UNAUTHORIZED);
             response.getHeaders().set("WWW-Authenticate","Bearer");
             return response.setComplete();
         });
         bearer.setServerAuthenticationConverter(exchange->reactor.core.publisher.Mono.justOrEmpty(
-            exchange.getRequest().getHeaders().getFirst("Authorization")).filter(v->v.startsWith("Bearer "))
-            .map(v->UsernamePasswordAuthenticationToken.unauthenticated("enterprise",v)));
+            exchange.getRequest().getHeaders().getFirst("Authorization")).filter(v->v.startsWith("Bearer ")||v.startsWith("Nexus "))
+            .map(v->{
+                var token=UsernamePasswordAuthenticationToken.unauthenticated("console",v);
+                if(v.startsWith("Nexus "))token.setDetails(exchange.getRequest().getCookies()
+                    .getFirst("nexus_sid_"+v.substring(6)));
+                return token;
+            }));
         h.addFilterAt(bearer,org.springframework.security.config.web.server.SecurityWebFiltersOrder.AUTHENTICATION);
         return h.csrf(c->c.disable()).securityContextRepository(org.springframework.security.web.server.context.NoOpServerSecurityContextRepository.getInstance())
           .authorizeExchange(a->a.pathMatchers("/actuator/**","/admin/v1/sso").permitAll()

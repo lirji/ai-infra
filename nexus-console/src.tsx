@@ -161,38 +161,55 @@ const brand = (
     NexusAI
   </div>
 );
+// 标签页只保存与 HttpOnly 凭据配对的标识及上次项目，身份和授权必须重新查询。
+const sessionKey="nexus.session"
+const projectKey="nexus.project"
+function restoreSession(){
+  if(new URLSearchParams(location.search).has("state"))return ""
+  const id=sessionStorage.getItem(sessionKey)||""
+  return /^[a-f0-9]{48}$/.test(id)?"Nexus "+id:""
+}
 function Root() {
-  const [identity,setIdentity]=useState<Identity>()
-  const [auth, setAuth] = useState(""),
-    [p, project] = useState(1);
+  const [auth,setAuth]=useState(restoreSession)
+  const [p,project]=useState(()=>Number(sessionStorage.getItem(projectKey))||1)
   const [busy, loading] = useState(false),
     [error, report] = useState("");
   function logout(){
+    const previous=auth
+    sessionStorage.removeItem(sessionKey)
+    sessionStorage.removeItem(projectKey)
     client.clear()
     setAuth("")
-    setIdentity(undefined)
+    if(previous)void http.delete("/admin/v1/session",{headers:{Authorization:previous}})
+      .catch(e=>{if(e.response?.status!==401)report("本页已退出，服务端会话撤销未确认")})
   }
   const membership=useQuery({
-    queryKey:["identity",identity?.login],enabled:!!auth,retry:(attempt,e)=>attempt<2&&axios.isAxiosError(e)&&e.response?.status===429,
+    queryKey:["identity",auth],enabled:!!auth,
+    retry:(attempt,e)=>attempt<2&&axios.isAxiosError(e)&&![401,403].includes(e.response?.status||0),
     refetchInterval:8000,
     queryFn:async({signal})=>(await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:auth},signal})).data
   })
-  const current=membership.data||identity
+  const current=membership.data
   const available=current?.projects.filter(x=>x.enabled)||[]
   const scope=available.find(x=>x.id===p)
+  const denied=axios.isAxiosError(membership.error)&&[401,403].includes(membership.error.response?.status||0)
   useEffect(()=>{
-    if(auth&&(membership.isError||!scope)){
+    if(auth&&(denied||(current&&!scope))){
       logout()
-      report("授权已失效或暂时无法验证，请重新登录")
+      report("授权已失效，请重新登录")
     }
-  },[auth,membership.isError,scope])
+  },[auth,denied,current,scope])
   async function accept(token:string){
-      const {data}=await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:token}})
+      const headers={Authorization:token}
+      const {data}=await http.get<Identity>("/admin/v1/tenancy",{headers})
       const first=data.projects.find(x=>x.enabled)
       if(!first){report("当前账号没有有效项目授权");return}
-      setIdentity(data)
+      const {data:{id}}=await http.post<{id:string}>("/admin/v1/session",null,{headers})
+      if(!/^[a-f0-9]{48}$/.test(id))throw Error("会话创建失败")
+      sessionStorage.setItem(sessionKey,id)
+      sessionStorage.setItem(projectKey,String(first.id))
       project(first.id)
-      setAuth(token);
+      setAuth("Nexus "+id)
   }
   async function login(v: { user: string; password: string }) {
     loading(true);
@@ -248,10 +265,15 @@ function Root() {
         </section>
       </main>
     );
-  if(!current||!scope)return <Spin/>
+  if(membership.isError&&!denied)return <main className="login"><section>
+    <Alert type="warning" message="暂时无法验证登录状态，正在自动重试"/>
+    <Space><Button onClick={()=>membership.refetch()} loading={membership.isFetching}>重试</Button>
+      <Button onClick={logout}>退出登录</Button></Space>
+  </section></main>
+  if(!current||!scope||denied)return <Spin/>
   const selector=<>
     <Select aria-label="切换项目" value={p} style={{width:185}}
-      onChange={id=>{client.removeQueries({predicate:q=>q.queryKey[0]!=="identity"});window.location.hash="#/";project(id)}}
+      onChange={id=>{client.removeQueries({predicate:q=>q.queryKey[0]!=="identity"});window.location.hash="#/";sessionStorage.setItem(projectKey,String(id));project(id)}}
       options={available.map(x=>({value:x.id,label:x.title+" / "+x.name+" · #"+x.id}))}/>
     <TenantPanel identity={current} scope={scope} auth={auth} refresh={membership.refetch}/>
   </>
