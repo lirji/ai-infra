@@ -12,7 +12,22 @@ const server = await preview({
 });
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
-  const page = await browser.newPage();
+  const casdoor = process.env.SSO_CASDOOR_USER;
+  const page = await browser.newPage({ locale: "en-US" });
+  page.setDefaultTimeout(30000);
+  if (casdoor) {
+    page.on("response", (response) => {
+      const path = new URL(response.url()).pathname;
+      if (
+        [
+          "/api/login",
+          "/api/login/oauth/access_token",
+          "/admin/v1/session",
+        ].includes(path)
+      )
+        console.log(path, response.status());
+    });
+  }
   const root = "http://127.0.0.1:19258/";
   const api = root + "admin/v1/";
   let bearer;
@@ -23,24 +38,30 @@ try {
     )
       bearer = r.headers().authorization;
   });
-  const exchanged = page.waitForResponse(
-    (r) =>
-      new URL(r.url()).pathname.endsWith("/token") &&
-      r.request().method() === "POST",
-  );
   await page.goto(root);
   await page.getByText("企业单点登录", { exact: true }).click();
-  await page.locator("#username").fill("tester");
+  await page.locator("#username").fill(casdoor || "tester");
   assert.equal(
     new URL(page.url()).searchParams.get("code_challenge_method"),
     "S256",
   );
   await page.locator("#password").fill(process.env.SSO_PASSWORD);
-  await page.locator("#kc-login").click();
+  const exchanged = page.waitForResponse(
+    (r) =>
+      new URL(r.url()).pathname.endsWith(
+        casdoor ? "/access_token" : "/token",
+      ) && r.request().method() === "POST",
+  );
+  if (casdoor)
+    await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  else await page.locator("#kc-login").click();
   const idToken = (await (await exchanged).json()).id_token;
   assert.ok(idToken);
   await page.getByText("运行只读", { exact: true }).waitFor();
   assert.ok(bearer);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.reload();
+  await page.getByText("运行只读", { exact: true }).waitFor();
   assert.equal(new URL(page.url()).search, "");
   const get = async (path, token = bearer) =>
     fetch(api + path, { headers: { Authorization: token } });
@@ -71,7 +92,8 @@ try {
   );
   await page.locator("input[autocomplete=username]").waitFor();
   console.log(
-    "Keycloak PKCE, bearer, project isolation, immediate revocation and console logout OK",
+    (casdoor ? "Casdoor" : "Keycloak") +
+      " PKCE, bearer, project isolation, immediate revocation and console logout OK",
   );
 } finally {
   await browser.close();

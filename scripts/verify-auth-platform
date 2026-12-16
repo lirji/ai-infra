@@ -1,0 +1,50 @@
+#!/bin/bash
+# 仅在独立回环环境执行。每次新建临时网络和数据库，拒绝接管已有实例。
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+: "${AUTH_PLATFORM_SOURCE:?请设置 auth-platform 仓库路径}"
+export AUTH_PLATFORM_SOURCE="$(cd "$AUTH_PLATFORM_SOURCE" && pwd)"
+export NEXUS_TEST_PG_BIN=${NEXUS_TEST_PG_BIN:-"$PWD/.local/private-pg/package/native/bin"}
+test -x "$NEXUS_TEST_PG_BIN/initdb"
+test -f "$AUTH_PLATFORM_SOURCE/deploy/governance-context-smoke.py"
+mkdir -p .local
+root=$(mktemp -d "$PWD/.local/iam-XXXXXXXX")
+export NEXUS_PILOT_DIR="$root"
+name="nexus-$(basename "$root" | tr '[:upper:]' '[:lower:]')"
+image=casbin/casdoor@sha256:138b5e46d49ad678ea2d53487fa74f8aae6e3ee3a670fc1b62ebe981c2a9d964
+tools="$AUTH_PLATFORM_SOURCE/deploy"
+echo "隔离验收目录 $root"
+docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+docker network create --subnet "${NEXUS_PILOT_SUBNET:-10.227.213.0/28}" --label "nexus.pilot=$name" "$name" >/dev/null
+cleanup() {
+  # 仅清理本次新建网络上的自有容器和专属配置卷。
+  local idp
+  idp=$(python3 - "$root/database.json" <<'PY'
+import json,sys,re,pathlib
+p=pathlib.Path(sys.argv[1])
+if p.exists():
+    db=json.loads(p.read_text())["database"]
+    if re.fullmatch("auth_gov_p1_test_[0-9a-f]{12}",db):
+        print(db.replace("auth_gov_p1_test_","auth-gov-casdoor-p1-"))
+PY
+)
+  if [[ -n "$idp" ]] && docker ps -a --filter network="$name" --filter label=com.lrj.task=oa-auth-p1-token-compat --format '{{.Names}}' | grep -Fxq "$idp"; then
+    docker stop "$idp" >/dev/null && docker rm -v "$idp" >/dev/null
+    docker volume rm "$idp-config" >/dev/null
+  fi
+  if [[ -n "${pg:-}" ]]; then docker stop "$pg" >/dev/null && docker rm -v "$pg" >/dev/null; fi
+  docker network rm "$name" >/dev/null
+}
+trap cleanup EXIT
+openssl rand -hex 28 > "$root/password"
+pg=$(docker run -d --name "$name-pg" --network "$name" --label "nexus.pilot=$name" \
+  --mount "type=bind,src=$root/password,dst=/run/pg-password,readonly" \
+  -e POSTGRES_PASSWORD_FILE=/run/pg-password -e POSTGRES_USER=postgres -p 127.0.0.1:19468:5432 postgres:16)
+for i in {1..45}; do
+  docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break
+  sleep 1
+done
+python3 "$tools/governance-test-db.py" --directory "$root" --container "$name-pg" --port 19468
+python3 "$tools/governance-casdoor-isolation.py" --directory "$root" --postgres-container "$name-pg" --postgres-host "$name-pg" --network "$name"
+JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Djava.net.preferIPv4Stack=true" python3 tests/auth_platform.py
