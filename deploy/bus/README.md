@@ -1,5 +1,7 @@
 # 本机运营事件通道
 
+[English home](../../README.md) · [中文首页](../../README_CN.md) · [部署与恢复](../../docs/README.md#部署与恢复)
+
 已有 Docker 备用实例完成 deploy/state 切换且监控正常时，在仓库根目录运行以下命令。
 
 ```sh

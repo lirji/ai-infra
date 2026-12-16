@@ -1,0 +1,38 @@
+# NexusAI 文档索引
+
+[English home](../README.md) · [中文首页](../README_CN.md) · [首次运行](../README_CN.md#快速开始) · [API 定义](openapi.yaml)
+
+## 选择运行环境
+
+| 环境 | 入口 | 使用边界 |
+| --- | --- | --- |
+| [临时沙箱](../scripts/sandbox.py) | 启动时打印的随机端口 | 仅模拟对话，不连接已有工作区 |
+| [本机测试环境](../README_CN.md#启动本机测试环境) | 控制台 19104，推理 19102 | 独立测试机使用模拟模型。普通 `up` 会选择真实模式 |
+| [本机 OpenAI](OPENAI.md) | 控制台 19104，推理 19120 | 双网关，推理和嵌入可能计费 |
+| [Docker 副本](../deploy/docker/README.md) | 控制台 19204，推理 19220 | 从已有工作区初始化，切换前先核对预算归属 |
+
+## 按任务查阅
+
+| 任务 | 指南 |
+| --- | --- |
+| 理解请求、授权与失败语义 | [接口和数据契约](CONTRACTS.md) · [租户与权限](TENANCY.md) · [供应商接入](PROVIDERS.md) |
+| 调试生成和批处理 | [缓存、路由与异步推理](INFERENCE.md) · [向量匹配与任务接管](ADVANCED.md) |
+| 控制发布风险 | [模型灰度与回退](ROLLOUTS.md) · [预算与熔断](GOVERNANCE.md) · [路由质量门槛](ROUTE_QUALITY.md) |
+| 评估成本与质量 | [账单、门禁与记忆](OPERATING_LOOP.md) · [评测与路由回放](SCALE.md) · [服务目标与追踪](OPERATIONS.md) |
+| 排查运行问题 | [本机运行手册](RUNBOOK.md) · [运行验证和长测](OPERATIONS_CLOSURE.md) · [多副本与集群实验](FLEET.md) |
+
+## 部署与恢复
+
+以下指南针对不同实验环境。请先核对各自前提，故障演练可能中断服务。
+
+- **数据与凭据** · [主库与缓存](../deploy/state/README.md) · [主库故障演练](../deploy/ha/README.md) · [物理备份与恢复](../deploy/recovery/README.md) · [Vault](../deploy/vault/README.md)
+- **运行与观测** · [批处理节点](../deploy/worker/README.md) · [日志和追踪](../deploy/observe/README.md)
+- **事件投递** · [运营事件通道](../deploy/bus/README.md) · [JetStream 三副本](../deploy/quorum/README.md)
+
+## 设计与验证记录
+
+设计文档包含候选方案。运行参数以[启动脚本](../scripts/nexus)和对应环境的指南为准。测试结果仅适用于记录中的版本、数据集和硬件。
+
+- [架构设计](ARCHITECTURE.md) · [技术选型](TECH_SELECTION.md) · [技术评审](TECH_REVIEW.md) · [验证与发布](VERIFICATION.md)
+- [双网关与共享批次](PLATFORM_V2.md) · [已知限制](ASSURANCE.md) · [恢复测试](RESILIENCE.md) · [集群与硬件结果](FLEET_RESULTS.md) · [早期单机结果](RESULTS.md)
+- [实施计划](IMPLEMENTATION_PLAN.md) · [架构演进](EVOLUTION.md) · [优化方案](OPTIMIZATION.md) · [路线与目标](UPGRADE_ROADMAP.md)

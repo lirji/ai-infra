@@ -1,5 +1,7 @@
 # Docker 网关访问日志和追踪
 
+[English home](../../README.md) · [中文首页](../../README_CN.md) · [部署与恢复](../../docs/README.md#部署与恢复)
+
 要求本机启用集群工作节点及其 nginx 配置挂载。安装后通过 Grafana Explore 选择 Nexus Logs 或 Nexus Traces。自定义端口仅使用共享网络命名空间内的回环地址。
 
 ```sh

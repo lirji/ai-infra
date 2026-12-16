@@ -1,15 +1,17 @@
 # 本机 Docker · OpenAI
 
+[English home](../../README.md) · [中文首页](../../README_CN.md) · [部署与恢复](../../docs/README.md#部署与恢复)
+
 这是已有 NexusAI 工作区的独立副本。全部端口仅绑定宿主机回环地址。使用原工作区的管理员登录信息。
 
 | 服务 | 入口 |
 |---|---|
-| 控制台 | http://127.0.0.1:19204/ |
-| OpenAI 兼容 API | http://127.0.0.1:19220/v1 |
-| 网关就绪数 | http://127.0.0.1:19220/ready |
-| Prometheus | http://127.0.0.1:19205/ |
-| Grafana | http://127.0.0.1:19206/d/nexus |
-| Jaeger | http://127.0.0.1:19215/ |
+| 控制台 | <http://127.0.0.1:19204/> |
+| OpenAI 兼容 API | `http://127.0.0.1:19220/v1` |
+| 网关就绪数 | <http://127.0.0.1:19220/ready> |
+| Prometheus | <http://127.0.0.1:19205/> |
+| Grafana | <http://127.0.0.1:19206/d/nexus> |
+| Jaeger | <http://127.0.0.1:19215/> |
 
 ## 首次部署与更新
 

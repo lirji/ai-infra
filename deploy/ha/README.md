@@ -1,5 +1,7 @@
 # PostgreSQL 16 主库故障演练
 
+[English home](../../README.md) · [中文首页](../../README_CN.md) · [部署与恢复](../../docs/README.md#部署与恢复)
+
 在项目根目录运行以下命令。
 
 ```sh

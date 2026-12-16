@@ -1,24 +1,16 @@
 # 单机开发与恢复手册
 
-[路由放量条件与严格输出验收](ROUTE_QUALITY.md) · 批次绑定、故障恢复、独立题和 PostgreSQL 参考答案。
+[中文首页](../README_CN.md) · [文档索引](README.md) · [OpenAI 真实模式](OPENAI.md) · [集群实验](FLEET.md)
 
-[最新本机验收与接入准备](RESILIENCE.md) · 隔离主备演练、5 个监控目标、18 条规则、开放题盲评与多轮窗口。
-
-[四阶段升级与真实验收](PLATFORM_V2.md) · 双网关入口 19120、共享批次、真实评测、路由、缓存与预算。旧版单节点说明以此为准。
-
-> 当前研发工作区使用 [OpenAI 真实模式](OPENAI.md)。下文涉及 mock、模拟副本和两次调用限制的步骤仅适用于独立测试环境或旧版冒烟。真实工作区使用 scripts/verify --live。
-
-新增 pgvector 端口 19433 与两个批处理工作进程。升级请使用 build 和 restart，校准和真实评测会消耗额度，见[进阶操作](ADVANCED.md)。
-
-> V1 之后的运行方式见[多副本与集群指南](FLEET.md)，测试结果以[最新逐项验收](FLEET_RESULTS.md)为准。
+以下启动步骤适用于没有其他 NexusAI 实例、同名数据卷或 `.local/openai-profile` 标记的独立测试环境。普通 `up` 和 `restart` 会选择 OpenAI，已有真实模式标记时测试参数无法覆盖它。校准、真实评测和 `scripts/verify --live` 可能产生费用，详见[进阶操作](ADVANCED.md)。
 
 ## 启动与登录
 
-在根目录执行。需要 JDK 21、Maven、Go 1.27.5（竞态测试需 C 工具链）、Python 3、Node 24、npm、Docker Compose、Bash、curl 和 OpenSSL。构建会安装锁定的前端依赖，首次运行需要仓库网络。浏览器回归使用已安装的 Chrome。
+在根目录执行。需要 JDK 21、Maven、Go 1.27.5（竞态测试需 C 工具链）、Python 3.10+、Node 24、npm、Docker Compose、Bash、curl 和 OpenSSL。构建会安装锁定的前端依赖，首次运行需要仓库网络。浏览器回归使用已安装的 Chrome。
 
 ```sh
 scripts/nexus build
-scripts/nexus up
+NEXUS_TEST_STACK=1 scripts/nexus up
 scripts/nexus status
 ```
 
@@ -38,11 +30,13 @@ admin 可以访问两个工作区，team 只能访问验证工作区。创建项
 | 19100 | 管理入口 | Spring Cloud Gateway，/admin/v1 |
 | 19101 | 管理服务和内部同步 | Spring MVC，/internal/v1 另验服务令牌 |
 | 19102 | Go 推理网关 | /v1、/metrics |
-| 19103 | Python 模拟引擎 | GET / 查看计数 |
+| 19103、19107、19108 | Python 模拟引擎 | GET / 查看计数 |
+| 19109、19120 | 第二网关与双网关入口 | 仅 OpenAI 真实模式 |
+| 19433 | pgvector | Compose 的 nexusai_vector_data 卷 |
 | 19432 | PostgreSQL 16，库与开发用户 nexus | Compose 的 nexusai_pg 卷 |
 | 19105、19106 | 可选 Prometheus、Grafana | 独立 Compose，按需启停 |
 
-服务都绑定环回地址。数据库与可选监控用 Compose，业务进程直接在宿主机运行。需要改容器网段时，先设置 NEXUS_SUBNET 或 METRICS_SUBNET。前端代理和后端服务固定使用表中端口。脚本不停止其他项目的端口占用者。修改代码后执行 build 和 restart。stop 保留本地数据和凭证，摘流后再停止，切勿删除数据库卷或遗失凭证。
+服务都绑定环回地址。数据库与可选监控用 Compose，业务进程直接在宿主机运行。需要改容器网段时，先设置 NEXUS_SUBNET 或 METRICS_SUBNET。前端代理和后端服务固定使用表中端口。脚本不停止其他项目的端口占用者。测试环境修改代码后执行 `scripts/nexus build` 和 `NEXUS_TEST_STACK=1 scripts/nexus restart`。stop 保留本地数据和凭证，摘流后再停止，切勿删除数据库卷或遗失凭证。
 
 ## 验证与监控
 
@@ -62,14 +56,14 @@ check 在验证工作区生成推理记录，在研发工作区登记 mock-ui �
 
 当前联调选用 OpenAI。设置 OPENAI_API_KEY 后，在项目根目录执行 `scripts/nexus openai-probe`。该命令在独立 Go 测试进程中调用网关请求处理函数，按顺序发送普通与流式请求，固定短句，每次输出最多 32 Token。任一步失败立即停止，无自动重试。每次重新执行都会重新消耗额度。无需启动整套服务，临时请求事件在测试结束时清理，不进入控制台账单。常规构建与离线回归无需 API Key。
 
-默认启动脚本不传递外部凭证。人工联调前确认项目额度、允许外发的测试内容及地域。仅在本机受控环境启用以下其中一个模式。
+模拟环境不传递外部凭证。人工联调前确认项目额度、允许外发的测试内容及地域。仅在本机受控环境启用以下其中一个模式。
 
 | 操作 | 需要预置 | 研发工作区登记 |
 |---|---|---|
 | `scripts/nexus manual openai` | OPENAI_API_KEY，按需使用 HTTPS_PROXY | openai / gpt-4.1-mini 或 gpt-4.1，见[模型灰度](ROLLOUTS.md) |
 | `scripts/nexus manual bailian` | DASHSCOPE_API_KEY、BAILIAN_BASE_URL | bailian / qwen-plus |
 
-切换模式会重启本项目业务进程。手动发布后，每次网关启动最多接受两次真实尝试，限 1 条 user 消息、512 字节、最多输出 32 Token。所有获授权的研发项目 Key 共用此额度。仅使用合成内容。额度按进程计数，重启会重置，不能作为长期预算控制。凭证不进浏览器。完成后先在模型发布页重新发布 mock-chat，等 ACK，再执行 `scripts/nexus restart` 清除真实进程配置。若已切到本地模式但旧绑定仍指向云渠道，先重新发布 mock-chat。自动冒烟与人工模式分开，见[供应商说明](PROVIDERS.md)。
+切换模式会重启本项目业务进程。手动发布后，每次网关启动最多接受两次真实尝试，限 1 条 user 消息、512 字节、最多输出 32 Token。所有获授权的研发项目 Key 共用此额度。仅使用合成内容。额度按进程计数，重启会重置，不能作为长期预算控制。凭证不进浏览器。完成后先在模型发布页重新发布 mock-chat，等 ACK，再执行 `NEXUS_TEST_STACK=1 scripts/nexus restart` 清除真实进程配置。若已切到本地模式但旧绑定仍指向云渠道，先重新发布 mock-chat。自动冒烟与人工模式分开，见[供应商说明](PROVIDERS.md)。
 
 ## 常见异常
 
@@ -93,11 +87,11 @@ source scripts/env.sh
 docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U nexus -d nexus <tests/cost.sql
 ```
 
-端到端验证会临时改变研发项目路由，写入真实用量，消耗 OpenAI 额度。仅在研发工作区处于 mock 且无并发发布时运行。确保已完成构建，环境中已设置 OPENAI_API_KEY。以下命令最多发起两次固定短请求，每次最多输出 32 Token。Python 脚本结束时恢复本轮路由并撤销测试凭证，子 Shell 结束时重启为默认模式。异常中断后核对模型发布和密钥状态。
+端到端验证会临时改变研发项目路由，写入真实用量，消耗 OpenAI 额度。仅在研发工作区处于 mock 且无并发发布时运行。确保已完成构建，环境中已设置 OPENAI_API_KEY。以下命令最多发起两次固定短请求，每次最多输出 32 Token。Python 脚本结束时恢复本轮路由并撤销测试凭证，子 Shell 结束时重启为模拟模式。异常中断后核对模型发布和密钥状态。
 
 ```sh
 source scripts/env.sh
-(trap 'scripts/nexus restart' EXIT; scripts/nexus manual openai && python3 tests/openai_usage.py)
+(trap 'NEXUS_TEST_STACK=1 scripts/nexus restart' EXIT; scripts/nexus manual openai && python3 tests/openai_usage.py)
 ```
 
 ## 运营分析与追踪

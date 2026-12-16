@@ -1,5 +1,7 @@
 # 本机主库与缓存高可用
 
+[English home](../../README.md) · [中文首页](../../README_CN.md) · [部署与恢复](../../docs/README.md#部署与恢复)
+
 仅用于 Docker Desktop 的 nexus-openai 备用工作区。运行时使用 scripts/docker-openai，禁止绕过 .local/state-ha 直接用基础 Compose 文件全量启动。原 nexus-openai_database 卷保持离线。启用后 db 为 HAProxy，所有原有客户端继续访问 19432。主库使用两台 PostgreSQL 16、Patroni 和三成员 etcd。三台 Sentinel 以两票为仲裁阈值，网关发现两台 Redis 中的主节点。
 
 所有监听端口都限于同一网络命名空间的回环。该空间内的进程互信，客户端沿用 nexus 用户的本机免密访问，复制和管理员使用独立凭据。宿主机、共享网络入口、代理与向量库仍有单点风险。该配置提供单机进程级接管。Redis 只承载缓存及短期合并请求标记，不能替代数据库幂等账本。
