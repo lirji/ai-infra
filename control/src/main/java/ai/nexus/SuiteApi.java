@@ -1,0 +1,101 @@
+package ai.nexus;
+
+import java.util.*;
+import java.security.Principal;
+import java.math.BigDecimal;
+import java.time.*;
+import org.springframework.transaction.annotation.*;
+import org.springframework.web.bind.annotation.*;
+import static org.springframework.http.HttpStatus.*;
+
+/** 项目恢复策略双人审批，按服务器实际环境隔离。跨项目成本和请求统计仅管理员可见。 */
+@RestController
+@RequestMapping("/admin/v1/projects/{p}/suite")
+public class SuiteApi {
+    static final String ENV=System.getenv().getOrDefault("NEXUS_WORKSPACE","local");
+    private final Api api;
+    private final SuiteMapper db;
+    private final Store store;
+    private final FleetMapper fleet;
+    private final GovernanceMapper gov;
+
+    public SuiteApi(Api api,SuiteMapper db,Store store,FleetMapper fleet,GovernanceMapper gov){
+        this.api=api;this.db=db;this.store=store;this.fleet=fleet;this.gov=gov;
+    }
+    private void admin(Principal user,int p){
+        Api.require("admin".equals(user.getName()),FORBIDDEN);
+        api.permit(user,p,"WORKSPACE",false);
+    }
+    private String access(Principal user,int p,boolean lock){
+        String role=api.permit(user,p,"RELEASE",lock);
+        if(lock)Api.require(fleet.lock(p)!=null,NOT_FOUND);
+        return role;
+    }
+    private static boolean reviewer(String role){return Set.of("PLATFORM","OWNER").contains(role);}
+    private int version(int p){return ((Number)db.plan(p,ENV).get("version")).intValue();}
+
+    /** 仅展示本项目、本运行环境的申请与审核结果。 */
+    @GetMapping("/recovery")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Object recovery(Principal user,@PathVariable int p){
+        String role=access(user,p,false);
+        return Map.of("env",ENV,"login",user.getName(),"reviewer",reviewer(role),
+            "plan",db.plan(p,ENV),"requests",db.requests(p,ENV),"rollbacks",db.rollbacks(p));
+    }
+    public record Plan(int version,int samples,int failures,int cooldown,BigDecimal monthly){}
+    /** 申请只写草案，不能直接改变灰度行为。 */
+    @PostMapping(value="/recovery",headers="X-Nexus=console")
+    @Transactional
+    public void submit(Principal user,@PathVariable int p,@RequestBody Plan r){
+        access(user,p,true);
+        Api.require(r.samples>=3 && r.samples<=20 && r.failures>=1 && r.failures<=r.samples &&
+            r.cooldown>=0 && r.cooldown<=1440 && r.monthly!=null && r.monthly.scale()<=6 &&
+            r.monthly.signum()>=0 && r.monthly.compareTo(BigDecimal.TEN.pow(10))<0,BAD_REQUEST);
+        Api.require(r.version==version(p),CONFLICT);
+        String id=db.submit(p,ENV,user.getName(),r);
+        Api.require(id!=null,CONFLICT);
+        store.change(p,user.getName(),"RECOVERY_SUBMIT",id);
+    }
+    /** 禁止自审、重复审批、跨环境审批、撤权后批准和覆盖新版本。 */
+    @PostMapping(value="/recovery/{id}",headers="X-Nexus=console")
+    @Transactional
+    public void decide(Principal user,@PathVariable int p,@PathVariable UUID id,@RequestParam String decision){
+        Api.require(reviewer(access(user,p,true)),FORBIDDEN);
+        Api.require(Set.of("APPROVED","REJECTED").contains(decision),BAD_REQUEST);
+        String author=db.author(p,ENV,id.toString());
+        Api.require(author!=null,CONFLICT);
+        Api.require(!user.getName().equals(author),FORBIDDEN);
+        if("APPROVED".equals(decision))api.permit(()->author,p,"RELEASE",false);
+        Api.require(db.decide(p,ENV,id.toString(),user.getName(),decision,version(p))==1,CONFLICT);
+        store.change(p,user.getName(),"RECOVERY_"+decision,id.toString());
+    }
+    /** 全局模型、节点及项目比较使用同一查询窗口。 */
+    @GetMapping("/board")
+    public Object board(Principal user,@PathVariable int p){
+        admin(user,p);
+        return db.compare();
+    }
+    /** 最近一日按五分钟回放，空档由前端明确标为无记录。 */
+    @GetMapping("/history")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=6)
+    public Object history(Principal user,@PathVariable int p){
+        admin(user,p);
+        return Map.of("timeline",db.timeline(p),"traces",gov.traces(p,""),"changes",gov.changes(p),
+            "drift",db.drift(p),"tuning",db.tuning(p),"reports",db.reports(p),
+            "simulation",db.simulation(p),"limits",fleet.settings(p),"env",ENV);
+    }
+    /** 按 UTC 月核对账单，审批预警线不能替代网关实际预算。 */
+    @GetMapping("/cost")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=6)
+    public Object cost(Principal user,@PathVariable int p,@RequestParam(required=false) String month){
+        admin(user,p);
+        YearMonth now=YearMonth.now(ZoneOffset.UTC);
+        String selected=month==null?now.toString():month;
+        Api.require(selected.matches("[0-9]{4}-(0[1-9]|1[0-2])") && selected.compareTo(now.toString())<=0 &&
+            selected.compareTo(now.minusMonths(35).toString())>=0,BAD_REQUEST);
+        String first=selected+"-01";
+        return Map.of("month",selected,"rows",db.expenses(p,first),"top",db.high(p,first),
+            "billing",db.reconcile(p,first),"plan",db.plan(p,ENV),"limits",fleet.settings(p),
+            "daily",db.reports(p),"now",Instant.now(),"env",ENV);
+    }
+}

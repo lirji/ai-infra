@@ -17,9 +17,11 @@ public class Api {
     private final Store db;
     private final FleetMapper fleet;
     private final TenantMapper tenants;
+    private final PulseReader heartbeat;
     private final Timer pulseQuery,pulseOwner,snapshotQuery;
     /** 按固定阶段记录最近峰值，不使用项目、账号等高基数标签。 */
-    public Api(Store db,FleetMapper fleet,TenantMapper tenants,MeterRegistry meters) {
+    public Api(Store db,FleetMapper fleet,TenantMapper tenants,MeterRegistry meters,PulseReader heartbeat) {
+        this.heartbeat=heartbeat;
         this.db=db; this.fleet=fleet;this.tenants=tenants;
         pulseQuery=meters.timer("nexus.pulse.query");
         pulseOwner=meters.timer("nexus.pulse.owner");
@@ -52,7 +54,7 @@ public class Api {
         // 单条 SQL 读取授权和策略，先归还连接再检查预算归属文件。
         Map<String,Object> row;
         try {
-            row=pulseQuery.record(()->tenants.pulse(user.getName(),p,"1".equals(System.getenv("NEXUS_LIVE"))));
+            row=pulseQuery.record(()->heartbeat.read(user.getName(),p,"1".equals(System.getenv("NEXUS_LIVE"))));
         } catch(org.springframework.dao.DataAccessException unavailable){
             // 心跳超时不能被当成策略已同步，也不在控制面内重试放大连接压力。
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"策略状态暂不可用",unavailable);
@@ -84,7 +86,9 @@ public class Api {
         var history=db.history(p);
         var live=history.getFirst();
         if(live.get("baseline")!=null){
-            live.put("window",db.window(p,((Number)live.get("revision")).longValue()));
+            var window=db.window(p,((Number)live.get("revision")).longValue(),SuiteApi.ENV);
+            live.put("window",Map.of("samples",window.get("samples"),"failures",window.get("failures")));
+            live.put("recovery",Map.of("required",window.get("required"),"threshold",window.get("threshold")));
         }
         return Map.of("live","1".equals(System.getenv("NEXUS_LIVE")),"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",tenants.scopes(user.getName()),
           "models",db.models(p),"keys",actions.contains("KEYS")?db.keys(p):List.of(),"history",history,"policy",visiblePolicy(),
@@ -164,6 +168,7 @@ public class Api {
         // 历史记录可追溯，但当前账号不可用的模型不能再发布。
         require(!"openai".equals(selected.get("provider")) || OPENAI_MODELS.contains(selected.get("model")),HttpStatus.FORBIDDEN);
         require(db.cas(p,body.expected())==1,HttpStatus.CONFLICT);
+        if(percent<100)require(db.canaryReady(p,SuiteApi.ENV),HttpStatus.CONFLICT);
         require(db.publish(p,body.expected()+1,target,idem,percent,false)==1,HttpStatus.CONFLICT);
         audit(p,user,percent==100?"PUBLISH":"CANARY",target);
         return db.previous(p,idem);
@@ -204,12 +209,13 @@ public class Api {
             evaluate(((Number)event.get("project")).intValue(),((Number)event.get("revision")).longValue());
         }
     }
-    /** 仅对仍在灰度的版本检查最近五个明确终态，避免晚到的旧版本故障反复回滚。 */
+    /** 仅对仍在灰度的版本检查已批准窗口内的明确终态，避免晚到的旧版本故障反复回滚。 */
     private void evaluate(int project,long revision){
         String stable=db.lockCanary(project,revision);
         if(stable==null)return;
-        var window=db.window(project,revision);
-        if(((Number)window.get("samples")).intValue()<5 || ((Number)window.get("failures")).intValue()<3)return;
+        var window=db.window(project,revision,SuiteApi.ENV);
+        if(((Number)window.get("samples")).intValue()<((Number)window.get("required")).intValue() ||
+           ((Number)window.get("failures")).intValue()<((Number)window.get("threshold")).intValue())return;
         require(db.cas(project,revision)==1,HttpStatus.CONFLICT);
         require(db.publish(project,revision+1,stable,id(),100,true)==1,HttpStatus.CONFLICT);
         db.change(project,"system","AUTO_ROLLBACK",stable);

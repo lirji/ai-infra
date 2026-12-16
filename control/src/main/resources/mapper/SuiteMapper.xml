@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.SuiteMapper">
+ <sql id="effective">
+  select coalesce(r.base_version+1,0) version,coalesce(r.samples,5) samples,coalesce(r.failures,3) failures,
+    coalesce(r.cooldown,0) cooldown,coalesce(r.monthly,0) monthly,r.reviewed
+  from (values(1)) x(n) left join lateral(
+    select * from recovery_plan where project=#{p} and workspace=#{env} and decision='APPROVED'
+    order by base_version desc limit 1
+  ) r on true
+ </sql>
+ <select id="plan" resultType="map"><include refid="effective"/></select>
+ <select id="requests" resultType="map">
+  select * from recovery_plan where project=#{p} and workspace=#{env} order by created desc limit 40
+ </select>
+ <select id="submit" resultType="string" affectData="true" flushCache="true">
+  insert into recovery_plan(project,workspace,base_version,samples,failures,cooldown,monthly,actor)
+  select #{p},#{env},#{form.version},#{form.samples},#{form.failures},#{form.cooldown},#{form.monthly},#{actor}
+  where not exists(select from recovery_plan where project=#{p} and workspace=#{env} and actor=#{actor}
+    and decision is null and base_version=#{form.version} and created>now()-interval '1 day')
+  returning id::text
+ </select>
+ <select id="author" resultType="string">
+  select actor from recovery_plan where id=#{id}::uuid and project=#{p} and workspace=#{env} and decision is null
+ </select>
+ <update id="decide">
+  update recovery_plan set decision=#{decision},reviewer=#{actor},reviewed=now()
+  where project=#{p} and workspace=#{env} and id=#{id}::uuid and decision is null
+  and actor!=#{actor} and base_version=#{version} and created>now()-interval '1 day'
+ </update>
+ <select id="rollbacks" resultType="map">
+  select r.revision,r.created,d.model,u.samples,u.failures,
+    case when u.samples&lt;5 then 'VERIFYING' when u.failures=0 then 'RECOVERED' else 'DEGRADED' end state
+  from route_revision r join deployment d on d.id=r.deployment and d.project=r.project
+  cross join lateral (select count(*) samples,count(*) filter(where outcome='FAILED') failures from (
+    select outcome from usage_record where project=r.project and revision=r.revision and created>=r.created
+    and outcome in ('FAILED','SUCCEEDED') order by created desc,id limit 5) x) u
+  where r.project=#{p} and r.automatic order by revision desc limit 10
+ </select>
+ <select id="compare" resultType="map" timeout="3">
+  with recent as (
+    select d.project,d.model,d.node,d.status,d.duration,d.source,u.input_tokens,u.output_tokens,u.estimated_usd,
+      u.provider,u.id, d.created>now()-interval '1 minute' fresh
+    from decision_log d left join effective_usage u using(project,id)
+    where d.created>now()-interval '15 minutes' and d.created&lt;=now()
+  )
+  select case when grouping(project)=0 then 'project' when grouping(model)=0 then 'model'
+      when grouping(node)=0 then 'node' else 'total' end kind,
+    coalesce(project::text,model,node,'all') label,count(*) calls,
+    count(*) filter(where status>=400) errors,count(*) filter(where source in ('memory','redis','pgvector','merged')) hits,
+    percentile_disc(.95) within group(order by duration) filter(where status between 200 and 299) p95,
+    sum(input_tokens) inputs,sum(output_tokens) outputs,sum(output_tokens) filter(where fresh) recent,
+    sum(estimated_usd) usd,count(*) filter(where provider='openai' and estimated_usd is null) missing
+  from recent group by grouping sets((),(project),(node),(model)) order by calls desc,label
+ </select>
+ <select id="timeline" resultType="map" timeout="3">
+  select date_bin('5 minutes',d.created,timestamptz '2000-01-01 UTC') bucket,
+    count(*) calls,count(*) filter(where status>=400) errors,count(*) filter(where status=429) limited,
+    count(*) filter(where status>=500) faults,count(*) filter(where source in ('memory','redis','pgvector','merged')) hits,
+    percentile_disc(.95) within group(order by d.duration) p95,max(d.policy) policy,
+    sum(u.input_tokens::bigint+u.output_tokens) tokens,sum(e.estimated_usd) usd,
+    max(u.queue_ms) queue,max(u.admission_ms) admission,max(u.header_ms) upstream
+  from decision_log d left join effective_usage e using(project,id)
+  left join usage_record u on u.id=d.id and u.project=d.project
+  where d.project=#{p} and d.created>now()-interval '24 hours' and d.created&lt;=now()
+  group by 1 order by 1
+ </select>
+ <select id="drift" resultType="map" timeout="2">
+  with scores as (
+    select s.model,s.category,r.created,s.total,100.0*s.correct/nullif(s.total,0) accuracy,
+      row_number() over(partition by s.model,s.category order by r.created desc,r.id) pos
+    from suite_summary s join suite_run r on r.id=s.id where r.project=#{p}
+  )
+  select a.model,a.category,a.created,a.total,round(a.accuracy,2) accuracy,round(b.accuracy,2) previous,
+    round(a.accuracy-b.accuracy,2) delta,b.total prior_total
+  from scores a left join scores b on b.pos=2 and a.model=b.model and a.category=b.category
+  where a.pos=1 order by delta nulls last,a.total desc limit 50
+ </select>
+ <select id="tuning" resultType="map" timeout="2">
+  select cache_task,count(*) calls,count(*) filter(where rejected_by is not null) rejected,
+    max(similarity) filter(where rejected_by is not null)+0.001 as floor, count(distinct cluster_id) topics,
+    count(*) filter(where source in ('redis','memory','pgvector','merged')) hits
+  from decision_log where project=#{p} and created>now()-interval '30 days' and cache_task is not null group by 1
+ </select>
+ <sql id="month">
+    s.project=#{p} and s.billed>=#{month}::date and s.billed&lt;#{month}::date+interval '1 month'
+ </sql>
+ <select id="expenses" resultType="map" timeout="4">
+  with lines as (
+    select s.model,s.estimated_usd,s.pending,coalesce(o.principal,k.issued_by,'未分配') owner,
+      coalesce(k.label||' · '||left(k.id::text,8),'未归属') credential,
+      coalesce(d.client_tag,'未标记') client,u.input_tokens::bigint+u.output_tokens tokens
+    from spend_line s left join api_key k on k.project=s.project and k.id=s.key_id
+    left join cost_owner o on o.project=s.project and o.key_id=s.key_id
+    left join usage_record u on u.project=s.project and u.id=s.id
+    left join decision_log d on d.project=s.project and d.id=s.id where <include refid="month"/>
+  ), grouped as (
+    select case when grouping(model)=0 then 'model' when grouping(owner)=0 then 'owner'
+      when grouping(credential)=0 then 'key' when grouping(client)=0 then 'client' else 'total' end kind,
+      coalesce(model,owner,credential,client,'合计') label,count(*) calls,sum(estimated_usd) usd,
+      count(*) filter(where estimated_usd is null) missing,sum(tokens) tokens,sum(pending) pending
+    from lines group by grouping sets((),(model),(owner),(credential),(client))
+  ) select * from (select *,row_number() over(partition by kind order by usd desc nulls last,label) pos from grouped) ranked
+    where pos&lt;=100 order by kind,pos
+ </select>
+ <select id="high" resultType="map" timeout="3">
+  with lines as (
+    select s.id::text request,s.started,s.model,s.estimated_usd usd,u.input_tokens::bigint+u.output_tokens tokens,
+      avg(u.input_tokens::bigint+u.output_tokens) over(partition by s.model) typical,
+      count(u.input_tokens::bigint+u.output_tokens) over(partition by s.model) samples
+    from spend_line s left join usage_record u on u.project=s.project and u.id=s.id where <include refid="month"/>
+  ), ranked as (
+    select *,samples>=10 and tokens>3*typical unusual,
+      row_number() over(order by usd desc nulls last,request) pos from lines
+  ) select * from ranked where pos&lt;=15 or unusual order by pos limit 100
+ </select>
+ <select id="reconcile" resultType="map" timeout="3">
+  select * from billing_compare s where <include refid="month"/> order by billed desc,kind,model
+ </select>
+ <select id="reports" resultType="map" timeout="4">
+  with days as (
+    select (now() at time zone 'UTC')::date-n as day from generate_series(0,30) n
+  ), costs as (
+    select billed as day,sum(estimated_usd) usd,count(*) charges,count(*) filter(where estimated_usd is null) missing
+    from spend_line where project=#{p} and billed between (select min(day) from days) and (select max(day) from days) group by 1
+  ), traffic as (
+    select (created at time zone 'UTC')::date as day,count(*) calls,count(*) filter(where status>=400) errors,
+      count(*) filter(where status>=500) faults,count(*) filter(where status=429) limited,
+      percentile_disc(.95) within group(order by duration) p95,
+      sum(saved)/1000000000.0 saved,sum(embedding_tokens) filter(where embedding_tokens>=0)*0.00000002 embedding,
+      count(*) filter(where embedding_tokens&lt;0) pending
+    from decision_log where project=#{p} and created>=date_trunc('day',now(),'UTC')-interval '30 days' group by 1
+  ), usage as (
+    select (created at time zone 'UTC')::date as day,sum(input_tokens::bigint+output_tokens) tokens,
+      sum(input_tokens) inputs,sum(cached_tokens) cached
+    from usage_record where project=#{p} and created>=date_trunc('day',now(),'UTC')-interval '30 days' group by 1
+  ) select day::text as day,usd,charges,missing,calls,errors,faults,limited,p95,saved,embedding,pending,tokens,inputs,cached
+  from days left join costs using(day) left join traffic using(day) left join usage using(day) order by days.day desc
+ </select>
+ <select id="simulation" resultType="map" timeout="4">
+  select d.model,d.category,coalesce(d.reason,'') reason,count(*) calls,sum(u.estimated_usd) actual,
+    sum((u.input_tokens*a.input_usd+u.output_tokens*a.output_usd)/1000000) strong,
+    sum((u.input_tokens*b.input_usd+u.output_tokens*b.output_usd)/1000000) economy,
+    sum((u.input_tokens*r.input_usd+u.output_tokens*r.output_usd)/1000000) standard,
+    case when e.ready then (e.scores->>d.category)::numeric end gap
+  from decision_log d join usage_estimate u using(project,id)
+  join openai_text_rate r on r.model=u.model
+  join openai_text_rate a on a.model='gpt-4.1' join openai_text_rate b on b.model='gpt-4.1-mini'
+  left join route_evidence e on e.project=d.project
+  where d.project=#{p} and d.created>now()-interval '30 days' and d.source='generation'
+    and u.provider='openai' and u.estimated_usd is not null and u.outcome='SUCCEEDED'
+    and u.model in ('gpt-4.1','gpt-4.1-mini')
+  group by d.model,d.category,d.reason,e.ready,e.scores order by calls desc
+ </select>
+</mapper>

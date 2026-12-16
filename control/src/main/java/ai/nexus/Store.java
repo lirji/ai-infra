@@ -24,7 +24,8 @@ public interface Store extends BaseMapper<Store.Project> {
     int cas(int p,long expected);
     int publish(int p,long rev,String id,String idem,int percent,boolean automatic);
     String lockCanary(int p,long revision);
-    Map<String,Object> window(int p,long revision);
+    Map<String,Object> window(int p,long revision,String env);
+    boolean canaryReady(int p,String env);
     Map<String,Object> previous(int p,String idem);
     long change(int p,String actor,String action,String target);
     int ack(long version);

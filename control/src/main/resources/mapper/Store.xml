@@ -107,10 +107,16 @@
     join route_revision b on b.project=r.project and b.revision=r.baseline
     where p.id=#{p} and p.revision=#{revision} for no key update of p
   </select>
+  <select id="canaryReady" resultType="boolean">
+    select not exists(select from route_revision r cross join (<include refid="ai.nexus.SuiteMapper.effective"/>) cfg
+      where r.project=#{p} and r.automatic and r.created>now()-cfg.cooldown*interval '1 minute')
+  </select>
   <select id="window" resultType="map">
-    select count(*) samples,count(*) filter(where outcome='FAILED') failures from (
+    with cfg as (<include refid="ai.nexus.SuiteMapper.effective"/>)
+    select (select samples from cfg) required,(select failures from cfg) threshold,
+      count(*) samples,count(*) filter(where outcome='FAILED') failures from (
       select outcome from usage_record where project=#{p} and revision=#{revision}
-      and outcome in ('SUCCEEDED','FAILED') order by created desc,id limit 5
+      and outcome in ('SUCCEEDED','FAILED') order by created desc,id limit (select samples from cfg)
     ) recent
   </select>
   <select id="change" resultType="long" affectData="true" flushCache="true">

@@ -1,5 +1,7 @@
 """仅针对临时空库的本机控制面运行，禁止连接现有工作区。"""
 import base64
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import time
 from datetime import datetime
@@ -51,6 +53,51 @@ def intelligence(base):
     fresh=check.call(url,headers=HEADERS)
     assert not fresh["keys"] and fresh["version"]>key["version"]
     print("快照兼容、鉴权、租约、撤销和策略版本通过")
+    for area in ("history","cost","board","recovery"):
+        admin("/suite/"+area)
+        if area!="recovery":check.manage("/suite/"+area,p=2,status=403)
+    admin("/suite/cost?month=2030-14",None,400)
+    endpoint="/suite/recovery"
+    cfg=dict(version=0,samples=6,failures=3,cooldown=20,monthly=25)
+    admin(endpoint,dict(cfg,failures=9),400)
+    admin(endpoint,cfg)
+    item=admin(endpoint)["requests"][0]
+    admin(endpoint+"/"+item["id"]+"?decision=APPROVED",{},403)
+    assert admin(endpoint)["plan"]["version"]==0
+    check.manage(endpoint,cfg,p=2,user="team")
+    row=check.manage(endpoint,p=2,user="admin")["requests"][0]
+    approve=endpoint+"/"+row["id"]+"?decision=APPROVED"
+    admin(approve,{},409)
+    check.manage(approve,{},p=2,user="admin")
+    check.manage(approve,{},409,p=2,user="admin")
+    assert check.manage(endpoint,p=2,user="admin")["plan"]["version"]==1
+    check.manage(endpoint,cfg,409,p=2,user="team")
+    print("审批分权、陈旧配置和项目隔离通过")
+    target=check.manage("/models",dict(provider="mock",model="mock-recovery"))
+    canary=check.manage("/revisions",dict(check.publish(target["id"],1),percent=15))["revision"]
+    ticket=check.manage("/keys",dict(label="恢复演练",hours=1))
+    def usage(rev,outcome):
+        check.call(base+"/internal/v1/usage",dict(id=str(uuid.uuid4()),key=ticket["id"],project=2,
+            revision=rev,outcome=outcome,duration=24,input=2,output=3,cached=0),HEADERS)
+    for _ in range(5):usage(canary,"FAILED")
+    active=check.manage()["history"][0]
+    assert active["revision"]==canary and active["window"]==dict(samples=5,failures=5)
+    usage(canary,"FAILED")
+    rollback=check.manage()["history"][0]
+    assert rollback["automatic"] and rollback["revision"]==canary+1
+    check.manage("/revisions",dict(check.publish(target["id"],canary+1),percent=20),409)
+    assert check.manage(endpoint)["rollbacks"][0]["state"]=="VERIFYING"
+    for _ in range(5):usage(canary+1,"SUCCEEDED")
+    assert check.manage(endpoint)["rollbacks"][0]["state"]=="RECOVERED"
+    usage(canary,"FAILED")
+    assert check.manage()["history"][0]["revision"]==canary+1
+    print("已批准窗口触发回退、冷却拦截、恢复验证与迟到结果隔离通过")
+    def mixed(i):
+        if i%4==0:return admin("/suite/history")
+        if i%4==1:return check.manage("/pulse",p=1,status=403)
+        return check.manage("/pulse")
+    with ThreadPoolExecutor(5) as pool:list(pool.map(mixed,range(32)))
+    print("业务池约束下交叉权限心跳通过")
     h=login(root)
     path=check.admin+"1/governance/sessions"
     one,=check.call(path,None,h)
