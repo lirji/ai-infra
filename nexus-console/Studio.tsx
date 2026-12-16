@@ -1,3 +1,4 @@
+import {Knowledge,Retention,Playground} from "./Continuity";
 import {Intelligence} from "./Intelligence";
 import {ConfigProvider,theme} from "antd";
 import {ForecastRisk,Board,Deck,Replay,Daily,CostReport,Recovery,RoutingLab,Signals} from "./Suite";
@@ -1036,7 +1037,7 @@ export default function Studio({
     if(path==="/monthly")return <CostReport base={base} auth={auth}/>;
     if(path==="/lab-routing")return <RoutingLab base={base} auth={auth}/>;
     if (path === "/planner") return <Planner />;
-    if (path === "/developer") return <Developer project={project} />;
+    if (path === "/developer") return <><Developer project={project}/><Playground/></>;
     if (q.isError)
       return (
         <Alert
@@ -1049,7 +1050,7 @@ export default function Studio({
     switch (path) {
       case "/recovery":return <Recovery key={d.plan.version} data={d} base={base} auth={auth}/>;
       case "/patrol": return <><Patrol data={d} base={base} auth={auth} download={()=>exportReport([d],"patrol")}/><Daily base={base} auth={auth}/></>;
-      case "/settings": return <><Settings data={d}/><Operations key={base} base={base} auth={auth} data={d}/></>;
+      case "/settings": return <><Settings data={d}/><Retention base={base} auth={auth}/><Operations key={base} base={base} auth={auth} data={d}/></>;
       case "/releases": return <Releases data={d}/>;
       case "/capacity": return <><CapacityPlan data={d}/><ForecastRisk base={base} auth={auth}/></>;
       case "/cockpit":
@@ -1153,7 +1154,7 @@ export default function Studio({
       case "/diagnosis":
         return (
           <>
-            {d.evidence && <><Signals rows={d.evidence}/><Diagnosis rows={d.evidence} /></>}
+            {d.evidence && <><Knowledge base={base} auth={auth} rows={d.evidence}/><Signals rows={d.evidence}/><Diagnosis rows={d.evidence} /></>}
             <RuntimeHealth base={base} auth={auth} detail />
             <section>
               <div className="line">

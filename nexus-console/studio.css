@@ -263,3 +263,5 @@
 .studio.night :is(.trend-summary b,.spending b,.path-node b,.deck-panel summary,.deck-tools summary) {color:#82dfd5}
 .studio.night :is(.trend-stamp,.trend-stamp label,.trend-summary,.trend-axis,small) {color:#c1d6eb}
 .studio.night .ops-intelligence input::placeholder {color:#a1b9d1}
+.studio .handover-row {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.studio textarea[aria-label="沙箱请求体"] {font-family:ui-monospace,monospace;line-height:1.5;resize:vertical}

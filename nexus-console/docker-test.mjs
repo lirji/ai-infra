@@ -124,6 +124,8 @@ try {
           await panel.getByText("清空正文").click();
         }
         if(key==="settings"){
+          await panel.getByLabel("事件保留天数").selectOption("180");
+          await panel.getByText(/按序号最多 500 条/).waitFor();
           assert.equal(await panel.getByText("管理配置 →").count(),5);
           await panel.getByText("当前会话",{exact:true}).waitFor();
           const filter=panel.getByLabel("筛选登录账号");
@@ -196,6 +198,13 @@ try {
           await panel.getByLabel("大屏轮播").selectOption("0");
         }
         if (key === "diagnosis") {
+          await panel.getByText("故障知识库 · 当前项目").waitFor();
+          const evidence=panel.getByLabel("关联异常请求");
+          if(await evidence.count()){
+            await evidence.selectOption({index:1});
+            await panel.getByText(/仅看同类请求/).waitFor();
+            assert(await panel.getByText("记录结论").isDisabled());
+          }
           await panel.getByText("当前项目 · 故障线索").waitFor();
           await panel.getByLabel("处置手册").selectOption("access");
           await panel.getByText(/不要直接扩大权限/).first().waitFor();
@@ -209,6 +218,10 @@ try {
         if (key === "profiles")
           await panel.getByText("gpt-4.1", { exact: true }).first().waitFor();
         if(key==="developer"){
+          await panel.getByLabel("沙箱请求体").fill("{");
+          await panel.getByText(/无法解析 JSON/).waitFor();
+          await panel.getByText("还原示例").click();
+          await panel.getByText(/基础格式通过/).waitFor();
           await panel.getByLabel("HTTP 状态").selectOption("409");
           await panel.getByText(/核对请求正文/).waitFor();
         }
