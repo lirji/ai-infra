@@ -1,0 +1,5 @@
+apiVersion: v2
+name: nexus-worker
+description: NexusAI 批任务执行节点
+type: application
+version: 0.1.0

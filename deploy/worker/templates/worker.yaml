@@ -1,0 +1,109 @@
+{{- if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]+)?$" .Values.coordinator) }}
+{{- fail "coordinator 必须为无路径、无凭据的 HTTPS 地址" }}
+{{- end }}
+{{- if or (lt (int .Values.minReplicas) 2) (gt (int .Values.minReplicas) (int .Values.maxReplicas)) }}
+{{- fail "工作节点最小值须至少为 2 且不超过最大值" }}
+{{- end }}
+{{- $name := printf "%s-worker" .Release.Name }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.minReplicas }}
+  {{- end }}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ $name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ $name }}}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/instance: {{ $name }}}
+      containers:
+        - name: worker
+          image: {{ .Values.image | quote }}
+          args: ["worker", "$(NODE_ID)"]
+          env:
+            - name: NODE_ID
+              valueFrom: {fieldRef: {fieldPath: metadata.uid}}
+            - name: NEXUS_PULSE
+              value: /tmp/heartbeat
+            - name: NEXUS_COORDINATOR
+              value: {{ .Values.coordinator | quote }}
+            - name: NEXUS_WORKER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.workerSecret | quote }}
+                  key: token
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: "1", memory: 128Mi}
+          volumeMounts:
+            - {name: pulse, mountPath: /tmp}
+          readinessProbe:
+            exec:
+              command: ["/gateway", "probe-worker"]
+            periodSeconds: 4
+            failureThreshold: 2
+            timeoutSeconds: 3
+      volumes:
+        - name: pulse
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ $name }}}
+{{- if .Values.autoscaling.enabled }}
+{{- if or (not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]+)?$" .Values.autoscaling.prometheus)) (lt (int .Values.autoscaling.queuePerWorker) 1) }}
+{{- fail "弹性伸缩需要 HTTPS Prometheus 地址及正数队列阈值" }}
+{{- end }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+spec:
+  scaleTargetRef:
+    name: {{ $name }}
+  minReplicaCount: {{ .Values.minReplicas }}
+  maxReplicaCount: {{ .Values.maxReplicas }}
+  pollingInterval: 15
+  cooldownPeriod: 180
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 180
+          policies:
+            - {type: Pods, value: 1, periodSeconds: 60}
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{ .Values.autoscaling.prometheus | quote }}
+        query: 'max(nexus_batch_queued{job="gateway"})'
+        threshold: {{ .Values.autoscaling.queuePerWorker | quote }}
+        ignoreNullValues: "false"
+{{- end }}
