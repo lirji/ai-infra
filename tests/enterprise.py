@@ -59,7 +59,9 @@ if __name__=="__main__":
             log=open(".local/keycloak.log","w")
             svc=subprocess.Popen([str(dist/"bin/kc.sh"),"start-dev","--http-host=127.0.0.1","--http-port=19257","--import-realm"],stdout=log,stderr=log,env=dict(PATH=os.environ["PATH"],HOME=temp,JAVA_OPTS_APPEND="-XX:ActiveProcessorCount=2 -Xmx384m"))
         else:
-            cid=subprocess.check_output(["docker","run","-d","--rm","-p","127.0.0.1:19257:8080","-v",str(file)+":/opt/keycloak/data/import/dev-realm.json:ro",image,"start-dev","--import-realm"],text=True).strip()
+            # 临时身份服务启动会编译和导入测试域。与工作区共享 Docker 时为控制面保留调度余量。
+            cid=subprocess.check_output(["docker","run","-d","--rm","--cpus=2","--cpu-shares=256",
+                "-e","JAVA_OPTS_APPEND=-XX:ActiveProcessorCount=2 -Xmx384m","-p","127.0.0.1:19257:8080","-v",str(file)+":/opt/keycloak/data/import/dev-realm.json:ro",image,"start-dev","--import-realm"],text=True).strip()
         try:
             ready(issuer+"/.well-known/openid-configuration",svc if home else None)
             run(enterprise,dict(NEXUS_OIDC_ISSUER=issuer,NEXUS_OIDC_AUDIENCE=audience,NEXUS_OIDC_CLIENT=client))
