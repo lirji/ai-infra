@@ -71,7 +71,7 @@ public class InsightsApi {
         var names=docker?Map.of("19134","控制面 A","19135","控制面 B"):Map.of("19101","控制面");
         for(String name:names.values())nodes.put(name,new TreeMap<>());
         for(String node:List.of("网关 A","网关 B"))nodes.put(node,new TreeMap<>());
-        String query="{job=~\"java|gateway\",__name__=~\"up|hikaricp_connections_(active|max|pending|timeout_total)|nexus_(pool_acquired|pool_max|pool_cancel_total|admission_limit)\"}";
+        String query="{job=~\"java|gateway\",__name__=~\"up|hikaricp_connections_(active|max|pending|timeout_total)|nexus_(pool_acquired|pool_max|pool_cancel_total|admission_limit|workers_online|batch_queued|pending|pulse_query_seconds_max|pulse_owner_seconds_max)\"}";
         query+=" and on(job,instance) (time()-timestamp(up{job=~\"java|gateway\"}) < 20)";
         try{
             var response=prometheus.get().uri("/api/v1/query?query={expr}",query).retrieve().body(JsonNode.class);

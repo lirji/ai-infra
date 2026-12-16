@@ -1,6 +1,8 @@
 package ai.nexus;
 
 import java.util.*;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.security.*;
 import java.time.Instant;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -16,7 +18,13 @@ public class Api {
     private final Store db;
     private final FleetMapper fleet;
     private final TenantMapper tenants;
-    public Api(Store db,FleetMapper fleet,TenantMapper tenants) { this.db=db; this.fleet=fleet;this.tenants=tenants; }
+    private final Timer pulseQuery,pulseOwner;
+    /** 按固定阶段记录最近峰值，不使用项目、账号等高基数标签。 */
+    public Api(Store db,FleetMapper fleet,TenantMapper tenants,MeterRegistry meters) {
+        this.db=db; this.fleet=fleet;this.tenants=tenants;
+        pulseQuery=meters.timer("nexus.pulse.query");
+        pulseOwner=meters.timer("nexus.pulse.owner");
+    }
 
     static void require(boolean ok,HttpStatus code) {
         if (!ok) throw new ResponseStatusException(code);
@@ -44,7 +52,7 @@ public class Api {
         // 单条 SQL 读取授权和策略，先归还连接再检查预算归属文件。
         Map<String,Object> row;
         try {
-            row=tenants.pulse(user.getName(),p,"1".equals(System.getenv("NEXUS_LIVE")));
+            row=pulseQuery.record(()->tenants.pulse(user.getName(),p,"1".equals(System.getenv("NEXUS_LIVE"))));
         } catch(org.springframework.dao.DataAccessException unavailable){
             // 心跳超时不能被当成策略已同步，也不在控制面内重试放大连接压力。
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"策略状态暂不可用",unavailable);
@@ -52,7 +60,7 @@ public class Api {
         require(row!=null && TenantApi.permissions(row).contains("WORKSPACE"),HttpStatus.FORBIDDEN);
         var policy=new HashMap<String,Object>();
         for(String key:List.of("version","ack","seen"))policy.put(key,row.get(key));
-        return Map.of("policy",policy,"billingActive",billingActive());
+        return Map.of("policy",policy,"billingActive",pulseOwner.record(Api::billingActive));
     }
 
     /** 归属文件不可读时与网关一致，禁止在快照副本上发起评测。 */
