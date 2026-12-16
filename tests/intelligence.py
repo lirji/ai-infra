@@ -90,9 +90,26 @@ def intelligence(base):
     canary=check.manage("/revisions",dict(check.publish(target["id"],1),percent=15))["revision"]
     ticket=check.manage("/keys",dict(label="恢复演练",hours=1))
     def usage(rev,outcome):
-        check.call(base+"/internal/v1/usage",dict(id=str(uuid.uuid4()),key=ticket["id"],project=2,
+        request=str(uuid.uuid4())
+        check.call(base+"/internal/v1/usage",dict(id=request,key=ticket["id"],project=2,
             revision=rev,outcome=outcome,duration=24,input=2,output=3,cached=0),HEADERS)
-    for _ in range(5):usage(canary,"FAILED")
+        return request
+    failed=usage(canary,"FAILED")
+    entry=dict(request=failed,remedy="POOL",outcome="PERSISTING")
+    notes="/suite/knowledge"
+    check.manage(notes,entry,403)
+    admin(notes,entry,409)
+    check.manage(notes,dict(entry,remedy="invalid"),400,user="admin")
+    check.manage(notes,entry,user="admin")
+    check.manage(notes,entry,409,user="admin")
+    assert not admin(notes) and check.manage(notes,user="admin")[0]["request"]==failed
+    archive="/suite/archive"
+    admin(archive+"?days=1",None,400)
+    batch=admin(archive+"?days=30")
+    assert not batch["events"]
+    admin(archive+"/prune",dict(workspace=batch["workspace"],days=30,sequences=["1"]),409)
+    print("项目故障经验隔离、重复拒绝和保留期保护通过")
+    for _ in range(4):usage(canary,"FAILED")
     active=check.manage()["history"][0]
     assert active["revision"]==canary and active["window"]==dict(samples=5,failures=5)
     usage(canary,"FAILED")

@@ -69,6 +69,55 @@ public class SuiteApi {
         Api.require(db.decide(p,ENV,id.toString(),user.getName(),decision,version(p))==1,CONFLICT);
         store.change(p,user.getName(),"RECOVERY_"+decision,id.toString());
     }
+    public record Note(UUID request,String remedy,String outcome){}
+    private static final Set<String> REMEDIES=Set.of("ROLLBACK","CAPACITY","ACCESS","QUOTA","PROVIDER","POOL","RETRY_LATER");
+    /** 记录已执行的操作与人工结论，拒绝任意文本、重复记录和不存在的请求。 */
+    @PostMapping(value="/knowledge",headers="X-Nexus=console")
+    @Transactional
+    public void remember(Principal user,@PathVariable int p,@RequestBody Note entry){
+        admin(user,p);
+        api.permit(user,p,"WORKSPACE",true);
+        Api.require(entry.request!=null && entry.remedy!=null && REMEDIES.contains(entry.remedy)
+            && entry.outcome!=null && Set.of("RESOLVED","PERSISTING").contains(entry.outcome),BAD_REQUEST);
+        String id=db.note(p,ENV,user.getName(),entry);
+        Api.require(id!=null,CONFLICT);
+        store.change(p,user.getName(),"INCIDENT_NOTE",id);
+    }
+
+    /** 经验只在本项目、当前工作区检索。 */
+    @GetMapping("/knowledge")
+    public Object knowledge(Principal user,@PathVariable int p){
+        admin(user,p);
+        return db.notes(p,ENV);
+    }
+
+    private static void duration(int days){
+        Api.require(Set.of(30,90,180,365).contains(days),BAD_REQUEST);
+    }
+    /** 归档以投递时间为准，不暴露凭据或原始请求内容。 */
+    @GetMapping("/archive")
+    public Object archive(Principal user,@PathVariable int p,@RequestParam int days){
+        admin(user,p);
+        duration(days);
+        return Map.of("workspace",ENV,"project",p,"days",days,"events",db.archive(p,days,false));
+    }
+    public record Batch(String workspace,int days,List<String> sequences){}
+    /** 先锁定并比对整个批次，再原子清理已投递副本；审计、用量、待投递事件不参与。 */
+    @PostMapping(value="/archive/prune",headers="X-Nexus=console")
+    @Transactional(timeout=5)
+    public Object prune(Principal user,@PathVariable int p,@RequestBody Batch batch){
+        admin(user,p);
+        api.permit(user,p,"WORKSPACE",true);
+        duration(batch.days);
+        Api.require(ENV.equals(batch.workspace)&&batch.sequences!=null&&!batch.sequences.isEmpty()&&batch.sequences.size()<=500,BAD_REQUEST);
+        var ids=db.archive(p,batch.days,true).stream().map(r->r.get("seq").toString()).toList();
+        Api.require(ids.equals(batch.sequences),CONFLICT);
+        int count=db.prune(p,batch.days,ids.stream().map(Long::valueOf).toList());
+        Api.require(count==ids.size(),CONFLICT);
+        store.change(p,user.getName(),"EVENT_ARCHIVE",UUID.randomUUID().toString());
+        return Map.of("removed",count);
+    }
+
     /** 全局模型、节点及项目比较使用同一查询窗口。 */
     @GetMapping("/board")
     public Object board(Principal user,@PathVariable int p){

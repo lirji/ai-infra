@@ -174,4 +174,31 @@
     and u.model in ('gpt-4.1','gpt-4.1-mini')
   group by d.model,d.category,d.reason,e.ready,e.scores order by calls desc
  </select>
+ <select id="note" resultType="string" affectData="true" flushCache="true">
+  insert into incident_note(project,workspace,request_id,actor,status,signal,remedy,outcome)
+  select #{p},#{env},#{entry.request}::uuid,#{actor},coalesce(d.status,u.upstream_status,0),
+    case when u.upstream_status>=400 then 'upstream' when d.status=429 then 'limit'
+      when d.status in (401,403) then 'access'
+      when u.queue_ms>0 and u.queue_ms*2>=d.duration then 'queue'
+      when u.admission_ms>0 and u.admission_ms*2>=d.duration then 'admission'
+      when u.header_ms>0 and u.header_ms*2>=d.duration then 'header' else 'unknown' end,
+    #{entry.remedy},#{entry.outcome}
+  from (select #{p}::int project,#{entry.request}::uuid id) r
+  left join decision_log d using(project,id) left join usage_record u using(project,id)
+  where d.status>=400 or d.duration>=1000 or u.outcome='FAILED'
+  on conflict do nothing returning id::text
+ </select>
+ <select id="notes" resultType="map" timeout="2">
+  select id,request_id::text request,actor,status,signal,remedy,outcome,created from incident_note
+  where project=#{p} and workspace=#{env} order by created desc,id limit 200
+ </select>
+ <select id="archive" resultType="map" timeout="3" useCache="false">
+  select seq::text seq,topic,reference,created,delivered from event_history
+  where project=#{p} and delivered&lt;now()-#{days}*interval '24 hours'
+  order by event_history.seq limit 500 <if test="lock">for update</if>
+ </select>
+ <delete id="prune" timeout="3">
+  delete from event_history where project=#{p} and delivered&lt;now()-#{days}*interval '24 hours' and seq in
+  <foreach collection="ids" item="seq" open="(" separator="," close=")">#{seq}</foreach>
+ </delete>
 </mapper>
