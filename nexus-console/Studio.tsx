@@ -1,3 +1,4 @@
+import RuntimeHealth from "./RuntimeHealth";
 import { localEndpoint } from "./endpoints";
 import { useState } from "react";
 import {
@@ -1016,7 +1017,7 @@ export default function Studio({
     if (!d) return <Spin />;
     switch (path) {
       case "/topology":
-        return <Topology data={d} />;
+        return <><Topology data={d} /><RuntimeHealth base={base} auth={auth} detail={false} /></>;
       case "/security":
       case "/channels":
       case "/risks":
@@ -1105,6 +1106,7 @@ export default function Studio({
       case "/diagnosis":
         return (
           <>
+            <RuntimeHealth base={base} auth={auth} detail />
             <section>
               <div className="line">
                 <h2>近 7 天失败聚类</h2>

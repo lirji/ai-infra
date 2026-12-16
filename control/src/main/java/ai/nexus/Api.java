@@ -40,10 +40,19 @@ public class Api {
 
     /** 仅展示策略同步状态及本地预算归属。权限每次重查，不复用历史工作区授权。 */
     @GetMapping("/admin/v1/projects/{p}/pulse")
-    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> pulse(Principal user,@PathVariable int p){
-        access(user,p);
-        return Map.of("policy",visiblePolicy(),"billingActive",billingActive());
+        // 单条 SQL 读取授权和策略，先归还连接再检查预算归属文件。
+        Map<String,Object> row;
+        try {
+            row=tenants.pulse(user.getName(),p,"1".equals(System.getenv("NEXUS_LIVE")));
+        } catch(org.springframework.dao.DataAccessException unavailable){
+            // 心跳超时不能被当成策略已同步，也不在控制面内重试放大连接压力。
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"策略状态暂不可用",unavailable);
+        }
+        require(row!=null && TenantApi.permissions(row).contains("WORKSPACE"),HttpStatus.FORBIDDEN);
+        var policy=new HashMap<String,Object>();
+        for(String key:List.of("version","ack","seen"))policy.put(key,row.get(key));
+        return Map.of("policy",policy,"billingActive",billingActive());
     }
 
     /** 归属文件不可读时与网关一致，禁止在快照副本上发起评测。 */

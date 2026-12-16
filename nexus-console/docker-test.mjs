@@ -18,6 +18,8 @@ try {
     await page.locator('[data-area="live"]').waitFor();
     for (const key of [
       "profiles",
+      "topology",
+      "diagnosis",
       "tickets",
       "trace",
       "events",
@@ -57,11 +59,19 @@ try {
             .waitFor();
       } else {
         const panel = page.locator(
-          key === "developer"
-            ? '[data-studio="/developer"]'
+          ["developer","topology","diagnosis"].includes(key)
+            ? `[data-studio="/${key}"]`
             : '[data-evolution="/' + key + '"]',
         );
         await panel.locator("section h2").first().waitFor();
+        if (["topology","diagnosis"].includes(key)) {
+          const live = panel.getByRole("region", { name: "实时性能诊断" });
+          await live.getByText("网关 A", {exact:true}).waitFor();
+          assert.equal(await live.locator("meter").count(),4);
+          const update = page.waitForResponse(r=>r.url().endsWith("/runtime-health") && r.ok());
+          await live.getByRole("button",{name:"刷新采样"}).click();
+          await update;
+        }
         if (key === "profiles")
           await panel.getByText("gpt-4.1", { exact: true }).first().waitFor();
         if (["developer", "sdk"].includes(key))

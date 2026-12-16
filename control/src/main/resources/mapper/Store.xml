@@ -59,14 +59,15 @@
     sum(input_tokens) filter(where estimated_usd is not null) priced_input
     from effective_usage where project=#{p}
   </select>
-  <select id="clusterPolicy" resultType="map">
+  <sql id="clusterState">
     select p.version,case when n.online=2 then least(p.ack,n.applied) else 0 end ack,
            case when n.online=2 then least(p.seen,n.oldest) end seen
     from policy p cross join (
       select count(*) as online,min(version) applied,min(seen) oldest from gateway_node
       where node in ('A','B') and seen>now()-interval '7 seconds'
     ) n
-  </select>
+  </sql>
+  <select id="clusterPolicy" resultType="map"><include refid="clusterState"/></select>
   <select id="policy" resultType="map">select version,ack,seen from policy</select>
   <insert id="register">insert into deployment(id,project,provider,model) values(#{id}::uuid,#{p},#{provider},#{model})</insert>
   <insert id="issue">

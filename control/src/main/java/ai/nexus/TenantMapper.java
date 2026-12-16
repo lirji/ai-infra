@@ -7,6 +7,8 @@ import org.apache.ibatis.annotations.Mapper;
 /** 授权查询以认证账号和服务端项目归属为准，不接收客户端角色。 */
 @Mapper
 public interface TenantMapper {
+    /** 将项目授权和策略状态固定在同一个语句快照。 */
+    Map<String,Object> pulse(String login,int p,boolean live);
     String digest(String login);
     Integer lockScope(int p);
     boolean owns(int p,String key,String login);

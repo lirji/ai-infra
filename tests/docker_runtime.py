@@ -19,6 +19,13 @@ def verify():
     pulse=admin("/pulse")
     assert pulse["policy"]["version"]==project["policy"]["version"]
     print("billingActive",pulse["billingActive"])
+    check.manage("/runtime-health",p=2,user="team",status=403)
+    check.manage("/pulse",p=1,user="team",status=403)
+    assert set(check.manage("/pulse",p=2,user="team")["policy"])=={"version","ack","seen"}
+    runtime=admin("/runtime-health")
+    assert set(runtime["database"])=={"active","blocked","slow","idle_tx"}
+    assert set(runtime["nodes"])=={"网关 A","网关 B","控制面 A","控制面 B"}
+    assert all(node.get("up")==1 for node in runtime["nodes"].values())
     targets=prom("targets")["activeTargets"]
     assert {t["labels"]["instance"] for t in targets if t["labels"]["job"]=="java"}=={"127.0.0.1:19100","127.0.0.1:19134","127.0.0.1:19135"}
     bus=os.path.exists(".local/event-bus")
@@ -38,7 +45,7 @@ def verify():
         for metric,expected in (("nexus_bus_cluster_enabled",1),("nexus_bus_current_replicas",3)):
             assert [float(r["value"][1]) for r in prom("query?query="+metric)["result"]]==[expected]
     if bus:
-        assert {"NexusBusUnavailable","NexusBusBacklog"}<=names
+        assert {"NexusBusUnavailable","NexusBusBacklog","NexusBusDeadLetters"}<=names
         for metric in ("nexus_bus_connected","nexus_bus_oldest_seconds"):
             values=prom("query?query="+metric)["result"]
             assert len(values)==1

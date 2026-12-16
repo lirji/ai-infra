@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.InsightsMapper">
+  <select id="databaseActivity" resultType="map" timeout="1">
+    select count(*) filter(where state='active') active,
+      count(*) filter(where wait_event_type='Lock') blocked,
+      count(*) filter(where state='active' and query_start&lt;statement_timestamp()-interval '300 milliseconds') slow,
+      count(*) filter(where state='idle in transaction') idle_tx
+    from pg_stat_activity where datname=current_database() and pid!=pg_backend_pid() and usename=current_user
+  </select>
   <select id="quality" resultType="map">
     select count(*) filter(where outcome in ('SUCCEEDED','FAILED')) eligible,
       count(*) filter(where outcome='FAILED') failed,

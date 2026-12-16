@@ -8,11 +8,21 @@
   <select id="owns" resultType="boolean">
     select exists(select from api_key where project=#{p} and id=#{key}::uuid and issued_by=#{login})
   </select>
-  <select id="role" resultType="map">
+  <sql id="projectRole">
     select case when #{login}='admin' then 'PLATFORM' else m.role end as role,array_to_string(m.actions,',') actions
     from project p join tenant t on t.code=p.tenant
     left join effective_member m on m.project=p.id and m.login=#{login}
     where p.id=#{p} and t.enabled
+  </sql>
+  <select id="role" resultType="map"><include refid="projectRole"/></select>
+  <select id="pulse" resultType="map" timeout="2">
+    select scope.role,scope.actions,state.version,state.ack,state.seen
+    from (<include refid="projectRole"/>) scope cross join (
+      <choose>
+        <when test="live"><include refid="ai.nexus.Store.clusterState"/></when>
+        <otherwise>select version,ack,seen from policy</otherwise>
+      </choose>
+    ) state
   </select>
   <select id="scopes" resultType="map">
     select p.id,p.name,t.code tenant,t.title,t.version,t.enabled,m.title role_title,array_to_string(m.actions,',') actions,m.hours,

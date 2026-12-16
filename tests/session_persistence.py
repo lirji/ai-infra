@@ -53,10 +53,10 @@ def control(workspace="test", credential=password):
         process.wait(timeout=30)
 
 
-def request(base, headers=None, method="GET", expected=200):
+def request(base, headers=None, method="GET", expected=200, path=None):
     if headers is None:
         headers={"Authorization":"Basic "+base64.b64encode(("admin:"+password).encode()).decode()}
-    path={"GET":"tenancy","POST":"session?bootstrap=true","DELETE":"session"}[method]
+    path=path or {"GET":"tenancy","POST":"session?bootstrap=true","DELETE":"session"}[method]
     req=urllib.request.Request(base+path,headers={**headers,"X-Nexus":"console"},method=method)
     try:
         response=urllib.request.urlopen(req,timeout=10)
@@ -76,6 +76,20 @@ def verify():
         keep=request(a,method="POST")
         revoke=request(a,method="POST")
         request(a,keep)
+        # 临时库持锁阻塞心跳，验证取数超时返回 503，释放后同一会话可继续使用。
+        pulse="projects/1/pulse"
+        request(a,keep,path=pulse)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            lock=pool.submit(sql,"begin;lock table policy in access exclusive mode;select pg_sleep(4);commit")
+            for _ in range(40):
+                if sql("select count(*) from pg_locks where relation='policy'::regclass and mode='AccessExclusiveLock' and granted")=="1":
+                    break
+                time.sleep(.05)
+            else:raise AssertionError("未取得临时策略锁")
+            request(a,keep,expected=503,path=pulse)
+            lock.result()
+        request(a,keep,path=pulse)
+        print("心跳查询超时及同会话恢复通过",flush=True)
         with control() as b:
             request(b,keep)
             request(b,dict(keep,Cookie=revoke["Cookie"]),expected=401)

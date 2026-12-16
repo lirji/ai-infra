@@ -60,6 +60,37 @@ public class InsightsApi {
             "samples",data.samples(p),"today",LocalDate.now(ZoneOffset.UTC),"days",days);
     }
 
+    /** 实时采样固定的控制面与网关指标。未知、过期或抓取失败时不复用旧值。 */
+    @GetMapping("/admin/v1/projects/{p}/runtime-health")
+    public Map<String,Object> runtimeHealth(Principal user,@PathVariable int p){
+        Api.require("admin".equals(user.getName()),HttpStatus.FORBIDDEN);
+        api.access(user,p);
+        var database=data.databaseActivity();
+        var nodes=new TreeMap<String,Map<String,Double>>();
+        boolean docker="docker".equals(System.getenv("NEXUS_WORKSPACE"));
+        var names=docker?Map.of("19134","控制面 A","19135","控制面 B"):Map.of("19101","控制面");
+        for(String name:names.values())nodes.put(name,new TreeMap<>());
+        for(String node:List.of("网关 A","网关 B"))nodes.put(node,new TreeMap<>());
+        String query="{job=~\"java|gateway\",__name__=~\"up|hikaricp_connections_(active|max|pending|timeout_total)|nexus_(pool_acquired|pool_max|pool_cancel_total|admission_limit)\"}";
+        query+=" and on(job,instance) (time()-timestamp(up{job=~\"java|gateway\"}) < 20)";
+        try{
+            var response=prometheus.get().uri("/api/v1/query?query={expr}",query).retrieve().body(JsonNode.class);
+            if(response!=null)for(var item:response.at("/data/result")){
+                var metric=item.path("metric");
+                String addr=metric.path("instance").asText();
+                String key="gateway".equals(metric.path("job").asText())?"网关 "+metric.path("node").asText()
+                    :names.get(addr.substring(addr.lastIndexOf(':')+1));
+                if(key==null || !nodes.containsKey(key))continue;
+                double value=item.at("/value/1").asDouble(Double.NaN);
+                if(Double.isFinite(value))nodes.get(key).put(metric.path("__name__").asText(),value);
+            }
+        }catch(org.springframework.web.client.RestClientException unavailable){
+            // 监控不可达时仍可查看主库活动，但不得将缺失的指标当成零。
+            nodes.values().forEach(Map::clear);
+        }
+        return Map.of("nodes",nodes,"database",database,"sampledAt",Instant.now());
+    }
+
     /** 全局规则仅供管理员查看，不将 PromQL、主机标签和其它项目详情发给浏览器。 */
     @GetMapping("/admin/v1/projects/{p}/alerts")
     public List<Map<String,String>> alerts(Principal user,@PathVariable int p,
