@@ -126,3 +126,21 @@ func TestLatencyNoise(t *testing.T) {
 		t.Fatal("延迟偏好边界异常")
 	}
 }
+
+func TestStreamFirstTokenWindow(t *testing.T) {
+	r := Route{Project: 9433, Revision: 991, Provider: "mock"}
+	first := int64(810)
+	for range 3 {
+		observeSuccess(r, true, nil, 700, 9000)
+	}
+	if latency(r, true) != 0 {
+		t.Fatal("首字缺测不能混入完整耗时")
+	}
+	for range 3 {
+		observeSuccess(r, true, &first, 700, 9000)
+		observeSuccess(r, false, &first, 700, 9000)
+	}
+	if latency(r, true) != 110 || latency(r, false) != 9000 {
+		t.Fatal("分流耗时错误")
+	}
+}

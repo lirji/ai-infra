@@ -620,7 +620,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	if success {
 		outcome = healthy
 		e.Outcome = "SUCCEEDED"
-		observe(route, c.Stream, time.Since(sentAt).Milliseconds())
+		observeSuccess(route, c.Stream, e.First, sentAt.Sub(start).Milliseconds(), time.Since(sentAt).Milliseconds())
 		if cacheable && !volatileQuestion.MatchString(c.Messages[0].Content) && !contamination.MatchString(c.Messages[0].Content) {
 			a := remember(ck, route, e, capture)
 			if contamination.Match(capture) {
@@ -674,6 +674,8 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"lease_reclaimed_total":          reclaimed.Load(),
 		"batch_retries_total":            jobRetries.Load(),
 		"batch_unknown_total":            jobUnknown.Load(),
+		"readiness_db_retries_total":     readinessRetries.Load(),
+		"readiness_db_timeouts_total":    readinessTimeouts.Load(),
 		"readiness_db_errors_total":      readinessFailures.Load(),
 		"cache_hits_total":               hits.Load(),
 		"cache_misses_total":             misses.Load(),

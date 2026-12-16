@@ -2,6 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
+	"golang.org/x/sync/singleflight"
+	"io"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -79,4 +84,29 @@ func (g *scheduler) capacity() int {
 	g.Lock()
 	defer g.Unlock()
 	return g.capacityLocked()
+}
+
+// 入口、容器与运维探针共享同一次在途查询。完成后立即丢弃结果，不用历史成功掩盖故障。
+var readinessChecks singleflight.Group
+var readinessRetries, readinessTimeouts atomic.Int64
+
+func checkReadiness(db interface{ Ping(context.Context) error }) error {
+	_, err, _ := readinessChecks.Do("database", func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		err := db.Ping(ctx)
+		// 只对已断开的连接重新获取一次，超时和明确的数据库拒绝不重试。
+		if ctx.Err() == nil && (errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)) {
+			readinessRetries.Add(1)
+			err = db.Ping(ctx)
+		}
+		if err != nil {
+			readinessFailures.Add(1)
+			if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+				readinessTimeouts.Add(1)
+			}
+		}
+		return nil, err
+	})
+	return err
 }

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -116,5 +118,35 @@ func TestRecoveryWakesPending(t *testing.T) {
 func TestSlowAcquires(t *testing.T) {
 	if slowAcquires(0, 0) || slowAcquires(1, time.Second) || slowAcquires(3, 149*time.Millisecond) || !slowAcquires(3, 150*time.Millisecond) {
 		t.Fatal("等待时长窗口边界错误")
+	}
+}
+
+type probeSequence struct {
+	calls int
+	first error
+}
+
+func (s *probeSequence) Ping(ctx context.Context) error {
+	s.calls++
+	if s.calls == 1 {
+		return s.first
+	}
+	return nil
+}
+func TestReadinessRetries(t *testing.T) {
+	for _, e := range []error{io.EOF, context.DeadlineExceeded, context.Canceled, errors.New("denied")} {
+		seq := &probeSequence{first: e}
+		err := checkReadiness(seq)
+		if e == io.EOF {
+			if err != nil || seq.calls != 2 {
+				t.Fatal("断连重建失败")
+			}
+		} else if err != e || seq.calls != 1 {
+			t.Fatal("故障被隐藏")
+		}
+		before := seq.calls
+		if checkReadiness(seq) != nil || seq.calls == before {
+			t.Fatal("复用了上次结果")
+		}
 	}
 }

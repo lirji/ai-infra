@@ -181,14 +181,11 @@ func ready(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if platform != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
-		defer cancel()
 		db := readinessPool
 		if db == nil {
 			db = platform
 		}
-		if db.Ping(ctx) != nil {
-			readinessFailures.Add(1)
+		if checkReadiness(db) != nil || draining.Load() || s.Until <= time.Now().Unix() {
 			w.WriteHeader(503)
 			return
 		}

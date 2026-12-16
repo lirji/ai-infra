@@ -271,3 +271,14 @@ func serveHit(w http.ResponseWriter, a answer, rules Rules, rid, parent string) 
 	}
 	writeJSON(w, 200, map[string]any{"id": "chatcmpl-" + rid, "object": "chat.completion", "created": time.Now().Unix(), "model": alias, "choices": a.Choices, "usage": map[string]int{"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}})
 }
+
+// 流式按上游首字延迟调度，扣除本地排队和准入。缺测时跳过，保持审计中的端到端耗时不变。
+func observeSuccess(r Route, stream bool, first *int64, before, total int64) {
+	if stream {
+		if first == nil || *first < before {
+			return
+		}
+		total = max(1, *first-before)
+	}
+	observe(r, stream, total)
+}

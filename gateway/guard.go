@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-var sensitive = regexp.MustCompile(`(?i)(?:sk-|nx_)[a-z0-9_-]{12,}|[a-z0-9_.+-]+@[a-z0-9.-]+\.[a-z]{2,}|[0-9]{17}[0-9x]|[0-9](?:[ -]?[0-9]){12,18}|(?:\+?86[ -]?)?1[3-9][0-9]{9}`)
+var sensitive = regexp.MustCompile(`(?i)(?:sk-|nx_)[a-z0-9_-]{12,}|[a-z0-9_.+-]+@[a-z0-9.-]+\.[a-z]{2,}|[0-9]{17}[0-9x]|[0-9](?:[ -]?[0-9]){12,18}|(?:\+?86[ -]?)?1[3-9][0-9][ -]?[0-9]{4}[ -]?[0-9]{4}`)
 var guardId = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,128}$`)
 var lostRisks atomic.Int64
 
@@ -42,13 +42,14 @@ func (r Route) screen(messages []Message) (string, string) {
 	}
 	found := false
 	for i, m := range messages {
-		if r.Injection && contamination.MatchString(m.Content) {
+		view := inspected(m.Content)
+		if r.Injection && contamination.MatchString(view) {
 			return "INJECTION", "BLOCK"
 		}
-		if sensitive.MatchString(m.Content) {
+		if sensitive.MatchString(view) {
 			found = true
 			if r.Privacy == "MASK" {
-				messages[i].Content = sensitive.ReplaceAllString(m.Content, "[已脱敏]")
+				messages[i].Content = maskSegments(m.Content, view)
 			}
 		}
 	}
@@ -124,6 +125,7 @@ func unsafeOutput(raw []byte) bool {
 	check = func(x any) bool {
 		switch v := x.(type) {
 		case string:
+			v = inspected(v)
 			return sensitive.MatchString(v) || contamination.MatchString(v)
 		case []any:
 			for _, a := range v {
