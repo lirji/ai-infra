@@ -121,7 +121,8 @@ const Fleet=React.lazy(async()=>({default:(await import("./Fleet")).Fleet}))
 const AssistantTools=React.lazy(async()=>({default:(await import("./AssistantTools")).AssistantTools}))
 const Evolution=React.lazy(()=>import("./Evolution"))
 const Studio=React.lazy(()=>import("./Studio"))
-const Operations=React.lazy(()=>import("./Operations"))
+const loadOperations=()=>import("./Operations")
+const Operations=React.lazy(loadOperations)
 const privateOps=["/billing","/incidents","/access"]
 const tabs = [
   ["/", "运行概览", Activity],
@@ -218,12 +219,26 @@ function Root() {
     }
   },[auth,denied,current,scope])
   async function accept(token:string){
-      const headers={Authorization:token}
-      const {data}=await http.get<Identity>("/admin/v1/tenancy",{headers})
-      const first=data.projects.find(x=>x.enabled)
-      if(!first){report("当前账号没有有效项目授权");return}
-      const {data:{id}}=await http.post<{id:string}>("/admin/v1/session",null,{headers})
+      // 主页组件下载与认证并行，不提前访问受保护的数据。
+      if(["","#","#/"].includes(location.hash))void loadOperations().catch(()=>{})
+      const {data:{id,identity}}=await http.post<{id:string;identity?:Identity}>(
+        "/admin/v1/session?bootstrap=true",null,{headers:{Authorization:token}})
       if(!/^[a-f0-9]{48}$/.test(id))throw Error("会话创建失败")
+      const headers={Authorization:"Nexus "+id}
+      // 旧控制面忽略 bootstrap 时只用新会话查询权限，不重复发送密码或企业令牌。
+      let data:Identity
+      try{
+        data=identity??(await http.get<Identity>("/admin/v1/tenancy",{headers})).data
+      }catch(error){
+        await http.delete("/admin/v1/session",{headers}).catch(()=>{})
+        throw error
+      }
+      const first=data.projects.find(x=>x.enabled)
+      if(!first){
+        await http.delete("/admin/v1/session",{headers}).catch(()=>{})
+        report("当前账号没有有效项目授权")
+        return
+      }
       sessionStorage.setItem(sessionKey,id)
       sessionStorage.setItem(projectKey,String(first.id))
       seed(data)
@@ -240,7 +255,7 @@ function Root() {
       report(
         axios.isAxiosError(e) && e.response?.status === 401
           ? "账号或密码错误"
-          : "登录失败，请检查管理服务",
+          : axios.isAxiosError(e)&&e.response?.status===403 ? "当前账号没有有效项目授权" : "登录失败，请检查管理服务",
       );
     } finally {
       loading(false);

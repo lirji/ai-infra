@@ -18,7 +18,7 @@ try {
   let bearer;
   page.on("request", (r) => {
     if (
-      r.url() === api + "tenancy" &&
+      r.url() === api + "session?bootstrap=true" &&
       r.headers().authorization?.startsWith("Bearer ")
     )
       bearer = r.headers().authorization;

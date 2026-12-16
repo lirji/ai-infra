@@ -6,14 +6,16 @@ const browser=await chromium.launch({channel:"chrome",headless:true});
 try {
   const page=await browser.newPage();
   const identity="**/admin/v1/tenancy", pulse="**/admin/v1/projects/*/pulse";
-  let checked=0;
+  let checked=0,issued=0;
+  page.on("request",r=>{if(r.url().endsWith("/session?bootstrap=true"))issued++});
   await page.route(identity,r=>{checked++;return r.continue()});
   await page.route(pulse,r=>r.fulfill({status:403}));
   await page.goto(base);
   await page.locator("input[type=password]").fill(process.env.ADMIN_PASSWORD);
   await page.locator("button[type=submit]").click();
   await page.getByText("当前登录或项目授权已失效").waitFor({timeout:15000});
-  assert.equal(checked,1);
+  assert.equal(issued,1);
+  assert.equal(checked,0);
   assert.equal(await page.locator(".ant-spin-spinning").count(),0);
   await page.unroute(pulse);
   await page.unroute(identity);
@@ -31,5 +33,5 @@ try {
   await page.locator('[data-area="live"]').waitFor();
   await page.getByRole("button",{name:"退出登录"}).first().click();
   await page.locator('input[type=password]').waitFor();
-  console.log(base,"PASS one identity check, denied pulse, slow refresh, workspace retry");
+  console.log(base,"PASS one login request, denied pulse, slow refresh, workspace retry");
 } finally {await browser.close()}

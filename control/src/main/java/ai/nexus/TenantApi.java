@@ -25,7 +25,11 @@ public class TenantApi {
     /** 动作代码供控制台判断入口，写请求仍会单独授权。 */
     @GetMapping("/tenancy")
     public Map<String,Object> tenancy(Principal user){
-        var scopes=tenants.scopes(user.getName());
+        return identityWithProjects(user,tenants.scopes(user.getName()));
+    }
+
+    /** 初次登录与刷新共用项目和权限映射，避免两条路径产生差异。 */
+    static Map<String,Object> identityWithProjects(Principal user,List<Map<String,Object>> scopes){
         for(var s:scopes)s.put("permissions",permissions(s));
         return Map.of("login",user.getName(),"platform","admin".equals(user.getName()),"projects",scopes);
     }

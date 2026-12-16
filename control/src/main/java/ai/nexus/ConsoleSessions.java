@@ -53,8 +53,17 @@ public class ConsoleSessions {
 
     /** 只接受初始密码认证或经验证的企业身份，禁止使用旧会话续签。 */
     @PostMapping(value=PATH,headers="X-Nexus=console")
-    public Map<String,String> issue(Authentication auth,HttpServletRequest req,HttpServletResponse res){
+    public Map<String,Object> issue(Authentication auth,HttpServletRequest req,HttpServletResponse res,
+            @RequestParam(defaultValue="false") boolean bootstrap){
         if(req.getAttribute(PATH)!=null)throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        // 先验证存在可用项目，再分配会话。旧客户端仍只接收 id。
+        Map<String,Object> identity=null;
+        if(bootstrap){
+            var scopes=tenants.scopes(auth.getName());
+            if(scopes.stream().noneMatch(s->Boolean.TRUE.equals(s.get("enabled"))))
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            identity=TenantApi.identityWithProjects(auth,scopes);
+        }
         Instant now=Instant.now(),expires=now.plus(TTL);
         String subject=null;
         byte[] version=null;
@@ -72,7 +81,7 @@ public class ConsoleSessions {
             sessions.put(id,session);
         }
         cookie(req,res,id,secret,Duration.between(now,expires));
-        return Map.of("id",id);
+        return bootstrap?Map.of("id",id,"identity",identity):Map.of("id",id);
     }
 
     /** 先撤销服务端记录，再通知浏览器删除凭据。 */
