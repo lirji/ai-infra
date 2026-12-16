@@ -1,4 +1,5 @@
 """本机 Docker 滚动重启演练。只在空闲工作区执行，不调用模型。"""
+import argparse
 import os
 import subprocess
 import time
@@ -15,12 +16,14 @@ def health(name):
     return docker("inspect", "-f", "{{.State.Health.Status}}", name)
 
 
-def drill():
+def drill(routers=False):
     if docker("context", "show") != "desktop-linux" or not os.getenv("ADMIN_PASSWORD"):
         raise RuntimeError("需要本机 Docker Desktop 和控制台凭据")
     if not __debug__ or open(".local/budget/owner").read().strip() != "native":
         raise RuntimeError("仅在启用断言且 Docker 无付费调用权时允许演练")
     nodes = ["nexus-openai-control-1", "nexus-openai-control-peer-1"]
+    if routers:
+        nodes = ["nexus-openai-control-router-1", "nexus-openai-control-router-peer-1"]
     for node in nodes:
         assert all(health(n) == "healthy" for n in nodes)
         sql = """select (select count(*) from api_key where not revoked and expires>now())
@@ -52,4 +55,6 @@ def drill():
 
 
 if __name__ == "__main__":
-    drill()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--routers", action="store_true")
+    drill(parser.parse_args().routers)

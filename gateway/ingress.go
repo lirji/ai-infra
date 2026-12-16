@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -9,7 +10,9 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/signal"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -87,9 +90,38 @@ func runIngress() {
 	log.Fatal(server.ListenAndServe())
 }
 
+var draining atomic.Bool
+var projectQueueRejected atomic.Int64
+
+// 先让入口探测到摘除，传播期间继续接收已选路请求。预留时间小于容器的 45 秒停止预算。
+func serveGateway(server *http.Server) error {
+	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- server.ListenAndServe() }()
+	select {
+	case err := <-done:
+		return err
+	case <-stop.Done():
+		return drainGateway(server, 1200*time.Millisecond)
+	}
+}
+
+func drainGateway(server *http.Server, delay time.Duration) error {
+	draining.Store(true)
+	time.Sleep(delay)
+	ctx, cancel := context.WithTimeout(context.Background(), 38*time.Second)
+	defer cancel()
+	err := server.Shutdown(ctx)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
 func ready(w http.ResponseWriter, r *http.Request) {
 	s := current.Load()
-	if s == nil || s.Until <= time.Now().Unix() {
+	if draining.Load() || s == nil || s.Until <= time.Now().Unix() {
 		w.WriteHeader(503)
 		return
 	}

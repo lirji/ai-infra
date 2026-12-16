@@ -11,6 +11,8 @@ x-java: &java
   mem_limit: 640m
 x-gateway: &gateway
   <<: *app
+  # 基础镜像沿用 nginx 的 SIGQUIT，Go 进程需要 SIGTERM 才会先摘流再排空。
+  stop_signal: SIGTERM
   image: nexus-local/gateway:current
   depends_on:
     control-router: {condition: service_healthy}
@@ -98,14 +100,25 @@ services:
       interval: 5s
       timeout: 4s
       retries: 20
-  control-router:
+  control-router: &router
+    stop_signal: SIGUSR1
+    stop_grace_period: 35s
+    environment: {CHECK_PORT: "19136"}
     <<: *app
     image: nexus-local/state-proxy:16
     cpu_shares: 3072
     volumes: ["./control.cfg:/etc/nexus.cfg:ro"]
     depends_on: [control,control-peer]
     healthcheck:
-      test: ["CMD","wget","-qO-","http://127.0.0.1:19101/actuator/health"]
+      test: ["CMD","wget","-qO-","http://127.0.0.1:19136/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  control-router-peer:
+    <<: *router
+    environment: {CHECK_PORT: "19137"}
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:19137/ready"]
       interval: 5s
       timeout: 4s
       retries: 20

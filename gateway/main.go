@@ -365,7 +365,8 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	w.Header().Set("X-Nexus-Model", route.Model)
 	w.Header().Set("X-Route-Revision", fmt.Sprint(route.Revision))
 	queued := time.Now()
-	if !gate.enter(r.Context(), k.Project) {
+	rules := s.rules(k.Project)
+	if !gate.enterTenant(r.Context(), k.Project, rules.Tenant) {
 		w.Header().Set("Retry-After", "1")
 		fail(w, 429, "gateway_concurrency_limit")
 		return
@@ -376,7 +377,6 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		fail(w, 503, "policy_unavailable")
 		return
 	}
-	rules := s.rules(k.Project)
 	mode := r.Header.Get("X-Nexus-Cache")
 	cacheable := !route.Inspect && (mode == "semantic" || mode == "vector") && !c.Stream && len(c.Messages) == 1 && c.Messages[0].Role == "user" && (route.Provider == "mock" || route.Provider == "openai")
 	var ck cacheKey
@@ -672,6 +672,7 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"circuit_blocked_total":          blocked.Load(),
 		"quota_denied_total":             quotaDenied.Load(),
 		"active":                         int64(gate.count()),
+		"tenant_queue_rejected_total":    projectQueueRejected.Load(),
 		"admission_limit":                int64(gate.capacity()),
 		"model_pressure_total":           modelPressure.Load(),
 		"completed_total":                completed.Load(),
@@ -781,5 +782,7 @@ func main() {
 	mux.HandleFunc("DELETE /v1/memory", memory)
 	mux.HandleFunc("POST /v1/chat/completions", infer)
 	server := http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second}
-	log.Fatal(server.ListenAndServe())
+	if err := serveGateway(&server); err != nil {
+		log.Fatal(err)
+	}
 }

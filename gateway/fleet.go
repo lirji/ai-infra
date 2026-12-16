@@ -17,6 +17,7 @@ import (
 
 // 由管理端按项目下发。权重为零的槽位不接收新流量。
 type Rules struct {
+	Tenant                               string
 	Project, A, B, C, RPM, TPM, Parallel int
 	Strategy                             string
 	Strict                               bool
@@ -227,11 +228,13 @@ func reserve(r Rules, c Chat, route Route, id, parent, owner string) int {
 
 // 有界项目轮转等待队列。等待者由单个互斥区授予名额，超时和取消只归还一次。
 type ticket struct {
+	tenant  string
 	batch   bool
 	project int
 	ready   chan struct{}
 }
 type scheduler struct {
+	lastTenant string
 	sync.Mutex
 	active, last, interactive int
 	limit, pressure, stable   int
@@ -252,9 +255,20 @@ func (g *scheduler) release() {
 // 释放与扩容共用一个公平交接路径。调用方持锁并确认存在空位和等待者。
 func (g *scheduler) wakeLocked() {
 	g.active++
-	// 先轮转项目，同一项目最多连续优先三个交互任务，避免后台饥饿。
-	project := g.pending[0].project
+	// 先按服务端租户轮转，再选择项目。旧快照的空租户仍按项目轮转。
+	tenant := g.pending[0].tenant
 	for _, t := range g.pending {
+		if t.tenant != g.lastTenant {
+			tenant = t.tenant
+			break
+		}
+	}
+	project := -1
+	for _, t := range g.pending {
+		if t.tenant != tenant {
+			continue
+		}
+		project = t.project
 		if t.project != g.last {
 			project = t.project
 			break
@@ -262,7 +276,7 @@ func (g *scheduler) wakeLocked() {
 	}
 	chosen := -1
 	for i, t := range g.pending {
-		if t.project != project {
+		if t.project != project || t.tenant != tenant {
 			continue
 		}
 		if chosen < 0 {
@@ -280,21 +294,33 @@ func (g *scheduler) wakeLocked() {
 		g.interactive = min(3, g.interactive+1)
 	}
 	g.pending = append(g.pending[:chosen], g.pending[chosen+1:]...)
-	// 把刚服务的项目移到队尾，项目内保持原顺序，避免前两家独占。
+	// 同租户移到队尾，刚服务的项目排在该租户其他项目之后，保持各项目内顺序。
 	rest := make([]*ticket, 0, len(g.pending))
-	for _, same := range []bool{false, true} {
+	for priority := range 3 {
 		for _, q := range g.pending {
-			if (q.project == project) == same {
+			rank := 0
+			if q.tenant == tenant {
+				rank = 1
+				if q.project == project {
+					rank = 2
+				}
+			}
+			if rank == priority {
 				rest = append(rest, q)
 			}
 		}
 	}
 	g.pending = rest
+	g.lastTenant = tenant
 	g.last = t.project
 	close(t.ready)
 }
 func (g *scheduler) count() int { g.Lock(); defer g.Unlock(); return g.active }
 func (g *scheduler) enter(ctx context.Context, p int) bool {
+	return g.enterTenant(ctx, p, "")
+}
+
+func (g *scheduler) enterTenant(ctx context.Context, p int, tenant string) bool {
 	if ctx.Err() != nil {
 		return false
 	}
@@ -302,15 +328,28 @@ func (g *scheduler) enter(ctx context.Context, p int) bool {
 	if g.active < g.capacityLocked() {
 		g.active++
 		g.last = p
+		g.lastTenant = tenant
 		g.Unlock()
 		return true
+	}
+	// 单租户最多占用一半等待队列。已在执行的请求不抢占，收缩时仅拒绝新增。
+	waiting := 0
+	for _, other := range g.pending {
+		if other.project == p || (tenant != "" && other.tenant == tenant) {
+			waiting++
+		}
+	}
+	if waiting >= g.capacityLocked() {
+		projectQueueRejected.Add(1)
+		g.Unlock()
+		return false
 	}
 	if len(g.pending) >= 2*g.capacityLocked() {
 		g.Unlock()
 		return false
 	}
 	_, batch := ctx.Value(ownerContext{}).(ticketOwner)
-	t := &ticket{batch: batch, project: p, ready: make(chan struct{})}
+	t := &ticket{tenant: tenant, batch: batch, project: p, ready: make(chan struct{})}
 	g.pending = append(g.pending, t)
 	g.Unlock()
 	timer := time.NewTimer(120 * time.Millisecond)
