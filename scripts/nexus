@@ -57,9 +57,13 @@ case "${1:-help}" in
    if [[ $1 = manual ]]; then
      case ${2:-} in
        ollama|vllm|sglang) ;;
+       deepseek|gemini|anthropic)
+         prefix=$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')
+         model="${prefix}_MODEL"; key="${prefix}_API_KEY"
+         [[ -n "${!model:-}" && -n "${!key:-}" ]] || { echo "需要 $model 和 $key"; exit 1; } ;;
        openai) : "${OPENAI_API_KEY:?需要 OPENAI_API_KEY}";;
        bailian) : "${DASHSCOPE_API_KEY:?需要 DASHSCOPE_API_KEY}" "${BAILIAN_BASE_URL:?需要工作空间地址}";;
-       *) echo '支持 openai、bailian、ollama、vllm 和 sglang';exit 1;;
+       *) echo '支持 openai、bailian、deepseek、gemini、anthropic、ollama、vllm 和 sglang';exit 1;;
      esac
      export NEXUS_PROVIDER=$2
    fi
@@ -86,5 +90,5 @@ case "${1:-help}" in
  drill) python3 scripts/process.py stop operator; python3 cluster/drill.py;;
  bench) wait_for_stack; python3 tests/benchmark.py;;
  recovery) wait_for_stack; python3 tests/recovery.py;;
- *) echo 'scripts/nexus openai | openai-probe | build | up | status | soak | soak-stop | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|ollama|vllm|sglang';;
+ *) echo 'scripts/nexus openai | openai-probe | build | up | status | soak | soak-stop | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|deepseek|gemini|anthropic|ollama|vllm|sglang';;
 esac

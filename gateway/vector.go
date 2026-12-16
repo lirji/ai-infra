@@ -224,7 +224,7 @@ func (v *vectorStore) search(parent context.Context, k Key, r Route, c Chat, rid
 		}
 		return probeVector{}, answer{}, false
 	}
-	scope, _ := json.Marshal([]any{embeddingVersion, policy.Version, k.Project, k.ID, r.Provider, r.Revision, r.Model, c.Max, task, topic})
+	scope, _ := json.Marshal([]any{embeddingVersion, policy.Version, r.GuardVersion, k.Project, k.ID, r.Provider, r.Revision, r.Model, c.Max, task, topic})
 	probe.scope = hashText(string(scope))
 	w.Header().Set("X-Vector-Cluster", probe.scope[:16])
 	rows, err := v.pool.Query(ctx, `select digest,payload,1-(features <=> $2::vector) sim from vector_answer where scope=$1 and expires>now() order by features <=> $2::vector,digest limit 8`, probe.scope, probe.vec)

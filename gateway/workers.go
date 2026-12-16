@@ -474,9 +474,12 @@ func runWorker(node string) {
 		var tasks []assignment
 		status := rpc(ctx, base, "claim-set", assignment{Node: node, Index: cap(slots) - len(slots)}, &tasks)
 		cancel()
-		if status != 200 {
+		// 空队列和存储故障时减少领取事务；独立心跳照常发送。
+		if status != 200 || len(tasks) == 0 {
+			ticker.Reset(time.Second)
 			continue
 		}
+		ticker.Reset(250 * time.Millisecond)
 		for _, task := range tasks {
 			select {
 			case slots <- struct{}{}:

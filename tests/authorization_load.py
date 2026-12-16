@@ -24,7 +24,7 @@ def exercise(base):
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics",timeout=2) as r:
                     snapshot[port]={k:float(v) for line in r.read().decode().splitlines()
-                        if line.startswith(("nexus_workers_online ","nexus_policy ","nexus_pool_","nexus_heartbeat_","nexus_batch_","nexus_pending "))
+                        if line.startswith(("nexus_workers_online ","nexus_policy ","nexus_pool_","nexus_heartbeat_","nexus_strategy_","nexus_snapshot_","nexus_batch_","nexus_pending "))
                         and len(line.split())==2 for k,v in [line.split()]}
             except OSError as err:
                 snapshot[port]={"error":type(err).__name__}

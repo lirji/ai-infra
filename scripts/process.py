@@ -69,9 +69,15 @@ for name in targets:
     if role in ("control","gateway") and os.getenv("NEXUS_LIVE")=="1":env["NEXUS_LIVE"]="1"
     provider=os.getenv("NEXUS_PROVIDER","mock")
     if role in ("control","gateway") and provider!="mock":
-        if provider not in ("openai","bailian","ollama","vllm","sglang"):
+        if provider not in ("openai","bailian","ollama","vllm","sglang","deepseek","gemini","anthropic"):
             raise ValueError("未支持的渠道")
         env["NEXUS_PROVIDER"]=provider
+        if provider in ("deepseek","gemini","anthropic"):
+            prefix=provider.upper()
+            env[prefix+"_MODEL"]=os.environ[prefix+"_MODEL"]
+            if role=="gateway":
+                for suffix in ("_API_KEY","_API_KEY_2","_API_KEY_3"):
+                    if os.getenv(prefix+suffix):env[prefix+suffix]=os.environ[prefix+suffix]
         if role=="gateway" and provider in ("openai","bailian"):
             names=["OPENAI_API_KEY"] if provider=="openai" else ["DASHSCOPE_API_KEY","BAILIAN_BASE_URL"]
             for k in names:

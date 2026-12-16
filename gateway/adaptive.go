@@ -128,7 +128,7 @@ func intent(text string) string {
 type cacheKey [32]byte
 
 func fingerprint(k Key, r Route, c Chat) cacheKey {
-	b, _ := json.Marshal([]any{k.Project, k.ID, r.Provider, r.Model, r.Revision, c.Max, intent(c.Messages[0].Content)})
+	b, _ := json.Marshal([]any{k.Project, k.ID, r.Provider, r.Model, r.Revision, r.GuardVersion, c.Max, intent(c.Messages[0].Content)})
 	return sha256.Sum256(b)
 }
 

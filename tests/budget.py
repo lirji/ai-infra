@@ -140,7 +140,7 @@ def run(experiment=None,extra=None,private=None):
                 f"--server.port={PORT}",f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:{port}/{db}"],
                 env=env, stdout=log, stderr=log)
         try:
-            for _ in range(150):
+            for _ in range(450):
                 if service.poll() is not None:
                     raise RuntimeError("临时控制面启动失败，检查 .local/budget.log")
                 try:

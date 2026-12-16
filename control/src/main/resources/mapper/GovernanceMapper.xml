@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.GovernanceMapper">
+ <select id="guard" resultType="map">
+ select version,mode,outbound,injection,inspect,key_rpm as "keyRpm",model_rpm as "modelRpm",
+ model_allow as "allow",preference,changed from gateway_guard where project=#{p}
+ </select>
+ <insert id="save">
+ insert into gateway_guard(project,version,mode,outbound,injection,inspect,key_rpm,model_rpm,model_allow,preference)
+ values(#{p},#{g.version}+1,#{g.mode},#{g.outbound},#{g.injection},#{g.inspect},#{g.keyRpm},#{g.modelRpm},#{g.allow},#{g.preference})
+ on conflict(project) do update set version=excluded.version,mode=excluded.mode,outbound=excluded.outbound,
+ injection=excluded.injection,inspect=excluded.inspect,key_rpm=excluded.key_rpm,model_rpm=excluded.model_rpm,
+ model_allow=excluded.model_allow,preference=excluded.preference,changed=now() where gateway_guard.version=#{g.version}
+ </insert>
+ <insert id="event">
+ insert into gateway_risk(project,request_id,kind,action) values(#{p},#{request}::uuid,#{kind},#{action}) on conflict do nothing
+ </insert>
+ <select id="risks" resultType="map">
+ select request_id,kind,action,created from gateway_risk where project=#{p} order by created desc limit 100
+ </select>
+ <delete id="clean">
+ delete from gateway_ticket where ctid in (select ctid from gateway_ticket where project=#{p} and created&lt;now()-interval '24 hours' order by created limit 64)
+ </delete>
+ <select id="previous" resultType="string">
+ select request_id::text from gateway_ticket where project=#{p} and owner_key=#{owner}::uuid and digest=#{digest}
+ </select>
+ <select id="available" resultType="boolean">
+ select not exists(select from gateway_guard g where g.project=#{p} and
+ ((key_rpm>0 and (select count(*) from gateway_ticket t where t.project=g.project and t.owner_key=#{owner}::uuid and created>=date_trunc('minute',statement_timestamp()))>=key_rpm)
+ or (model_rpm>0 and (select count(*) from gateway_ticket t where t.project=g.project and t.model=#{model} and created>=date_trunc('minute',statement_timestamp()))>=model_rpm)))
+ </select>
+ <insert id="claim">
+ insert into gateway_ticket(project,owner_key,digest,request_id,model,created)
+ select project,id,#{digest},#{request}::uuid,#{model},statement_timestamp() from api_key
+ where project=#{p} and id=#{owner}::uuid and not revoked and expires>statement_timestamp()
+ </insert>
+ <select id="documents" resultType="map">
+ select name,version,body,actor,created from studio_revision where project=#{p} and kind=#{kind}
+ order by created desc,name limit 60
+ </select>
+ <insert id="append">
+ insert into studio_revision(project,kind,name,version,body,actor)
+ select #{p},#{d.kind},#{d.name},#{d.version}+1,#{d.body},#{actor}
+ where coalesce((select max(version) from studio_revision where project=#{p} and kind=#{d.kind} and name=#{d.name}),0)=#{d.version}
+ on conflict do nothing
+ </insert>
+ <select id="report" resultType="map">
+ select d.model,d.category,count(*) calls,count(*) filter(where status>=400) errors,
+ percentile_disc(.95) within group(order by duration) p95,round(avg(first_ms)) first_ms,
+ count(*) filter(where source not in ('generation','rejected')) hits,round(sum(saved)/1000000000.0,9) saved,
+ sum(estimated_usd) usd,count(*) filter(where source='generation' and estimated_usd is null) unknown
+ from decision_log d left join (select id,project,estimated_usd,first_ms from effective_usage)u using(project,id)
+ where project=#{p} and d.created>=now()-interval '7 days' group by d.model,d.category order by calls desc limit 100
+ </select>
+ <select id="costs" resultType="map">
+ select date_trunc('month',s.billed)::date as month,s.model,coalesce(o.department,'未分配') department,
+ count(*) calls,sum(s.estimated_usd) usd,sum(s.pending) pending,count(*) filter(where s.estimated_usd is null) unresolved,
+ round(sum(s.estimated_usd)/nullif(count(*) filter(where s.outcome='SUCCEEDED'),0),9) unit
+ from spend_line s left join cost_owner o using(project,key_id)
+ where s.project=#{p} and s.billed>=date_trunc('month',now() at time zone 'UTC')::date-interval '5 months'
+ group by 1,2,3 order by 1 desc,5 desc nulls last limit 300
+ </select>
+ <select id="failures" resultType="map">
+ select node,model,status,reason,policy,count(*) calls,min(created) first_seen,max(created) last_seen,
+ count(distinct category) categories from decision_log where project=#{p} and status>=400 and created>=now()-interval '7 days'
+ group by node,model,status,reason,policy order by calls desc,last_seen desc limit 50
+ </select>
+ <select id="database" resultType="map">
+ select coalesce(state,'后台') state,coalesce(wait_event_type,'无') wait_type,coalesce(wait_event,'无') wait_event,
+ count(*) sessions, count(*) filter(where cardinality(pg_blocking_pids(pid))>0) blocked,
+ max(round(extract(epoch from clock_timestamp()-query_start)*1000)) filter(where state='active') active_ms
+ from pg_stat_activity where datname=current_database() and pid!=pg_backend_pid() group by 1,2,3 order by sessions desc
+ </select>
+</mapper>

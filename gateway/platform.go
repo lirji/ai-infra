@@ -39,7 +39,8 @@ func nodeName() string {
 
 // 网关只读取已发布配置。项目策略与最新一次完整评测一起作为决策快照。
 func loadStrategies(s *Snapshot) error {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	// 聚合查询遇到短暂排队时避免每秒销毁连接，发布前仍检查控制面的原始有效期。
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	rows, e := platform.Query(ctx, `select p.project,p.version,p.gap,p.cutoff,
  p.shadow or not coalesce(e.ready and p.approved_run=e.run,false),
@@ -162,6 +163,10 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 		d.Proposed = "gpt-4.1"
 		d.Reason = "complex"
 	}
+	if r.Preference == "QUALITY" && d.Reason == "economy" {
+		d.Proposed = "gpt-4.1"
+		d.Reason = "prefer_quality"
+	}
 	// 灰度外不给候选增量。只有已批准的双版本可实际换模。
 	if r.Baseline == 0 || r.Baseline == r.Revision || v.Shadow {
 		d.Reason = "shadow_" + d.Reason
@@ -177,6 +182,16 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 		return r, d
 	}
 	// 只有经济型提案可因负载退回强模型，保护复杂任务，禁止越过灰度桶。
+	if r.Preference == "LATENCY" && d.Reason == "economy" {
+		a, b := latency(r, c.Stream), latency(base, c.Stream)
+		if a > 0 && b > 0 && a != b {
+			d.Proposed = r.Model
+			if b < a {
+				d.Proposed = base.Model
+			}
+			d.Reason = "prefer_latency"
+		}
+	}
 	if d.Reason == "economy" && d.Proposed == base.Model && (base.Price.Input >= r.Price.Input || base.Price.Output > r.Price.Output) {
 		d.Proposed = r.Model
 		d.Reason = "price"
@@ -190,7 +205,7 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 		case congested(r) && !congested(base):
 			d.Proposed = base.Model
 			d.Reason = "pressure"
-		case a > 0 && b > 0 && a > 2*b+500:
+		case r.Preference != "COST" && a > 0 && b > 0 && a > 2*b+500:
 			d.Proposed = base.Model
 			d.Reason = "latency"
 		}

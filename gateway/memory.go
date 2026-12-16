@@ -42,7 +42,7 @@ func memory(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, 200, map[string]int64{"deleted": tag.RowsAffected()})
 		} else {
-			writeJSON(w, 200, a)
+			writeRecall(w, route, newRequestID(), a)
 		}
 		return
 	}
@@ -71,6 +71,18 @@ func memory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := newRequestID()
+	m := []Message{{Role: "user", Content: body.Text}}
+	if !screenInput(w, route, id, m) {
+		return
+	}
+	if !route.permitsModel() {
+		fail(w, 403, "model_denied")
+		return
+	}
+	if !claimTicket(w, r.Header, route, k, id) {
+		return
+	}
+	body.Text = m[0].Content
 	vec, tokens, e := vectors.embed(ctx, id, k.Project, []string{body.Text})
 	if e != nil || len(vec) != 1 {
 		fail(w, 503, "embedding_unavailable")
@@ -118,5 +130,18 @@ func memory(w http.ResponseWriter, r *http.Request) {
 		}
 		result["matches"] = matches
 	}
-	json.NewEncoder(w).Encode(result)
+	writeRecall(w, route, id, result)
+}
+
+// 旧记忆可能早于输出策略。复核明文内容，避免修改持久化的摘要或签名。
+func writeRecall(w http.ResponseWriter, route Route, id string, value any) {
+	if route.Inspect {
+		raw, err := json.Marshal(value)
+		if err != nil || unsafeOutput(raw) {
+			risk(route.Project, id, "OUTPUT", "BLOCK")
+			fail(w, 403, "guard_denied")
+			return
+		}
+	}
+	writeJSON(w, 200, value)
 }

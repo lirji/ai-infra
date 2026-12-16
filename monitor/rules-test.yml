@@ -219,3 +219,16 @@ tests:
       - eval_time: 11m
         alertname: NexusHeartbeatReadErrors
         exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_pool_cancel_total{job="gateway"}'
+        values: '0+0x20 6+0x24'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: NexusBatchStorageDelay
+        exp_alerts:
+          - exp_labels: {job: gateway, severity: warning}
+            exp_annotations: {summary: "批次维护或连接申请超时，核对数据库等待和主机负载"}
+      - eval_time: 11m
+        alertname: NexusBatchStorageDelay
+        exp_alerts: []

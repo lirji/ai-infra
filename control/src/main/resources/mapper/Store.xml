@@ -2,7 +2,9 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.Store">
   <select id="routes" resultType="map">
-    select r.project,d.provider,
+    select r.project,d.provider,coalesce(g.version,0) as "guardVersion",g.mode as "privacy",
+    coalesce(not g.outbound,false) as "denyCloud",g.injection,g.inspect,g.key_rpm as "keyRpm",
+    g.model_rpm as "modelRpm",g.model_allow as "allowedModels",g.preference,
     <choose>
       <when test="rollouts">r.revision,r.automatic,d.model,d.id,r.percent,r.baseline,b.model as stable,
         json_build_object('input',(a.input_usd*1000)::int,'cached',(a.cached_usd*1000)::int,'output',(a.output_usd*1000)::int)::text as "priceJSON",
@@ -11,6 +13,7 @@
     </choose>
     from project p
     join route_revision r on p.id=r.project and r.revision=p.revision join deployment d on d.id=r.deployment
+    left join gateway_guard g on g.project=p.id
     left join route_revision old on old.project=r.project and old.revision=r.baseline
     left join deployment b on b.id=old.deployment
     left join openai_text_rate a on d.provider='openai' and a.model=d.model

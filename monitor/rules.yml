@@ -105,3 +105,17 @@ groups:
         for: 30s
         labels: {severity: warning}
         annotations: {summary: "模型并发收缩后持续拒绝请求，检查上游限流和延迟"}
+      - alert: NexusPolicyRefreshLag
+        expr: increase(nexus_snapshot_errors_total[5m]) + increase(nexus_strategy_errors_total[5m]) >= 3
+        for: 15s
+        labels: {severity: warning}
+        annotations: {summary: "策略刷新反复失败，检查控制面延迟和评测查询"}
+      - alert: NexusBatchStorageDelay
+        expr: increase(nexus_batch_maintenance_errors_total[5m]) >= 2 or increase(nexus_pool_cancel_total[5m]) >= 5
+        for: 15s
+        labels: {severity: warning}
+        annotations: {summary: "批次维护或连接申请超时，核对数据库等待和主机负载"}
+      - alert: NexusRiskAuditLoss
+        expr: increase(nexus_risk_audit_lost_total[5m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "风控事件写入失败，核对控制面可用性"}

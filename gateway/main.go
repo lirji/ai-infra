@@ -254,6 +254,24 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		fail(w, 401, "invalid_key")
 		return
 	}
+	if !screenInput(w, route, rid, c.Messages) {
+		return
+	}
+	if route.Inspect && c.Stream {
+		fail(w, 400, "output_check_requires_json")
+		return
+	}
+	preparing := r.Header.Get("X-Nexus-Context") == "auto"
+	if preparing {
+		if !route.permitsModel() {
+			risk(k.Project, rid, "MODEL", "BLOCK")
+			fail(w, 403, "model_denied")
+			return
+		}
+		if !claimTicket(w, r.Header, route, k, rid) {
+			return
+		}
+	}
 	switch r.Header.Get("X-Nexus-Context") {
 	case "", "off":
 	case "auto":
@@ -286,7 +304,8 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	bindNode(w, s)
 	auto := r.Header.Get("X-Nexus-Route") == "auto"
 	policy := s.strategies[k.Project]
-	route, d := plan(policy, route, c, auto)
+	// 自动摘要在前置占位之后可能改变分类。有限流的请求固定在已计数的原模型上。
+	route, d := plan(policy, route, c, auto && !(preparing && route.ModelRPM > 0))
 	if auto {
 		smartCalls.Add(1)
 		w.Header().Set("X-Route-Reason", d.Reason)
@@ -305,6 +324,17 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		}
 		w.Header().Set("X-Prompt-Version", fmt.Sprint(d.Prompt))
 	}
+	if !route.permitsModel() {
+		risk(k.Project, rid, "MODEL", "BLOCK")
+		fail(w, 403, "model_denied")
+		return
+	}
+	if (preparing || d.Prompt != 0) && !screenInput(w, route, rid, c.Messages) {
+		return
+	}
+	if !preparing && !claimTicket(w, r.Header, route, k, rid) {
+		return
+	}
 	w.Header().Set("X-Nexus-Model", route.Model)
 	w.Header().Set("X-Route-Revision", fmt.Sprint(route.Revision))
 	queued := time.Now()
@@ -320,7 +350,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	}
 	rules := s.rules(k.Project)
 	mode := r.Header.Get("X-Nexus-Cache")
-	cacheable := (mode == "semantic" || mode == "vector") && !c.Stream && len(c.Messages) == 1 && c.Messages[0].Role == "user" && (route.Provider == "mock" || route.Provider == "openai")
+	cacheable := !route.Inspect && (mode == "semantic" || mode == "vector") && !c.Stream && len(c.Messages) == 1 && c.Messages[0].Role == "user" && (route.Provider == "mock" || route.Provider == "openai")
 	var ck cacheKey
 	var probe probeVector
 	held, denied := false, false
@@ -531,6 +561,21 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		return
 	}
 	var capture []byte
+	// 检查通过前不向客户端提交任何响应字节，仍保留供应商已产生的用量。
+	if route.Inspect {
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
+		if readErr != nil || len(raw) > 2<<20 {
+			fail(w, 502, "unchecked_output")
+			return
+		}
+		if unsafeOutput(raw) {
+			_, _, _ = normalize(raw, &e, start)
+			risk(k.Project, rid, "OUTPUT", "BLOCK")
+			fail(w, 403, "unsafe_output")
+			return
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+	}
 	sent, success := proxy(w, resp, c, &e, start, &capture)
 	outcome = fault
 	if success {
@@ -575,6 +620,9 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"workers_online":                 onlineWorkers(),
 		"batch_maintenance_errors_total": maintenanceFailures.Load(),
 		"batch_maintenance_ms":           maintenanceMS.Load(),
+		"snapshot_errors_total":          snapshotErrors.Load(),
+		"strategy_errors_total":          strategyErrors.Load(),
+		"risk_audit_lost_total":          lostRisks.Load(),
 		"heartbeat_read_errors_total":    heartbeatReadFailures.Load(),
 		"vector_hits_total":              vectorHits.Load(),
 		"vector_errors_total":            vectorErrors.Load(),
@@ -676,7 +724,11 @@ func main() {
 	go func() {
 		for {
 			refresh()
-			time.Sleep(2 * time.Second)
+			delay := 2 * time.Second
+			if s := current.Load(); s == nil || s.Until-time.Now().Unix() < 6 {
+				delay = 750 * time.Millisecond
+			}
+			time.Sleep(delay)
 		}
 	}()
 	mux.HandleFunc("GET /ready", ready)

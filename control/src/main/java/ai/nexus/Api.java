@@ -96,9 +96,11 @@ public class Api {
         permit(user,p,"RELEASE",true);
         require(!"1".equals(System.getenv("NEXUS_LIVE")) || "openai".equals(body.provider()),HttpStatus.FORBIDDEN);
         boolean mock="mock".equals(body.provider());
+        boolean compatible=body.provider()!=null&&Set.of("deepseek","gemini","anthropic").contains(body.provider());
         require(mock || p==1 || (p>2 && "openai".equals(body.provider())),HttpStatus.FORBIDDEN);
         require(body.model()!=null && (mock?body.model().matches("mock-[a-z0-9-]{1,40}"):
             "openai".equals(body.provider())?OPENAI_MODELS.contains(body.model()):
+            compatible?body.model().matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,95}")&&body.model().equals(System.getenv(body.provider().toUpperCase(Locale.ROOT)+"_MODEL")):
             body.provider()!=null && body.model().equals(Map.of("bailian","qwen-plus","ollama","qwen3:8b","vllm","nexus-chat","sglang","nexus-chat").get(body.provider()))),HttpStatus.BAD_REQUEST);
         String target=id();
         db.register(p,body.provider(),body.model(),target);

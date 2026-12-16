@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -32,6 +33,30 @@ type Chat struct {
 var upstream = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, MaxConnsPerHost: 16, ResponseHeaderTimeout: 3 * time.Second, IdleConnTimeout: 30 * time.Second}, CheckRedirect: noRedirect}
 var mockURL = "http://127.0.0.1:19103/v1/chat/completions"
 var paid atomic.Int64
+var channelCursor atomic.Uint64
+var modelName = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$")
+
+// 兼容渠道只能走固定 HTTPS 目的地和显式配置的模型，池内选择发生在出站之前。
+var compatible = map[string]string{
+	"deepseek":  "https://api.deepseek.com/chat/completions",
+	"gemini":    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+	"anthropic": "https://api.anthropic.com/v1/chat/completions",
+}
+
+func account(provider string) string {
+	prefix := strings.ToUpper(provider)
+	keys := []string{}
+	for _, suffix := range []string{"_API_KEY", "_API_KEY_2", "_API_KEY_3"} {
+		if candidate := os.Getenv(prefix + suffix); candidate != "" {
+			keys = append(keys, candidate)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	return keys[(channelCursor.Add(1)-1)%uint64(len(keys))]
+}
+
 var bailianHost = regexp.MustCompile("^[a-zA-Z0-9-]+[.][a-z0-9-]+[.]maas[.]aliyuncs[.]com$")
 
 // 真实出口仅面向显式开启的渠道，自动冒烟限制固定短句，手动调试限制单条短消息。默认启动不注入真实凭证。
@@ -78,6 +103,12 @@ func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 			key = os.Getenv("OPENAI_API_KEY")
 			delete(body, "max_tokens")
 			body["max_completion_tokens"] = c.Max
+		case "deepseek", "gemini", "anthropic":
+			if !modelName.MatchString(r.Model) || os.Getenv(strings.ToUpper(r.Provider)+"_MODEL") != r.Model || c.Stream {
+				return nil, denied
+			}
+			endpoint = compatible[r.Provider]
+			key = account(r.Provider)
 		case "bailian":
 			u, err := url.Parse(os.Getenv("BAILIAN_BASE_URL"))
 			if r.Model != "qwen-plus" || err != nil || u.Scheme != "https" || u.User != nil || u.Path != "/compatible-mode/v1" || u.Host != u.Hostname() || !bailianHost.MatchString(u.Host) {

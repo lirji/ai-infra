@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: NexusAI 文本推理子集
-  version: 2.0.0
+  version: 2.1.0
 servers:
   - url: http://127.0.0.1:19120
     description: OpenAI 双网关入口
@@ -19,6 +19,10 @@ paths:
   /v1/chat/completions:
     post:
       parameters:
+        - name: Idempotency-Key
+          in: header
+          description: 同项目同密钥至少保留 24 小时。相同键拒绝重复调用，含结果未知的首次请求。
+          schema: {type: string, pattern: '^[a-zA-Z0-9._:-]{1,128}$'}
         - name: X-Nexus-Route
           in: header
           schema: {type: string, enum: [default, auto]}
@@ -59,6 +63,12 @@ paths:
                   properties:
                     include_usage: {type: boolean}
       responses:
+        '409':
+          description: 幂等键已占用或上下文策略发生变化
+          headers:
+            X-Original-Request-Id:
+              description: 幂等冲突时返回首次请求编号
+              schema: {type: string, format: uuid}
         '200':
           description: 普通响应或 SSE，正常流以 [DONE] 结束
           headers:

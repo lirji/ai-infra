@@ -16,13 +16,16 @@ import (
 )
 
 type Route struct {
-	Automatic           bool
-	PriceJSON, BaseJSON string
-	Price, BasePrice    Rate
-	Project, Revision   int
-	Provider, Model     string
-	Percent, Baseline   int
-	Stable              string
+	GuardVersion, KeyRPM, ModelRPM     int
+	Privacy, AllowedModels, Preference string
+	DenyCloud, Injection, Inspect      bool
+	Automatic                          bool
+	PriceJSON, BaseJSON                string
+	Price, BasePrice                   Rate
+	Project, Revision                  int
+	Provider, Model                    string
+	Percent, Baseline                  int
+	Stable                             string
 }
 type Key struct {
 	ID, Digest string
@@ -31,6 +34,7 @@ type Key struct {
 }
 type Snapshot struct {
 	strategies     map[int]strategy
+	strategyAt     time.Time
 	Version, Until int64
 	Routes         []Route
 	Rules          []Rules
@@ -73,9 +77,28 @@ func internal(path string, body []byte, result any, parents ...string) (status i
 	}
 	return resp.StatusCode
 }
+
+var snapshotErrors, strategyErrors atomic.Int64
+
+// 只复用同一策略版本下的观察结果。密钥、有效期、外发权限始终来自新快照。
+// 实际换模每轮核对批准批次，观察模式最多延迟三十秒看到新评测。
+func reuseShadow(s, old *Snapshot, now time.Time) bool {
+	if old == nil || old.Version != s.Version || len(old.strategies) == 0 || now.Sub(old.strategyAt) >= 30*time.Second || now.Before(old.strategyAt) {
+		return false
+	}
+	for _, v := range old.strategies {
+		if !v.Shadow {
+			return false
+		}
+	}
+	s.strategies = old.strategies
+	s.strategyAt = old.strategyAt
+	return true
+}
 func refresh() {
 	var s Snapshot
 	if internal("snapshots/current?rollouts=true", nil, &s) != 200 || s.Until <= time.Now().Unix() || s.Version < 1 {
+		snapshotErrors.Add(1)
 		return
 	}
 	if old := current.Load(); old != nil && s.Version < old.Version {
@@ -93,7 +116,16 @@ func refresh() {
 		}
 	}
 	// 发布之前核对数据库版本，避免新授权搭配旧提示词或旧缓存阈值。
-	if platform != nil && loadStrategies(&s) != nil {
+	if platform != nil && !reuseShadow(&s, current.Load(), time.Now()) {
+		if err := loadStrategies(&s); err != nil {
+			strategyErrors.Add(1)
+			log.Printf("路由策略刷新失败 class=%s", failureClass(err))
+			return
+		}
+		s.strategyAt = time.Now()
+	}
+	if s.Until <= time.Now().Unix() {
+		snapshotErrors.Add(1)
 		return
 	}
 	current.Store(&s)
