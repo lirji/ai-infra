@@ -130,9 +130,9 @@
  </select>
  <select id="traffic" resultType="map" timeout="2">
  with recent as (
-   select floor(extract(epoch from now()-created)/3600)::int age,
+   select floor(extract(epoch from now()-created)*24/(60*#{minutes}))::int age,
      model,status,source,reason,duration
-   from decision_log where created>now()-interval '24 hours' and created&lt;=now()
+   from decision_log where created>now()-#{minutes}*interval '1 minute' and created&lt;=now()
  )
  select case when grouping(age)=0 then 'hour' when grouping(model)=0 then 'model'
    when grouping(status)=0 then 'status' when grouping(source)=0 then 'source'
@@ -141,6 +141,8 @@
    count(*) calls,count(*) filter(where status between 200 and 299) success,
    count(*) filter(where status>=400) errors,
    count(*) filter(where source in ('memory','redis','pgvector','merged')) hits,
+   percentile_disc(.50) within group(order by duration) filter(where status between 200 and 299) p50,
+   percentile_disc(.99) within group(order by duration) filter(where status between 200 and 299) p99,
    percentile_disc(.95) within group(order by duration) filter(where status between 200 and 299) p95
  from recent group by grouping sets ((),(age),(model),(status),(source),(reason))
  order by calls desc,label
@@ -279,5 +281,32 @@
  left join decision_log d on d.project=k.project and d.id=#{request}::uuid
  where k.project=#{p} and k.id=#{owner}::uuid and not k.revoked and k.expires>statement_timestamp()
  and (u.id is not null or t.request_id is not null)
+ </select>
+ <select id="previousCalls" resultType="long" timeout="2">
+ select count(*) from decision_log where created>now()-#{minutes}*interval '2 minutes'
+ and created&lt;=now()-#{minutes}*interval '1 minute'
+ </select>
+ <select id="discounts" resultType="map" timeout="2">
+ select u.model,count(*) calls,count(*) filter(where estimated_usd is null) missing,
+ sum(estimated_usd) usd,sum(cached_tokens) filter(where estimated_usd is not null) tokens,
+ sum(cached_tokens*(input_usd-cached_usd)/1000000) filter(where estimated_usd is not null) discount
+ from usage_estimate u left join openai_text_rate r using(model)
+ where u.provider='openai' and u.created>now()-interval '24 hours' and u.created&lt;=now()
+ group by u.model order by usd desc nulls last
+ </select>
+ <select id="flow" resultType="map" timeout="2">
+ select created,model,status,source,duration,reason from decision_log
+ where project=#{p} order by created desc,id desc limit 8
+ </select>
+ <select id="slow" resultType="map" timeout="2">
+ select pid,round(extract(epoch from clock_timestamp()-query_start),2) seconds,
+ wait_event_type,wait_event,cardinality(pg_blocking_pids(pid)) blockers
+ from pg_stat_activity where datname=current_database() and usename=current_user
+ and pid!=pg_backend_pid() and state='active' and query_start&lt;now()-interval '1 second'
+ order by query_start limit 20
+ </select>
+ <select id="scans" resultType="map" timeout="2">
+ select relname,seq_scan,seq_tup_read,idx_scan from pg_stat_user_tables
+ where schemaname=current_schema() and seq_scan>0 order by seq_tup_read desc limit 5
  </select>
 </mapper>

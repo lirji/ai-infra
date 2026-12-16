@@ -48,6 +48,18 @@
     where project=#{p} and id=#{run}::uuid and x->>'group'=#{category}
     order by n limit 20 offset #{start}
   </select>
+  <insert id="archive">
+    insert into routing_archive(project,version,gap,cutoff,shadow,warning,approved_run)
+    select project,version,gap,cutoff,shadow,warning,approved_run from routing_policy
+    where project=#{p} and version=#{version}
+  </insert>
+  <select id="history" resultType="map">
+    select * from routing_archive where project=#{p} order by version desc limit 30
+  </select>
+  <select id="snapshot" resultType="ai.nexus.PlatformApi$Archived">
+    select version,gap,cutoff,shadow,warning,approved_run::text as run from routing_archive
+    where project=#{p} and version=#{version}
+  </select>
   <update id="configure">
     update routing_policy set version=version+1,gap=#{gap},cutoff=#{cutoff},shadow=#{shadow},warning=#{warning},
       approved_run=case when #{shadow} then null else #{run}::uuid end

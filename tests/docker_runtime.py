@@ -22,7 +22,7 @@ def verify():
     check.manage("/runtime-health",p=2,user="team",status=403)
     check.manage("/pulse",p=1,user="team",status=403)
     assert set(check.manage("/pulse",p=2,user="team")["policy"])=={"version","ack","seen"}
-    for area in ("cockpit","diagnosis","trends","settings","capacity","releases"):
+    for area in ("cockpit","diagnosis","trends","settings","capacity","releases","sessions","database","flow"):
         check.manage("/governance/"+area,p=2,user="team",status=403)
     check.manage("/patrol",p=2,user="team",status=403)
     patrol=admin("/patrol")
@@ -39,6 +39,12 @@ def verify():
     assert summary["errors"]+summary["limited"]<=summary["calls"]
     assert 0 <= summary["recent_calls"] <= summary["calls"] and summary["recent_tokens"] >= 0
     trends=admin("/governance/trends")
+    assert trends["previous"]>=0
+    assert len(admin("/governance/flow"))<=8
+    assert not any({"subject","fingerprint","binding"} & row.keys() for row in admin("/governance/sessions"))
+    assert not any("query" in row for row in admin("/governance/database")["slow"])
+    for row in trends["discounts"]:
+        assert 0<=row["missing"]<=row["calls"] and (row["discount"] or 0)>=0
     efficiency=trends["efficiency"]
     assert 0<=efficiency["reused"]<=efficiency["classified"]<=efficiency["calls"]
     total,=[r["calls"] for r in trends["traffic"] if r["kind"]=="total"]

@@ -79,7 +79,10 @@ public class ConsoleSessions {
         String id=nonce(),secret=nonce(),login=auth.getName();
         String version=subject==null?users.loadUserByUsername(login).getPassword():enterpriseVersion();
         var entry=new SessionMapper.Entry(login,subject,binding(secret,login,subject,expires,version),expires);
-        if(!sessions.create(hash(id+secret),entry))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        String agent=String.valueOf(req.getHeader("User-Agent"));
+        String browser=agent.contains("Edg/")?"Edge":agent.contains("Firefox/")?"Firefox":
+            agent.contains("Chrome/")?"Chrome":agent.contains("Safari/")?"Safari":"其他";
+        if(!sessions.create(hash(id+secret),entry,browser))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
         cookie(req,res,id,secret,Duration.between(now,expires));
         return bootstrap?Map.of("id",id,"identity",identity):Map.of("id",id);
     }

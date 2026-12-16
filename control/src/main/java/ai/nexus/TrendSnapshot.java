@@ -17,7 +17,7 @@ public class TrendSnapshot {
     private final GovernanceMapper db;
     private final ReentrantLock lock=new ReentrantLock();
     private record Snapshot(long started,Map<String,Object> result) {}
-    private volatile Snapshot last;
+    private final Map<Integer,Snapshot> windows=new java.util.concurrent.ConcurrentHashMap<>();
 
     public TrendSnapshot(PlatformTransactionManager manager,GovernanceMapper db){
         this.db=db;
@@ -29,8 +29,8 @@ public class TrendSnapshot {
     private boolean fresh(Snapshot s){return s!=null && System.nanoTime()-s.started()<15_000_000_000L;}
 
     /** 每实例至多一个历史查询事务。失败不延长旧快照，避免慢查询挤占心跳池。 */
-    public Map<String,Object> load(){
-        var cached=last;
+    public Map<String,Object> load(int minutes){
+        var cached=windows.get(minutes);
         if(fresh(cached))return cached.result();
         try{
             if(!lock.tryLock(350,java.util.concurrent.TimeUnit.MILLISECONDS))
@@ -40,13 +40,14 @@ public class TrendSnapshot {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         }
         try{
-            if(!fresh(last)){
+            if(!fresh(windows.get(minutes))){
                 long start=System.nanoTime();
-                Map<String,Object> data=read.execute(tx->Map.of("sampled",Instant.now(),"traffic",db.traffic(),
+                Map<String,Object> data=read.execute(tx->Map.of("sampled",Instant.now(),"traffic",db.traffic(minutes),
+                    "previous",db.previousCalls(minutes),"discounts",db.discounts(),
                     "expenses",db.expenses(),"efficiency",db.efficiency()));
-                last=new Snapshot(start,data);
+                windows.put(minutes,new Snapshot(start,data));
             }
-            return last.result();
+            return windows.get(minutes).result();
         }finally{lock.unlock();}
     }
 }

@@ -11,7 +11,9 @@ public interface SessionMapper {
     /** 同一工作区的签发串行计数，跨进程共用容量限制。 */
     int lockWorkspace(String workspace);
     int purge(String workspace);
-    int insert(String workspace, byte[] fingerprint, Entry entry);
+    int insert(String workspace, byte[] fingerprint, Entry entry,String browser);
+    java.util.List<java.util.Map<String,Object>> active(String workspace,byte[] self);
+    int terminate(String workspace,String id,byte[] self);
     Entry find(String workspace, byte[] fingerprint);
     int revoke(String workspace, byte[] fingerprint);
 }

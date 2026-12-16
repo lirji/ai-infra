@@ -18,5 +18,7 @@ sys.path.insert(0,"tests")
 for name in ("DB_PASSWORD","ADMIN_PASSWORD","TEAM_PASSWORD"):os.environ[name]=secrets.token_hex(20)
 from private_database import isolated
 from governance_studio import studio
+from intelligence import intelligence
+isolated(intelligence,{"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2"})
 isolated(studio,{"NEXUS_LIVE":"1"})
 PY

@@ -15,6 +15,12 @@ log_rows(id,project,status,duration,source,quarantined,rejected_by,saved,created
  (5,1,502,20,'rejected',false,null,0,now()-interval '25 hours','B',2,'fixed','')
 ),
 decision_log as (select *, 'demo' model,'definition' cache_task,10 embedding_tokens from log_rows),
+usage_estimate(model,provider,estimated_usd,cached_tokens,created) as (
+ values ('modelA','openai',0.1,1000,now()),('modelA','openai',null,2000,now()),
+ ('modelA','mock',0.8,2000,now()),('modelA','openai',0.5,2000,now()-interval '24 hours'),
+ ('modelB','openai',null,null,now())
+),
+openai_text_rate(model,input_usd,cached_usd) as (values ('modelA',2.00,0.50)),
 spend_line(billed,estimated_usd,pending,started) as (
  values ((now() at time zone 'UTC')::date,0.25,null,now()),
  ((now() at time zone 'UTC')::date,null,0.02,now()),
@@ -28,8 +34,9 @@ audit(project,action,created,version) as (
 )
 """
 
-def read(name):
-    sql = mapper.find(f"select[@id='{name}']").text.replace("#{p}", "1")
+def read(name, minutes=1440):
+    sql = mapper.find(f"select[@id='{name}']").text.replace("#{minutes}",str(minutes)).replace("#{p}", "1")
+    if name=="previousCalls": sql="select * from ("+sql+") t(calls)"
     query = fixtures + "select row_to_json(result) from (" + sql + ") result"
     lines = subprocess.check_output([
         "docker","exec","nexus-openai-db-1","psql","-XAtq","-v","ON_ERROR_STOP=1",
@@ -45,11 +52,17 @@ if __name__ == "__main__":
     assert (summary["recent_calls"],summary["recent_tokens"]) == (3,36)
     efficiency, = read("efficiency")
     assert (efficiency["classified"],efficiency["reused"],efficiency["embedding"]) == (4,1,.0000008)
+    assert read("previousCalls")==[{"calls":1}] and read("previousCalls",15)==[{"calls":1}]
+    short,=[x for x in read("traffic",15) if x["kind"]=="total"]
+    assert (short["calls"],short["p50"],short["p99"])==(3,30,30)
     traffic = read("traffic")
     total, = [r for r in traffic if r["kind"] == "total"]
     assert (total["calls"],total["success"],total["errors"],total["hits"],total["p95"]) == (4,2,2,1,1400)
     for kind in ("model","reason","source","status","hour"):
         assert sum(r["calls"] for r in traffic if r["kind"] == kind) == 4
+    priced,unpriced = read("discounts")
+    assert (priced["calls"],priced["missing"],priced["tokens"],priced["usd"],priced["discount"])==(2,1,1000,.1,.0015)
+    assert unpriced["discount"] is None and unpriced["missing"]==1
     rolling,today,yesterday = read("expenses")
     assert (rolling["day"],rolling["usd"],rolling["pending"],rolling["unresolved"]) == ("rolling",.25,.02,1)
     assert today["calls"] == 2 and yesterday["usd"] == .1

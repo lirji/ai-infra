@@ -16,9 +16,11 @@ public class GovernanceApi {
     private final FleetMapper fleet;
     private final Api api;
     private final TrendSnapshot trends;
+    private final SessionStore sessions;
     private final PlatformMapper platform;
     private final ObjectMapper json=new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    public GovernanceApi(GovernanceMapper db,Store store,FleetMapper fleet,Api api,TrendSnapshot trends,PlatformMapper platform){
+    public GovernanceApi(GovernanceMapper db,Store store,FleetMapper fleet,Api api,TrendSnapshot trends,PlatformMapper platform,SessionStore sessions){
+        this.sessions=sessions;
         this.platform=platform;
         this.trends=trends;
         this.db=db;this.store=store;this.fleet=fleet;this.api=api;
@@ -29,11 +31,31 @@ public class GovernanceApi {
         if(write)Api.require(fleet.lock(p)!=null,NOT_FOUND);
     }
 
+    /** Basic 管理请求没有浏览器会话，使用不会匹配 32 字节摘要的空值。 */
+    private byte[] current(jakarta.servlet.http.HttpServletRequest req){
+        return req.getAttribute(ConsoleSessions.PATH) instanceof byte[] fp ? fp : new byte[0];
+    }
+    /** 仅管理员可查看工作区的未到期会话。 */
+    @GetMapping(BASE+"/sessions")
+    public Object sessions(Principal user,@PathVariable int p,jakarta.servlet.http.HttpServletRequest req){
+        admin(user,p,false);
+        return sessions.active(current(req));
+    }
+    /** 在同一事务中撤销会话并写入操作审计。 */
+    @PostMapping(value=BASE+"/sessions/{id}/terminate",headers="X-Nexus=console")
+    @Transactional
+    public void terminate(Principal user,@PathVariable int p,@PathVariable UUID id,jakarta.servlet.http.HttpServletRequest req){
+        admin(user,p,true);
+        Api.require(sessions.terminate(id.toString(),current(req)),CONFLICT);
+        store.change(p,user.getName(),"SESSION_TERMINATE",id.toString());
+    }
+
     /** 每次重查管理员和当前项目访问权，快照只包含跨项目的匿名汇总。 */
     @GetMapping(BASE+"/trends")
-    public Object trends(Principal user,@PathVariable int p){
+    public Object trends(Principal user,@PathVariable int p,@RequestParam(defaultValue="1440") int minutes){
         admin(user,p,false);
-        return trends.load();
+        Api.require(Set.of(15,60,1440,10080,43200).contains(minutes),BAD_REQUEST);
+        return trends.load(minutes);
     }
     /** 管理页面分开读取，避免高频轮询查询历史账单。 */
     @GetMapping(BASE+"/{area}")
@@ -41,9 +63,11 @@ public class GovernanceApi {
     public Object read(Principal user,@PathVariable int p,@PathVariable String area){
         admin(user,p,false);
         return switch(area){
+            case "flow" -> db.flow(p);
+            case "database" -> Map.of("slow",db.slow(),"scans",db.scans());
             case "capacity" -> Map.of("usage",db.capacity(p),"limits",fleet.settings(p));
             case "releases" -> Map.of("versions",db.releases(p),"nodes",platform.nodes(),"changes",db.changes(p));
-            case "settings" -> Map.of("limits",fleet.settings(p),"routing",platform.policy(p),
+            case "settings" -> Map.of("history",platform.history(p),"limits",fleet.settings(p),"routing",platform.policy(p),
                 "guard",Optional.ofNullable(db.guard(p)).orElse(Map.of()),"changes",db.changes(p));
             case "profiles" -> db.profiles(p);
             case "events" -> Map.of("recent",db.events(p),"queue",db.queueHealth(p));

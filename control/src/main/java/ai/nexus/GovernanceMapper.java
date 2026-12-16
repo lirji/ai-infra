@@ -10,7 +10,15 @@ public interface GovernanceMapper {
     /** 同一时间窗口下的缓存收益和已核生成费用。 */
     Map<String,Object> efficiency();
     /** 全局决策按小时、模型、状态、路由和缓存来源分别归并。 */
-    List<Map<String,Object>> traffic();
+    List<Map<String,Object>> traffic(int minutes);
+    /** 同时长的上一窗口用于计算环比。 */
+    long previousCalls(int minutes);
+    /** 仅汇总有供应商用量记录的前缀折扣。 */
+    List<Map<String,Object>> discounts();
+    /** 慢查询只展示等待类型，不读取 SQL 正文。 */
+    List<Map<String,Object>> slow();
+    List<Map<String,Object>> scans();
+    List<Map<String,Object>> flow(int p);
     /** 已估费用与待核笔数独立呈现。 */
     List<Map<String,Object>> expenses();
     /** 关联同一项目、同一请求的决策与链路，变更仅提供时间线索。 */
