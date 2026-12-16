@@ -27,3 +27,29 @@ assert summarize((sample(i) for i in range(86400)),86400)["passed"]
 print("PASS short outage, recovery, missing interval, 24h coverage")
 assert not summarize([sample(0),sample(86399)],86400,259200)["completed"]
 assert summarize((sample(i) for i in range(259200)),259200,259200)["passed"]
+
+# 首轮心跳故意等到第二轮启动才超时，验证慢探针不再阻塞下一个采样点。
+import io,json,threading
+from unittest.mock import patch
+from scripts import availability
+
+second=threading.Event()
+first=threading.Event()
+def delayed(kind,header):
+    if kind=="pulse":
+        if not first.is_set():
+            first.set()
+            assert second.wait(3), "慢心跳阻塞了后续采样"
+            return dict(status="TimeoutError",ms=1500)
+        second.set()
+    return dict(status="ok",ms=5)
+
+out=io.StringIO()
+with patch.object(availability,"probe",delayed):
+    availability.sample_window(out,{},1.9)
+history=[json.loads(line) for line in out.getvalue().splitlines()]
+assert len(history)==2 and history[0]["pulse"]["status"]=="TimeoutError"
+report=summarize(history,datetime.fromisoformat(history[-1]["time"]).timestamp())
+assert not report["gaps"] and report["incidents"]==1 and not report["passed"]
+assert 0 < report["recent"][0]["recovery_seconds"] <= 1.5
+print("PASS slow pulse, ordered sampling and recovery")
