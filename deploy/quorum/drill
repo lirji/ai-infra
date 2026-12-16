@@ -1,0 +1,18 @@
+#!/bin/bash
+# 独立流写入前后两条消息，停掉其真实主节点，验证剩余两节点可读写。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+. deploy/quorum/env
+[[ -e .local/quorum && $(cat .local/budget/owner) == native ]]
+trial=DRILL_$(openssl rand -hex 6)
+probe(){ docker exec -i nexus-openai-event-bridge-1 python3 - "$trial" "$1" <tests/quorum_drill.py; }
+leader=$(probe create)
+[[ $leader =~ ^js[123]$ ]]
+recover(){ cluster start "$leader"; }
+trap recover EXIT
+echo "stopping $leader"
+docker stop -t 3 "nexus-openai-$leader-1"
+probe verify
+recover
+trap - EXIT
+probe cleanup

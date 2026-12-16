@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(docker context show) == desktop-linux && -e .local/state-ha ]]
+if [[ -f .local/quorum ]];then exec bash deploy/quorum/setup;fi
 umask 077
 dir=.local/docker-secrets
 for name in bus-token bus-db;do

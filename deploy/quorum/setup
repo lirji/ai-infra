@@ -1,0 +1,25 @@
+#!/bin/bash
+# 只允许从空流切换。旧卷不删除，新事件在暂停消费期间由数据库保存。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+. deploy/quorum/env
+umask 077
+python3 deploy/quorum/config.py
+cluster up -d --no-deps --wait --wait-timeout 90 js1 js2 js3
+docker build -t nexus-local/bridge:current deploy/bus
+if [[ ! -f .local/quorum ]];then
+  old(){ docker compose -f deploy/docker/compose.yaml -f deploy/bus/compose.yaml "$@"; }
+  old stop event-bridge
+  trap 'old start event-bridge' EXIT
+  docker exec nexus-openai-jetstream-1 wget -qO- 'http://127.0.0.1:19282/jsz?streams=true' |
+    python3 -c 'import json,sys
+s=json.load(sys.stdin)
+if s["messages"] or s["streams"]!=1 or s["consumers"]!=1 or s["account_details"][0]["stream_detail"][0]["name"]!="NEXUS_OPS":
+    raise SystemExit("原通道非空或存在其他订阅，需单独迁移")'
+  [[ $(docker exec nexus-openai-db-1 psql -XAtc "select count(*) from nexus_bus.delivery where consumed is not null") == 0 ]]
+  trap - EXIT
+  # 从此处开始只运行新桥，禁止回指旧流重放已确认消息。
+  touch .local/quorum
+fi
+cluster up -d --no-deps --wait --wait-timeout 90 event-bridge
+docker exec nexus-openai-web-1 wget -qO- http://127.0.0.1:19283/metrics |grep -qx 'nexus_bus_current_replicas 3'

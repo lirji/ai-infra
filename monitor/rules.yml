@@ -177,3 +177,8 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "备份卷可用空间不足 5 GiB，检查归档增长和卷容量"}
+      - alert: NexusJetStreamDegraded
+        expr: nexus_bus_current_replicas < 3 and nexus_bus_cluster_enabled == 1
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "JetStream 副本不足，检查主节点、路由及副本追赶进度"}

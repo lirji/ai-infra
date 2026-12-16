@@ -1,0 +1,7 @@
+services:
+  event-bridge:
+    depends_on: !override
+      db: {condition: service_healthy}
+      js1: {condition: service_started}
+      js2: {condition: service_started}
+      js3: {condition: service_started}

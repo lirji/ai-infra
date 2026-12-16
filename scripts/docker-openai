@@ -7,6 +7,7 @@ compose(){
   if [[ -e .local/cluster-workers ]];then options+=(-f deploy/docker/cluster.yaml);fi
   if [[ -e .local/state-ha ]];then options+=(-f .local/docker-secrets/services.json -f deploy/state/active.yaml);fi
   if [[ -e .local/event-bus ]];then options+=(-f deploy/bus/compose.yaml);fi
+  if [[ -e .local/quorum ]];then options+=(-f .local/docker-secrets/quorum.json -f deploy/quorum/active.yaml);fi
   if [[ -e .local/pitr ]];then options+=(-f deploy/recovery/compose.yaml);fi
   if [[ -e .local/observe ]];then options+=(-f deploy/observe/compose.yaml);fi
   docker compose "${options[@]}" "$@"

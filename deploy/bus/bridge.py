@@ -1,6 +1,7 @@
 """将已入库的运营事件可靠投递至本机 JetStream，只传递标识。"""
 import asyncio
 import json
+import os
 import time
 from pathlib import Path
 
@@ -10,7 +11,10 @@ from nats.js.api import AckPolicy, ConsumerConfig, StorageType, StreamConfig
 from nats.js.errors import NotFoundError
 
 SECRETS = Path("/run/secrets")
-STATS = dict(errors_total=0, published_total=0, received_total=0, rejected_total=0,
+CLUSTER = os.getenv("NEXUS_BUS_CLUSTER") == "1"
+REPLICAS = 3 if CLUSTER else 1
+SERVERS = [f"nats://127.0.0.1:{p}" for p in (range(19243,19246) if CLUSTER else [19242])]
+STATS = dict(cluster_enabled=int(CLUSTER), current_replicas=0, errors_total=0, published_total=0, received_total=0, rejected_total=0,
              pending=0, oldest_seconds=0)
 last_ok = 0
 
@@ -29,7 +33,7 @@ async def report(error):
 
 
 async def connect():
-    return await nats.connect("nats://127.0.0.1:19242", connect_timeout=2,
+    return await nats.connect(SERVERS, connect_timeout=2,
                               token=(SECRETS/"bus-token").read_text().strip(),
                               allow_reconnect=False, max_reconnect_attempts=1, error_cb=report)
 
@@ -41,9 +45,10 @@ async def subscribe(js, stream, prefix):
         info = await js.stream_info(stream)
     except NotFoundError:
         info = await js.add_stream(StreamConfig(
-            name=stream, subjects=subjects, storage=StorageType.FILE,
+            name=stream, subjects=subjects, num_replicas=REPLICAS, storage=StorageType.FILE,
             max_age=604800, max_bytes=128*1024*1024, duplicate_window=30))
-    if info.config.subjects != subjects or info.config.storage != StorageType.FILE:
+    if (info.config.subjects != subjects or info.config.storage != StorageType.FILE
+            or info.config.num_replicas != REPLICAS):
         raise ValueError("流配置不匹配")
     return await js.pull_subscribe(subjects[0], stream=stream, durable="receipts",
         config=ConsumerConfig(durable_name="receipts", ack_policy=AckPolicy.EXPLICIT, ack_wait=10))
@@ -106,12 +111,18 @@ async def worker():
                     row = await db.execute("""select count(*),coalesce(extract(epoch from
                         now()-min(queued)),0) from nexus_bus.delivery where consumed is null""")
                     STATS["pending"], STATS["oldest_seconds"] = await row.fetchone()
+                    # 只统计已追平且在线的副本，配置数量不能证明多数派仍然可用。
+                    group = (await js.stream_info("NEXUS_OPS")).cluster
+                    STATS["current_replicas"] = (int(bool(group.leader)) + sum(
+                        peer.current and not peer.offline for peer in group.replicas or []
+                    )) if group else 1
                     await nc.flush(timeout=2)
                     last_ok = time.monotonic()
                     delay = 1
         except Exception as error:
             await report(error)
         last_ok = 0
+        STATS["current_replicas"] = 0
         await asyncio.sleep(delay)
         delay = min(delay*2, 10)
 

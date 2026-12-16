@@ -1,0 +1,3 @@
+[[ $(docker context show) == desktop-linux && -f .local/event-bus ]]
+options=(-f deploy/docker/compose.yaml -f deploy/bus/compose.yaml -f .local/docker-secrets/quorum.json -f deploy/quorum/active.yaml)
+cluster(){ docker compose "${options[@]}" "$@"; }

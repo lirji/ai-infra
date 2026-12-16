@@ -14,7 +14,7 @@ async def trial(name):
     async with await b.database(name) as db, await b.connect() as nc:
         js = nc.jetstream()
         await js.add_stream(b.StreamConfig(name=stream, subjects=[prefix+".*"],
-            storage=b.StorageType.FILE, max_age=600, max_bytes=1024*1024, duplicate_window=30))
+            storage=b.StorageType.FILE, num_replicas=b.REPLICAS, max_age=600, max_bytes=1024*1024, duplicate_window=30))
         try:
             sub = await b.subscribe(js, stream, prefix)
             async with await psycopg.AsyncConnection.connect(
