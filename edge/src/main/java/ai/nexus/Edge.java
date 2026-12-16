@@ -30,7 +30,11 @@ public class Edge {
             .headers(headers->headers.setBasicAuth(auth.getName(),auth.getCredentials().toString()))
             .retrieve().toBodilessEntity().timeout(java.time.Duration.ofSeconds(4))
             .<org.springframework.security.core.Authentication>map(ok->UsernamePasswordAuthenticationToken.authenticated(auth.getName(),null,java.util.List.of()))
-            .onErrorMap(e->new BadCredentialsException("身份校验失败"));
+            // 仅控制面明确拒绝身份时提示密码错误。连接失败、超时和服务故障保留可重试语义。
+            .onErrorMap(e->e instanceof org.springframework.web.reactive.function.client.WebClientResponseException.Unauthorized
+                ?new BadCredentialsException("身份校验失败")
+                :new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"身份服务暂时不可用"));
     }
     @Bean SecurityWebFilterChain auth(ServerHttpSecurity h,ReactiveAuthenticationManager accounts) {
         // 企业令牌逐次交给控制面验证，业务请求继续转发原始令牌。
