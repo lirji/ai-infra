@@ -46,18 +46,28 @@ func (g *scheduler) adjust(full, canceled bool) {
 	g.stable++
 	if g.stable >= 5 {
 		g.limit = min(maxSlots, g.capacityLocked()+1)
+		if g.active < g.limit && len(g.pending) > 0 {
+			g.wakeLocked()
+		}
 		g.stable = 0
 	}
 }
 
+// 秒末可能已空闲。至少两次等待且均值达到取连接预算约七分之一，才计为压力。
+// 排除单次冷建连，仍须连续两个采样窗口才收缩。
+func slowAcquires(count int64, wait time.Duration) bool {
+	return count >= 2 && wait/time.Duration(count) >= 50*time.Millisecond
+}
+
 func (g *scheduler) observePool(pool *pgxpool.Pool) {
-	previous := pool.Stat().CanceledAcquireCount()
+	previous := pool.Stat()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
 		stats := pool.Stat()
-		g.adjust(stats.AcquiredConns() >= stats.MaxConns(), stats.CanceledAcquireCount() > previous)
-		previous = stats.CanceledAcquireCount()
+		slow := slowAcquires(stats.EmptyAcquireCount()-previous.EmptyAcquireCount(), stats.EmptyAcquireWaitTime()-previous.EmptyAcquireWaitTime())
+		g.adjust(slow || stats.AcquiredConns() >= stats.MaxConns(), stats.CanceledAcquireCount() > previous.CanceledAcquireCount())
+		previous = stats
 	}
 }
 

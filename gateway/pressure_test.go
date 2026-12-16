@@ -91,3 +91,30 @@ func TestPoolIsolation(t *testing.T) {
 		t.Fatal("等待未受限", err)
 	}
 }
+
+func TestRecoveryWakesPending(t *testing.T) {
+	first := &ticket{project: 1, ready: make(chan struct{})}
+	second := &ticket{project: 2, ready: make(chan struct{})}
+	g := scheduler{active: 2, limit: 2, last: 1, pending: []*ticket{first, second}}
+	for range 5 {
+		g.adjust(false, false)
+	}
+	select {
+	case <-second.ready:
+	default:
+		t.Fatal("扩容应立即按项目轮转唤醒等待者")
+	}
+	if g.count() != 3 || len(g.pending) != 1 {
+		t.Fatal("扩容名额错误")
+	}
+	g.release()
+	if g.count() != 3 || len(g.pending) != 0 {
+		t.Fatal("释放时未交接名额")
+	}
+}
+
+func TestSlowAcquires(t *testing.T) {
+	if slowAcquires(0, 0) || slowAcquires(1, time.Second) || slowAcquires(3, 149*time.Millisecond) || !slowAcquires(3, 150*time.Millisecond) {
+		t.Fatal("等待时长窗口边界错误")
+	}
+}

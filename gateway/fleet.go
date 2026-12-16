@@ -243,10 +243,15 @@ var gate scheduler
 func (g *scheduler) release() {
 	g.Lock()
 	defer g.Unlock()
-	if g.active > g.capacityLocked() || len(g.pending) == 0 {
-		g.active--
-		return
+	g.active--
+	if g.active < g.capacityLocked() && len(g.pending) > 0 {
+		g.wakeLocked()
 	}
+}
+
+// 释放与扩容共用一个公平交接路径。调用方持锁并确认存在空位和等待者。
+func (g *scheduler) wakeLocked() {
+	g.active++
 	// 先轮转项目，同一项目最多连续优先三个交互任务，避免后台饥饿。
 	project := g.pending[0].project
 	for _, t := range g.pending {

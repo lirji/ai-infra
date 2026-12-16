@@ -629,6 +629,7 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 	if platform != nil {
 		stats := platform.Stat()
 		fmt.Fprintf(w, "nexus_pool_acquired %d\nnexus_pool_max %d\nnexus_pool_wait_total %d\nnexus_pool_cancel_total %d\n", stats.AcquiredConns(), stats.MaxConns(), stats.EmptyAcquireCount(), stats.CanceledAcquireCount())
+		fmt.Fprintf(w, "nexus_pool_wait_seconds_total %f\n", stats.EmptyAcquireWaitTime().Seconds())
 	}
 	v, rollback := int64(0), int64(0)
 	if s := current.Load(); s != nil && s.Until > time.Now().Unix() {
