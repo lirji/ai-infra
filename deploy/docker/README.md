@@ -93,3 +93,16 @@ nice -n 15 .local/chcheck/bin/python scripts/analytics.py docker native
 两个环境各自从本机 PostgreSQL 只读提取，单独更新时仅传 docker 或 native。数据可能同源，禁止相加。读取范围只包含用量、耗时、模型、项目、日期、状态和估算金额。单线程聚合后核对请求数、输入输出 Token、已估算数和金额，超过 25 万笔或快照达到 4 MiB 时保留原报告。费用以账本为准。未生成时隐藏，生成后页面每分钟重新读取，生成时间以页面标注为准。控制面只向有项目访问权的管理员返回该项目快照。
 
 加载本机测试环境后，在 nexus-console 目录分别执行 node session-test.mjs、node loading-test.mjs 和 node analytics-test.mjs。默认访问 Docker，追加 native 测原生入口。分析测试需先生成快照。
+
+### 登录性能和故障验证
+
+控制台请求 `POST /admin/v1/session?bootstrap=true`，返回会话 id 与当前身份 identity。没有可用项目时返回 403，旧版不带参数的请求仍只返回 id。浏览器只预载首页组件代码，项目请求必须带新会话，刷新继续读取 tenancy。控制面不可达时边缘认证返回 503，明确的无效凭据返回 401。
+
+在项目根目录构建完成后，用 `python3 tests/edge_unavailable.py` 启动隔离的本地边缘进程并验证离线行为，测试结束后自动退出。两个入口都已运行时，可以用以下命令验证权限及测量登录耗时。
+
+```sh
+( . scripts/env.sh && python3 tests/session_bootstrap.py )
+( . scripts/env.sh && cd nexus-console && node login-timing.mjs )
+```
+
+每个入口依次创建五个独立浏览器上下文，记录从提交到收到会话响应、到首页实时区域可见的毫秒数，逐次撤销会话。结果受本机负载和浏览器等待开销影响。不会发起模型调用。
