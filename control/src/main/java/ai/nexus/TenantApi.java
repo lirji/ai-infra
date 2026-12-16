@@ -30,7 +30,8 @@ public class TenantApi {
 
     /** 初次登录与刷新共用项目和权限映射，避免两条路径产生差异。 */
     static Map<String,Object> identityWithProjects(Principal user,List<Map<String,Object>> scopes){
-        for(var s:scopes)s.put("permissions",permissions(s));
+        // 不同 JVM 的不可变集合迭代顺序可能不同，统一对外数组顺序，授权仍按集合判断。
+        for(var s:scopes)s.put("permissions",permissions(s).stream().sorted().toList());
         return Map.of("login",user.getName(),"platform","admin".equals(user.getName()),"projects",scopes);
     }
 

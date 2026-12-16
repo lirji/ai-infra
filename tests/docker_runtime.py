@@ -20,13 +20,14 @@ def verify():
     assert pulse["policy"]["version"]==project["policy"]["version"]
     print("billingActive",pulse["billingActive"])
     targets=prom("targets")["activeTargets"]
+    assert {t["labels"]["instance"] for t in targets if t["labels"]["job"]=="java"}=={"127.0.0.1:19100","127.0.0.1:19134","127.0.0.1:19135"}
     bus=os.path.exists(".local/event-bus")
     extra=set()
     if os.path.exists(".local/observe"):
         extra.update({"loki","tempo","collector"})
     if os.path.exists(".local/pitr"):
         extra.add("backup")
-    assert len(targets)==6+int(bus)+len(extra) and all(x["health"]=="up" for x in targets)
+    assert len(targets)==7+int(bus)+len(extra) and all(x["health"]=="up" for x in targets)
     assert extra=={x["labels"]["component"] for x in targets if x["labels"]["job"]=="platform"}
     pools=prom("query?query=nexus_pgbouncer_total_xact_count")["result"]
     assert {x["metric"]["database"] for x in pools}=={"nexus","nexus_vectors"}

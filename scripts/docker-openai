@@ -14,13 +14,27 @@ compose(){
 }
 case ${1:-status} in
  build) if [[ -e .local/event-bus ]];then docker build -t nexus-local/bridge:current deploy/bus;fi
-  if [[ -e .local/state-ha ]];then bash deploy/state/build;fi; bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
+  if [[ -e .local/state-ha ]];then bash deploy/state/build;else docker build -t nexus-local/state-proxy:16 deploy/state;fi; bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
  verify) . scripts/env.sh; python3 tests/state_runtime.py; python3 tests/runtime_ha.py; python3 tests/docker_runtime.py; python3 tests/observe_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
+ roll-control)
+  # 仅适用于已切换到双控制面的空闲备用环境。先核对另一实例，再逐个更新。
+  [[ $(cat .local/budget/owner) == native ]]
+  for node in control-peer control; do
+    [[ $(compose exec -T db psql -U nexus -XAtq -c "select (select count(*) from api_key where not revoked and expires>now())+(select count(*) from quality_job where state in ('queued','running'))+(select count(*) from batch_cipher where waiting>0 or worker is not null)") == 0 ]]
+    for port in 19134 19135 19101;do
+      compose exec -T pod wget -q -T 3 -O /dev/null "http://127.0.0.1:$port/actuator/health"
+    done
+    compose up -d --no-deps --wait --wait-timeout 120 "$node"
+    # 留出连续两次路由探测时间，避免两台实例交替退出时出现空窗。
+    sleep 3
+    curl -fs --max-time 3 http://127.0.0.1:19220/ready | grep -qx 2
+  done
+  exit;;
  status) compose ps;exit;;
  stop) python3 deploy/docker/key_session.py stop; compose stop;exit;;
  owner) shift; . scripts/env.sh; python3 deploy/docker/owner.py "$@"; exit;;
  seed|up|vault) ;;
- *) echo 'scripts/docker-openai build | seed | up | vault | verify | owner | status | stop';exit 2;;
+ *) echo 'scripts/docker-openai build | seed | up | roll-control | vault | verify | owner | status | stop';exit 2;;
 esac
 . scripts/env.sh
 test -f .local/openai-profile

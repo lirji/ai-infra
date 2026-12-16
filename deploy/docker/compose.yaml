@@ -13,7 +13,7 @@ x-gateway: &gateway
   <<: *app
   image: nexus-local/gateway:current
   depends_on:
-    control: {condition: service_healthy}
+    control-router: {condition: service_healthy}
     vectors: {condition: service_healthy}
   entrypoint: ["/bin/sh","-ec"]
   command:
@@ -76,16 +76,36 @@ services:
     secrets: [redis]
     command: ["redis-server","/run/secrets/redis"]
     mem_limit: 160m
-  control:
+  control: &control
     cpu_shares: 3072
     <<: *java
     volumes: ["../../.local/budget:/budget:ro","../../.local/analytics/docker:/analytics:ro"]
+    environment: {SERVER_PORT: "19134", SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "2"}
     command: ["-Xmx256m","-jar","control.jar"]
     secrets: [{source: control, target: settings}]
     depends_on:
       db: {condition: service_healthy}
     healthcheck:
-      test: ["CMD","curl","-fs","http://127.0.0.1:19101/actuator/health"]
+      test: ["CMD","curl","-fs","http://127.0.0.1:19134/actuator/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  control-peer:
+    <<: *control
+    environment: {SERVER_PORT: "19135", SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "2"}
+    healthcheck:
+      test: ["CMD","curl","-fs","http://127.0.0.1:19135/actuator/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  control-router:
+    <<: *app
+    image: nexus-local/state-proxy:16
+    cpu_shares: 3072
+    volumes: ["./control.cfg:/etc/nexus.cfg:ro"]
+    depends_on: [control,control-peer]
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:19101/actuator/health"]
       interval: 5s
       timeout: 4s
       retries: 20
@@ -190,7 +210,7 @@ services:
     volumes: ["reports:/app/.local"]
     depends_on:
       pool: {condition: service_healthy}
-      control: {condition: service_healthy}
+      control-router: {condition: service_healthy}
       vectors: {condition: service_healthy}
   prometheus:
     <<: *app

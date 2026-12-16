@@ -33,6 +33,9 @@ def check(port, login):
             if suffix:
                 identity = call("tenancy", "GET", token)
                 assert identity == data["identity"]
+                if port == 19204:
+                    for project in identity["projects"]:
+                        assert project["permissions"] == sorted(set(project["permissions"]))
                 assert identity["login"] == login and identity["platform"] == (login == "admin")
             else:
                 assert set(data) == {"id"}
