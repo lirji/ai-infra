@@ -197,7 +197,7 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 				d.Proposed, d.Reason = full.Model, "pressure"
 			case r.Preference == "COST" && cheaperAtLimit(full.Price, cheap.Price, c):
 				d.Proposed, d.Reason = full.Model, "price"
-			case r.Preference == "LATENCY" && a > 0 && b > 0 && a != b:
+			case r.Preference == "LATENCY" && distinctLatency(a, b):
 				if b < a {
 					d.Proposed = full.Model
 				}
@@ -294,4 +294,10 @@ func keyVersion(v strategy, d decision, k cacheKey) cacheKey {
 func bindNode(w http.ResponseWriter, s *Snapshot) {
 	w.Header().Set("X-Nexus-Gateway", nodeName())
 	w.Header().Set("X-Nexus-Policy", fmt.Sprint(s.Version))
+}
+
+// 仅在两侧都有足量近期样本、差异超过 50 毫秒且超过较快一方 10% 时响应延迟偏好。
+func distinctLatency(a, b int64) bool {
+	fast := min(a, b)
+	return fast > 0 && max(a, b)-fast > max(50, fast/10)
 }

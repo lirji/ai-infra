@@ -89,3 +89,40 @@ func TestWorkerSafety(t *testing.T) {
 		t.Fatal("队列密钥已撤销")
 	}
 }
+
+func TestHotAnswerPressure(t *testing.T) {
+	answers.Lock()
+	old := answers.data
+	answers.data = map[cacheKey]answer{}
+	answers.Unlock()
+	defer func() { answers.Lock(); answers.data = old; answers.Unlock() }()
+	a := answer{Choices: []byte("[{}]"), Until: time.Now().Add(time.Minute)}
+	for i := 0; i < 256; i++ {
+		warmLocal(cacheKey{byte(i)}, a)
+	}
+	lookup(cacheKey{})
+	warmLocal(cacheKey{1, 1}, a)
+	if _, ok := lookup(cacheKey{}); !ok {
+		t.Fatal("热点被淘汰")
+	}
+	answers.Lock()
+	stale := a
+	stale.Until = time.Now().Add(-time.Second)
+	answers.data[cacheKey{1, 1}] = stale
+	answers.Unlock()
+	warmLocal(cacheKey{2, 1}, a)
+	answers.Lock()
+	defer answers.Unlock()
+	if _, ok := answers.data[cacheKey{1, 1}]; ok || len(answers.data) != 256 {
+		t.Fatal("没有优先清理过期项")
+	}
+	if (answer{heat: 31, touched: time.Now().Add(-3 * time.Minute)}).popularity(time.Now()) != 0 {
+		t.Fatal("热度未衰减")
+	}
+}
+
+func TestLatencyNoise(t *testing.T) {
+	if distinctLatency(0, 500) || distinctLatency(200, 249) || distinctLatency(1100, 1000) || !distinctLatency(1150, 1000) || !distinctLatency(120, 200) {
+		t.Fatal("延迟偏好边界异常")
+	}
+}

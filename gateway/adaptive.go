@@ -155,6 +155,9 @@ func scopedFingerprint(k Key, r Route, c Chat, feedback map[string]float64) cach
 }
 
 type answer struct {
+	// 热度仅在本机维护，不序列化到共享缓存，不参与计费。
+	touched      time.Time
+	heat         uint8
 	Choices      json.RawMessage
 	Until        time.Time
 	Tokens, Nano int64
@@ -167,11 +170,20 @@ var answers = struct {
 }{data: map[cacheKey]answer{}}
 var hits, misses, savedTokens, savedNano, evicted, unpriced, smartCalls atomic.Int64
 
+// 每 30 秒未使用则权重减半，旧热点不会长期占用空间。
+func (a answer) popularity(now time.Time) uint8 {
+	return a.heat >> (max(now.Sub(a.touched), 0) / (30 * time.Second))
+}
+
 func lookup(id cacheKey) (answer, bool) {
 	answers.Lock()
 	defer answers.Unlock()
 	a, ok := answers.data[id]
-	if ok && time.Now().Before(a.Until) {
+	now := time.Now()
+	if ok && now.Before(a.Until) {
+		a.heat = min(a.popularity(now), 30) + 1
+		a.touched = now
+		answers.data[id] = a
 		return a, true
 	}
 	delete(answers.data, id)
@@ -210,12 +222,25 @@ func warmLocal(id cacheKey, a answer) {
 	if exists && !a.Until.After(previous.Until) {
 		return
 	}
+	now := time.Now()
+	a.touched, a.heat = now, 1
 	if !exists && len(answers.data) >= 256 {
-		for k := range answers.data {
-			delete(answers.data, k)
-			evicted.Add(1)
-			break
+		// 优先回收过期项；热度相同时淘汰最久未使用的答案。
+		var victim cacheKey
+		var oldest time.Time
+		var cold uint8
+		for k, v := range answers.data {
+			if !now.Before(v.Until) {
+				victim = k
+				break
+			}
+			weight := v.popularity(now)
+			if oldest.IsZero() || weight < cold || (weight == cold && v.touched.Before(oldest)) {
+				victim, oldest, cold = k, v.touched, weight
+			}
 		}
+		delete(answers.data, victim)
+		evicted.Add(1)
 	}
 	answers.data[id] = a
 }
