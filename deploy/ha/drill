@@ -1,0 +1,72 @@
+#!/bin/bash
+# 随机独立项目，只对本次创建的临时实例演练主库故障，结束后清理其容器、网络与匿名卷。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+umask 077
+mkdir -p .local
+export DRILL_DIR=$(mktemp -d "$PWD/.local/patroni.XXXXXXXX")
+project="nexus-drill-$(openssl rand -hex 6)"
+dc(){ docker compose -f deploy/ha/compose.yaml -p "$project" "$@"; }
+cleanup(){
+  if [[ $? -ne 0 ]]; then dc logs --tail=15 pg1 pg2 |grep -Ei 'error|failed|fatal|exception' |cut -c1-145 || true;fi
+  dc down -v --timeout 10
+  rm -f "$DRILL_DIR/patroni.yml"
+  rmdir "$DRILL_DIR"
+}
+trap cleanup EXIT
+cat > "$DRILL_DIR/patroni.yml" <<YAML
+bootstrap:
+  dcs:
+    ttl: 20
+    loop_wait: 3
+    retry_timeout: 5
+    maximum_lag_on_failover: 0
+    synchronous_mode: true
+    postgresql:
+      parameters:
+        shared_buffers: 32MB
+        max_connections: 30
+        wal_level: replica
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+  pg_hba:
+    - local all all trust
+    - host replication replica all scram-sha-256
+    - host all all all scram-sha-256
+postgresql:
+  authentication:
+    superuser:
+      username: postgres
+      password: $(openssl rand -hex 24)
+    replication:
+      username: replica
+      password: $(openssl rand -hex 24)
+YAML
+chmod 444 "$DRILL_DIR/patroni.yml"
+# 容器内读取临时凭据，不在进程参数或日志中暴露密码。
+db(){ dc exec -T "$1" sh -ec 'export PGPASSWORD="$(python3 -c "import yaml;print(yaml.safe_load(open(\"/etc/patroni.yml\"))[\"postgresql\"][\"authentication\"][\"superuser\"][\"password\"])")"; exec psql -h 127.0.0.1 -U postgres -d postgres -XAtq -v ON_ERROR_STOP=1 -c "$1"' sh "$2"; }
+await_sql(){
+  for _ in {1..65};do
+    if [[ $(db "$1" "$2" 2>/dev/null) == "$3" ]];then return;fi
+    sleep 2
+  done
+  echo "等待 $1 失败";return 1
+}
+dc up -d pg1
+await_sql pg1 'select pg_is_in_recovery()' f
+dc up -d pg2
+await_sql pg1 "select count(*) from pg_stat_replication where state='streaming' and sync_state='sync'" 1
+db pg1 "create table ha_check(id int primary key); comment on table ha_check is '临时切换验证';comment on column ha_check.id is '验证序号'; insert into ha_check values (1)"
+await_sql pg2 'select count(*) from ha_check' 1
+echo '已确认同步复制'
+start=$SECONDS
+dc kill -s SIGKILL pg1
+await_sql pg2 'select pg_is_in_recovery()' f
+db pg2 'insert into ha_check values (2)'
+await_sql pg2 'select count(*) from ha_check' 2
+echo "新主库可写，已提交记录保留，耗时 $((SECONDS-start)) 秒"
+dc start pg1
+await_sql pg1 'select pg_is_in_recovery()' t
+await_sql pg1 'select count(*) from ha_check' 2
+echo '旧主库已重新加入并同步'

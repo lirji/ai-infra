@@ -1,0 +1,38 @@
+x-postgres: &postgres
+  image: nexus-local/patroni:16
+  mem_limit: 320m
+  tmpfs: ["/ha:uid=70,gid=70,mode=0700,size=256m"]
+  depends_on: [etcd]
+  environment: &common
+    PATRONI_SCOPE: nexus-drill
+    PATRONI_ETCD3_HOSTS: "etcd:2379"
+    PATRONI_POSTGRESQL_DATA_DIR: /ha/pg
+    PATRONI_POSTGRESQL_LISTEN: 0.0.0.0:5432
+    PATRONI_RESTAPI_LISTEN: 0.0.0.0:8008
+  volumes: ["${DRILL_DIR:?}/patroni.yml:/etc/patroni.yml:ro"]
+services:
+  etcd:
+    image: registry.k8s.io/etcd:3.6.8-0
+    entrypoint: ["/usr/local/bin/etcd"]
+    command: ["--data-dir=/tmp/etcd","--listen-client-urls=http://0.0.0.0:2379","--advertise-client-urls=http://etcd:2379"]
+    mem_limit: 192m
+  pg1:
+    <<: *postgres
+    environment:
+      <<: *common
+      PATRONI_NAME: pg1
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg1:5432
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg1:8008
+  pg2:
+    <<: *postgres
+    environment:
+      <<: *common
+      PATRONI_NAME: pg2
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg2:5432
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg2:8008
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${DRILL_NETWORK:-10.219.96.0/28}
