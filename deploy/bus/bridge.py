@@ -15,8 +15,9 @@ CLUSTER = os.getenv("NEXUS_BUS_CLUSTER") == "1"
 REPLICAS = 3 if CLUSTER else 1
 SERVERS = [f"nats://127.0.0.1:{p}" for p in (range(19243,19246) if CLUSTER else [19242])]
 STATS = dict(cluster_enabled=int(CLUSTER), current_replicas=0, errors_total=0, published_total=0, received_total=0, rejected_total=0,
-             pending=0, oldest_seconds=0)
+             pending=0, oldest_seconds=0, dead_letters=0)
 last_ok = 0
+MAX_ATTEMPTS = 8
 
 
 async def database(name="nexus"):
@@ -56,15 +57,21 @@ async def subscribe(js, stream, prefix):
 
 async def publish(db, js, stream, prefix):
     """未收到消费回执的行在租约过期后重发，后提交的小序号也能领取。"""
-    rows = await db.execute("""
-        with picked as (
-          select project,seq from nexus_bus.delivery
-          where consumed is null and retry_after<=now()
-          order by retry_after,seq limit 32 for update skip locked)
-        update nexus_bus.delivery d set attempts=attempts+1,retry_after=now()+interval '10 seconds'
-        from picked p where (d.project,d.seq)=(p.project,p.seq)
-        returning d.project,d.seq,d.topic""")
-    for project, seq, topic in await rows.fetchall():
+    # 逐条领取，避免首条断线时后面尚未发送的记录也耗尽重试预算。
+    for _ in range(32):
+        rows = await db.execute("""
+            with picked as (
+              select project,seq from nexus_bus.delivery
+              where consumed is null and retry_after<=now() and attempts<%s
+              order by retry_after,seq limit 1 for update skip locked)
+            update nexus_bus.delivery d set attempts=attempts+1,
+              retry_after=now()+least(120,10*(1<<least(attempts,4)))*interval '1 second'
+            from picked p where (d.project,d.seq)=(p.project,p.seq)
+            returning d.project,d.seq,d.topic""", (MAX_ATTEMPTS,))
+        row = await rows.fetchone()
+        if not row:
+            break
+        project, seq, topic = row
         data = json.dumps(dict(project=project, seq=seq, topic=topic)).encode()
         await js.publish(f"{prefix}.{project}", data, stream=stream,
                          headers={"Nats-Msg-Id": f"{stream}:{project}:{seq}"})
@@ -109,8 +116,9 @@ async def worker():
                     for msg in messages:
                         await receive(db, msg, "nexus.ops")
                     row = await db.execute("""select count(*),coalesce(extract(epoch from
-                        now()-min(queued)),0) from nexus_bus.delivery where consumed is null""")
-                    STATS["pending"], STATS["oldest_seconds"] = await row.fetchone()
+                        now()-min(queued)),0),count(*) filter(where attempts>=%s and retry_after<=now())
+                        from nexus_bus.delivery where consumed is null""", (MAX_ATTEMPTS,))
+                    STATS["pending"], STATS["oldest_seconds"], STATS["dead_letters"] = await row.fetchone()
                     # 只统计已追平且在线的副本，配置数量不能证明多数派仍然可用。
                     group = (await js.stream_info("NEXUS_OPS")).cluster
                     STATS["current_replicas"] = (int(bool(group.leader)) + sum(

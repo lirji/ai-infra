@@ -255,3 +255,16 @@ tests:
       - eval_time: 90s
         alertname: NexusControlPoolPressure
         exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_bus_dead_letters{job="event-bridge"}'
+        values: '0 1 1 1 0'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: NexusBusDeadLetters
+        exp_alerts:
+          - exp_labels: {job: event-bridge, severity: warning}
+            exp_annotations: {summary: "运营事件重试耗尽，核对原事件和收件记录后逐条恢复"}
+      - eval_time: 60s
+        alertname: NexusBusDeadLetters
+        exp_alerts: []

@@ -14,10 +14,13 @@ cleanup(){
   rmdir "$DRILL_DIR"
 }
 trap cleanup EXIT
+# 仅对临时集群比较租约时长，真实 DCS 保持原值。
+ttl=${DRILL_TTL:-20}
+[[ $ttl == 20 || $ttl == 15 ]]
 cat > "$DRILL_DIR/patroni.yml" <<YAML
 bootstrap:
   dcs:
-    ttl: 20
+    ttl: $ttl
     loop_wait: 3
     retry_timeout: 5
     maximum_lag_on_failover: 0
@@ -59,7 +62,14 @@ dc up -d pg2
 await_sql pg1 "select count(*) from pg_stat_replication where state='streaming' and sync_state='sync'" 1
 db pg1 "create table ha_check(id int primary key); comment on table ha_check is '临时切换验证';comment on column ha_check.id is '验证序号'; insert into ha_check values (1)"
 await_sql pg2 'select count(*) from ha_check' 1
-echo '已确认同步复制'
+# PostgreSQL 进入 sync 后，Patroni 还需把候选者写入 DCS。提前停主会导致安全拒绝提升。
+eligible(){
+  dc exec -T etcd /usr/local/bin/etcdctl get /service/nexus-drill/sync --print-value-only |
+    python3 -c 'import json,sys; d=json.load(sys.stdin);sys.exit(0 if d.get("leader")=="pg1" and d.get("sync_standby")=="pg2" else 1)'
+}
+for _ in {1..30};do if eligible;then break;fi;sleep 1;done
+eligible
+echo '已确认同步复制与 Patroni 候选资格'
 start=$SECONDS
 dc kill -s SIGKILL pg1
 await_sql pg2 'select pg_is_in_recovery()' f

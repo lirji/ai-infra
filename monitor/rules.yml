@@ -157,6 +157,11 @@ groups:
         for: 45s
         labels: {severity: critical}
         annotations: {summary: "运营事件通道不可用"}
+      - alert: NexusBusDeadLetters
+        expr: nexus_bus_dead_letters > 0
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "运营事件重试耗尽，核对原事件和收件记录后逐条恢复"}
       - alert: NexusBusBacklog
         expr: nexus_bus_oldest_seconds > 60
         for: 30s

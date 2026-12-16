@@ -1,0 +1,44 @@
+#!/bin/bash
+# 临时 Redis、三个 Sentinel 和真实 Go 客户端只共享隔离的回环网络。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+umask 077
+dir=$(mktemp -d "$PWD/.local/cache-drill.XXXXXXXX")
+id=
+cleanup(){
+  if [[ -n $id ]];then docker rm -fv "$id" >/dev/null;fi
+  rm -f "$dir"/{cache-password,probe,probe.log}
+  rmdir "$dir"
+}
+trap cleanup EXIT
+printf %s "$(openssl rand -hex 24)" > "$dir/cache-password"
+export PATH="$PWD/.local/go/bin:$PATH"
+(cd gateway; GOOS=linux GOARCH=$(docker version -f '{{.Server.Arch}}') CGO_ENABLED=0 GOMAXPROCS=2 go test -c -o "$dir/probe" .)
+id=$(docker run -d --network none -v "$dir:/run/secrets:ro" --entrypoint sleep redis:7-alpine 180)
+docker exec -i "$id" sh -es <<'SH'
+pass=$(cat /run/secrets/cache-password)
+export REDISCLI_AUTH=$pass
+for port in 46381 46382 46481 46482 46483;do
+  mkdir /tmp/$port
+  cd /tmp/$port
+  printf 'port %s\nbind 127.0.0.1\nrequirepass %s\ndaemonize yes\nlogfile redis.log\n' "$port" "$pass" > redis.conf
+  if [ "$port" -lt 46400 ];then
+    echo "masterauth $pass" >>redis.conf
+    echo 'repl-diskless-sync-delay 0' >>redis.conf
+    if [ "$port" = 46382 ];then echo 'replicaof 127.0.0.1 46381' >>redis.conf;fi
+    redis-server redis.conf
+  else
+    printf 'sentinel monitor nexus-cache 127.0.0.1 46381 2\nsentinel auth-pass nexus-cache %s\nsentinel down-after-milliseconds nexus-cache 2000\nsentinel failover-timeout nexus-cache 12000\n' "$pass" >>redis.conf
+    redis-server redis.conf --sentinel
+  fi
+done
+sleep 5
+redis-cli -p 46481 sentinel ckquorum nexus-cache |grep '^OK'
+SH
+docker exec -e NEXUS_SENTINEL_DRILL=1 "$id" /run/secrets/probe -test.v -test.run '^TestSentinelTransition$' >"$dir/probe.log" 2>&1 &
+pid=$!
+for _ in {1..20}; do if grep -q REPLICA_SYNC "$dir/probe.log";then break;fi;sleep .5;done
+grep -q REPLICA_SYNC "$dir/probe.log"
+docker exec "$id" sh -ec 'export REDISCLI_AUTH=$(cat /run/secrets/cache-password);redis-cli -p 46381 shutdown nosave'
+wait "$pid"
+grep '新主确认\|PASS' "$dir/probe.log"
