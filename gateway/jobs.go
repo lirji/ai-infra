@@ -606,7 +606,13 @@ func registerJobs(mux *http.ServeMux) error {
 		return errors.New("无法解密或打开批任务存储，请检查服务令牌和文件锁")
 	}
 	if q.pool != nil {
+		readinessPool, e = probePool(q.pool)
+		if e != nil {
+			q.pool.Close()
+			return e
+		}
 		platform = q.pool
+		go gate.observePool(platform)
 		initLayer()
 		// 每个共享网关另留一个心跳连接，调度事务饱和时仍可发布存活状态。
 		cfg := q.pool.Config()

@@ -366,6 +366,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	w.Header().Set("X-Route-Revision", fmt.Sprint(route.Revision))
 	queued := time.Now()
 	if !gate.enter(r.Context(), k.Project) {
+		w.Header().Set("Retry-After", "1")
 		fail(w, 429, "gateway_concurrency_limit")
 		return
 	}
@@ -670,6 +671,7 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"circuit_blocked_total":          blocked.Load(),
 		"quota_denied_total":             quotaDenied.Load(),
 		"active":                         int64(gate.count()),
+		"admission_limit":                int64(gate.capacity()),
 		"model_pressure_total":           modelPressure.Load(),
 		"completed_total":                completed.Load(),
 		"rejected_total":                 rejected.Load(),

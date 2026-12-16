@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestPressureDrainAndRecover(t *testing.T) {
+	g := scheduler{active: 8}
+	g.adjust(true, false)
+	if g.capacity() != 8 {
+		t.Fatal("单次峰值不能降低并发")
+	}
+	g.adjust(true, false)
+	if g.capacity() != 4 {
+		t.Fatal("持续满载应减半")
+	}
+	ticket := &ticket{ready: make(chan struct{})}
+	g.pending = append(g.pending, ticket)
+	for range 4 {
+		g.release()
+	}
+	select {
+	case <-ticket.ready:
+		t.Fatal("收缩期间提前放行")
+	default:
+	}
+	g.release()
+	select {
+	case <-ticket.ready:
+	default:
+		t.Fatal("收缩后应恢复调度")
+	}
+	g.adjust(false, true)
+	g.adjust(false, true)
+	if g.capacity() != 2 {
+		t.Fatal("最低并发保护失效")
+	}
+	for range 4 {
+		g.adjust(false, false)
+	}
+	if g.capacity() != 2 {
+		t.Fatal("恢复过快")
+	}
+	for range 40 {
+		g.adjust(false, false)
+	}
+	if g.capacity() != 8 {
+		t.Fatal("恢复上限错误")
+	}
+}
+
+// 使用本机真实数据库耗尽业务池，确认探测与短等待互不干扰。只执行连接检查。
+func TestPoolIsolation(t *testing.T) {
+	if testing.Short() || os.Getenv("NEXUS_TEST_POOL") != "1" {
+		t.Skip()
+	}
+	cfg, err := pgxpool.ParseConfig("postgres://nexus@127.0.0.1:19432/nexus?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Password = os.Getenv("DB_PASSWORD")
+	cfg.MaxConns = 1
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	held, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal("未连接本地数据库")
+	}
+	defer held.Release()
+	probe, err := probePool(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	if err := probe.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	q := jobs{pool: pool}
+	before := time.Now()
+	err = q.scoped("GET", "", Key{}, func(*jobs) error { t.Fatal("池满时不应执行"); return nil })
+	if err == nil || time.Since(before) > time.Second || pool.Stat().CanceledAcquireCount() != 1 {
+		t.Fatal("等待未受限", err)
+	}
+}

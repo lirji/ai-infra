@@ -69,3 +69,11 @@ scripts/docker-openai stop 保留数据。OpenAI 密钥经标准输入写入内�
 ## 长测故障排查
 
 Docker 采样每次分别记录 ready_ms、metrics_ms、freshness_ms 和 issues。入口失败时仍采集双网关数据。看到 ready:http_503 时，按 UTC 时间对齐入口就绪数、HAProxy 主库状态和 Patroni 日志。保留原始失败样本。仅当当前日志属于本轮且采样进程已退出时，使用 python3 scripts/soak.py --docker --resume 按原始首样本和既定时长续跑。新一轮应先归档原文件。权限压测由 scripts/endurance 独立运行，因网关降级停止后须从新的一轮计时。
+
+## 网关连接隔离与过载保护
+
+每个共享网关使用 4 个调度连接、1 个心跳连接和 1 个独立就绪检查连接。就绪检查仍需有效策略及数据库响应。新提交、GET 和领取最多等待 350 毫秒获取连接，续租和提交结果保留原有事务预算。
+
+nexus_admission_limit 表示当前网关推理并发上限，初值 8。每秒观察业务连接池。连续两次满载或出现获取连接取消时将上限减半，最低 2。连续五次平稳时恢复一个名额，队列容量随上限调整。在途请求自然完成，超出等待预算的推理请求返回 429 和 Retry-After。不会延长策略有效期或重放模型请求。
+
+运行真实连接隔离测试前加载本机环境，执行 `(cd gateway && NEXUS_TEST_POOL=1 go test -race -run 'TestPoolIsolation|TestPressureDrainAndRecover' -count=1)`。测试只占用自身创建的连接，不耗尽服务的在线连接池。

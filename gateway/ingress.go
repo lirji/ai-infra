@@ -96,7 +96,11 @@ func ready(w http.ResponseWriter, r *http.Request) {
 	if platform != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
 		defer cancel()
-		if platform.Ping(ctx) != nil {
+		db := readinessPool
+		if db == nil {
+			db = platform
+		}
+		if db.Ping(ctx) != nil {
 			w.WriteHeader(503)
 			return
 		}

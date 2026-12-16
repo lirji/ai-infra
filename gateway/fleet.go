@@ -234,6 +234,7 @@ type ticket struct {
 type scheduler struct {
 	sync.Mutex
 	active, last, interactive int
+	limit, pressure, stable   int
 	pending                   []*ticket
 }
 
@@ -242,7 +243,7 @@ var gate scheduler
 func (g *scheduler) release() {
 	g.Lock()
 	defer g.Unlock()
-	if len(g.pending) == 0 {
+	if g.active > g.capacityLocked() || len(g.pending) == 0 {
 		g.active--
 		return
 	}
@@ -293,13 +294,13 @@ func (g *scheduler) enter(ctx context.Context, p int) bool {
 		return false
 	}
 	g.Lock()
-	if g.active < 8 {
+	if g.active < g.capacityLocked() {
 		g.active++
 		g.last = p
 		g.Unlock()
 		return true
 	}
-	if len(g.pending) >= 16 {
+	if len(g.pending) >= 2*g.capacityLocked() {
 		g.Unlock()
 		return false
 	}

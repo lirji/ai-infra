@@ -95,7 +95,19 @@ func (q *jobs) scoped(op, id string, k Key, fn func(*jobs) error) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 	defer cancel()
-	return pgx.BeginFunc(ctx, q.pool, func(tx pgx.Tx) error {
+	// 限制新提交、列表查询和领取对连接的等待，续租和结算仍使用完整事务预算。
+	acquiring := ctx
+	if op == "POST" || op == "GET" || op == "claim" {
+		var stop context.CancelFunc
+		acquiring, stop = context.WithTimeout(ctx, 350*time.Millisecond)
+		defer stop()
+	}
+	conn, err := q.pool.Acquire(acquiring)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		v := &jobs{box: q.box, all: map[string]batch{}, tx: tx, ctx: ctx}
 		now := time.Now().Unix()
 		var e error
