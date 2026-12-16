@@ -35,8 +35,8 @@ public class Control {
             return User.withUsername(name).password("{bcrypt}"+digest).roles("MEMBER").build();
         };
     }
-    @Bean SecurityFilterChain auth(HttpSecurity h,TenantMapper tenants,ConsoleSessions sessions) throws Exception {
-        Enterprise.install(h,tenants);
+    @Bean SecurityFilterChain auth(HttpSecurity h,TenantMapper tenants,ConsoleSessions sessions,Enterprise enterprise) throws Exception {
+        enterprise.install(h,tenants);
         h.addFilterBefore(sessions.filter(),org.springframework.security.web.authentication.AnonymousAuthenticationFilter.class);
         return h.csrf(c->c.disable()).sessionManagement(s->s.sessionCreationPolicy(
           org.springframework.security.config.http.SessionCreationPolicy.STATELESS))

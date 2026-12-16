@@ -51,18 +51,23 @@ final class AuthPlatform {
     }
 
     /** 签名、签发方、过期时间及客户端已由资源服务器验证。仅向固定服务发送用户凭据。 */
-    void verify(Jwt jwt) {
+    String verify(Jwt jwt) {
         if (!"access-token".equals(jwt.getClaimAsString("tokenType"))
                 || !organization.equals(jwt.getClaimAsString("owner"))
                 || jwt.getAudience().size() != 1 || jwt.getSubject().isBlank())
             throw new InvalidBearerTokenException("试点身份不匹配");
+        return resolve(jwt.getTokenValue());
+    }
+
+    /** 每次重新解析主体与成员代际，停用后重新加入不能复用旧会话。 */
+    String resolve(String token) {
         if (!permits.tryAcquire()) throw unavailable();
         try {
             var request = HttpRequest.newBuilder(URI.create(BASE + "/internal/governance/v1/context/resolve"))
                     .timeout(Duration.ofSeconds(3))
                     .header("Content-Type", "application/json")
                     .header("Authorization", "Bearer " + credential)
-                    .header("X-User-Access-Token", jwt.getTokenValue())
+                    .header("X-User-Access-Token", token)
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("tenant_id", tenant))))
                     .build();
             var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
@@ -77,8 +82,9 @@ final class AuthPlatform {
                     || !"HUMAN".equals(context.path("actor_type").textValue())
                     || !context.path("membership_generation").isIntegralNumber()
                     || context.path("membership_generation").asLong() < 1) throw unavailable();
-            UUID.fromString(context.path("principal_id").asText(""));
-            UUID.fromString(context.path("membership_id").asText(""));
+            return UUID.fromString(context.path("principal_id").asText("")) + ":"
+                    + UUID.fromString(context.path("membership_id").asText("")) + ":"
+                    + context.path("membership_generation").asLong();
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw unavailable();

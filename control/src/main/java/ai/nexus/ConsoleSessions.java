@@ -30,10 +30,12 @@ public class ConsoleSessions {
     private static final String PREFIX="nexus_sid_";
     private final SecureRandom random=new SecureRandom();
     private final SessionStore sessions;
+    private final Enterprise enterprise;
     private final TenantMapper tenants;
     private final UserDetailsService users;
 
-    public ConsoleSessions(TenantMapper tenants,UserDetailsService users,SessionStore sessions){
+    public ConsoleSessions(TenantMapper tenants,UserDetailsService users,SessionStore sessions,Enterprise enterprise){
+        this.enterprise=enterprise;
         this.sessions=sessions;
         this.tenants=tenants;
         this.users=users;
@@ -71,7 +73,7 @@ public class ConsoleSessions {
         String subject=null;
         if(auth instanceof JwtAuthenticationToken jwt){
             subject=jwt.getToken().getSubject();
-            // 试点尚不保管上游令牌，缩短中央停用后已签会话的最长存活时间。
+            // 试点保留短会话上限，启用复核也不能延长令牌有效期。
             if(AuthPlatform.pilot())expires=now.plus(Duration.ofMinutes(5));
             if(jwt.getToken().getExpiresAt().isBefore(expires))expires=jwt.getToken().getExpiresAt();
         }
@@ -84,7 +86,13 @@ public class ConsoleSessions {
         String agent=String.valueOf(req.getHeader("User-Agent"));
         String browser=agent.contains("Edg/")?"Edge":agent.contains("Firefox/")?"Firefox":
             agent.contains("Chrome/")?"Chrome":agent.contains("Safari/")?"Safari":"其他";
-        if(!sessions.create(hash(id+secret),entry,browser))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        byte[] fingerprint=hash(id+secret);
+        SessionVault.Sealed proof=null;
+        if(enterprise.vault!=null && auth instanceof JwtAuthenticationToken jwt){
+            if(!(jwt.getDetails() instanceof String member))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+            proof=enterprise.vault.seal(fingerprint,entry.binding(),member,jwt.getToken().getTokenValue());
+        }
+        if(!sessions.create(fingerprint,entry,browser,proof))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
         cookie(req,res,id,secret,Duration.between(now,expires));
         return bootstrap?Map.of("id",id,"identity",identity):Map.of("id",id);
     }
@@ -100,10 +108,10 @@ public class ConsoleSessions {
     }
 
     /** 企业身份配置变化后必须重新登录，避免跨签发方复用同名主体。 */
-    private static String enterpriseVersion(){
+    private String enterpriseVersion(){
         String pilot=AuthPlatform.pilot()?"pilot|"+System.getenv("NEXUS_AUTH_TENANT")+"|"
                 +System.getenv("NEXUS_AUTH_ORG")+"|":"";
-        return pilot+Arrays.stream(new String[]{"ISSUER","CLIENT","AUDIENCE","GROUP","SCOPE"})
+        return (enterprise.vault==null?"":"recheck|")+pilot+Arrays.stream(new String[]{"ISSUER","CLIENT","AUDIENCE","GROUP","SCOPE"})
                 .map(key->System.getenv("NEXUS_OIDC_"+key)).map(value->value==null?"-":value.length()+":"+value)
                 .collect(java.util.stream.Collectors.joining());
     }
@@ -142,7 +150,7 @@ public class ConsoleSessions {
     }
 
     /** 存储暂不可用时不误判为会话过期，也不携带旧身份放行。 */
-    @ExceptionHandler({DataAccessException.class,TransactionException.class})
+    @ExceptionHandler({DataAccessException.class,TransactionException.class,SessionVault.Unavailable.class})
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
     public void unavailable(){}
 
@@ -157,6 +165,13 @@ public class ConsoleSessions {
             if(authorities==null){
                 sessions.revoke(fingerprint);
                 return false;
+            }
+            // 不在数据库事务内访问治理服务。签名失效、成员代际变化和依赖异常都不得回落本地权限。
+            if(entry.subject()!=null && enterprise.vault!=null){
+                var proof=sessions.proof(fingerprint);
+                if(proof==null)return false;
+                var parts=enterprise.vault.open(fingerprint,entry.binding(),proof);
+                if(parts==null || parts.length!=2 || !parts[0].equals(enterprise.platform.resolve(parts[1])))return false;
             }
             req.setAttribute(PATH,fingerprint);
             SecurityContextHolder.getContext().setAuthentication(
@@ -174,7 +189,10 @@ public class ConsoleSessions {
                 if(header!=null&&header.startsWith("Nexus ")){
                     try{
                         if(!authenticate(req,header.substring(6))){res.setStatus(401);return;}
-                    }catch(DataAccessException|TransactionException failure){
+                    }catch(org.springframework.security.oauth2.core.OAuth2AuthenticationException failure){
+                        res.setStatus(AuthPlatform.UNAVAILABLE.equals(failure.getError().getErrorCode())?503:401);
+                        return;
+                    }catch(DataAccessException|TransactionException|SessionVault.Unavailable failure){
                         res.setStatus(503);
                         return;
                     }

@@ -14,6 +14,8 @@ public interface SessionMapper {
     int insert(String workspace, byte[] fingerprint, Entry entry,String browser);
     java.util.List<java.util.Map<String,Object>> active(String workspace,byte[] self);
     int terminate(String workspace,String id,byte[] self);
+    int seal(String workspace, byte[] fingerprint, SessionVault.Sealed proof);
+    SessionVault.Sealed proof(String workspace, byte[] fingerprint);
     Entry find(String workspace, byte[] fingerprint);
     int revoke(String workspace, byte[] fingerprint);
 }

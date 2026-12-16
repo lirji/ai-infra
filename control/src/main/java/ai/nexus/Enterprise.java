@@ -12,6 +12,10 @@ import org.springframework.web.bind.annotation.*;
 /** 只信任部署方设置的签发方与资源受众，外部声明不能直接授予本地角色。 */
 @RestController
 public class Enterprise {
+    final AuthPlatform platform = AuthPlatform.pilot() ? new AuthPlatform(setting("CLIENT"),setting("AUDIENCE")) : null;
+    final SessionVault vault = platform != null && System.getenv("NEXUS_AUTH_SESSION_KEYS") != null
+            ? new SessionVault(System.getenv("NEXUS_AUTH_SESSION_KEYS")) : null;
+
     static String issuer(){return System.getenv("NEXUS_OIDC_ISSUER");}
     static boolean enabled(){return issuer()!=null&&!issuer().isBlank();}
     private static String setting(String key){
@@ -27,7 +31,7 @@ public class Enterprise {
         return Map.of("enabled",true,"issuer",issuer(),"client",setting("CLIENT"),"scope",System.getenv().getOrDefault("NEXUS_OIDC_SCOPE","openid"));
     }
 
-    static void install(HttpSecurity h,TenantMapper tenants) throws Exception {
+    void install(HttpSecurity h,TenantMapper tenants) throws Exception {
         boolean pilot=AuthPlatform.pilot();
         if(!enabled()&&!pilot)return;
         if(!enabled())throw new IllegalStateException("试点必须配置企业签发方");
@@ -36,7 +40,6 @@ public class Enterprise {
            !("https".equals(uri.getScheme())||("http".equals(uri.getScheme())&&"127.0.0.1".equals(uri.getHost())))))
             throw new IllegalStateException("企业签发方必须使用 HTTPS 或本机回环");
         String audience=setting("AUDIENCE"),client=setting("CLIENT"),group=System.getenv("NEXUS_OIDC_GROUP");
-        AuthPlatform platform=pilot?new AuthPlatform(client,audience):null;
         if(!pilot && client.equals(audience))throw new IllegalStateException("资源受众必须与客户端标识分离");
         var decoder=NimbusJwtDecoder.withIssuerLocation(issuer()).build();
         decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer()));
@@ -54,10 +57,12 @@ public class Enterprise {
                jwt.getAudience()==null||!jwt.getAudience().contains(audience)||!client.equals(party)||
                (group!=null&&!(groups instanceof Collection<?> c&&c.contains(group))))
                 throw new InvalidBearerTokenException("企业令牌范围无效");
-            if(platform!=null)platform.verify(jwt);
+            String member=platform==null?null:platform.verify(jwt);
             String login=tenants.resolve(issuer(),jwt.getSubject());
             if(login==null)throw new InvalidBearerTokenException("未绑定企业身份");
-            return new JwtAuthenticationToken(jwt,List.of(new SimpleGrantedAuthority("ROLE_MEMBER")),login);
+            var auth=new JwtAuthenticationToken(jwt,List.of(new SimpleGrantedAuthority("ROLE_MEMBER")),login);
+            if(member!=null)auth.setDetails(member);
+            return auth;
         })));
     }
 }
