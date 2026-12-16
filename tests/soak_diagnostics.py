@@ -5,7 +5,8 @@ import urllib.error
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from scripts import soak
+from scripts import soak,soak_report
+from datetime import datetime,timezone
 
 
 def exercise():
@@ -38,9 +39,19 @@ def exercise():
         assert not soak.docker_sample(diag,True)[1]
         assert "127.0.0.1:19134:pool_timeout" in diag["issues"]
         assert "127.0.0.1:19135:down" in diag["issues"]
+        assert "127.0.0.1:19135:pool_timeout" not in diag["issues"]
+        assert "127.0.0.1:19135:timeout_metric_missing" in diag["issues"]
     with patch.object(soak,"fetch",side_effect=TimeoutError):
         assert not soak.docker_sample(diag)[1]
         assert all(s+":TimeoutError" in diag["issues"] for s in ("ready","metrics","freshness"))
+    rows=[dict(time=datetime.fromtimestamp(i,timezone.utc).isoformat(),ok=True,ready=2,
+               controls={"a":{"up":1},"b":{"up":1}}) for i in range(0,86400,30)]
+    assert soak_report.summarize(rows,86400)["passed"]
+    assert not soak_report.summarize(rows[:2],60)["completed"]
+    rows[10]["ready"]=1
+    assert not soak_report.summarize(rows,86400)["passed"]
+    rows.pop(10)
+    assert soak_report.summarize(rows,86400)["gaps"]==1
     print("PASS readiness, retained evidence, missing owner, timeout")
 
 

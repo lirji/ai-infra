@@ -76,7 +76,8 @@ def docker_sample(diagnostics=None,control_ha=False):
         for node,m in controls.items():
             if m.get("up")!=1:issues.append(node+":down")
             if not -2<=time.time()-m.get("nexus_relay_last_success_seconds",0)<30:issues.append(node+":stale")
-            if m.get("hikaricp_connections_timeout_total")!=0:issues.append(node+":pool_timeout")
+            if "hikaricp_connections_timeout_total" not in m:issues.append(node+":timeout_metric_missing")
+            elif m["hikaricp_connections_timeout_total"]!=0:issues.append(node+":pool_timeout")
             if not 0<=m.get("hikaricp_connections_pending",-1):issues.append(node+":pool_missing")
     return reports,not issues
 
