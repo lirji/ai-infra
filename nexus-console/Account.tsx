@@ -11,7 +11,7 @@ type Profile={nickname?:string;avatar?:keyof typeof colors}
 type Client={client_ip?:string;device?:string;browser:string}
 type Device=Client & {id:string;current_session:boolean;last_seen?:string;issued_at?:string;expires_at:string}
 type Event=Client & {occurred:string;event:string;login:string;actor:string;warning:boolean}
-type Data={profile:Profile;devices:Device[];events:Event[]}
+type Summary={profile:Profile;alert?:Client & {event:string;occurred:string};events?:Event[]}
 const titles:Record<string,string>={
   LOGIN:"登录成功",LOGOUT:"退出登录",TERMINATE:"本人下线设备",ADMIN_TERMINATE:"管理员下线设备",
   INVALID:"身份已失效",PASSWORD:"账号或密码错误",LOCKED:"连续失败，已临时锁定",IDENTITY:"统一身份核验失败",DENIED:"无访问权限",
@@ -44,15 +44,22 @@ export default function Account({auth,identity,warning,renew}:{
   const headers={Authorization:auth}
   const daily=sessionStorage.getItem("nexus.method")==="casdoor"
   const q=useQuery({
-    queryKey:["account",auth],enabled:open||ready,refetchOnWindowFocus:false,refetchInterval:open?30000:120000,
-    queryFn:async({signal})=>(await http.get<Data>(base,{headers,signal})).data,
+    queryKey:["account",auth,"summary"],enabled:open||ready,retry:false,refetchOnWindowFocus:false,refetchInterval:open?30000:120000,
+    queryFn:async({signal})=>(await http.get<Summary>(base,{headers,signal,params:{view:"summary"}})).data,
+  })
+  // 只在对应标签可见时取明细。关闭或换页即丢弃设备和历史，避免下次先展示旧数据。
+  const detail=useQuery({
+    queryKey:["account",auth,tab],enabled:open&&(tab==="devices"||tab==="events"),
+    retry:false,gcTime:0,refetchInterval:30000,refetchOnWindowFocus:false,
+    queryFn:async({signal})=>(await http.get<{devices?:Device[];events?:Event[]}>(base,
+      {headers,signal,params:{view:tab==="devices"?"devices":"history"}})).data,
   })
   const audit=useQuery({
-    queryKey:["account-events",auth],enabled:identity.platform&&open&&tab==="audit",
+    queryKey:["account-events",auth],gcTime:0,retry:false,enabled:identity.platform&&open&&tab==="audit",
     queryFn:async({signal})=>(await http.get<Event[]>(base+"/events",{headers,signal})).data,
   })
   const data=q.data
-  const alert=data?.events.find(e=>e.warning&&Date.now()-Date.parse(e.occurred)<86400000)
+  const alert=data?.alert??data?.events?.find(e=>e.warning&&Date.now()-Date.parse(e.occurred)<86400000)
   const profile=data?.profile
   const name=profile?.nickname|| (identity.login.startsWith("@")?"日常管理员":identity.login)
   const avatar=<Avatar style={{background:colors[profile?.avatar||"blue"]}}>{Array.from(name)[0]}</Avatar>
@@ -62,15 +69,17 @@ export default function Account({auth,identity,warning,renew}:{
       await http.post(base+path,body,{headers})
       message.success(path==="/profile"?"已保存资料":"已撤销控制台会话")
     }catch{message.error("操作未确认，请刷新后核对。")}
-    finally{await q.refetch();lock(false)}
+    finally{await (path==="/profile"?q.refetch():detail.refetch());lock(false)}
   }
   const retry=<Alert type="warning" message="暂时无法读取账号信息" action={<Button onClick={()=>q.refetch()}>重试</Button>}/>
+  const wait=detail.isError?<Button onClick={()=>detail.refetch()}>加载失败，重试</Button>:<Spin/>
+  const devices=detail.data?.devices
   return <>
     <Badge dot={!!alert}><Button aria-label="个人中心" title={name+" · 个人中心"} type="text"
-      icon={profile?.nickname?avatar:<UserRound size={18}/>} onClick={()=>{show(true);if(ready)void q.refetch()}}/></Badge>
+      icon={profile?.nickname?avatar:<UserRound size={18}/>} onClick={()=>{show(true);if(ready&&!q.isFetching)void q.refetch()}}/></Badge>
     {warning&&<Alert type="warning" message="会话即将到期" action={<Button size="small" onClick={renew}>重新认证</Button>}/>}
     <Drawer title="个人中心" width={520} open={open} onClose={()=>show(false)}
-      extra={<Button loading={q.isFetching||audit.isFetching} onClick={()=>{void q.refetch();if(tab==="audit")void audit.refetch()}}>刷新</Button>}>
+      extra={<Button loading={q.isFetching||detail.isFetching||audit.isFetching} onClick={()=>{if(tab==="audit"&&identity.platform)void audit.refetch();else if(tab==="devices"||tab==="events")void detail.refetch();else void q.refetch()}}>刷新</Button>}>
       {q.isError?retry:!data?<Spin/>:<>
         <Space>{avatar}<b>{name}</b><Tag>{daily?"Casdoor":identity.login==="admin"?"应急管理员":"控制台"}</Tag></Space>
         <p style={{overflowWrap:"anywhere"}}>账号 · {identity.login}</p>
@@ -95,18 +104,18 @@ export default function Account({auth,identity,warning,renew}:{
             <h3>当前有效项目权限</h3>
             {identity.projects.filter(p=>p.enabled).map(p=><p key={p.id}>{p.title} · {p.name}<br/>{p.permissions.map(x=><Tag key={x}>{x}</Tag>)}</p>)}
           </>},
-          {key:"devices",label:"在线设备",children:<>
+          {key:"devices",label:"在线设备",children:detail.isError||!devices?wait:<>
             <p>每个标签页有独立的控制台会话。下线后会话立即失效，统一登录状态由身份服务管理。</p>
             <Popconfirm title="撤销本工作区的其他所有会话？" onConfirm={()=>change("/terminate",{others:true})}>
-              <Button danger disabled={busy||data.devices.length<2}>退出其他设备</Button>
+              <Button danger disabled={busy||devices.length<2}>退出其他设备</Button>
             </Popconfirm>
-            <List dataSource={data.devices} renderItem={d=><List.Item>
+            <List dataSource={devices} renderItem={d=><List.Item>
               <div><strong>{device(d)}</strong><br/>最近活动 · {date(d.last_seen)}<br/>登录 · {date(d.issued_at)}<br/>到期 · {date(d.expires_at)}</div>
               {d.current_session?<Tag color="green">当前会话</Tag>:<Popconfirm title="确认下线此会话？" onConfirm={()=>change("/terminate",{id:d.id})}>
                 <Button danger disabled={busy}>下线</Button></Popconfirm>}
             </List.Item>}/>
           </>},
-          {key:"events",label:"登录日志",children:<History events={data.events}/>},
+          {key:"events",label:"登录日志",children:detail.isError||!detail.data?.events?wait:<History events={detail.data.events}/>},
           ...(identity.platform?[{key:"audit",label:"全站审计",children:audit.isError?
             <Button onClick={()=>audit.refetch()}>加载失败，重试</Button>:audit.data?<History events={audit.data}/>:<Spin/>}]:[]),
         ]}/>

@@ -54,6 +54,7 @@ type Usage = {
 };
 type Data = {
   live: boolean;
+  billingActive?: boolean;
   enabled: string;
   projects: { name: string; id: number }[];
   history: Route[];
@@ -118,6 +119,9 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   const canCreate=canRelease||scope.permissions.includes("MODEL_CREATE")
   const allowed=(to:string)=>to==="/billing"?scope.permissions.includes("BILLING"):platform
   const path = useLocation().pathname;
+  // 直链与导航共用页面可见性判断，后台仍对每个接口单独鉴权。
+  const platformTab=platformTabs.some(t=>t[0]===path);
+  const canViewPlatform=visible(path,platform,true,canIssue,allowed("/billing"),canRelease);
   const [expanded,expand]=useState(false)
   useEffect(()=>{
     expand(false)
@@ -160,10 +164,11 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
       ).data,
     refetchInterval: detailed ? 10000 : 60000,
   });
-  // 明细页沿用短周期刷新。其他路由只查策略，在策略更新时重新同步完整数据。
+  // 明细响应已有策略和预算，避免再发同一轮心跳。旧控制面及其他路由仍使用独立心跳。
+  const needsPulse=!!q.data?.live && (!detailed || q.data.billingActive===undefined || q.isError);
   const pulse = useQuery({
     queryKey: ["pulse", p],
-    enabled: !!q.data && q.data.live,
+    enabled: needsPulse,
     queryFn: async ({signal}) => (await http.get<{policy: Data["policy"]; billingActive:boolean}>(
       base + "/pulse", {headers, signal})).data,
     refetchInterval: detailed ? 15000 : 4000,
@@ -172,9 +177,9 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   const data = q.data;
   const refreshProject = q.refetch;
   useEffect(() => {
-    if (data && pulse.data && pulse.data.policy.version > data.policy.version)
+    if (needsPulse && !pulse.isError && data && pulse.data && pulse.data.policy.version > data.policy.version)
       void refreshProject();
-  }, [pulse.data, data?.policy.version, refreshProject]);
+  }, [needsPulse, pulse.isError, pulse.data, data?.policy.version, refreshProject]);
   async function change(url: string, payload: object) {
     setBusy(true);
     try {
@@ -196,7 +201,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
       setBusy(false);
     }
   }
-  const denied=[q.error,pulse.error].some(e=>axios.isAxiosError(e)&&[401,403].includes(e.response?.status||0))
+  const denied=[q.error,needsPulse?pulse.error:null].some(e=>axios.isAxiosError(e)&&[401,403].includes(e.response?.status||0))
   useEffect(()=>{if(denied)refreshIdentity()},[denied,refreshIdentity])
   if(denied||(!data&&q.isError))return <div className="center">
     <Alert type={denied?"error":"warning"}
@@ -210,8 +215,9 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   if(!data)return <LoadingPage label="正在加载项目" logout={logout}/>
   const { totals: t, history, models, keys, usage } = data;
   const eligible=keys.filter(k=>k.active&&!k.replaced_by&&k.issued_by===login&&Date.parse(k.expires)>Date.now()+900000);
-  const policy = pulse.data && !pulse.isError && pulse.dataUpdatedAt > q.dataUpdatedAt &&
-    pulse.data.policy.version >= data.policy.version ? pulse.data.policy : data.policy;
+  const recentPulse=needsPulse && !pulse.isError && pulse.dataUpdatedAt>q.dataUpdatedAt ? pulse.data : undefined;
+  const policy = recentPulse && recentPulse.policy.version>=data.policy.version ? recentPulse.policy : data.policy;
+  const billingActive=recentPulse?.billingActive ?? data.billingActive ?? pulse.data?.billingActive;
   const active = history[0],
     fresh = Date.now() - Date.parse(policy.seen) < 15000,
     synced = fresh && policy.ack === policy.version;
@@ -337,7 +343,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
           />
         </header>
         <article>
-          {pulse.data?.billingActive === false && <Alert showIcon type="warning" message="当前为备用副本，付费推理与评测已暂停。"/>}
+          {billingActive === false && <Alert showIcon type="warning" message="当前为备用副本，付费推理与评测已暂停。"/>}
           <div className="title">
             <h1>{tabs.find((a) => a[0] === path)?.[1] || "运行概览"}</h1>
             {path === "/" && (
@@ -380,8 +386,9 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
           {studioTabs.some(t=>t[0]===path)&&(visible(path,platform,data.live,canIssue,allowed("/billing"),canRelease)?
             <React.Suspense fallback={<Spin/>}><Studio key={base+path} path={path} base={base} auth={auth} project={data}/></React.Suspense>:
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
-          {data.live && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}><Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/></React.Suspense>}
-          {data.live && platformTabs.some(t=>t[0]===path) && <Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/>}
+          {data.live && (!platformTab||canViewPlatform) && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}><Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/></React.Suspense>}
+          {data.live && platformTab && (canViewPlatform?<Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/>:
+            <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
           {["/health","/cost","/eval"].includes(path) && <React.Suspense fallback={<Spin/>}><Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/></React.Suspense>}
           {path === "/" && (
             <>

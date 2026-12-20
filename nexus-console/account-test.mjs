@@ -8,13 +8,14 @@ const root="http://127.0.0.1:"+server.httpServer.address().port+"/"
 const browser=await chromium.launch({channel:process.env.NEXUS_TEST_BROWSER==="bundled"?undefined:"chrome",headless:true})
 try{
   const page=await browser.newPage({viewport:{width:390,height:844}})
-  const errors=[]
+  const errors=[],views=[]
+  let workspace=false,platform=false,platformReads=0,heartbeats=0,legacy=false
   page.on("pageerror",e=>errors.push(e.name))
   page.setDefaultTimeout(17000)
-  const project=id=>({id,enabled:true,name:"项目"+id,title:"测试",role:"VIEWER",tenant:"lab",permissions:["MONITOR"]})
+  const project=id=>({id,enabled:true,name:"项目"+id,title:"测试",role:"VIEWER",tenant:"lab",permissions:workspace?["MONITOR","WORKSPACE"]:["MONITOR"]})
   let projects=[project(1),project(2)],failure=false,revocations=0,bootstraps=0,checks=0
   const expiresAt=()=>new Date(Date.now()+90000).toISOString()
-  const identity=()=>({login:"tester",platform:false,projects})
+  const identity=()=>({login:"tester",platform,projects})
   await page.route("**/*",route=>{
     const req=route.request(),url=req.url()
     if(!url.startsWith(root))return route.abort()
@@ -33,7 +34,28 @@ try{
       checks++
       return route.fulfill(failure?{status:503}:{json:identity(),headers:{"X-Nexus-Expires":expiresAt()}})
     }
-    if(path==="account")return route.fulfill({json:{profile:{},events:[],devices:[]}})
+    if(path==="account"){
+      const view=new URL(url).searchParams.get("view")
+      views.push(view)
+      const json={profile:{nickname:"测试昵称"}}
+      if(view==="devices")json.devices=[{browser:"Firefox",current_session:true}]
+      if(view==="history")json.events=[{event:"LOGIN",login:"tester",browser:"Safari"}]
+      return route.fulfill({json})
+    }
+    const policy={version:1,ack:1,seen:new Date().toISOString()}
+    if(path==="projects/2")return route.fulfill({json:{live:true,policy,models:[],keys:[],usage:[],history:[{revision:1}],totals:{},
+      ...(legacy?{}:{billingActive:false})}})
+    if(path==="projects/2/pulse"){
+      heartbeats++
+      return route.fulfill({json:{policy,billingActive:false}})
+    }
+    if(path==="projects/2/platform"){
+      platformReads++
+      return route.fulfill({json:{admin:true,nodes:[],policy:{},budget:{},datasets:[],scores:[],decisions:[],sources:[],keys:[],
+        prompts:[{version:1,body:"提示词示例",percent:100}]}})
+    }
+    if(path==="projects/2/ops/quality")return route.fulfill({json:{result:"{}",versions:[]}})
+    if(path==="projects/2/governance/templates")return route.fulfill({json:[]})
     return route.fulfill({status:503})
   })
   const login=async()=>{
@@ -47,6 +69,16 @@ try{
   await page.goto(root)
   await login()
   assert.equal(checks,0)
+  await page.getByRole("button",{name:"个人中心"}).click()
+  await page.getByText("测试昵称",{exact:true}).first().waitFor()
+  assert.deepEqual(views,["summary"])
+  await page.getByRole("tab",{name:"在线设备"}).click()
+  await page.getByText("当前会话",{exact:true}).waitFor()
+  assert.deepEqual(views,["summary","devices"])
+  await page.getByRole("tab",{name:"登录日志"}).click()
+  await page.getByText("登录成功",{exact:true}).waitFor()
+  assert.deepEqual(views,["summary","devices","history"])
+  await page.keyboard.press("Escape")
   projects=[project(2)]
   await page.reload()
   await page.getByText(/测试 .*项目2/).first().waitFor()
@@ -81,7 +113,33 @@ try{
   await page.locator("#password").waitFor()
   await clean()
   assert.equal(revocations,4)
+  workspace=true
+  projects=[project(2)]
+  await page.goto(root+"#/usage")
+  await login()
+  await page.getByText(/当前为备用副本/).waitFor()
+  await page.getByText(/暂无请求/).first().waitFor()
+  assert.equal(heartbeats,0)
+  legacy=true
+  await page.reload()
+  await page.getByText(/当前为备用副本/).waitFor()
+  assert.equal(heartbeats,1)
+  legacy=false
+  await page.evaluate(()=>location.hash="#/prompts")
+  await page.getByText("当前账号没有此页面的项目权限").waitFor()
+  assert.equal(platformReads,0)
+  platform=true
+  await page.reload()
+  await page.getByText("提示词对照",{exact:true}).waitFor()
+  assert.equal(platformReads,1)
+  await page.setViewportSize({width:1440,height:900})
+  await page.evaluate(()=>location.hash="#/templates")
+  await page.getByLabel("版本正文").fill("你好 {{topic}}")
+  await page.getByText("模板编辑与预览",{exact:true}).waitFor()
+  await page.reload()
+  await page.getByLabel("版本正文").waitFor()
   assert.deepEqual(errors,[])
+  console.log("PASS summary, devices, history, heartbeat compatibility, direct links and shared platform snapshot")
   console.log("PASS project fallback, expiry warning and reauthentication, outage recovery, pending logout reload, full revocation")
 }finally{
   await browser.close()
