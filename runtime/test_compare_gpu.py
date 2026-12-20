@@ -26,14 +26,17 @@ class Comparison(unittest.TestCase):
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def do_POST(self):
+                # 读完 POST 后再关闭连接，避免未消费的请求体触发 RST 掩盖缺少 DONE 的断言。
+                self.rfile.read(int(self.headers["Content-Length"]))
+                rows,pause=tuple(chunks),delay
                 calls.append(self.path)
                 self.send_response(status)
                 self.send_header("Location","/other")
                 self.end_headers()
                 try:
-                    for row in chunks:
+                    for row in rows:
                         self.wfile.write(row)
-                        time.sleep(delay)
+                        time.sleep(pause)
                 except OSError:pass
         with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server, patch.dict(lab.PORTS,mock=server.server_port):
             worker=threading.Thread(target=server.serve_forever,daemon=True)
