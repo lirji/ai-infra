@@ -9,7 +9,36 @@ from scripts import soak,soak_report
 from datetime import datetime,timezone
 
 
+def check_pools():
+    timeout="hikaricp_connections_timeout_total"
+    pending="hikaricp_connections_pending"
+    a="127.0.0.1:19134"
+    rows=[]
+    for node in (a,"127.0.0.1:19135"):
+        for key,value,pool in [("up",1,""),("nexus_relay_last_success_seconds",soak.time.time(),""),
+                              (timeout,1 if node==a else 0,"main"),(pending,2,"main"),
+                              (timeout,0,"pulse"),(pending,1,"pulse")]:
+            rows.append(dict(metric={"instance":node,"__name__":key,"pool":pool},value=[0,str(value)]))
+    for ordered in (rows,rows[::-1]):
+        issues=[]
+        result=soak.control_health(ordered,issues)
+        assert result[a][timeout]==1 and result[a][pending]==3
+        assert result[a]["pools"]["pulse"][timeout]==0 and issues==[a+":pool_timeout"]
+    rows[2]["value"][1]="0"
+    issues=[]
+    soak.control_health(rows,issues)
+    assert not issues
+    result=soak.control_health(rows+[{}],issues)
+    assert issues==["controls:invalid_metric"] and result[a][pending]==3
+    rows[2]["value"][1]="NaN"
+    rows.pop(5)
+    issues=[]
+    soak.control_health(rows+[rows[3]],issues)
+    assert set(issues)=={a+":"+key for key in ("pool_missing","timeout_metric_missing","invalid_metric","duplicate_metric")}
+
+
 def exercise():
+    check_pools()
     data = {"up":1,"nexus_workers_online":2,"nexus_policy":7,"nexus_budget_owner":0,
             "nexus_batch_queue_age_seconds":0,"nexus_usage_oldest_seconds":0}
     def query(url,timeout):

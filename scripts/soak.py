@@ -17,6 +17,49 @@ def fetch(url,timeout):
         return json.load(response)
 
 
+def control_health(rows,issues):
+    """保留每个连接池的计数。按实例求和兼容已有报告，不让后返回的零覆盖超时。"""
+    controls={f"127.0.0.1:{port}":{"pools":{}} for port in (19134,19135)}
+    timeout="hikaricp_connections_timeout_total"
+    pending="hikaricp_connections_pending"
+    for row in rows:
+        try:
+            metric=row["metric"]
+            node=metric["instance"]
+            if node not in controls:
+                continue
+            name=metric["__name__"]
+            value=float(row["value"][1])
+            pool=metric.get("pool","default")
+            if not isinstance(pool,str) or not isinstance(name,str):
+                raise ValueError("标签无效")
+        except (KeyError,TypeError,IndexError,ValueError,OverflowError):
+            issues.append("controls:invalid_metric")
+            continue
+        if not math.isfinite(value) or value<0:
+            issues.append(node+":invalid_metric")
+            continue
+        fields=controls[node]
+        if name in (timeout,pending):
+            fields=fields["pools"].setdefault(pool,{})
+        if name in fields:
+            issues.append(node+":duplicate_metric")
+            continue
+        fields[name]=value
+    for node,m in controls.items():
+        pools=list(m["pools"].values())
+        for key,missing in ((timeout,"timeout_metric_missing"),(pending,"pool_missing")):
+            values=[pool[key] for pool in pools if key in pool]
+            if not values or len(values)!=len(pools):
+                issues.append(node+":"+missing)
+            if values:
+                m[key]=sum(values)
+        if m.get("up")!=1:issues.append(node+":down")
+        if not -2<=time.time()-m.get("nexus_relay_last_success_seconds",0)<30:issues.append(node+":stale")
+        if m.get(timeout,0)>0:issues.append(node+":pool_timeout")
+    return controls
+
+
 def docker_sample(diagnostics=None,control_ha=False):
     """各阶段独立采样，入口失败也保留双节点指标。只记录错误分类，不记响应体。"""
     diag={} if diagnostics is None else diagnostics
@@ -67,18 +110,8 @@ def docker_sample(diagnostics=None,control_ha=False):
     if "budget_owner" not in a or a["budget_owner"]!=b.get("budget_owner"):issues.append("owner")
     if control_ha:
         # 只采集两台控制面自己的池指标，防止路由入口成功掩盖单副本故障。
-        controls=diag["controls"]={f"127.0.0.1:{port}":{} for port in (19134,19135)}
-        for row in query("controls",'{job="java",__name__=~"up|hikaricp_connections_(pending|timeout_total)|nexus_relay_last_success_seconds"}'):
-            metric=row["metric"]
-            node=metric["instance"]
-            if node in controls:
-                controls[node][metric["__name__"]]=float(row["value"][1])
-        for node,m in controls.items():
-            if m.get("up")!=1:issues.append(node+":down")
-            if not -2<=time.time()-m.get("nexus_relay_last_success_seconds",0)<30:issues.append(node+":stale")
-            if "hikaricp_connections_timeout_total" not in m:issues.append(node+":timeout_metric_missing")
-            elif m["hikaricp_connections_timeout_total"]!=0:issues.append(node+":pool_timeout")
-            if not 0<=m.get("hikaricp_connections_pending",-1):issues.append(node+":pool_missing")
+        rows=query("controls",'{job="java",__name__=~"up|hikaricp_connections_(pending|timeout_total)|nexus_relay_last_success_seconds"}')
+        diag["controls"]=control_health(rows,issues)
     return reports,not issues
 
 if __name__=="__main__":
