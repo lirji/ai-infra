@@ -1,5 +1,5 @@
 """开发集群协调器。固定管理单个命名空间内的专用资源，默认只读。"""
-import datetime, hashlib, json, math, os, pathlib, subprocess, time
+import datetime, hashlib, json, os, pathlib, subprocess, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
@@ -37,10 +37,13 @@ def inventory():
 
 def desired(spec,active,current,last,now):
     # 指标断采时不缩容。最小副本调整优先于冷却时间。
-    minimum,maximum=spec["min"],spec["max"]
+    minimum,maximum,target=spec["min"],spec["max"],spec["target"]
+    if (any(type(n) is not int for n in (minimum,maximum,target,current)) or
+        not 1<=minimum<=maximum<=3 or not 1<=target<=100 or current<0):
+        raise ValueError("副本或并发目标超出实验集群契约")
     if not minimum<=current<=maximum:return min(max(current,minimum),maximum)
-    if active is None:return current
-    want=min(maximum,max(minimum,math.ceil(active/spec["target"])))
+    if type(active) is not int or active<0:return current
+    want=min(maximum,max(minimum,(active+target-1)//target))
     if want<current and (active or now-last<45):return current
     if want>current and now-last<5:return current
     return want
@@ -50,9 +53,16 @@ def sample(pod):
     try:
         # 通过 apiserver 访问本命名空间内的模拟引擎，避免暴露节点端口。
         path=f'/api/v1/namespaces/{NS}/pods/{quote(pod["metadata"]["name"])}:19103/proxy/'
-        return int(json.loads(k("get","--raw",path))["active"])
-    except (ValueError,KeyError,subprocess.SubprocessError):
+        value=json.loads(k("get","--raw",path))["active"]
+        return value if type(value) is int and value>=0 else None
+    except (ValueError,KeyError,TypeError,OSError,subprocess.SubprocessError):
         return None
+
+def total_active(values,current):
+    # 部分副本尚未出现或超时，不能把其余空闲副本当作全组空闲。
+    if not values or len(values)<current or any(type(n) is not int or n<0 for n in values):
+        return None
+    return sum(values)
 
 def resources(cr,count):
     spec=cr["spec"]
@@ -112,7 +122,7 @@ def reconcile():
     last=old.get("lastScale",0)
     with ThreadPoolExecutor(max_workers=4) as workers:
         values=list(workers.map(sample,[p for p in pods if not p["metadata"].get("deletionTimestamp")]))
-    active=sum(values) if values and None not in values else None
+    active=total_active(values,current)
     target=desired(spec,active,current,last,now)
     objs,digest=resources(cr,target)
     phase=spec["owner"].upper()

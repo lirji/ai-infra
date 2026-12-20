@@ -13,4 +13,47 @@ class Comparison(unittest.TestCase):
                        dict(before=[]),dict(quality_gate=False),dict(after=["0, other, 10, 100, 30, 1"])]:
             with self.assertRaises(ValueError):compare(a,{**b,**change})
 
+        for change in (dict(before=["broken"]),dict(before=device*2),dict(tp=2),dict(parallel=0),
+                       dict(rps=True),dict(kv_bytes=-1),dict(quality_gate="false")):
+            with self.assertRaises(ValueError):compare({**a,**change},{**b,**change})
+
+    def test_stream(self):
+        import gpu_lab as lab
+        from unittest.mock import patch
+        from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+        import threading,time
+        calls=[]
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*args):pass
+            def do_POST(self):
+                calls.append(self.path)
+                self.send_response(status)
+                self.send_header("Location","/other")
+                self.end_headers()
+                try:
+                    for row in chunks:
+                        self.wfile.write(row)
+                        time.sleep(delay)
+                except OSError:pass
+        with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server, patch.dict(lab.PORTS,mock=server.server_port):
+            worker=threading.Thread(target=server.serve_forever,daemon=True)
+            worker.start()
+            try:
+                status,delay=200,0
+                chunks=[b'data: {"choices":[{"delta":{"content":"12"}}]}\n',b"data: [DONE]\n"]
+                self.assertTrue(lab.infer("mock",0)["correct"])
+                chunks.pop()
+                self.assertRaises(RuntimeError,lab.infer,"mock",0)
+                chunks=[b"x"*65537]
+                self.assertRaises(ValueError,lab.infer,"mock",0)
+                chunks,delay=[b": heartbeat\n"]*100,0.02
+                with patch.object(lab,"REQUEST_SECONDS",0.2):
+                    self.assertRaises(TimeoutError,lab.infer,"mock",0)
+                status,chunks=302,[]
+                self.assertRaises(RuntimeError,lab.infer,"mock",0)
+                self.assertEqual(calls,["/v1/chat/completions"]*5)
+            finally:
+                server.shutdown()
+                worker.join()
+
 if __name__=="__main__":unittest.main()

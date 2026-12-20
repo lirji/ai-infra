@@ -10,6 +10,30 @@ class ResourcePlan(unittest.TestCase):
             return dict(spec={},metadata={"labels":{"kubernetes.io/hostname":host}},status=dict(conditions=[dict(type="Ready",status="True")],allocatable={"nvidia.com/gpu":n}))
         result=capacity([node("a",2),node("a",2),node("b",1)],2)
         self.assertEqual(result,dict(hosts=2,multiHost=True,gpuHosts=1,gpuSlots=1))
+        for bad in (-1,True,"2.5",None):
+            with self.assertRaises(ValueError):capacity([node("a",bad)],1)
+        cordoned=node("a","8")
+        cordoned["spec"]["unschedulable"]=True
+        self.assertEqual(capacity([cordoned,node("b","1")],2)["gpuSlots"],0)
+
+    def test_missing_load(self):
+        from controller import total_active,sample
+        from unittest.mock import patch
+        from subprocess import TimeoutExpired
+        pod={"metadata":{"name":"sample"},"status":{"podIP":"127.0.0.1"}}
+        spec={"min":1,"max":3,"target":2}
+        for values in ([0],[0,None],[0,-1],[0,False],[0,0.5],[]):
+            self.assertEqual(desired(spec,total_active(values,2),2,0,60),2)
+        self.assertEqual(desired(spec,total_active([0,0],2),2,0,60),1)
+        for field,n in (("min",0),("max",4),("target",0),("target",True)):
+            with self.assertRaises(ValueError):desired({**spec,field:n},0,2,0,60)
+        with patch("controller.k") as kubectl:
+            for payload in ('{"active":-1}','{"active":null}','{"active":false}','{"active":1.5}','bad'):
+                kubectl.return_value=payload
+                self.assertIsNone(sample(pod))
+            kubectl.side_effect=TimeoutExpired("kubectl",15)
+            self.assertIsNone(sample(pod))
+
     def test_kv(self):
         from kv_capacity import capacity
         spec=dict(weights_mib=12000,workspace_mib=1800,layers=32,kv_heads=8,

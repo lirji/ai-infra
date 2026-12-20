@@ -1,7 +1,15 @@
 """隔离的自托管基准。只访问本机固定端口，默认只打印计划，不下载模型。"""
 import argparse,hashlib,json,math,os,pathlib,shlex,shutil,statistics,subprocess,time
 from concurrent.futures import ThreadPoolExecutor
-import urllib.request as http
+from http.client import HTTPConnection
+import socket,threading
+if __package__:
+    from .compare_gpu import devices
+else:
+    from compare_gpu import devices
+
+REQUEST_SECONDS=90
+MAX_STREAM=1024*1024
 
 PORTS={"vllm":19112,"sglang":19113,"pd":19114,"mock":19103}
 DATA=[("Return just the number. What is 7+5?","12"),
@@ -40,13 +48,31 @@ def infer(engine,i):
     body=dict(model="nexus-chat",messages=[dict(role="user",content=prefix+task)],temperature=0,max_tokens=32,
               stream=True,stream_options={"include_usage":True})
     start=time.perf_counter()
-    request=http.Request(f"http://127.0.0.1:{PORTS[engine]}/v1/chat/completions",json.dumps(body).encode(),{"Content-Type":"application/json"})
+    # 直连固定回环端口。绝对截止时间同时约束慢响应头和持续空心跳，拒绝跳转。
+    conn=HTTPConnection("127.0.0.1",PORTS[engine],timeout=REQUEST_SECONDS)
+    conn.connect()
+    sock=conn.sock
+    def expire():
+        try:sock.shutdown(socket.SHUT_RDWR)
+        except OSError:pass
+    timer=threading.Timer(REQUEST_SECONDS,expire)
+    timer.start()
     first=None
     result=""
     usage={}
     done=False
-    with http.urlopen(request,timeout=90) as response:
-        for line in response:
+    response=None
+    try:
+        conn.request("POST","/v1/chat/completions",json.dumps(body).encode(),{"Content-Type":"application/json"})
+        response=conn.getresponse()
+        if response.status!=200:raise RuntimeError(f"引擎响应 HTTP {response.status}")
+        left=MAX_STREAM
+        while True:
+            line=response.readline(min(65537,left+1))
+            if time.perf_counter()-start>=REQUEST_SECONDS:raise TimeoutError("推理流超时")
+            if not line:break
+            left-=len(line)
+            if len(line)>65536 or left<0:raise ValueError("推理流超限")
             if not line.startswith(b"data:"):continue
             raw=line[5:].strip()
             if raw==b"[DONE]":
@@ -58,6 +84,10 @@ def infer(engine,i):
                 part=chunk["choices"][0]["delta"].get("content") or ""
                 if part and first is None:first=(time.perf_counter()-start)*1000
                 result+=part
+    finally:
+        timer.cancel()
+        if response is not None:response.close()
+        conn.close()
     if not done or first is None:raise RuntimeError("缺少文本或正常结束标记")
     return dict(index=i,first_ms=first,total_ms=(time.perf_counter()-start)*1000,correct=result.strip()==answer,
           tokens=usage.get("completion_tokens"),prefix=i%2==0)
@@ -89,17 +119,20 @@ def main():
         print(shlex.join(command(args.engine,args.model,args.tp,args.pp)))
         return
     mock=args.engine=="mock"
-    if not mock and not gpu_state():raise SystemExit("未发现 NVIDIA 设备，未启动或压测")
+    if args.kv_bytes is not None and args.kv_bytes<=0:ap.error("KV 缓存容量必须为正")
+    before=None if mock else gpu_state()
+    if not mock and not before:raise SystemExit("未发现 NVIDIA 设备，未启动或压测")
+    if not mock and len(devices(before))<args.tp*args.pp:raise SystemExit("并行规模超出本机设备数")
     fingerprint="synthetic" if mock else digest(args.model)
     if args.action=="serve":
-        if args.tp*args.pp>len(gpu_state() or []):raise SystemExit("并行规模超出本机设备数")
         cmd=command(args.engine,str(pathlib.Path(args.model).resolve()),args.tp,args.pp)
         os.execvp(cmd[0],cmd)
     report=dict(engine=args.engine,artifact=fingerprint,tp=args.tp,pp=args.pp,parallel=args.parallel,
         precision=args.precision,engine_version=args.engine_version,kv_bytes=args.kv_bytes,
-        dataset="arithmetic-prefix-v1",before=gpu_state())
+        dataset="arithmetic-prefix-v1",before=before)
     report.update(run(args.engine,args.samples,args.parallel))
-    report["after"]=gpu_state()
+    report["after"]=None if mock else gpu_state()
+    if not mock and devices(report["after"])!=devices(before):raise SystemExit("测量期间显卡或驱动发生变化")
     report["quality_gate"]=not mock and report["quality"]>=0.95
     folder=pathlib.Path(".local")/("simulation" if mock else "hardware")
     folder.mkdir(parents=True,exist_ok=True)
