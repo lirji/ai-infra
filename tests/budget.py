@@ -71,6 +71,17 @@ def verify(BASE):
     check.call(release,early,HEADERS)
     check.call(release,early,HEADERS,409)
     assert admin("/fleet")["settings"]["pending_calls"]==0
+    cancel=BASE+"/internal/v1/cancel-reservation"
+    late=hold()
+    check.call(cancel,late,HEADERS)
+    check.call(reserve,late,HEADERS,429)
+    lost=hold()
+    check.call(reserve,lost,HEADERS)
+    check.call(cancel,dict(lost,project=2),HEADERS,409)
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        list(pool.map(lambda _:check.call(cancel,lost,HEADERS),range(3)))
+    assert admin("/fleet")["settings"]["pending_calls"]==0
+    print("PASS cancellation before reserve, lost grant, repeated cancellation and scope")
     barrier = threading.Barrier(8)
     def contend(_):
         body = hold()
@@ -105,6 +116,7 @@ def verify(BASE):
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         list(pool.map(lambda _:check.call(usage,event,HEADERS),range(3)))
     check.call(usage, dict(event, cached=0), HEADERS, 409)
+    check.call(cancel,event,HEADERS,409)
     after = admin("/fleet")["settings"]
     assert after["settled_usd"] == 0.0000026 and after["pending_calls"] == 0
     rows=admin(path)

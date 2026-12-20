@@ -14,11 +14,13 @@ import org.springframework.web.client.RestClientException;
 /** 路由策略、共享配额与隔离实验入口。 */
 @RestController
 public class FleetApi {
+    private final BillingReservationService reservations;
     private final FleetMapper fleet;
     private final Store db;
     private final Api api;
     private final RestClient gateway;
-    public FleetApi(FleetMapper fleet,Store db,Api api) {
+    public FleetApi(FleetMapper fleet,Store db,Api api,BillingReservationService reservations) {
+        this.reservations=reservations;
         this.fleet=fleet;
         this.db=db;
         this.api=api;
@@ -101,30 +103,30 @@ public class FleetApi {
 
     /** 复用项目锁，将缓存命中与普通预留串行计入分钟窗口。 */
     @PostMapping("/internal/v1/cache-hit")
-    @Transactional(timeout=2)
-    public void cacheHit(@RequestHeader("X-Service") String token,@RequestBody Hold h) {
+    public void cacheHit(@RequestHeader("X-Service") String token,@RequestBody Hold h){
         Api.service(token);
-        Api.require(h.id()!=null && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
-        Api.require(fleet.cacheHit(h.id().toString(),h.project(),h.generation())==1,HttpStatus.TOO_MANY_REQUESTS);
+        reservations.cacheHit(h);
     }
 
     /** 在短事务内锁定单个项目，禁止重复授予同一个请求。 */
     @PostMapping("/internal/v1/reserve")
-    @Transactional(timeout=2)
-    public void reserve(@RequestHeader("X-Service") String token,@RequestBody Hold h) {
+    public void reserve(@RequestHeader("X-Service") String token,@RequestBody Hold h){
         Api.service(token);
-        Api.require(h.id()!=null && h.budget()>0 && h.output()>=0 && h.output()<=h.budget() && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
-        Api.require(!"1".equals(System.getenv("NEXUS_LIVE"))||h.key()!=null,HttpStatus.BAD_REQUEST);
-        Api.require(fleet.acquire(h.id().toString(),h.project(),h.budget(),h.generation(),h.revision(),h.output(),h.key()==null?null:h.key().toString())==1,HttpStatus.TOO_MANY_REQUESTS);
+        reservations.reserve(h);
     }
 
     /** 仅释放未调用生成模型的预留，保留一分钟请求计数。 */
     @PostMapping("/internal/v1/release-unused")
-    @Transactional(timeout=2)
     public void releaseUnused(@RequestHeader("X-Service") String token,@RequestBody Hold h){
         Api.service(token);
-        Api.require(h.id()!=null && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
-        Api.require(fleet.releaseUnused(h.id().toString(),h.project())==1,HttpStatus.CONFLICT);
+        reservations.releaseUnused(h);
+    }
+
+    /** 未发出的请求使用独立的幂等取消协议。 */
+    @PostMapping("/internal/v1/cancel-reservation")
+    public void cancel(@RequestHeader("X-Service") String token,@RequestBody Hold h){
+        Api.service(token);
+        reservations.cancel(h);
     }
 
     /** 仅运行固定规模的本地模拟实验，不接受外部地址和任意提示词。 */

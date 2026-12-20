@@ -386,34 +386,13 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 	cacheable := !route.Inspect && (mode == "semantic" || mode == "vector") && !c.Stream && len(c.Messages) == 1 && c.Messages[0].Role == "user" && (route.Provider == "mock" || route.Provider == "openai")
 	var ck cacheKey
 	var probe probeVector
-	held, denied := false, false
-	defer func() {
-		if held {
-			b, _ := json.Marshal(map[string]any{"id": rid, "project": k.Project})
-			if internal("release-unused", b, nil, parent) != 200 {
-				releaseErrors.Add(1)
-			}
-		}
-	}()
+	e := Event{Parent: parent, Trace: trace, Queue: &queueMS, Strategy: "direct", ID: rid, Key: k.ID, Project: k.Project, Revision: route.Revision, Outcome: "UNKNOWN"}
+	life := requestLife{event: &e}
+	defer life.abandon()
+	denied := false
 	admitEmbedding := func() bool {
-		if backlog.Load() > 10000 || deadline.Err() != nil {
-			fail(w, 503, "storage_unavailable")
-			denied = true
-			return false
-		}
-		status := reserve(rules, c, route, rid, parent, k.ID)
-		if status != 200 {
-			if status == 429 {
-				quotaDenied.Add(1)
-				fail(w, 429, "quota_exhausted")
-			} else {
-				fail(w, 503, "quota_unavailable")
-			}
-			denied = true
-			return false
-		}
-		held = true
-		return true
+		denied = !life.admit(w, rules, c, route)
+		return !denied
 	}
 	if cacheable && !volatileQuestion.MatchString(c.Messages[0].Content) && !contamination.MatchString(c.Messages[0].Content) {
 		ck = keyVersion(policy, d, scopedFingerprint(k, route, c, policy.Feedback))
@@ -462,7 +441,7 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 				warmLocal(ck, a)
 				rememberShared(deadline, ck, a)
 				w.Header().Set("X-Cache-Source", "pgvector")
-				if held {
+				if life.pending {
 					rules.Strict = false
 				}
 				serveHit(w, a, rules, rid, parent)
@@ -500,28 +479,32 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		fail(w, 503, "provider_disabled")
 		return
 	}
-	e := Event{Parent: parent, Trace: trace, Queue: &queueMS, Strategy: "direct", ID: rid, Key: k.ID, Project: k.Project, Revision: route.Revision, Outcome: "UNKNOWN"}
-	if backlog.Load() > 10000 || save(e, ".started") != nil {
+	if route.Provider == "mock" && len(s.Rules) > 0 {
+		e.Strategy = rules.Strategy
+		i, done := pool.selectNode(rules, c)
+		if i < 0 {
+			noReplica.Add(1)
+			fail(w, 503, "no_replica")
+			return
+		}
+		e.Replica = i + 1
+		defer func() { done(outcome) }()
+		req.URL, _ = req.URL.Parse(urls[i])
+		w.Header().Set("X-Replica", fmt.Sprint(i+1))
+	}
+	admit := time.Now()
+	if !life.admit(w, rules, c, route) {
+		return
+	}
+	if deadline.Err() != nil || current.Load().Version != s.Version || s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) {
+		fail(w, 503, "policy_unavailable")
+		return
+	}
+	if err := life.dispatch(); err != nil {
 		storeErrors.Add(1)
 		fail(w, 503, "storage_unavailable")
 		return
 	}
-	admit := time.Now()
-	status := 200
-	if !held {
-		status = reserve(rules, c, route, rid, parent, k.ID)
-	}
-	if status != 200 {
-		os.Remove(dir + "/" + rid + ".started")
-		if status == 429 {
-			quotaDenied.Add(1)
-			fail(w, 429, "quota_exhausted")
-		} else {
-			fail(w, 503, "quota_unavailable")
-		}
-		return
-	}
-	held = false
 	ms := time.Since(admit).Milliseconds()
 	e.Admission = &ms
 	traceRoute(root, s.Version, route.Revision, queueMS, ms)
@@ -549,19 +532,6 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 		traceOutcome(root, e.Outcome)
 		log.Printf("request=%s trace=%s provider=%s result=%s duration_ms=%d queue_ms=%d admission_ms=%d upstream_status=%d revision=%d", rid, trace, route.Provider, e.Outcome, e.Duration, queueMS, ms, e.Status, route.Revision)
 	}()
-	if route.Provider == "mock" && len(s.Rules) > 0 {
-		e.Strategy = rules.Strategy
-		i, done := pool.selectNode(rules, c)
-		if i < 0 {
-			noReplica.Add(1)
-			fail(w, 503, "no_replica")
-			return
-		}
-		e.Replica = i + 1
-		defer func() { done(outcome) }()
-		req.URL, _ = req.URL.Parse(urls[i])
-		w.Header().Set("X-Replica", fmt.Sprint(i+1))
-	}
 	child, endCall := startCall(parent, "model.chat")
 	req.Header.Set("traceparent", child)
 	defer func() { endCall(e.Outcome == "SUCCEEDED") }()

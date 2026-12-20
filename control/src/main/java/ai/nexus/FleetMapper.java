@@ -9,7 +9,10 @@ public interface FleetMapper {
     Map<String,Object> settings(int p);
     int update(int p,String strategy,int a,int b,int c,int rpm,int tpm,int parallel,boolean strict,long generation,java.math.BigDecimal cap);
     Integer lock(int p);
-    /** 命中仅占用一次分钟请求名额。 */
+    /** 已取消的编号不能再次预留。 */
+    int cancel(String id,int p);
+    int closeUnused(String id,int p);
+    boolean cancelled(String id,int p);
     int releaseUnused(String id,int p);
     int cacheHit(String id,int p,long generation);
     int acquire(String id,int p,int budget,long generation,int revision,int output,String owner);

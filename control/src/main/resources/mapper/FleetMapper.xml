@@ -45,12 +45,28 @@
       select 1 from api_key k left join key_day m on m.project=k.project and m.owner_key=k.id
       where k.project=f.project and k.id=#{owner}::uuid and not k.revoked and k.expires>statement_timestamp()
         and (price.held is null or k.cap_usd=0 or coalesce(m.spent+m.pending,0)+price.held &lt;= k.cap_usd)))
+    and not exists(select from reservation_cancel where id=#{id}::uuid)
     and (f.strict or price.held is not null)
     and (not f.strict or (r.calls &lt; f.rpm and r.tokens+#{budget} &lt;= f.tpm and r.running &lt; f.parallel))
     and (price.held is null or f.daily_usd=0 or
          coalesce(day.settled_usd+day.pending_usd,0)+price.held &lt;= f.daily_usd)
     on conflict do nothing
   </insert>
+  <!-- 与预留共用项目锁。先写取消凭据，即使迟到的预留尚未进入事务也不会再次授权。 -->
+  <insert id="cancel">
+    insert into reservation_cancel(id,project)
+    select #{id}::uuid,#{p}
+    where not exists(select from usage_record where id=#{id}::uuid)
+      and not exists(select from reservation where id=#{id}::uuid and (project!=#{p} or closed))
+    on conflict do nothing
+  </insert>
+  <select id="cancelled" resultType="boolean">
+    select exists(select from reservation_cancel where id=#{id}::uuid and project=#{p})
+  </select>
+  <update id="closeUnused">
+    update reservation set closed=true,used=0,held_usd=null
+    where id=#{id}::uuid and project=#{p} and not closed
+  </update>
   <update id="releaseUnused">
     update reservation set closed=true,used=0,held_usd=null
     where id=#{id}::uuid and project=#{p} and not closed and held_usd is not null

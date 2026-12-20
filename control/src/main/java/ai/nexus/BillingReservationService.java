@@ -1,0 +1,47 @@
+package ai.nexus;
+
+import ai.nexus.FleetApi.Hold;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 预算判定、取消和分钟配额使用同一项目锁。 */
+@Service
+public class BillingReservationService {
+    private final FleetMapper fleet;
+    BillingReservationService(FleetMapper fleet){this.fleet=fleet;}
+
+    /** 复用项目锁，将缓存命中与普通预留串行计入分钟窗口。 */
+    @Transactional(timeout=2)
+    public void cacheHit(Hold h) {
+        Api.require(h.id()!=null && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
+        Api.require(fleet.cacheHit(h.id().toString(),h.project(),h.generation())==1,HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    /** 在短事务内锁定单个项目，禁止重复授予同一个请求。 */
+    @Transactional(timeout=2)
+    public void reserve(Hold h) {
+        Api.require(h.id()!=null && h.budget()>0 && h.output()>=0 && h.output()<=h.budget() && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
+        Api.require(!"1".equals(System.getenv("NEXUS_LIVE"))||h.key()!=null,HttpStatus.BAD_REQUEST);
+        Api.require(fleet.acquire(h.id().toString(),h.project(),h.budget(),h.generation(),h.revision(),h.output(),h.key()==null?null:h.key().toString())==1,HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    /** 仅释放未调用生成模型的预留，保留一分钟请求计数。 */
+    @Transactional(timeout=2)
+    public void releaseUnused(Hold h){
+        Api.require(h.id()!=null && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
+        Api.require(fleet.releaseUnused(h.id().toString(),h.project())==1,HttpStatus.CONFLICT);
+    }
+
+    /** 重复取消只确认本项目凭据，已结算的编号拒绝撤销。 */
+    @Transactional(timeout=2)
+    public void cancel(Hold h){
+        Api.require(h.id()!=null && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
+        String id=h.id().toString();
+        if(fleet.cancel(id,h.project())==1){
+            fleet.closeUnused(id,h.project());
+        }else{
+            Api.require(fleet.cancelled(id,h.project()),HttpStatus.CONFLICT);
+        }
+    }
+}

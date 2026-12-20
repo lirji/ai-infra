@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -50,10 +51,13 @@ func TestRecovery(t *testing.T) {
 	if finish(e) != nil || recoverEvents() != nil {
 		t.Fatal("recover")
 	}
+	var mu sync.Mutex
 	seen := map[string]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var x Event
 		json.NewDecoder(r.Body).Decode(&x)
+		mu.Lock()
+		defer mu.Unlock()
 		seen[x.ID] = x.Outcome
 	}))
 	defer srv.Close()
