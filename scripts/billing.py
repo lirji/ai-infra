@@ -43,6 +43,31 @@ def preview(file):
     print('{"sha256":"'+digest+'","report":'+report+'}')
     return 2 if json.loads(report)["conflicts"] else 0
 
+def template_csv(groups):
+    """仅为已结束且缺少账单的生成账组生成空金额模板，拒绝公式和不可映射数据。"""
+    out=io.StringIO(newline="")
+    writer=csv.writer(out)
+    writer.writerow(["project","day","model","kind","currency","usd"])
+    for group in groups:
+        if group["reason"]!="MISSING_INVOICE":continue
+        model=group["model"]
+        if (group["project"] not in (1,2) or not model or model=="unknown" or len(model)>80
+            or model!=model.strip() or not model.isprintable() or model.startswith(("=","+","-","@"))):
+            raise ValueError("包含无法直接映射的账组，请先人工核对项目和模型")
+        writer.writerow([group["project"],group["day"],model,"chat","USD",""])
+    return out.getvalue()
+
+
+def pending(template=None):
+    report=json.loads(query("db",preview_sql([])))
+    groups=report["pending_groups"]
+    if template:
+        content=template_csv(groups)
+        with template.open("x",encoding="utf-8",newline="") as out:
+            out.write(content)
+    print(json.dumps({"requests":sum(g["requests"] for g in groups),"pending_groups":groups},ensure_ascii=False))
+
+
 def run(file=None):
     rows,digest=payload(file) if file else ([],"")
     vectors=json.loads(query("vectors","""select coalesce(json_agg(t),'[]') from (
@@ -102,10 +127,18 @@ def record_sync(state):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file",nargs="?",type=Path)
-    parser.add_argument("--preview",action="store_true",help="只读核对 CSV，已有金额冲突时退出码为 2")
-    parser.add_argument("--watch",action="store_true")
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--pending",action="store_true",help="只读列出生成账待核分组和缺失依据")
+    parser.add_argument("--template",type=Path,help="配合 --pending 新建缺账单 CSV 模板，金额留空")
+    mode.add_argument("--preview",action="store_true",help="只读核对 CSV，已有金额冲突时退出码为 2")
+    mode.add_argument("--watch",action="store_true")
     args=parser.parse_args()
-    if args.watch and (args.file or args.preview):parser.error("定时同步不接受文件或预检参数")
+    if args.template and not args.pending:parser.error("导出模板必须指定 --pending")
+    if (args.watch or args.pending) and args.file:parser.error("定时同步和待核查询不接受导入文件")
+    if args.pending:
+        os.umask(0o077)
+        pending(args.template)
+        raise SystemExit(0)
     if args.preview:
         if not args.file:parser.error("预检需要 CSV 文件")
         raise SystemExit(preview(args.file))

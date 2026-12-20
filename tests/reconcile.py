@@ -48,3 +48,26 @@ for url in ["http://invalid.test","https://u:pass@invalid.test","https://invalid
         try:pull()
         except ValueError:continue
         raise AssertionError("不安全地址被接受")
+
+# 模板只导出需要补齐的账单行，不得用预留金额代替供应商账单。
+from billing import template_csv,pending
+import csv,io,json,contextlib
+g=dict(project=1,day="2025-12-15",model="gpt-4.1",requests=4,reason="MISSING_INVOICE",held_usd="0.0258080")
+groups=[g,dict(g,reason="OPEN_DAY"),dict(g,reason="CONFLICT")]
+with TemporaryDirectory() as tmp:
+    path=Path(tmp)/"missing.csv"
+    with patch("billing.query",return_value=json.dumps({"pending_groups":groups})),contextlib.redirect_stdout(io.StringIO()):
+        pending(path)
+        try:pending(path)
+        except FileExistsError:pass
+        else:raise AssertionError("覆盖已有模板")
+    raw=path.read_text()
+    assert list(csv.DictReader(io.StringIO(raw)))==[dict(project="1",day=g["day"],model=g["model"],kind="chat",currency="USD",usd="")]
+    try:payload(path)
+    except ValueError:pass
+    else:raise AssertionError("空金额被当成零")
+    for model in ["unknown","=SUM(1,2)","+bad","@bad","-bad","bad\nname"]:
+        try:template_csv([dict(g,model=model)])
+        except ValueError:continue
+        raise AssertionError("不安全的模型字段")
+print("PASS blank invoice template, isolated fields and no overwrite")

@@ -79,13 +79,57 @@ def verify(base,private):
     assert execute("select count(*) from decision_log")=="4"
     print("PASS rollback, UTC partition, unresolved, replay, drift and source retention")
 
+def check_pending(base,private):
+    """在回执回放的独立账本模拟迟到、跨项目、金额冲突与分组待核。"""
+    import json,sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path("scripts").resolve()))
+    from billing import preview_sql
+    budget.verify(base)
+    port,password=private
+    sql=shutil.which("psql") or "/opt/homebrew/opt/libpq/bin/psql"
+    def execute(statement):
+        return subprocess.check_output([sql,"-XAtq","-v","ON_ERROR_STOP=1","-h","127.0.0.1","-p",str(port),"-U","nexus","postgres"],
+            input=statement,env={"PGPASSWORD":password},text=True).strip()
+    invoice=dict(project=1,day="2025-11-01",model="gpt-4.1-mini",kind="chat",usd="0.00001")
+    def reason(**override):
+        group,=[g for g in json.loads(execute(preview_sql([{**invoice,**override}])))["pending_groups"]
+                if g["model"]==invoice["model"] and g["day"]==invoice["day"]]
+        return group["reason"]
+    execute("""update reservation set started='2025-11-01T00:00:00Z' where id in (select id from usage_record where outcome='UNKNOWN');
+        update usage_record set created='2025-11-01T00:00:00Z' where outcome='UNKNOWN';""")
+    assert reason()=="REQUEST_EVIDENCE"
+    execute("update usage_record set outcome='FAILED' where outcome='UNKNOWN';")
+    assert reason(project=2)==reason(kind="embedding")=="MISSING_INVOICE"
+    assert reason(usd="0.2")=="OUT_OF_RANGE" and reason()=="SINGLE_REVIEW"
+    assert execute("select count(*) from invoice_line;")=="0"
+    def duplicate(count):
+        execute(f"""create temporary table clone as select gen_random_uuid() id from generate_series(1,{count});
+            insert into reservation select (jsonb_populate_record(null::reservation,to_jsonb(r)||to_jsonb(c))).*
+              from (select * from reservation where id in (select id from usage_record where outcome='FAILED') order by id limit 1) r
+              cross join clone c;
+            insert into usage_record select (jsonb_populate_record(null::usage_record,to_jsonb(u)||to_jsonb(c))).*
+              from (select * from usage_record where outcome='FAILED' order by id limit 1) u cross join clone c;""")
+    duplicate(1)
+    assert reason()=="GROUP_REVIEW"
+    execute("""insert into invoice_line(project,billed,model,kind,usd,digest)
+        values(1,'2025-11-01','gpt-4.1-mini','chat',0.00001,repeat('b',64));""")
+    assert reason(usd="0")=="CONFLICT" and reason()=="GROUP_REVIEW"
+    duplicate(198)
+    assert reason()=="GROUP_REVIEW"
+    duplicate(1)
+    assert reason()=="GROUP_LIMIT"
+    assert execute("select count(*) from charge_review;")=="0"
+    print("PASS invoice coverage, unknown outcomes, single/group review, conflict, no writes")
+
+
 if __name__=="__main__":
     for name in ("ADMIN","DB","TEAM"):os.environ[name+"_PASSWORD"]=secrets.token_hex(22)
     os.environ.setdefault("NEXUS_TEST_PG_BIN",os.path.abspath(".local/private-pg/package/native/bin"))
     def start(fn,extra,private):
         def perf_check(base):fn(base,private)
-        budget.run(perf_check,extra={"SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE":"4","JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2"},private=private)
+        budget.run(perf_check,extra=extra or {"SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE":"4","JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2"},private=private)
     # 回执重投实验使用单独的临时数据库，不复用归档测试夹具或本机账本。
-    private_database.isolated(budget.verify,extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"})
     private_database.run=start
+    private_database.isolated(check_pending,extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"})
     private_database.isolated(verify)
