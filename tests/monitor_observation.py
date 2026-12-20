@@ -1,6 +1,5 @@
 """在同一隔离环境按分钟核对四个入口，遇到缺样、差异或依赖故障停止并保留脱敏结果。"""
 import json
-from pathlib import Path
 import time
 from check import call
 
@@ -10,7 +9,7 @@ def sample(api, project, root, duration, renew, probe):
     expected = {"bootstrap", "tenancy", "overview", "live"}
     started = time.time()
     refreshed = 0
-    audit = Path(".local/verify_pilot.log")
+    audit = root / "control.log"
     with (root / "monitor.jsonl").open("x", buffering=1) as report, audit.open() as log:
         for index in range(duration // period + 1):
             due = started + index * period
@@ -36,9 +35,16 @@ def sample(api, project, root, duration, renew, probe):
             print("MONITOR", index, "elapsed", round(now-started), "seconds", flush=True)
         # 保持原来针对单次授权的撤权断言，长稳改用当前会话核对中央结果。
         probe.communicate(input=b"\x01", timeout=30)
-        assert probe.returncode == 0
+        if probe.returncode != 0:
+            raise RuntimeError("中央撤权失败")
         call(api + f"/projects/{project}/overview", headers=auth)
-        assert [r["result"] for r in decisions(log)] == ["local_only"]
+        revoked = decisions(log)
+        if [(r["route"], r["result"]) for r in revoked] != [("overview", "local_only")]:
+            raise RuntimeError("未确认中央撤权后的预期差异")
+        # 先暂存撤权凭据，父脚本回收完成后才将其标记为最终结果。
+        with (root / "monitor-revoked.tmp").open("x") as proof:
+            json.dump(dict(run=root.name, duration=duration, rounds=index+1, last=now,
+                           route="overview", result="local_only"),proof)
         print("PASS MONITOR observation and revoke", duration, "seconds", flush=True)
 
 

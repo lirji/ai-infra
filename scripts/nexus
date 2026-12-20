@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ ${1:-} == observation ]]; then
+  shift
+  exec python3 scripts/observation.py "$@"
+fi
 # 只读诊断不初始化工作区、不生成配置，未配置时仍展示可用的独立检查结果。
 if [[ ${1:-} == doctor ]]; then
   shift
@@ -100,5 +104,5 @@ case "${1:-help}" in
  drill) python3 scripts/process.py stop operator; python3 cluster/drill.py;;
  bench) wait_for_stack; python3 tests/benchmark.py;;
  recovery) wait_for_stack; python3 tests/recovery.py;;
- *) echo 'scripts/nexus openai | openai-probe | build | up | status | doctor | soak | soak-stop | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|deepseek|gemini|anthropic|ollama|vllm|sglang';;
+ *) echo 'scripts/nexus openai | openai-probe | build | up | status | doctor | observation | soak | soak-stop | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|deepseek|gemini|anthropic|ollama|vllm|sglang';;
 esac

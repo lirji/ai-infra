@@ -29,6 +29,7 @@ echo "隔离验收目录 $root"
 docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
 docker network create --subnet "${NEXUS_PILOT_SUBNET:-10.227.213.0/28}" --label "nexus.pilot=$name" "$name" >/dev/null
 cleanup() {
+  local rc=$?
   # 仅清理本次新建网络上的自有容器和专属配置卷。
   local idp
   idp=$(python3 - "$root/database.json" <<'PY'
@@ -47,18 +48,23 @@ PY
   if [[ -n "${scope_graph:-}" ]]; then docker stop "$scope_graph" >/dev/null && docker rm -v "$scope_graph" >/dev/null; fi
   if [[ -n "${pg:-}" ]]; then docker stop "$pg" >/dev/null && docker rm -v "$pg" >/dev/null; fi
   docker network rm "$name" >/dev/null
-  # 只清除 mktemp 专属目录中的测试令牌、密钥和解包依赖，保留脱敏运行日志。
+  # 只清除 mktemp 专属目录中的测试令牌、密钥和解包依赖，移除本轮文本日志，保留脱敏验收数据。
   python3 - "$root" <<'PY'
 from pathlib import Path
 import shutil, sys
 root=Path(sys.argv[1])
 for file in root.rglob("*"):
     if file.is_file() and (file.name in {"password","app.conf","casdoor.json","tokens.json","token-probe.json","database.json",
-                                         "management-client.json","graph.env"} or file.suffix==".properties"):
+                                         "management-client.json","graph.env"} or file.suffix in {".properties",".log"}):
         file.unlink()
 if (root/"runner").is_dir():
     shutil.rmtree(root/"runner")
 PY
+  # 只有验收进程正常退出，且上述专属资源及配置已清理，才发布撤权结果。
+  if [[ "$rc" == 0 && -n "${NEXUS_OBSERVE_SECONDS:-}" ]]; then
+    test -s "$root/monitor-revoked.tmp" || return 1
+    mv "$root/monitor-revoked.tmp" "$root/monitor-result.json"
+  fi
 }
 pg=
 scope_graph=

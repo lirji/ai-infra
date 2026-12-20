@@ -47,6 +47,7 @@ def main():
     ops = root / "casdoor-isolated/management-client.json"
     admin = json.loads(smoke.read_private(ops))
     run = Path(tempfile.mkdtemp(dir=root, prefix="probe-"))
+    audit_log = root / "control.log"
     # 独立新组织注册控制台实际回调。旧平台测试应用不做原地修改。
     fixture.REDIRECT = "http://127.0.0.1:19258/"
     sys.argv = ["fixture", "--directory", str(run), "--base", smoke.ISSUER,
@@ -225,7 +226,7 @@ def main():
                     def renew():
                         # 使用同一隔离组织重新登录，不延长原令牌或会话。
                         sys.argv[-1] = "tokens"
-                        with (run / "renew.log").open("a") as output, contextlib.redirect_stdout(output):
+                        with open(os.devnull,"w") as output, contextlib.redirect_stdout(output):
                             fixture.main()
                         token = json.loads(smoke.read_private(run / "tokens.json"))["business"]["access_token"]
                         return {"Authorization": "Bearer " + token, "X-Nexus": "console"}
@@ -272,7 +273,7 @@ def main():
         # 中央撤权不应改写本地试点角色，本阶段只对照两边结果。
         call(api + f"/projects/{project}/overview", headers=local)
         assert call(api + "/tenancy", headers=local) == before
-        audit = Path(".local/verify_pilot.log").read_text()
+        audit = audit_log.read_text()
         for route in ("tenancy", "overview", "live", "bootstrap"):
             assert f"monitor-shadow route={route} result=match" in audit, route
             assert f"monitor-shadow route={route} result=central_only" in audit, route
@@ -327,7 +328,7 @@ def main():
                                               "X-User-Access-Token": tokens["business"]["access_token"]})
         assert context["membership_id"] == member and context["tenant_id"] == tenant
         print("PASS governance context readiness", flush=True)
-        isolated(verify_pilot, settings, database_ready=bind_database, control_jar=control_jar)
+        isolated(verify_pilot, settings, database_ready=bind_database, control_jar=control_jar, audit_log=audit_log)
     finally:
         for process in smoke.PROCESSES:
             smoke.stop(process)

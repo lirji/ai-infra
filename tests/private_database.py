@@ -3,7 +3,7 @@ from pathlib import Path
 import os,socket,secrets,tempfile,subprocess,time
 from budget import run
 
-def isolated(experiment,extra=None,*,database_ready=None,control_jar=None):
+def isolated(experiment,extra=None,*,database_ready=None,control_jar=None,audit_log=None):
     home=Path(os.environ["NEXUS_TEST_PG_BIN"]).resolve()
     with tempfile.TemporaryDirectory() as directory:
         password=secrets.token_urlsafe(28)
@@ -14,7 +14,7 @@ def isolated(experiment,extra=None,*,database_ready=None,control_jar=None):
         with socket.socket() as s:
             s.bind(("127.0.0.1",0))
             port=s.getsockname()[1]
-        with open(".local/test-postgres-"+experiment.__name__+".log","w") as log:
+        with (path/"postgres.log").open("x") as log:
             data=str(path/"db")
             subprocess.run([str(home/"initdb"),"-D",data,"-U","nexus","--pwfile="+str(pw),"--auth=scram-sha-256","--encoding=UTF8","--no-locale"],stdout=log,stderr=log,env=env,check=True)
             pw.unlink()
@@ -28,6 +28,7 @@ def isolated(experiment,extra=None,*,database_ready=None,control_jar=None):
                 else:raise TimeoutError("数据库未就绪")
                 if database_ready:database_ready(port,password)
                 options = {} if control_jar is None else {"control_jar": control_jar}
+                if audit_log is not None:options["audit_log"]=audit_log
                 run(experiment,extra=extra,private=(port,password),**options)
             finally:
                 service.terminate()

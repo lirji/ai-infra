@@ -122,7 +122,7 @@ def verify(BASE):
     print("8 contenders, one grant; cached settlement, replay, unknown and isolation OK")
 
 
-def run(experiment=None,extra=None,private=None,*,control_jar="control/target/control-1.0-SNAPSHOT.jar"):
+def run(experiment=None,extra=None,private=None,*,control_jar="control/target/control-1.0-SNAPSHOT.jar",audit_log=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         PORT=sock.getsockname()[1]
@@ -144,14 +144,15 @@ def run(experiment=None,extra=None,private=None,*,control_jar="control/target/co
     snapshot=tempfile.TemporaryDirectory()
     try:
         jar=shutil.copyfile(control_jar,snapshot.name+"/control.jar")
-        with open(".local/"+(experiment.__name__ if experiment else "budget")+".log","w") as log:
+        # 仅授权对照需要在运行中读取控制面输出，普通测试随临时包一起清理。
+        with open(audit_log or os.path.join(snapshot.name,"control.log"),"x") as log:
             service = subprocess.Popen(["java","-Xmx192m","-jar",jar,
                 f"--server.port={PORT}",f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:{port}/{db}"],
                 env=env, stdout=log, stderr=log)
         try:
             for _ in range(450):
                 if service.poll() is not None:
-                    raise RuntimeError("临时控制面启动失败，检查 .local/budget.log")
+                    raise RuntimeError("临时控制面启动失败，退出码 %s" % service.returncode)
                 try:
                     check.call(BASE+"/actuator/health")
                     break
