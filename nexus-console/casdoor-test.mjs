@@ -81,6 +81,16 @@ try {
       localStorage.setItem("unrelated","keep");
     });
   }
+  await page.getByRole("button",{name:"个人中心"}).click();
+  const drawer=page.getByRole("dialog",{name:"个人中心"});
+  await drawer.getByText("绑定验证器 MFA").waitFor();
+  assert.equal(await drawer.getByText("全站审计").count(),0);
+  await drawer.getByRole("tab",{name:"在线设备"}).click();
+  await drawer.getByText("当前会话").waitFor();
+  await drawer.getByRole("tab",{name:"登录日志"}).click();
+  await drawer.getByText("登录成功").first().waitFor();
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({state:"hidden"});
   assert.equal(loginCount,1);
   const deleted=page.waitForResponse(r=>r.url()===sessions[0].api+"session"&&r.request().method()==="DELETE");
   const central=page.waitForResponse(r=>r.url()===issuer+"/api/logout"&&r.request().method()==="POST");
@@ -136,14 +146,28 @@ try {
   await page.route(viewer.api+"session",r=>r.fulfill({status:503}),{times:1});
   await logout(page).click();
   await retry.waitFor();
-  await retry.click();
+  await page.reload();
+  await retry.waitFor();
+  assert.equal(await login(page).count(),0);
+  assert(await page.evaluate(()=>!sessionStorage.getItem("nexus.session")&&!!sessionStorage.getItem("nexus.revoking")));
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
   await login(page).waitFor();
+  assert(await page.evaluate(()=>!sessionStorage.getItem("nexus.revoking")));
   await replay(viewer);
   assert(!(await ctx.cookies()).some(c=>c.name.startsWith("nexus_sid_")));
   await page.goto(roots[0]);
   await page.locator("#username").waitFor();
   assert.equal(loginCount,3);
   console.log("PASS switch accounts, Casdoor and Nexus outage, retry, credential prompt on fresh entry");
+
+  // 模拟已在身份站点登录、控制台拒绝项目授权，此时仍能独立清除签发方身份。
+  await page.route(roots[0]+"admin/v1/session?bootstrap=true",r=>r.fulfill({status:403}),{times:1});
+  await signIn("nexus-viewer","viewer.password");
+  await page.getByRole("button",{name:"切换账号"}).click();
+  await login(page).click();
+  await page.locator("#username").waitFor();
+  assert.equal(await page.locator("#username").inputValue(),"");
+  console.log("PASS denied callback, switch account and fresh sign-in");
 
   // 在独立移动端上下文中阻断签发方，仅管理员可走应急入口。
   for (const root of roots) {

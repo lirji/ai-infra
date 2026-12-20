@@ -108,11 +108,14 @@ const stamp = (s: string) =>
   });
 const usd = (n: number | null) => n == null ? "—" : "$" + n.toFixed(9);
 const num = (n: number | null) => (n == null ? "—" : n.toLocaleString("zh-CN"));
-export default function Workspace({auth,p,selector,scope,platform,login,logout}:{
-  auth:string;p:number;selector:React.ReactNode;scope:Scope;platform:boolean;login:string;logout:()=>void
+export default function Workspace({auth,p,selector,scope,platform,login,logout,refreshIdentity}:{
+  auth:string;p:number;selector:React.ReactNode;scope:Scope;platform:boolean;login:string;logout:()=>void;refreshIdentity:()=>void
 }) {
-  const canIssue=scope.permissions.includes("KEYS")
+  const canIssue=scope.permissions.some(x=>x.startsWith("KEY"))
+  const keyAction=(action:string)=>scope.permissions.includes("KEYS")||scope.permissions.includes(action)
   const canRelease=scope.permissions.includes("RELEASE")
+  const canPublish=canRelease||scope.permissions.includes("MODEL_PUBLISH")
+  const canCreate=canRelease||scope.permissions.includes("MODEL_CREATE")
   const allowed=(to:string)=>to==="/billing"?scope.permissions.includes("BILLING"):platform
   const path = useLocation().pathname;
   const [expanded,expand]=useState(false)
@@ -194,6 +197,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout}:
     }
   }
   const denied=[q.error,pulse.error].some(e=>axios.isAxiosError(e)&&[401,403].includes(e.response?.status||0))
+  useEffect(()=>{if(denied)refreshIdentity()},[denied,refreshIdentity])
   if(denied||(!data&&q.isError))return <div className="center">
     <Alert type={denied?"error":"warning"}
       message={denied?"当前登录或项目授权已失效":"工作区数据暂时无法加载"}
@@ -270,7 +274,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout}:
     />
   );
   const candidates = models.filter((m) => m.provider === active.provider && m.id !== active.id && m.model !== "gpt-4.1-nano");
-  const rolloutEnabled = canRelease && ((!data.live && active.provider === "mock") || active.provider === data.enabled);
+  const rolloutEnabled = canPublish && ((!data.live && active.provider === "mock") || active.provider === data.enabled);
   const publish = (m: Model) => (
     <Popconfirm
       title={"将 nexus-chat 指向 " + m.model + "？"}
@@ -286,7 +290,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout}:
       <Button
         size="small"
         disabled={
-          !canRelease || busy ||
+          !canPublish || busy ||
           ((data.live || m.provider !== "mock") && m.provider !== data.enabled) ||
           m.model === "gpt-4.1-nano" || m.id === active.id
         }
@@ -345,7 +349,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout}:
                 在线调试
               </Button>
             )}
-            {path === "/models" && canRelease && (!data.live || p!==2) && (
+            {path === "/models" && canCreate && (!data.live || p!==2) && (
               <Button
                 type="primary"
                 onClick={() => {
@@ -357,7 +361,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout}:
                 登记模型
               </Button>
             )}
-            {path === "/keys" && canIssue && (
+            {path === "/keys" && keyAction("KEY_ISSUE") && (
               <Button
                 type="primary"
                 onClick={() => open("key")}
@@ -444,7 +448,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout}:
             <>
               <section>
                 <h2>模型渠道
-                  {canRelease && !active.baseline && <Button
+                  {canPublish && !active.baseline && <Button
                     disabled={busy || !synced || !rolloutEnabled || !candidates.length}
                     onClick={() => setRollout({project:p,revision:active.revision,target:candidates[0].id,percent:10})}
                   >灰度发布</Button>}
@@ -558,8 +562,8 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout}:
                     render: (_, k) =>
                       k.active && ((!scope.role.startsWith("C_")&&scope.role!=="OPERATOR") || k.issued_by===login) ? (
                         <Space wrap>
-                        {eligible.includes(k)&&eligible.length>1&&<Button disabled={busy} onClick={()=>chooseKey(k)}>交接</Button>}
-                        <Popconfirm
+                        {keyAction("KEY_ROTATE")&&eligible.includes(k)&&eligible.length>1&&<Button disabled={busy} onClick={()=>chooseKey(k)}>交接</Button>}
+                        {keyAction("KEY_REVOKE")&&<Popconfirm
                           title={"确认撤销 " + k.label + "？"}
                           onConfirm={() =>
                             change("/keys/" + k.id + "/revoke", {})
@@ -568,7 +572,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout}:
                           <Button danger disabled={busy}>
                             撤销
                           </Button>
-                        </Popconfirm></Space>
+                        </Popconfirm>}</Space>
                       ) : (
                         "—"
                       ),

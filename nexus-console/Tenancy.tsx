@@ -273,6 +273,7 @@ export function TenantPanel({
                       save={save}
                     />
                   )}
+                  <PermissionPreview key={code+":"+detail.scope.version} members={detail.members} url={base+"/"+code+"/preview"} auth={auth}/>
                   <MemberDirectory
                     members={detail.members}
                     projects={projects}
@@ -599,8 +600,13 @@ const grants = {
   WORKSPACE: "工作区",
   MONITOR: "监控",
   BILLING: "账单只读",
-  KEYS: "签发与撤销本人密钥",
-  RELEASE: "模型发布",
+  KEYS: "密钥全部操作",
+  KEY_ISSUE: "签发密钥",
+  KEY_ROTATE: "交接本人密钥",
+  KEY_REVOKE: "撤销本人密钥",
+  RELEASE: "全部发布与恢复操作",
+  MODEL_CREATE: "登记模型",
+  MODEL_PUBLISH: "发布与回退模型",
 };
 function Rules({
   items,
@@ -615,7 +621,7 @@ function Rules({
   const selected: string[] = Form.useWatch("actions", form) || [];
   const hours = Form.useWatch("hours", form);
   const effective = new Set(selected);
-  if (effective.has("KEYS") || effective.has("RELEASE"))
+  if (selected.some(x=>x.startsWith("KEY")||x.startsWith("MODEL_")||x==="RELEASE"))
     effective.add("WORKSPACE");
   if (effective.has("WORKSPACE")) effective.add("MONITOR");
   const labels = (list: string[]) =>
@@ -694,7 +700,7 @@ function Rules({
         <Alert
           message={"实际权限 · " + (labels([...effective]) || "无")}
           description={
-            (effective.has("KEYS")
+            (effective.has("KEYS") || effective.has("KEY_ISSUE")
               ? "密钥最长 " + hours + " 小时，且不超过成员授权期限。"
               : "") +
             "仅在成员授权的项目和时段内生效。修改角色会撤销关联成员在本租户的密钥。"
@@ -714,4 +720,23 @@ export function ProjectSelector({select,...props}:React.ComponentProps<typeof Te
       options={props.identity.projects.filter(x=>x.enabled).map(x=>({value:x.id,label:x.title+" / "+x.name+" · #"+x.id}))}/>
     <TenantPanel {...props}/>
   </>
+}
+
+function PermissionPreview({members,url,auth}:{members:Member[];url:string;auth:string}) {
+  const [login,choose]=useState<string>()
+  const q=useQuery({
+    queryKey:["permission-preview",url,login],enabled:!!login,
+    queryFn:async({signal})=>(await axios.get<{projects:Scope[];central:boolean}>(url,{
+      params:{login},headers:{Authorization:auth},signal,timeout:6000})).data,
+  })
+  return <div style={{marginBlock:16}}>
+    <Select showSearch allowClear aria-label="权限预览" placeholder="选择成员预览当前权限" style={{width:"100%"}}
+      value={login} onChange={choose} options={members.map(m=>({label:m.login,value:m.login}))}/>
+    {q.isFetching?<Spin/>:q.isError?<Alert type="warning" message="权限查询失败" action={<Button onClick={()=>q.refetch()}>重试</Button>}/>:q.data&&<>
+      {!q.data.projects.length&&<p>当前没有生效的项目授权</p>}
+      {q.data.projects.map(p=><p key={p.id}><b>{p.name} · {p.role_title||roles[p.role]||p.role}</b><br/>
+        {p.permissions.map(a=><Tag key={a}>{grants[a as keyof typeof grants]|| (a==="MEMBERS"?"成员管理":a)}</Tag>)}</p>)}
+      {q.data.central&&<Alert type="info" message="这里列出本租户的有效授权。监控还需本人登录后通过中央授权核验。"/>}
+    </>}
+  </div>
 }

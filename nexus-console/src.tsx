@@ -14,6 +14,7 @@ import "./style.css";
 
 const loadWorkspace=()=>import("./Workspace");
 const Workspace=React.lazy(loadWorkspace);
+const Account=React.lazy(()=>import("./Account"))
 const Selector=React.lazy(async()=>({default:(await import("./Tenancy")).ProjectSelector}));
 const loadOperations=()=>import("./Operations")
 const Operations=React.lazy(loadOperations)
@@ -23,13 +24,20 @@ const client = new QueryClient({
 // 标签页保存与 HttpOnly 凭据配对的标识、项目和退出联动信息，身份和授权必须重新查询。
 const sessionKey="nexus.session"
 const projectKey="nexus.project"
+const revokeKey="nexus.revoking"
+const returnKey="nexus.return"
+const expiryKey="nexus.expires"
+function outstanding(){
+  const id=sessionStorage.getItem(revokeKey)||""
+  return /^[a-f0-9]{48}$/.test(id)?"Nexus "+id:""
+}
 function restoreSession(){
-  if(new URLSearchParams(location.search).has("state"))return ""
+  if(outstanding()||new URLSearchParams(location.search).has("state"))return ""
   const id=sessionStorage.getItem(sessionKey)||""
   if(id && staleSession(exitVersion())){
     clearConsole()
     history.replaceState(null,"","/?signedOut=1")
-    if(/^[a-f0-9]{48}$/.test(id))void revoke("Nexus "+id).catch(()=>{})
+    if(/^[a-f0-9]{48}$/.test(id))sessionStorage.setItem(revokeKey,id)
     return ""
   }
   return /^[a-f0-9]{48}$/.test(id)?"Nexus "+id:""
@@ -46,10 +54,17 @@ function Root() {
   const stale=!!auth && staleSession(version)
   const exiting=useRef(false)
   const [leaving,leave]=useState(false)
-  const [retryAuth,retry]=useState("")
+  const [retryAuth,retry]=useState(outstanding)
+  const [expires,expire]=useState(()=>Number(sessionStorage.getItem(expiryKey)))
+  const [warning,warn]=useState(false)
+  function expiration(value?:string){
+    if(!value || !Number.isFinite(Date.parse(value)))return
+    sessionStorage.setItem(expiryKey,String(Date.parse(value)))
+    expire(Date.parse(value))
+  }
   const emergency=new URLSearchParams(location.search).get("emergency")==="1"
 
-  // 先卸载受保护的界面，等待两端都确认后才允许再次登录。故障时仅在内存中保留撤销重试所需的标识。
+  // 先卸载受保护的界面，等待两端都确认后才允许再次登录。刷新时仅恢复撤销任务，绝不把待撤销标识恢复为登录态。
   async function finish(previous:string, ticket:string){
     if(exiting.current)return
     exiting.current=true
@@ -58,7 +73,10 @@ function Root() {
     leave(true)
     report("")
     let localFailure=false, centralFailure=false
-    if(previous)try{await revoke(previous)}catch{localFailure=true}
+    if(previous){
+      sessionStorage.setItem(revokeKey,previous.slice(6))
+      try{await revoke(previous);sessionStorage.removeItem(revokeKey)}catch{localFailure=true}
+    }
     if(ticket)try{await endCasdoor(ticket)}catch{centralFailure=true}
     retry(localFailure?previous:"")
     if(localFailure||centralFailure)
@@ -67,18 +85,37 @@ function Root() {
     leave(false)
   }
 
-  function leaveSession(explicit:boolean){
+  useEffect(()=>{
+    if(auth||leaving||(!retryAuth&&!pending(version))||(emergency&&!retryAuth))return
+    const resume=()=>void finish(retryAuth,pending(version)?version:"")
+    const timer=window.setTimeout(resume,15000)
+    window.addEventListener("online",resume)
+    return ()=>{clearTimeout(timer);window.removeEventListener("online",resume)}
+  },[auth,leaving,retryAuth,version,emergency])
+
+  function leaveSession(explicit:boolean,renew=false){
     if(exiting.current)return
     const shared=explicit && sharedSession() && !staleSession(exitVersion())
+    const route=/^#\/[a-z0-9-]*$/i.test(location.hash)?location.hash:"#/"
+    const method=sessionStorage.getItem("nexus.method")
     clearConsole()
+    if(renew)sessionStorage.setItem(returnKey,JSON.stringify({p,route,method}))
+    warn(false)
+    expire(0)
     client.clear()
     seed(undefined)
     project(1)
     setAuth("")
-    void finish(auth,shared?beginExit():"")
+    void finish(auth,shared?beginExit():"").then(()=>{
+      if(renew&&!outstanding())location.replace(method==="local"&&current?.platform?"/?emergency=1":"/")
+    })
   }
 
   const logout=()=>leaveSession(true)
+  function switchAccount(){
+    clearConsole()
+    void finish("",beginExit())
+  }
 
   // 从浏览器前进后退缓存恢复时，拒绝直接显示旧的 React 树。
   useEffect(()=>{
@@ -96,17 +133,39 @@ function Root() {
     queryKey:["identity",auth],enabled:!!auth&&!stale,
     // 首次登录刚获取过相同身份。刷新后内存种子消失，必须重新核验。
     initialData:auth?initialIdentity:undefined,staleTime:5000,refetchOnMount:false,
-    retryDelay:500,
-    retry:(attempt,e)=>attempt<1&&axios.isAxiosError(e)&&![401,403].includes(e.response?.status||0),
-    refetchInterval:8000,
-    queryFn:async({signal})=>(await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:auth},signal})).data
+    retryDelay:attempt=>500*(attempt+1)+Math.random()*500,
+    retry:(attempt,e)=>attempt<2&&axios.isAxiosError(e)&&![401,403].includes(e.response?.status||0),
+    refetchInterval:()=>8000+Math.random()*1200,
+    queryFn:async({signal})=>{
+      const response=await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:auth},signal})
+      if(!signal.aborted)expiration(response.headers["x-nexus-expires"])
+      return response.data
+    }
   })
   const current=membership.data
   const available=current?.projects.filter(x=>x.enabled)||[]
   const scope=available.find(x=>x.id===p)
   const denied=axios.isAxiosError(membership.error)&&[401,403].includes(membership.error.response?.status||0)
+  function selectProject(id:number){
+    client.removeQueries({predicate:q=>q.queryKey[0]!=="identity"})
+    window.location.hash="#/"
+    sessionStorage.setItem(projectKey,String(id))
+    project(id)
+  }
+  useEffect(()=>{
+    if(!auth||!expires||stale)return
+    const check=()=>{
+      const left=expires-Date.now()
+      if(left<=0)leaveSession(false,true)
+      else if(left<=120000)warn(true)
+    }
+    check()
+    const timer=window.setInterval(check,1000)
+    return ()=>clearInterval(timer)
+  },[auth,expires,stale,p,current])
   useEffect(()=>{
     if(stale)leaveSession(false)
+    else if(auth&&!denied&&current&&!scope&&available.length)selectProject(available[0].id)
     else if(auth&&(denied||(current&&!scope))){
       leaveSession(false)
       report("授权已失效，请重新登录")
@@ -118,7 +177,7 @@ function Root() {
       // 主页组件下载与认证并行，不提前访问受保护的数据。
       void loadWorkspace().catch(()=>{})
       if(["","#","#/"].includes(location.hash))void loadOperations().catch(()=>{})
-      const {data:{id,identity}}=await http.post<{id:string;identity?:Identity}>(
+      const {data:{id,identity,expiresAt}}=await http.post<{id:string;identity?:Identity;expiresAt?:string}>(
         "/admin/v1/session?bootstrap=true",null,{headers:{Authorization:token}})
       if(!/^[a-f0-9]{48}$/.test(id))throw Error("会话创建失败")
       const headers={Authorization:"Nexus "+id}
@@ -130,7 +189,10 @@ function Root() {
         await http.delete("/admin/v1/session",{headers}).catch(()=>{})
         throw error
       }
-      const first=data.projects.find(x=>x.enabled)
+      let back
+      try{back=JSON.parse(sessionStorage.getItem(returnKey)||"null")}catch{}
+      const previous=back?.method===method&&data.projects.find(x=>x.enabled&&x.id===back.p)
+      const first=previous||data.projects.find(x=>x.enabled)
       if(!first){
         await http.delete("/admin/v1/session",{headers}).catch(()=>{})
         report("当前账号没有有效项目授权")
@@ -141,7 +203,12 @@ function Root() {
         await revoke(headers.Authorization).catch(()=>{})
         throw Error()
       }
-      history.replaceState(null,"","/"+location.hash)
+      const route=previous&&/^#\/[a-z0-9-]*$/i.test(back.route)?back.route:location.hash
+      history.replaceState(null,"","/"+route)
+      // replaceState 不会主动通知 HashRouter，重新认证后同步路由和地址栏。
+      window.dispatchEvent(new PopStateEvent("popstate"))
+      sessionStorage.removeItem(returnKey)
+      expiration(expiresAt)
       sessionStorage.setItem("nexus.method",method)
       if(method==="casdoor")sessionStorage.setItem("nexus.exit",started)
       sessionStorage.setItem(sessionKey,id)
@@ -160,6 +227,7 @@ function Root() {
       report(
         axios.isAxiosError(e) && e.response?.status === 401
           ? "账号或密码错误"
+          : axios.isAxiosError(e)&&e.response?.status===429 ? "登录尝试过多或会话已满，请稍后重试"
           : axios.isAxiosError(e)&&e.response?.status===403 ? "当前账号没有有效项目授权" : "登录失败，请检查管理服务",
       );
     } finally {
@@ -167,19 +235,19 @@ function Root() {
     }
   }
   if(leaving||stale)return <main className="center" role="status"><Spin/> 正在退出登录…</main>
-  if(!auth&&!emergency&&(pending(version)||retryAuth))return <main className="login"><section>
+  if(!auth&&((!emergency&&pending(version))||retryAuth))return <main className="login"><section>
     {brand}
     <h1>退出尚未完成</h1>
-    <Alert type="warning" message={error||"Casdoor 退出未确认"} description="已清除本页数据。请重试退出，确认后再切换账号。"/>
+    <Alert type="warning" message={error||(retryAuth?"控制台会话撤销未确认":"Casdoor 退出未确认")} description="已清除本页数据。请重试退出，确认后再切换账号。"/>
     <Button block type="primary" size="large" onClick={()=>finish(retryAuth,pending(version)?version:"")}>重试退出</Button>
-    <small><a href="/?emergency=1">应急管理员登录</a></small>
+    {!retryAuth&&<small><a href="/?emergency=1">应急管理员登录</a></small>}
   </section></main>
   if (!auth)
     return (
       <main className="login">
         <section>
           {brand}
-          <Enterprise {...{accept,error,paused}} localForm={emergency => (
+          <Enterprise {...{accept,error,paused,switchAccount}} localForm={emergency => (
           <Form
             layout="vertical"
             initialValues={{ user: "admin" }}
@@ -218,14 +286,15 @@ function Root() {
   if(!current||!scope||denied)return <LoadingPage label="正在验证登录状态" logout={logout}/>
   const selector=<React.Suspense fallback={<Spin/>}>
     <Selector identity={current} scope={scope} auth={auth} refresh={membership.refetch}
-      select={id=>{client.removeQueries({predicate:q=>q.queryKey[0]!=="identity"});window.location.hash="#/";sessionStorage.setItem(projectKey,String(id));project(id)}}/>
+      select={selectProject}/>
+    <Account auth={auth} identity={current} warning={warning} renew={()=>leaveSession(false,true)}/>
   </React.Suspense>
   const key=p+"/"+scope.role+"/"+scope.permissions.slice().sort().join(",")
   if(!scope.permissions.includes("WORKSPACE"))return <article key={key}>
     <Space wrap>{selector}<Button onClick={logout}>退出登录</Button></Space>
     <React.Suspense fallback={<Spin/>}>{["MONITOR","BILLING"].filter(x=>scope.permissions.includes(x)).map(x=><Operations key={x} auth={auth} base={"/admin/v1/projects/"+p} path={x==="BILLING"?"/billing":"/"} restricted/>)}</React.Suspense>
   </article>
-  return <React.Suspense fallback={<LoadingPage label="正在加载控制台" logout={logout}/>}><Workspace key={key} {...{auth,p,selector,scope,logout}} platform={current.platform} login={current.login}/></React.Suspense>
+  return <React.Suspense fallback={<LoadingPage label="正在加载控制台" logout={logout}/>}><Workspace refreshIdentity={membership.refetch} key={key} {...{auth,p,selector,scope,logout}} platform={current.platform} login={current.login}/></React.Suspense>
 }
 createRoot(document.getElementById("root")!).render(
   <ConfigProvider

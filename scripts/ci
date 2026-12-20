@@ -46,4 +46,5 @@ python3 tests/soak_diagnostics.py
 python3 tests/availability.py
 python3 tests/edge_unavailable.py
 scripts/web-build
+(cd nexus-console && node account-test.mjs)
 docker run --rm --network none -v "$PWD/monitor:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules-test.yml

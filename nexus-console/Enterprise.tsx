@@ -5,17 +5,19 @@ import { exitVersion, issuer, pending, type Method } from "./SignOut";
 import type { OidcClient } from "oidc-client-ts";
 
 export function Enterprise({
-  accept, localForm, error, paused,
+  accept, localForm, error, paused, switchAccount,
 }: {
   accept: (token: string, method: Method) => Promise<void>;
   localForm: (emergency: boolean) => ReactNode;
   error: string;
   paused: boolean;
+  switchAccount: () => void;
 }) {
   const signedOut = paused || new URLSearchParams(location.search).has("signedOut");
   const [client, setup] = useState<OidcClient>();
   const [mode, setMode] = useState<"waiting"|"local"|"primary"|"emergency"|"offline">("waiting");
   const [failed, fail] = useState(false);
+  const [reason, explain] = useState("");
   const [busy, lock] = useState(false);
 
   async function begin(c: OidcClient) {
@@ -26,6 +28,7 @@ export function Enterprise({
       if (pending(version)) throw Error();
       const request = await c.createSigninRequest({
         nonce: crypto.randomUUID(),
+        prompt: sessionStorage.getItem("nexus.return")?"login":undefined,
         state: {route: location.hash, version},
       });
       if (exitVersion() !== version) throw Error();
@@ -80,7 +83,10 @@ export function Enterprise({
       } else if (primary && !signedOut) {
         await begin(c);
       }
-    }).catch(() => {
+    }).catch((e) => {
+      const code=axios.isAxiosError(e)?e.response?.status:undefined;
+      if(code===403)explain("此账号没有有效项目权限，可切换账号或联系管理员。");
+      else if(code===503||code===429)explain("认证服务繁忙，请稍后重新登录。");
       setMode(m => m === "waiting" ? "offline" : m);
       fail(true);
       lock(false);
@@ -102,11 +108,13 @@ export function Enterprise({
       : "管理模型发布、访问凭证与请求用量"}</p>
     {!primary && localForm(false)}
     {primary && error && <Alert type="error" message={error}/>}
-    {failed && <Alert type="warning" message={mode === "offline" ? "无法获取登录方式，请检查管理服务" : "企业登录未完成，请重试或联系管理员检查身份绑定与项目权限"}/>}
+    {failed && <Alert type="warning" message={mode === "offline" ? "无法获取登录方式，请检查管理服务" : reason||"企业登录未完成，请重试或联系管理员检查身份绑定与项目权限"}/>}
     {client && <Button block type={primary ? "primary" : "default"} size="large"
       loading={busy} onClick={() => begin(client)}>
       {primary ? "使用 Casdoor 登录" : "企业单点登录"}
     </Button>}
+    {mode==="primary" && !busy && (failed||error) &&
+      <Button block onClick={switchAccount}>切换账号</Button>}
     {!client && failed && <Button block onClick={() => location.reload()}>重新连接</Button>}
     <small>{primary ? <a href="/?emergency=1">应急管理员登录</a> : "租户账号请使用管理员分配的凭证"}</small>
   </>;

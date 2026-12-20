@@ -4,7 +4,7 @@ import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import axios from "axios";
 
 type Context={base:string;auth:string};
-type Session={id:string;login:string;browser:string;issued_at?:string;expires_at:string;enterprise:boolean;current_session:boolean};
+type Session={id:string;login:string;browser:string;last_seen?:string;client_ip?:string;device?:string;issued_at?:string;expires_at:string;enterprise:boolean;current_session:boolean};
 type Database={slow:{pid:number;seconds:number;wait_event_type?:string;wait_event?:string;blockers:number}[];
   scans:{relname:string;seq_scan:number;seq_tup_read:number;idx_scan?:number}[]};
 type Policy={version:number;gap:number;cutoff:number;warning:number;shadow:boolean;archived?:string;approved_run?:string};
@@ -61,8 +61,8 @@ export function Operations(props:Context & {data:{history:Policy[];routing:Polic
       {q.isError?<Alert type="warning" message="会话暂不可用"/>:<>
         <input aria-label="筛选登录账号" placeholder="按账号筛选" className="ops-input" value={filter} onChange={e=>setFilter(e.target.value)}/>
         <div className="session-list">{q.data?.filter(r=>r.login.includes(filter)).map(r=>
-          <div key={r.id} className="ops-row"><div><b>{r.login}</b> · {r.enterprise?"企业":"本地"} · {r.browser} · {r.id.slice(0,8)}
-            <br/><small>{date(r.issued_at)} 至 {date(r.expires_at)}</small></div>
+          <div key={r.id} className="ops-row"><div><b>{r.login}</b> · {r.enterprise?"企业":"本地"} · {r.device} {r.browser} · {r.client_ip} · {r.id.slice(0,8)}
+            <br/><small>{date(r.issued_at)} 至 {date(r.expires_at)} · 最近活动 {date(r.last_seen)}</small></div>
             {r.current_session?<b>当前会话</b>:<Popconfirm title={"撤销 "+r.login+" 的 "+r.browser+" 会话？"} okText="撤销" cancelText="取消"
               onConfirm={()=>action.mutate("/governance/sessions/"+r.id+"/terminate")}>
               <Button danger size="small" disabled={action.isPending}>撤销会话</Button></Popconfirm>}

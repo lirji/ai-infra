@@ -48,12 +48,18 @@ try {
     }
     await page.getByText("平台管理员",{exact:true}).first().waitFor();
     await page.reload();
+    await page.getByRole("button",{name:"个人中心"}).click();
+    const drawer=page.getByRole("dialog",{name:"个人中心"});
+    await drawer.getByRole("tab",{name:"全站审计"}).click();
+    await drawer.getByText("登录成功").first().waitFor();
+    await page.keyboard.press("Escape");
+    await drawer.waitFor({state:"hidden"});
     await page.getByRole("button",{name:"租户与权限"}).click();
     await page.getByText("新增项目",{exact:true}).waitFor();
     const sid = await page.evaluate(()=>sessionStorage.getItem("nexus.session"));
     const headers = {Authorization:"Nexus "+sid,"X-Nexus":"console"};
     const identity = await (await ctx.request.get(api+"tenancy",{headers})).json();
-    assert(identity.platform && identity.login==="admin");
+    assert(identity.platform && /^@[a-f0-9-]{36}$/.test(identity.login));
     const active = identity.projects.filter(p=>p.enabled);
     for (const tenant of ["alpha","beta","nexus-sso"]) assert(active.some(p=>p.tenant===tenant));
     for (const p of active) {
