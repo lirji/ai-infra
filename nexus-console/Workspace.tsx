@@ -1,7 +1,7 @@
 import { localEndpoint } from "./endpoints";
 import type {Scope} from "./Tenancy";
 import {http,brand,LoadingPage} from "./Shell";
-import {Platform,platformTabs} from "./Platform";
+import {platformTabs} from "./PlatformTabs";
 import {ChartNoAxesCombined, Wallet, ListChecks} from "lucide-react";
 import React,{useEffect,useState} from "react";
 import {NavLink,useLocation} from "react-router-dom";
@@ -10,6 +10,7 @@ import axios from "axios";
 import {Alert,App,Button,Space,Form,Input,Modal,Pagination,Popconfirm,Select,Spin,Table,Tag,Typography} from "antd";
 import {Activity,Boxes,KeyRound,Terminal,Layers,LogOut,RefreshCw,ArrowUpRight,ArrowRight,Plus} from "lucide-react";
 
+const Platform=React.lazy(async()=>({default:(await import("./Platform")).Platform}));
 const Chat=React.lazy(()=>import("./Chat"));
 type Model = { id: string; model: string; provider: string; created: string };
 export type Route = Model & {
@@ -165,7 +166,15 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
     refetchInterval: detailed ? 10000 : 60000,
   });
   // 明细响应已有策略和预算，避免再发同一轮心跳。旧控制面及其他路由仍使用独立心跳。
-  const needsPulse=!!q.data?.live && (!detailed || q.data.billingActive===undefined || q.isError);
+  // 非明细页首屏复用刚取得的预算和策略，首个心跳等到 4 秒周期。切页不重复启动计时。
+  const [pulseDue,markDue]=useState(false)
+  const modern=!!q.data?.live && typeof q.data.billingActive==="boolean"
+  useEffect(()=>{
+    if(!modern||pulseDue)return
+    const timer=window.setTimeout(()=>markDue(true),4000)
+    return ()=>window.clearTimeout(timer)
+  },[modern,pulseDue])
+  const needsPulse=!!q.data?.live && ((!detailed && pulseDue) || !modern || q.isError);
   const pulse = useQuery({
     queryKey: ["pulse", p],
     enabled: needsPulse,
@@ -343,7 +352,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
           />
         </header>
         <article>
-          {billingActive === false && <Alert showIcon type="warning" message="当前为备用副本，付费推理与评测已暂停。"/>}
+          {billingActive === false && <Alert showIcon type="warning" message="当前为备用副本，付费推理与评测已暂停。" action={location.origin==="http://127.0.0.1:19204"?<a href="http://127.0.0.1:19104/" rel="noreferrer">返回主控制台</a>:undefined}/>}
           <div className="title">
             <h1>{tabs.find((a) => a[0] === path)?.[1] || "运行概览"}</h1>
             {path === "/" && (
@@ -387,7 +396,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
             <React.Suspense fallback={<Spin/>}><Studio key={base+path} path={path} base={base} auth={auth} project={data}/></React.Suspense>:
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
           {data.live && (!platformTab||canViewPlatform) && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}><Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/></React.Suspense>}
-          {data.live && platformTab && (canViewPlatform?<Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/>:
+          {data.live && platformTab && (canViewPlatform?<React.Suspense fallback={<Spin/>}><Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/></React.Suspense>:
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
           {["/health","/cost","/eval"].includes(path) && <React.Suspense fallback={<Spin/>}><Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/></React.Suspense>}
           {path === "/" && (

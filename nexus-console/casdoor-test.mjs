@@ -54,7 +54,7 @@ try {
   const sessions=[];
   for(const [i,tab] of tabs.entries()) {
     const root=roots[i%2];
-    if(i)await tab.goto(root);
+    if(i)await tab.goto(root+(i%2?"?standby=1":""));
     await live(tab).waitFor();
     // 使用页面刷新产生的真实权限响应，避免额外发起同一监控查询挤占并发槽位。
     const refreshed=tab.waitForResponse(r=>r.url()===root+"admin/v1/tenancy"&&r.status()===200);
@@ -131,7 +131,7 @@ try {
   if(provisioned)await page.goBack();
   await retry.waitFor();
   assert.equal(await page.getByText("平台管理员",{exact:true}).count(),0);
-  await page.goto(roots[1]);
+  await page.goto(roots[1]+"?standby=1");
   await retry.waitFor();
   assert.equal(await login(page).count(),0);
   await retry.click();
@@ -179,7 +179,7 @@ try {
     const mobile=await browser.newPage({viewport:{width:390,height:844}});
     mobile.setDefaultTimeout(15000);
     await mobile.route(issuer+"/**",r=>r.abort());
-    await mobile.goto(root);
+    await mobile.goto(root+(root===roots[1]?"?standby=1":""));
     await mobile.getByText(/企业登录未完成/).waitFor();
     assert.equal(await mobile.locator('input[type="password"]').count(),0);
     await mobile.getByText("应急管理员登录").click();

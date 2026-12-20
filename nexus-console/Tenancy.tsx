@@ -151,6 +151,12 @@ export function TenantPanel({
         data.revoked ? "已保存，撤销密钥 " + data.revoked + " 把" : "已保存",
       );
       form.resetFields();
+      // 仅广播失效信号，其他标签自行向服务端核实当前权限。
+      try {
+        const channel=new BroadcastChannel("nexus.permissions")
+        channel.postMessage("refresh")
+        channel.close()
+      } catch { /* 不支持跨页通信时仍有周期复核 */ }
       await refresh();
       if (create) select(String(values.code));
       else await q.refetch();

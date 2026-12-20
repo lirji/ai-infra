@@ -7,7 +7,7 @@ try {
  const page=await browser.newPage({viewport:{width:1360,height:940}});
  const url=native?"http://127.0.0.1:19104":"http://127.0.0.1:19204";
  page.on("response",r=>{if(r.url().includes("/admin/"))console.log(new URL(r.url()).pathname,r.status())});page.on("pageerror",e=>console.log(e.message));
- await page.goto(url+"/#/health");
+ await page.goto(url+"/?emergency=1#/health");
  await page.locator("input[type=password]").fill(process.env.ADMIN_PASSWORD);
  await page.locator("button[type=submit]").click();
  const center=page.locator("section").filter({has:page.getByText("统一告警中心",{exact:false})}).last();
@@ -26,7 +26,7 @@ try {
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
  console.log(url,"alerts searchable and mobile width OK");
  if(!process.argv.includes("alerts-only")){
-   await page.goto(url+"/#/cost");
+   await page.goto(url+(native?"/#/cost":"/?standby=1#/cost"));
    await page.reload();
    await page.getByText("ClickHouse · 离线快照",{exact:true}).waitFor();
    await page.getByText("耗时 P95",{exact:true}).first().waitFor();

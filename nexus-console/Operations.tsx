@@ -130,6 +130,13 @@ export default function Operations({
   const periods: Row[] = (d.periods || [])
     .filter((r: Row) => r.span === period)
     .map((r: Row) => ({ ...r, invoice: r.usd }));
+  // 按 UTC 日汇总全部已结束账期，避免周月重复和最近 200 条明细截断。
+  const today=new Date().toISOString().slice(0,10)
+  const issues=(d.periods||[]).filter((r:Row)=>r.span==="day"&&r.billed<today)
+    .reduce((a:Row,r:Row)=>({
+      groups:a.groups+Number(r.exceptions), missing:a.missing+Number(r.missing_invoice),
+      differences:a.differences+Number(r.differences), unresolved:a.unresolved+Number(r.unresolved)
+    }),{groups:0,missing:0,differences:0,unresolved:0})
   const closed = d.incidents?.filter((r: Row) => r.seconds != null) || [];
   const anomalies = d.daily?.filter(
     (r: Row, i: number) =>
@@ -194,6 +201,9 @@ export default function Operations({
           <section>
             <h2>账单核对 · UTC</h2>
             <p>估算和供应商账单按日、模型及用途匹配。未导入的账单保留为空。</p>
+            {issues.groups>0&&<Alert showIcon type={issues.differences?"error":"warning"}
+              message={`已结束账期有 ${issues.groups} 个异常分组`}
+              description={`缺供应商账单 ${issues.missing} 组，金额不一致 ${issues.differences} 组，待核请求 ${issues.unresolved} 笔。请按日核对明细，冻结金额不能当作实付金额。`}/>}
             {anomalies.length > 0 && (
               <Alert
                 type="warning"

@@ -48,6 +48,9 @@ export function Enterprise({
       setMode("emergency");
       return;
     }
+    // 在已配置统一登录的本机入口并行获取客户端代码，签发方仍须通过后端配置校验。
+    const preload=callback||/^http:\/\/127\.0\.0\.1:19[12]04$/.test(location.origin)
+      ? import("oidc-client-ts").catch(()=>null) : undefined;
     axios.get("/admin/v1/sso", { timeout: 6000 }).then(async ({ data }) => {
       if (typeof data.enabled !== "boolean") throw Error();
       const primary = data.enabled && data.primary === "casdoor";
@@ -57,7 +60,7 @@ export function Enterprise({
         if (callback) fail(true);
         return;
       }
-      const {OidcClient, WebStorageStateStore}=await import("oidc-client-ts");
+      const {OidcClient, WebStorageStateStore}=await preload ?? await import("oidc-client-ts");
       const c = new OidcClient({
         authority: data.issuer,
         client_id: data.client,

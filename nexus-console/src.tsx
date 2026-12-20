@@ -18,9 +18,16 @@ const Account=React.lazy(()=>import("./Account"))
 const Selector=React.lazy(async()=>({default:(await import("./Tenancy")).ProjectSelector}));
 const loadOperations=()=>import("./Operations")
 const Operations=React.lazy(loadOperations)
-const client = new QueryClient({
+const newClient = () => new QueryClient({
   defaultOptions: { queries: { retry: false, gcTime: 0, networkMode: "always" } },
 });
+const client=newClient()
+// 权限降级时隔离旧请求与新视图，旧响应即使迟到也不能写入新权限下的查询缓存。
+function ScopedQueries({children}:{children:React.ReactNode}){
+  const [cache]=useState(newClient)
+  useEffect(()=>()=>cache.clear(),[cache])
+  return <QueryClientProvider client={cache}>{children}</QueryClientProvider>
+}
 // 标签页保存与 HttpOnly 凭据配对的标识、项目和退出联动信息，身份和授权必须重新查询。
 const sessionKey="nexus.session"
 const projectKey="nexus.project"
@@ -132,7 +139,7 @@ function Root() {
   const membership=useQuery({
     queryKey:["identity",auth],enabled:!!auth&&!stale,
     // 首次登录刚获取过相同身份。刷新后内存种子消失，必须重新核验。
-    initialData:auth?initialIdentity:undefined,staleTime:5000,refetchOnMount:false,
+    initialData:auth?initialIdentity:undefined,staleTime:5000,refetchOnMount:false,refetchOnWindowFocus:"always",
     retryDelay:attempt=>500*(attempt+1)+Math.random()*500,
     retry:(attempt,e)=>attempt<2&&axios.isAxiosError(e)&&![401,403].includes(e.response?.status||0),
     refetchInterval:()=>8000+Math.random()*1200,
@@ -142,12 +149,36 @@ function Root() {
       return response.data
     }
   })
+  useEffect(()=>{
+    if(!auth||stale)return
+    const refresh=()=>void client.refetchQueries({queryKey:["identity",auth],exact:true,type:"active"},{cancelRefetch:false})
+    let channel:BroadcastChannel|undefined
+    try{
+      channel=new BroadcastChannel("nexus.permissions")
+      channel.onmessage=e=>{if(e.data==="refresh")refresh()}
+    }catch{ /* 旧浏览器由聚焦和定时复核覆盖 */ }
+    // 业务接口拒绝时提前复核身份，不自动重试原操作。排除身份接口自身，合并并发拒绝。
+    let last=-Infinity
+    function denied(error:unknown){
+      if(axios.isAxiosError(error)&&[401,403].includes(error.response?.status||0)
+        &&error.config?.headers.Authorization===auth&&error.config.url!=="/admin/v1/tenancy"
+        &&performance.now()-last>1000){
+        last=performance.now()
+        refresh()
+      }
+      return Promise.reject(error)
+    }
+    const remove=[http,axios].map(api=>{
+      const id=api.interceptors.response.use(undefined,denied)
+      return ()=>api.interceptors.response.eject(id)
+    })
+    return ()=>{channel?.close();remove.forEach(fn=>fn())}
+  },[auth,stale])
   const current=membership.data
   const available=current?.projects.filter(x=>x.enabled)||[]
   const scope=available.find(x=>x.id===p)
   const denied=axios.isAxiosError(membership.error)&&[401,403].includes(membership.error.response?.status||0)
   function selectProject(id:number){
-    client.removeQueries({predicate:q=>q.queryKey[0]!=="identity"})
     window.location.hash="#/"
     sessionStorage.setItem(projectKey,String(id))
     project(id)
@@ -204,7 +235,7 @@ function Root() {
         throw Error()
       }
       const route=previous&&/^#\/[a-z0-9-]*$/i.test(back.route)?back.route:location.hash
-      history.replaceState(null,"","/"+route)
+      history.replaceState(null,"",(dockerEntry?"/?standby=1":"/")+route)
       // replaceState 不会主动通知 HashRouter，重新认证后同步路由和地址栏。
       window.dispatchEvent(new PopStateEvent("popstate"))
       sessionStorage.removeItem(returnKey)
@@ -289,14 +320,22 @@ function Root() {
       select={selectProject}/>
     <Account auth={auth} identity={current} warning={warning} renew={()=>leaveSession(false,true)}/>
   </React.Suspense>
-  const key=p+"/"+scope.role+"/"+scope.permissions.slice().sort().join(",")
-  if(!scope.permissions.includes("WORKSPACE"))return <article key={key}>
+  const key=p+"/"+current.platform+"/"+scope.role+"/"+scope.permissions.slice().sort().join(",")
+  if(!scope.permissions.includes("WORKSPACE"))return <ScopedQueries key={key}><article>
     <Space wrap>{selector}<Button onClick={logout}>退出登录</Button></Space>
     <React.Suspense fallback={<Spin/>}>{["MONITOR","BILLING"].filter(x=>scope.permissions.includes(x)).map(x=><Operations key={x} auth={auth} base={"/admin/v1/projects/"+p} path={x==="BILLING"?"/billing":"/"} restricted/>)}</React.Suspense>
-  </article>
-  return <React.Suspense fallback={<LoadingPage label="正在加载控制台" logout={logout}/>}><Workspace refreshIdentity={membership.refetch} key={key} {...{auth,p,selector,scope,logout}} platform={current.platform} login={current.login}/></React.Suspense>
+  </article></ScopedQueries>
+  return <ScopedQueries key={key}><React.Suspense fallback={<LoadingPage label="正在加载控制台" logout={logout}/>}><Workspace refreshIdentity={membership.refetch} key={key} {...{auth,p,selector,scope,logout}} platform={current.platform} login={current.login}/></React.Suspense></ScopedQueries>
 }
-createRoot(document.getElementById("root")!).render(
+// 旧书签默认去原生主站。回调、撤销和显式运维入口留在原域，绝不跨端转发查询、票据或任意片段。
+const dockerEntry=location.origin==="http://127.0.0.1:19204"
+const entry=new URLSearchParams(location.search)
+const localFlow=entry.get("standby")==="1"||entry.get("emergency")==="1"||entry.has("signedOut")
+  || (entry.has("state")&&(entry.has("code")||entry.has("error")))||!!outstanding()
+if(dockerEntry&&!localFlow){
+  const route=/^#\/[a-z0-9-]*$/i.test(location.hash)?location.hash:"#/"
+  location.replace("http://127.0.0.1:19104/"+route)
+}else createRoot(document.getElementById("root")!).render(
   <ConfigProvider
     locale={zhCN}
     theme={{

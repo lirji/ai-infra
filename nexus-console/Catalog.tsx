@@ -12,7 +12,7 @@ import {
   GitCompare,
   Network,
 } from "lucide-react";
-import { platformTabs } from "./Platform";
+import { platformTabs } from "./PlatformTabs";
 export const centers = [
   ["运行总览", ["/", "/cockpit", "/topology", "/reliability"]],
   ["模型中心", ["/models", "/releases", "/catalog", "/profiles"]],

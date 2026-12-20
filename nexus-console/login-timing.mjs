@@ -8,7 +8,7 @@ try{
     for(let i=0;i<5;i++){
       const page=await browser.newPage();
       try{
-        await page.goto("http://127.0.0.1:"+port);
+        await page.goto("http://127.0.0.1:"+port+"/?emergency=1");
         await page.locator("input[type=password]").fill(process.env.ADMIN_PASSWORD);
         const session=page.waitForResponse(r=>new URL(r.url()).pathname==="/admin/v1/session"&&r.request().method()==="POST");
         await page.locator("button[type=submit]").evaluate(button=>{
@@ -16,6 +16,7 @@ try{
           button.click();
         });
         const response=await session;
+        assert.equal(new URL(response.url()).port,String(port));
         assert.equal(response.status(),200);
         await page.locator('[data-area="live"]').waitFor({timeout:15000});
         const sample=await page.evaluate(()=>{

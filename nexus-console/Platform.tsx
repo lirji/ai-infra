@@ -1,3 +1,4 @@
+import axios from "axios";
 import { Quality } from "./Quality";
 import { Review } from "./Review";
 import { useState } from "react";
@@ -16,23 +17,7 @@ import {
   Table,
   Tag,
 } from "antd";
-import {
-  Network,
-  Route,
-  Database,
-  FlaskConical,
-  BadgeDollarSign,
-  BookOpen,
-} from "lucide-react";
-import axios from "axios";
-export const platformTabs = [
-  ["/nodes", "网关集群", Network],
-  ["/benchmark", "基准评测", FlaskConical],
-  ["/routing", "路由决策", Route],
-  ["/cache", "语义缓存", Database],
-  ["/budgets", "预算治理", BadgeDollarSign],
-  ["/prompts", "提示词版本", BookOpen],
-] as const;
+import {why} from "./RoutingReason";
 type Row = Record<string, any>;
 type Snapshot = {
   admin: boolean;
@@ -60,23 +45,6 @@ const sources: Record<string, string> = {
   merged: "并发合并",
   pgvector: "向量检索",
 };
-const reasons: Record<string, string> = {
-  prefer_quality:"优先质量", prefer_latency:"优先延迟", pressure:"候选拥塞", price:"费用保护",
-  baseline_unscored:"题型未覆盖，保留强模型", quality: "正确率优先",
-  complex: "复杂任务",
-  economy: "成本优先",
-  fixed: "固定版本",
-  latency: "延迟保护",
-  unpriced: "缺少定价",
-  no_evidence: "无完整评测",
-  unsupported_pair: "模型未配对评测",
-};
-export function why(s: string) {
-  return (
-    (s.startsWith("shadow_") ? "观察 · " : "") +
-    (reasons[s.replace(/^shadow_/, "")] || s)
-  );
-}
 function grid(
   items: Row[],
   key: string,

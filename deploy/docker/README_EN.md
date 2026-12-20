@@ -36,7 +36,8 @@ Expect two ready gateways. Verification checks runtime state, workers, monitorin
 
 | Service | Local address |
 | --- | --- |
-| Console | <http://127.0.0.1:19204/> |
+| Primary console | <http://127.0.0.1:19104/> |
+| Docker maintenance | <http://127.0.0.1:19204/?standby=1> |
 | Inference base URL | `http://127.0.0.1:19220/v1` |
 | Prometheus | <http://127.0.0.1:19205/> |
 | Grafana | <http://127.0.0.1:19206/d/nexus> |

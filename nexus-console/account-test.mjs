@@ -8,9 +8,37 @@ const root="http://127.0.0.1:"+server.httpServer.address().port+"/"
 const browser=await chromium.launch({channel:process.env.NEXUS_TEST_BROWSER==="bundled"?undefined:"chrome",headless:true})
 try{
   const page=await browser.newPage({viewport:{width:390,height:844}})
+  // 随机端口提供构建产物，两个固定域名均被截获，不能连到本机真实服务。
+  const entry=await browser.newPage()
+  const primary="http://127.0.0.1:19104/",standby="http://127.0.0.1:19204/"
+  const requests=[]
+  await entry.route("**/*",async route=>{
+    const url=new URL(route.request().url())
+    if(url.origin+"/"===primary)return route.fulfill({body:"primary",contentType:"text/html"})
+    if(url.origin+"/"!==standby)return route.abort()
+    if(url.pathname.startsWith("/admin/")){
+      requests.push(url.pathname)
+      return route.fulfill({json:{enabled:false}})
+    }
+    const asset=await fetch(root+url.pathname.slice(1))
+    return route.fulfill({body:Buffer.from(await asset.arrayBuffer()),contentType:asset.headers.get("content-type")})
+  })
+  await entry.goto(standby+"?unused=private#/usage")
+  await entry.waitForURL(primary+"#/usage")
+  await entry.goto(standby+"#/usage?trace=private")
+  await entry.waitForURL(primary+"#/")
+  assert.deepEqual(requests,[])
+  await entry.goto(standby+"?standby=1")
+  await entry.locator("#password").waitFor()
+  await entry.goto(standby+"?code=fake&state=fake")
+  await entry.locator("#password").waitFor()
+  assert.equal(new URL(entry.url()).origin+"/",standby)
+  assert.equal(requests.length,2)
+  console.log("PASS primary redirect, explicit maintenance, callback isolation")
+  await entry.close()
   const errors=[],views=[]
   let workspace=false,platform=false,platformReads=0,heartbeats=0,legacy=false
-  page.on("pageerror",e=>errors.push(e.name))
+  page.on("pageerror",e=>errors.push(e.message))
   page.setDefaultTimeout(17000)
   const project=id=>({id,enabled:true,name:"项目"+id,title:"测试",role:"VIEWER",tenant:"lab",permissions:workspace?["MONITOR","WORKSPACE"]:["MONITOR"]})
   let projects=[project(1),project(2)],failure=false,revocations=0,bootstraps=0,checks=0
@@ -53,6 +81,11 @@ try{
       platformReads++
       return route.fulfill({json:{admin:true,nodes:[],policy:{},budget:{},datasets:[],scores:[],decisions:[],sources:[],keys:[],
         prompts:[{version:1,body:"提示词示例",percent:100}]}})
+    }
+    if(path==="projects/2/ops/billing"){
+      const period={billed:"2025-01-01",exceptions:3,missing_invoice:2,differences:1,unresolved:6}
+      return route.fulfill({json:{invoices:[],pending:[],anomalies:[],costs:[],daily:[],forecast:{},periods:[
+        {...period,span:"day"},{...period,span:"week"},{...period,span:"day",billed:"2099-01-01"}]}})
     }
     if(path==="projects/2/ops/quality")return route.fulfill({json:{result:"{}",versions:[]}})
     if(path==="projects/2/governance/templates")return route.fulfill({json:[]})
@@ -129,7 +162,12 @@ try{
   await page.getByText("当前账号没有此页面的项目权限").waitFor()
   assert.equal(platformReads,0)
   platform=true
-  await page.reload()
+  const refresh=async()=>{
+    const checked=page.waitForResponse(r=>r.url()===root+"admin/v1/tenancy",{timeout:3000})
+    await page.evaluate(()=>{const c=new BroadcastChannel("nexus.permissions");c.postMessage("refresh");c.close()})
+    await checked
+  }
+  await refresh()
   await page.getByText("提示词对照",{exact:true}).waitFor()
   assert.equal(platformReads,1)
   await page.setViewportSize({width:1440,height:900})
@@ -138,7 +176,27 @@ try{
   await page.getByText("模板编辑与预览",{exact:true}).waitFor()
   await page.reload()
   await page.getByLabel("版本正文").waitFor()
+  platform=false
+  projects=[{...project(2),permissions:["WORKSPACE","BILLING"]}]
+  await refresh()
+  await page.getByText("当前账号没有此页面的项目权限").waitFor()
+  assert.equal(await page.getByLabel("版本正文").count(),0)
+  await page.evaluate(()=>location.hash="#/billing")
+  await page.getByText(/已结束账期有 3 个异常分组/).waitFor()
+  await page.getByText(/缺供应商账单 2 组，金额不一致 1 组，待核请求 6 笔/).waitFor()
+  // 服务端拒绝业务读时立即复核身份，不能重复提交原操作，也不能沿用已撤销的权限。
+  projects=[]
+  let rejected=0
+  await page.route("**/admin/v1/projects/2/ops/live",route=>{
+    rejected++
+    return route.fulfill({status:403})
+  })
+  await page.evaluate(()=>location.hash="#/")
+  await page.locator("#password").waitFor({timeout:4500})
+  await clean()
+  assert.equal(rejected,1)
   assert.deepEqual(errors,[])
+  console.log("PASS permissions broadcast, role downgrade, closed billing days, immediate recheck on 403")
   console.log("PASS summary, devices, history, heartbeat compatibility, direct links and shared platform snapshot")
   console.log("PASS project fallback, expiry warning and reauthentication, outage recovery, pending logout reload, full revocation")
 }finally{
