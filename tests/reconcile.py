@@ -71,3 +71,18 @@ with TemporaryDirectory() as tmp:
         except ValueError:continue
         raise AssertionError("不安全的模型字段")
 print("PASS blank invoice template, isolated fields and no overwrite")
+
+from billing_alerts import current,summarize
+from datetime import date
+today=date(2026,1,3)
+row=dict(span="day",period="2026-01-02",exceptions=2,missing_invoice=1,differences=1,unresolved=6)
+excluded=[dict(row,span="week"),dict(row,span="month"),dict(row,period="2026-01-03")]
+assert summarize(dict(periods=excluded),today)["status"]=="ok"
+assert summarize(dict(periods=[row]+excluded),today)==dict(status="review",groups=2,missing_invoice=1,differences=1,unresolved=6)
+with TemporaryDirectory() as root:
+    p=Path(root)/"report"
+    p.write_text('{"periods":[]}')
+    assert current(p)==dict(status="ok",groups=0,missing_invoice=0,differences=0,unresolved=0)
+    os.utime(p,(1,1))
+    assert current(p)["status"]=="stale"
+print("PASS closed UTC day alerts, no double counting, stale snapshot")

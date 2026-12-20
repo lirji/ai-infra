@@ -11,17 +11,22 @@ with incoming as (
       when b.estimate=i.usd then 'MATCH' else 'DIFFERENCE' end status,
  case when b.unresolved=0 then i.usd-b.estimate end delta
  from incoming i left join billing_compare b using(project,billed,model,kind)
+), charges as materialized (
+ -- spend_line 内含多表定价表达式，按行计算一次供差额与全组冻结检查共用。
+ select project,billed,model,estimated_usd,pending,outcome from spend_line
 ), pending as (
  -- 覆盖整本生成账，不受页面最近 200 行限制。只有全组均有冻结上限才列出合计。
- select project,billed,model,count(*) requests,
-        case when count(pending)=count(*) then sum(pending) end held,
-        bool_and(outcome='FAILED') failed
- from spend_line where estimated_usd is null group by project,billed,model
+ select project,billed,model,count(*) filter(where estimated_usd is null) requests,
+        case when count(pending) filter(where estimated_usd is null)=count(*) filter(where estimated_usd is null)
+             then sum(pending) filter(where estimated_usd is null) end held,
+        bool_and(outcome='FAILED') filter(where estimated_usd is null) failed,
+        sum(estimated_usd) estimate
+ from charges group by project,billed,model having count(*)>count(estimated_usd)
 ), evidence as (
  -- 差额按当日同项目、模型的全部已知费用扣减，不能用冻结额填充供应商金额。
- select p.*,b.usd stored,i.usd incoming,coalesce(i.usd,b.usd)-coalesce(b.estimate,0) residual
+ select p.*,b.usd stored,i.usd incoming,coalesce(i.usd,b.usd)-coalesce(p.estimate,0) residual
  from pending p
- join billing_compare b on (b.project,b.billed,b.model,b.kind)=(p.project,p.billed,p.model,'chat')
+ left join invoice_line b on (b.project,b.billed,b.model,b.kind)=(p.project,p.billed,p.model,'chat')
  left join incoming i on (i.project,i.billed,i.model,i.kind)=(p.project,p.billed,p.model,'chat')
 ), groups as (
  select project,billed as day,model,requests,held::text held_usd,

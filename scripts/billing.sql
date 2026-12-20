@@ -3,7 +3,8 @@ create temp table raw on commit drop as select convert_from(decode('-- load','he
 insert into embedding_day
 select project,billed,'text-embedding-3-small',tokens,unresolved from raw,
 jsonb_to_recordset(body->'vectors') s(project int,billed date,tokens bigint,unresolved bigint)
-on conflict(project,billed,model) do update set tokens=excluded.tokens,unresolved=excluded.unresolved;
+on conflict(project,billed,model) do update set tokens=excluded.tokens,unresolved=excluded.unresolved
+ where (embedding_day.tokens,embedding_day.unresolved) is distinct from (excluded.tokens,excluded.unresolved);
 create temp table incoming on commit drop as
 select project,day billed,model,kind,usd,body->>'source' digest from raw,
  jsonb_to_recordset(body->'rows') s(project int,day date,model text,kind text,usd numeric);

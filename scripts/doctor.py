@@ -12,6 +12,7 @@ import urllib.parse
 
 from availability import AUTH_STOP, probe, pulse_header, read_local
 from service_logs import large_logs
+import billing_alerts
 
 OWNER=Path(".local/budget/owner")
 VAULT=Path(".local/use-vault")
@@ -40,7 +41,7 @@ def targets(native):
         if Path(".local/event-bus").exists():
             expected.add(19283)
         if Path(".local/observe").exists():
-            expected.update({19310,19320,8888})
+            expected.update({19320,8888})
         if Path(".local/pitr").exists():
             expected.add(19340)
     online=[r for r in data if r["health"]=="up"]
@@ -151,7 +152,9 @@ def diagnose():
         logs=large_logs(Path(".local"))
     except (ValueError,OSError):
         logs=None
-    return dict(ok=not failures,checks=checks,issues=failures,large_log_bytes=logs)
+    owner=checks["billing"].get("owner")
+    alerts=safe(billing_alerts.current) if owner=="native" else dict(status="unverified")
+    return dict(ok=not failures,checks=checks,issues=failures,large_log_bytes=logs,billing_alerts=alerts)
 
 
 def main():
@@ -166,6 +169,11 @@ def main():
             print(f'{key:20} {item["status"]:16}'," ".join(f"{k}={v}" for k,v in item.items() if k!="status"))
         for key,hint in report["issues"].items():
             print(f"  {key} · {hint}")
+        alerts=report["billing_alerts"]
+        if alerts["status"]=="review":
+            print("  已结束 UTC 账期 · {groups} 个异常分组，{missing_invoice} 个缺账单，{differences} 个有差额，{unresolved} 笔待核。请查看费用对账".format(**alerts))
+        elif alerts["status"]!="ok":
+            print("  账单报告未核实 ·",alerts["status"])
         if report["large_log_bytes"] is None:
             print("  无法读取日志大小，请核对文件类型和权限")
         else:

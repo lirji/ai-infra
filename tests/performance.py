@@ -91,6 +91,15 @@ def check_pending(base,private):
     def execute(statement):
         return subprocess.check_output([sql,"-XAtq","-v","ON_ERROR_STOP=1","-h","127.0.0.1","-p",str(port),"-U","nexus","postgres"],
             input=statement,env={"PGPASSWORD":password},text=True).strip()
+    # 同一向量日报每分钟重放时，不应制造新行版本。数值变化仍须同步。
+    def snapshot(tokens):
+        rows=dict(rows=[],vectors=[dict(project=1,billed="2025-10-01",tokens=tokens,unresolved=0)])
+        execute(Path("scripts/billing.sql").read_text().replace("-- load",json.dumps(rows).encode().hex()))
+        return execute("select xmin,tokens from embedding_day where project=1 and billed='2025-10-01'")
+    original=snapshot(21)
+    assert original.endswith("|21") and original==snapshot(21)
+    assert snapshot(22).endswith("|22")
+    print("PASS unchanged embedding snapshot skips UPDATE")
     invoice=dict(project=1,day="2025-11-01",model="gpt-4.1-mini",kind="chat",usd="0.00001")
     def reason(**override):
         group,=[g for g in json.loads(execute(preview_sql([{**invoice,**override}])))["pending_groups"]
