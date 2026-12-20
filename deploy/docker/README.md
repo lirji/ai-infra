@@ -141,6 +141,6 @@ python3 scripts/soak.py --docker --control-ha
 
 ### 逐秒可用性记录
 
-运行 `( . scripts/env.sh && python3 scripts/availability.py )` 开始独立 24 小时采样。用团队账号只读检查项目 2 的策略心跳，同时读取 Docker 推理入口就绪数。仅保存采样时间、状态和耗时，拒绝重定向。若授权失效自动退出，已有 .local/availability.jsonl 需先归档。执行 `python3 scripts/availability_report.py` 查看摘要，追加 --watch 每分钟原子更新 .local/availability.report.json，直至窗口结束。返回 2 表示未完成，1 表示完整窗口有异常，0 表示通过。
+运行 `( . scripts/env.sh && python3 scripts/availability.py )` 开始独立 24 小时采样。按[本机登录方式](../../docs/RUNBOOK.md#双工作区只读诊断)只读检查项目 2 的策略心跳，同时读取 Docker 推理入口就绪数。统一登录使用已有应急 admin，其他模式使用 team。认证拒绝或限流时停止，禁止换号重试。仅保存采样时间、状态和耗时，拒绝重定向。若授权失效自动退出，已有 .local/availability.jsonl 需先归档。执行 `python3 scripts/availability_report.py` 查看摘要，追加 --watch 每分钟原子更新 .local/availability.report.json，直至窗口结束。返回 2 表示未完成，1 表示完整窗口有异常，0 表示通过。
 
 单节点、策略未同步与 HTTP 错误分别记录，采样间隔超过 1.5 秒视为缺口。异常到下一次成功的时间是恢复估计，缺口两侧不连接推断。逐秒检查无法证明亚秒故障不存在，也不包含真实推理。30 秒资源长测及其原始异常仍独立保留。

@@ -4,6 +4,12 @@
 
 For a single simulated chat request, use the [standalone sandbox](../README.md#quick-start). Follow this guide when you need the console, persistent usage records or workers.
 
+## Check both local workspaces
+
+Run `scripts/nexus doctor` or `scripts/nexus doctor --json` when both the native and Docker stacks are configured. Exit code 1 indicates failed or missing checks. The command compares gateway readiness, policy acknowledgements, active workers, monitoring and the sole billing owner. It reads Vault status when enabled. It never unseals Vault, changes billing or calls a model. The project 2 pulse uses the existing emergency admin after checking the local Casdoor settings, or team in other modes. It uses fixed loopback addresses and rejects redirects.
+
+The `large_log_bytes` warning lists local logs of at least 256 MiB with a PID file. On the next service start, `scripts/process.py` moves large logs to unique sibling archives. Archives retain the original bytes and still occupy disk space.
+
 ## Start a test workspace
 
 Use a fresh checkout on a host with **no existing NexusAI data volumes or running stack**. Separate checkouts still share the Compose project name and fixed ports. Run commands from the repository root.
