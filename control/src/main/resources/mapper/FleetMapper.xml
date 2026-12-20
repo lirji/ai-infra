@@ -35,21 +35,32 @@
     )
     insert into reservation(id,project,budget,held_usd,owner_key)
     select #{id}::uuid,#{p},#{budget},price.held,#{owner}::uuid from fleet f cross join price
-    left join openai_daily day on day.project=f.project
     cross join lateral (
       select count(*) calls,coalesce(sum(coalesce(used,budget)),0) tokens,
       count(*) filter(where not closed and started>statement_timestamp()-interval '40 seconds') running
-      from reservation where project=f.project and started>statement_timestamp()-interval '60 seconds'
+      from reservation where f.strict and project=f.project and started>statement_timestamp()-interval '60 seconds'
     ) r where f.project=#{p} and generation=#{generation}
     and (#{owner}::uuid is null or exists(
-      select 1 from api_key k left join key_day m on m.project=k.project and m.owner_key=k.id
+      select 1 from api_key k
       where k.project=f.project and k.id=#{owner}::uuid and not k.revoked and k.expires>statement_timestamp()
-        and (price.held is null or k.cap_usd=0 or coalesce(m.spent+m.pending,0)+price.held &lt;= k.cap_usd)))
+        and case when price.held is null or k.cap_usd=0 then true else
+          coalesce((select sum(amount) from (
+            select coalesce(u.estimated_usd,b.held_usd) amount
+            from reservation b left join usage_estimate u on u.project=b.project and u.id=b.id
+            where b.project=k.project and b.started>=date_trunc('day',statement_timestamp(),'UTC')
+              and (b.owner_key=k.id or (b.owner_key is null and u.key_id=k.id))
+              and (b.held_usd is not null or u.provider='openai')
+            union all
+            select u.estimated_usd from usage_estimate u
+            where u.project=k.project and u.key_id=k.id and u.provider='openai'
+              and u.created>=date_trunc('day',statement_timestamp(),'UTC')
+              and not exists(select from reservation b where b.project=u.project and b.id=u.id)
+          ) charges),0)+price.held &lt;= k.cap_usd end))
     and not exists(select from reservation_cancel where id=#{id}::uuid)
     and (f.strict or price.held is not null)
     and (not f.strict or (r.calls &lt; f.rpm and r.tokens+#{budget} &lt;= f.tpm and r.running &lt; f.parallel))
-    and (price.held is null or f.daily_usd=0 or
-         coalesce(day.settled_usd+day.pending_usd,0)+price.held &lt;= f.daily_usd)
+    and case when price.held is null or f.daily_usd=0 then true else
+         coalesce((select settled_usd+pending_usd from openai_daily where project=f.project),0)+price.held &lt;= f.daily_usd end
     on conflict do nothing
   </insert>
   <!-- 与预留共用项目锁。先写取消凭据，即使迟到的预留尚未进入事务也不会再次授权。 -->

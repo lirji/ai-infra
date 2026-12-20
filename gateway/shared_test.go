@@ -80,6 +80,14 @@ func TestSharedCoordinators(t *testing.T) {
 			t.Fatal("幂等失败")
 		}
 	}
+	if err := right.scoped("GET", "", Key{ID: "test", Project: 1}, func(v *jobs) error {
+		if len(v.all) != 0 || len(v.summaries) != 1 || v.summaries[0].Total != 1 {
+			return errors.New("列表读取了密文或缺少进度")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var data []byte
 	if e := left.pool.QueryRow(context.Background(), "select payload from batch_cipher where id=$1", id).Scan(&data); e != nil || strings.Contains(string(data), "private-data") {
 		t.Fatal("加密失败", e)

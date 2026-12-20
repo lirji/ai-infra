@@ -73,15 +73,16 @@ type batch struct {
 }
 type jobs struct {
 	sync.Mutex
-	db           *bolt.DB
-	pool         *pgxpool.Pool
-	tx           pgx.Tx
-	ctx          context.Context
-	box          cipher.AEAD
-	all          map[string]batch
-	lastProject  int
-	projectCount int
-	reindex      bool
+	db                       *bolt.DB
+	pool                     *pgxpool.Pool
+	tx                       pgx.Tx
+	ctx                      context.Context
+	box                      cipher.AEAD
+	all                      map[string]batch
+	lastProject              int
+	projectCount, ownerCount int
+	summaries                []batchSummary
+	reindex                  bool
 }
 
 var jobBucket = []byte("inference-v1")
@@ -314,7 +315,7 @@ func (q *jobs) apply(r *http.Request, id string, in batchInput, k Key, route Rou
 					count++
 				}
 			}
-			if (q.tx == nil && (len(q.all) >= 128 || count >= 16)) || (q.tx != nil && (q.projectCount >= 512 || count >= 64)) {
+			if (q.tx == nil && (len(q.all) >= 128 || count >= 16)) || (q.tx != nil && (q.projectCount >= 512 || q.ownerCount >= 64)) {
 				return 429, "batch_limit", nil
 			}
 			j = batch{Owner: ticketOwner{k.ID, k.Project, route.Revision, route.Provider}, Hash: hash, Input: in, Created: time.Now().Unix()}
@@ -356,7 +357,7 @@ type batchSummary struct {
 
 // 列表只返回当前密钥的进度，不加载提示词和结果正文到响应。
 func (q *jobs) list(k Key) any {
-	rows := []batchSummary{}
+	rows := append([]batchSummary{}, q.summaries...)
 	for id, b := range q.all {
 		if b.Owner.Project != k.Project || b.Owner.Key != k.ID {
 			continue

@@ -36,6 +36,7 @@ def verify(base,private):
             try:
                 check.wait(lambda:execute("select count(*) from pg_stat_activity where wait_event_type='Lock' and query like '%decision_log%'")=="1")
                 admin("/governance/flow",status=429)
+                admin("/ops/billing",2,status=429)
                 assert "policy" in admin("/pulse") and "settings" in admin("/fleet",2)
             finally:
                 lock.stdin.write("rollback;\n")
@@ -45,6 +46,25 @@ def verify(base,private):
     metrics=check.call(base+"/actuator/prometheus",raw=True).read()
     assert b"nexus_admin_read_rejected_total" in metrics and b"nexus_mapper_slow_seconds_count" in metrics and b"GovernanceMapper.flow" in metrics
     print("PASS project overload, heartbeat, slow mapper, recovery")
+    # 两个项目同时争抢各自分钟配额，单项目热点不能消耗另一个项目的额度。
+    import uuid,threading
+    execute("update fleet set rpm=4,strict=true,parallel=4 where project in (1,2)")
+    generations={p:int(execute(f"select generation from fleet where project={p}")) for p in (1,2)}
+    barrier=threading.Barrier(16)
+    def reserve(p):
+        event=dict(project=p,generation=generations[p],id=str(uuid.uuid4()),budget=16,revision=1,output=1)
+        barrier.wait(timeout=10)
+        url=base+"/internal/v1/reserve"
+        try:
+            check.call(url,event,budget.HEADERS)
+            return p
+        except AssertionError as failure:
+            if failure.args[0]!=(url,429,200):raise
+            return 0
+    with ThreadPoolExecutor(16) as workers:
+        results=list(workers.map(reserve,[1,2]*8))
+    assert results.count(1)==results.count(2)==4 and results.count(0)==8,results
+    print("PASS 16 concurrent reservations, 4 grants per project, 8 rejected")
     # 不经应用写入时也应失效，回滚不应改变版本。
     epoch="select token from snapshot_epoch where scope='ROUTE'"
     before=execute(epoch)

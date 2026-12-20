@@ -16,7 +16,7 @@ func ownerHash(id string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte
 func (q *jobs) persist(id string, j batch, data []byte) error {
 	var next, lease *int64
 	var node *string
-	var waiting, failures, unknown int
+	var waiting, failures, unknown, successful, active int
 	work := 0
 	for i, v := range j.Items {
 		switch v.State {
@@ -28,8 +28,11 @@ func (q *jobs) persist(id string, j batch, data []byte) error {
 				next = &v.Next
 			}
 		case running, leased:
+			active++
 			node = &v.Worker
 			lease = &v.Until
+		case succeeded:
+			successful++
 		case jobFailed:
 			failures++
 		case uncertain:
@@ -44,12 +47,13 @@ func (q *jobs) persist(id string, j batch, data []byte) error {
 			return e
 		}
 	}
-	_, e := q.tx.Exec(q.ctx, `insert into batch_cipher(id,payload,project,owner_hash,birth,expires,priority,eligible,worker,lease_end,waiting,failed,uncertain,work_units)
- values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+	_, e := q.tx.Exec(q.ctx, `insert into batch_cipher(id,payload,project,owner_hash,birth,expires,priority,eligible,worker,lease_end,waiting,failed,uncertain,work_units,item_count,succeeded_count,finished_count,summary_token)
+ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,gen_random_uuid())
  on conflict(id) do update set payload=excluded.payload,project=excluded.project,owner_hash=excluded.owner_hash,
  birth=excluded.birth,expires=excluded.expires,priority=excluded.priority,eligible=excluded.eligible,worker=excluded.worker,
- lease_end=excluded.lease_end,waiting=excluded.waiting,failed=excluded.failed,uncertain=excluded.uncertain,work_units=excluded.work_units`,
-		id, data, j.Owner.Project, ownerHash(j.Owner.Key), j.Created, max(j.RetainUntil, j.Created+int64(lifetime/time.Second)), j.Input.Priority, next, node, lease, waiting, failures, unknown, work)
+ lease_end=excluded.lease_end,waiting=excluded.waiting,failed=excluded.failed,uncertain=excluded.uncertain,work_units=excluded.work_units,
+ item_count=excluded.item_count,succeeded_count=excluded.succeeded_count,finished_count=excluded.finished_count,summary_token=excluded.summary_token`,
+		id, data, j.Owner.Project, ownerHash(j.Owner.Key), j.Created, max(j.RetainUntil, j.Created+int64(lifetime/time.Second)), j.Input.Priority, next, node, lease, waiting, failures, unknown, work, len(j.Items), successful, len(j.Items)-waiting-active)
 	if e == nil && failures+unknown > 0 {
 		for i, t := range j.Items {
 			if t.State != jobFailed && t.State != uncertain {
@@ -75,15 +79,35 @@ func (q *jobs) load(query string, args ...any) error {
 		if e = rows.Scan(&id, &data); e != nil {
 			return e
 		}
-		raw, e := q.box.Open(nil, nil, data, []byte(id))
-		if e != nil {
+		if e = q.decodeBatch(id, data); e != nil {
 			return e
 		}
-		var b batch
-		if e = json.Unmarshal(raw, &b); e != nil {
-			return e
+	}
+	return rows.Err()
+}
+
+// 进度索引与旧版密文来自同一快照，避免两次查询间发生重复或遗漏。
+func (q *jobs) loadSummaries(k Key, now int64) error {
+	rows, err := q.tx.Query(q.ctx, `select id,birth,coalesce(item_count,0),coalesce(finished_count,0),
+ coalesce(succeeded_count,0),uncertain,case when item_count is null then payload end
+ from batch_cipher where project=$1 and owner_hash=$2 and expires>$3`, k.Project, ownerHash(k.ID), now)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m batchSummary
+		var data []byte
+		if err = rows.Scan(&m.ID, &m.Created, &m.Total, &m.Finished, &m.Succeeded, &m.Unknown, &data); err != nil {
+			return err
 		}
-		q.all[id] = b
+		if data == nil {
+			q.summaries = append(q.summaries, m)
+			continue
+		}
+		if err = q.decodeBatch(m.ID, data); err != nil {
+			return err
+		}
 	}
 	return rows.Err()
 }
@@ -131,13 +155,16 @@ func (q *jobs) scoped(op, id string, k Key, fn func(*jobs) error) error {
 			if _, e = tx.Exec(ctx, "select pg_advisory_xact_lock(7602,$1)", k.Project); e != nil {
 				return e
 			}
-			if e = tx.QueryRow(ctx, "select count(*) from batch_cipher where project=$1 and expires>$2", k.Project, now).Scan(&v.projectCount); e != nil {
+			// 到期但仍有执行中或待过期条目的批次会延长保留时间，也要计入容量。
+			if e = tx.QueryRow(ctx, `select count(*),count(*) filter(where owner_hash=$3)
+             from batch_cipher where project=$1 and (expires>$2 or worker is not null or waiting>0)`,
+				k.Project, now, ownerHash(k.ID)).Scan(&v.projectCount, &v.ownerCount); e != nil {
 				return e
 			}
-			e = v.load("select id,payload from batch_cipher where project=$1 and owner_hash=$2 order by id for update", k.Project, ownerHash(k.ID))
+			e = v.load("select id,payload from batch_cipher where id=$1 for update", id)
 		case "GET":
 			if id == "" {
-				e = v.load("select id,payload from batch_cipher where project=$1 and owner_hash=$2 and expires>$3", k.Project, ownerHash(k.ID), now)
+				e = v.loadSummaries(k, now)
 			} else {
 				e = v.load("select id,payload from batch_cipher where id=$1 and expires>$2", id, now)
 			}
@@ -226,4 +253,17 @@ func (q *jobs) replay(w http.ResponseWriter, r *http.Request, id string, k Key, 
 		return
 	}
 	writeJSON(w, status, data)
+}
+
+func (q *jobs) decodeBatch(id string, data []byte) error {
+	raw, e := q.box.Open(nil, nil, data, []byte(id))
+	if e != nil {
+		return e
+	}
+	var b batch
+	if e = json.Unmarshal(raw, &b); e != nil {
+		return e
+	}
+	q.all[id] = b
+	return nil
 }

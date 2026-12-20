@@ -18,7 +18,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class Admission extends OncePerRequestFilter {
     private static final Pattern PROJECT=Pattern.compile("^/admin/v1/projects/0*([0-9]{1,10})(?:/|$)");
-    private final Semaphore reads,pulses=new Semaphore(1,true);
+    private final Semaphore reads,reports,pulses=new Semaphore(1,true);
     private final int perProject;
     private final ConcurrentHashMap<String,Lane> lanes=new ConcurrentHashMap<>();
     private final Counter rejected;
@@ -35,6 +35,8 @@ public class Admission extends OncePerRequestFilter {
     public Admission(HikariDataSource pool,MeterRegistry meters){
         int budget=Math.max(1,Math.min(6,pool.getMaximumPoolSize()-2));
         reads=new Semaphore(budget,true);
+        reports=new Semaphore(Math.max(1,budget/2),true);
+        meters.gauge("nexus.admin.report.available",reports,Semaphore::availablePermits);
         perProject=Math.max(1,(budget+1)/2);
         rejected=meters.counter("nexus.admin.read.rejected");
         wait=meters.timer("nexus.admin.read.wait");
@@ -56,13 +58,17 @@ public class Admission extends OncePerRequestFilter {
             return current;
         });
         Semaphore global=pulse?pulses:reads;
-        boolean local=false,accepted=false;
+        boolean heavy=path.contains("/ops/billing")||path.endsWith("/governance/flow")||path.endsWith("/ops/quality");
+        boolean local=false,accepted=false,report=false;
         long start=System.nanoTime();
         try{
             // 两级排队合用原有 500ms 预算，避免多层串联放大等待时间。
             try{
-                if(lane!=null)local=lane.slots.tryAcquire(500,TimeUnit.MILLISECONDS);
-                if(lane==null || local)
+                // 重查询等待时不占用普通名额，所有层共用一次截止时间。
+                if(heavy)report=reports.tryAcquire(500,TimeUnit.MILLISECONDS);
+                if((!heavy||report)&&lane!=null)local=lane.slots.tryAcquire(
+                    Math.max(0,TimeUnit.MILLISECONDS.toNanos(500)-(System.nanoTime()-start)),TimeUnit.NANOSECONDS);
+                if((!heavy||report)&&(lane==null || local))
                     accepted=global.tryAcquire(Math.max(0,TimeUnit.MILLISECONDS.toNanos(500)-(System.nanoTime()-start)),TimeUnit.NANOSECONDS);
             }catch(InterruptedException ex){Thread.currentThread().interrupt();}
             wait.record(System.nanoTime()-start,TimeUnit.NANOSECONDS);
@@ -76,6 +82,7 @@ public class Admission extends OncePerRequestFilter {
         }finally{
             if(accepted)global.release();
             if(local)lane.slots.release();
+            if(report)reports.release();
             if(lane!=null)lanes.compute(project,(id,current)->--current.users==0?null:current);
         }
     }
