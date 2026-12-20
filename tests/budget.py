@@ -113,7 +113,7 @@ def verify(BASE):
     print("8 contenders, one grant; cached settlement, replay, unknown and isolation OK")
 
 
-def run(experiment=None,extra=None,private=None):
+def run(experiment=None,extra=None,private=None,*,control_jar="control/target/control-1.0-SNAPSHOT.jar"):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         PORT=sock.getsockname()[1]
@@ -134,7 +134,7 @@ def run(experiment=None,extra=None,private=None):
     # JVM 会延迟加载依赖，长压测不能引用下一次打包将覆盖的文件。
     snapshot=tempfile.TemporaryDirectory()
     try:
-        jar=shutil.copyfile("control/target/control-1.0-SNAPSHOT.jar",snapshot.name+"/control.jar")
+        jar=shutil.copyfile(control_jar,snapshot.name+"/control.jar")
         with open(".local/"+(experiment.__name__ if experiment else "budget")+".log","w") as log:
             service = subprocess.Popen(["java","-Xmx192m","-jar",jar,
                 f"--server.port={PORT}",f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:{port}/{db}"],

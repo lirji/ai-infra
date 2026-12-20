@@ -1,6 +1,6 @@
-# Ai-Infra 接入 auth-platform 详细设计与实施计划 V3
+# Ai-Infra 接入 auth-platform 详细设计与实施计划 V4
 
-2026-12-16 · 实施基线 · Ai-Infra 272eac2 / auth-platform 3b1151b
+2026-12-20 · 实施基线 · Ai-Infra c72636b / auth-platform 3b1151b
 
 ## 建议与边界
 
@@ -153,11 +153,11 @@ scripts/verify-auth-platform --scope
 
 ## 中央试点的前置代码改动
 
-第 1 项已在 auth-platform 3b1151b 实现。第 2 项已通过临时目录和授权图验证。第 3–5 项为后续线上请求接入计划，当前控制面仍按本地项目授权。
+第 1 项已在 auth-platform 3b1151b 实现。第 2 项已通过临时目录和授权图验证。第 3–4 项的 MONITOR 对照已接入隔离控制面。第 5 项的强制切换仍未启用，当前控制面按本地项目授权。
 
 1. 在 auth-platform-protocol 的 ScopeDtos 增加 AI_INFRA_PROJECT_RESOURCE_TYPE，值为 ai_infra_project。ScopeResourceBindings.supports 显式登记，allows 只接受 SPECIFIED_RESOURCES，validFacts 拒绝门店、仓库或部门归属字段。ScopeResourceBindingsTest 遍历 Kind 验证全租户和未知类型均拒绝。同步验证服务端 Owner 白名单、目录发布、授权图投影和 SDK 序列化。
 2. 固定 app 为 ai-infra、环境为目标分区，中央 tenant UUID 由服务配置选择。资源键为本地租户代码、冒号和项目数字 ID，例如 lab:3。项目租户从 project 表取值。应用、环境和中央租户参与分区。同名不同租户不可互通。资源删除后禁止旧键重用。
-3. 在 Control 增加请求级判定组件，构造 CentralAccessDtos.Check(tenantId, expectedMembershipGeneration, requestId, capability, resourceType)，通过 CentralAccessClient.requireScope 调用。主体用验证后的成员代际，requestId 每次独立生成。仅接受 SDK 验证后的当前版本和有效范围。不同授权之间取并集，同条授权的条件取交集，再与本地项目集合取交集。未知条件、缺漏字段和过期决定均拒绝。
+3. 在 Control 增加请求级判定组件，构造 CentralAccessDtos.Check(tenantId, expectedMembershipGeneration, requestId, capability, resourceType)，对照使用 CentralAccessClient.scopePlan 区分明确拒绝和调用失败，强制阶段使用 requireScope。主体用验证后的成员代际，requestId 每次独立生成。仅接受 SDK 验证后的当前版本和有效范围。不同授权之间取并集，同条授权的条件取交集，再与本地项目集合取交集。未知条件、缺漏字段和过期决定均拒绝。
 4. MONITOR 首批覆盖 InsightsApi 的 GET /admin/v1/projects/{p}/overview、OpsApi 的 GET /admin/v1/projects/{p}/ops/live。本人入口同步覆盖 GET /admin/v1/tenancy 和会话 bootstrap。Workspace 的 pulse 与项目详情仍单独要求 WORKSPACE。原先隐含 MONITOR 的角色若两边动作不一致，先消除差异再切换。
 5. 每个租户和动作按 local → shadow → 双重校验 → 中央授权 切换，版本变更需记录操作者、旧值、新值、目录版本与时间。验证条件包括同一成员在项目 A 允许而 B 拒绝、跨租户同号项目拒绝、项目新增默认拒绝、全量拒绝时列表为空、撤权后旧会话下次读取即失败。灰度中任何未解释的权限扩大都停止推进。
 
@@ -171,8 +171,44 @@ scripts/verify-auth-platform --scope
 ### P2 与 P3 首轮隔离对照记录
 
 - 固定 auth-platform 3b1151b。SDK 与服务端来自同一次干净构建。旧服务包可能仍嵌入不支持 ai_infra_project 的协议，启动时会拒绝 Owner 配置。遇到此情况检查构建来源，禁止放宽资源白名单。
-- scripts/verify-auth-platform 不带参数验证会话复核和浏览器闭环。加 --scope 后另起一次性内存 SpiceDB，加载平台 P3 schema，用 tests/ProjectScopeProbe.java 在专用库发布 ai-infra.project.monitor，创建只读角色与单项目授权，等待目录和策略投影就绪。仅测试进程使用平台治理运行时，Control 不直连授权图或治理库。
+- scripts/verify-auth-platform 不带参数验证会话复核和浏览器闭环。加 --scope 后另起一次性内存 SpiceDB，加载平台 P3 schema，用 tests/ProjectScopeProbe.java 在专用库发布 ai-infra.project.monitor，创建只读角色与单项目授权，等待目录和策略投影就绪。仅测试进程使用平台治理运行时，Control 通过 SDK 访问服务，不直连授权图或治理库。
 - 两个 Control 进程共用独立 PostgreSQL。旧会话可跨节点读取，新写入使用新版本，旧节点缺少版本返回 503，另一节点仍可使用该会话。改变密文后拒绝访问。中央停用后原 Bearer 和会话均返回 401。断开治理服务后均返回 503，本地管理员仍可用。清除父会话后凭据记录为零。
 - 真实 SDK 的 requireScope 返回唯一指定项目，checkResource 对该项目允许，对异租户同号和未指定编号拒绝。中央撤权并完成投影后原令牌判定拒绝。本地 overview 仍允许，证明对照没有改写本地角色。中央成员停用与单个项目撤权是两种独立操作。
 - 验收中一次临时数据库准备失败，增加数据库可查询检查。部署前仍需进行备份恢复、并发撤销、长时间稳定性和容量验证。中央故障时需要认证的企业退出请求也可能失败，可由本地管理员撤销会话。P0 回调检查仍阻止共享切换。
-- 下一步将固定版本 SDK 接到 Control 的 MONITOR 只读请求，按租户和动作默认关闭对照。记录双方决定、超时、策略版本和耗时，按项目详情、列表和汇总分别验收。至少观察 24 小时并解释全部差异，未通过前保持本地判定。
+
+## P3 控制面逐请求对照
+
+普通构建保留本地授权。隔离试点通过 ServiceLoader 加载 MonitorScope 实现。先按上面的手册从指定提交干净构建平台及本仓库。运行 scripts/verify-auth-platform --scope 会在临时目录生成试点包、准备授权并核对差异。独立构建可运行以下命令，目标文件须不存在。
+
+```bash
+scripts/build-monitor-pilot .local/monitor-pilot.jar
+```
+
+脚本检查平台 HEAD 和 SDK、协议目录的受跟踪变更，复用该工作区的构建产物，不能验证外来 jar 来源。使用可信检出，勿复用其他提交的 target。额外打包协议、SDK 类及适配器，不携带治理服务或自动配置清单。普通控制面包无提供方。除 P1 环境和 P2 密钥外，试点包还需设置 NEXUS_AUTH_MONITOR_SHADOW 为单个本地租户代码，如 lab。缺少提供方、非隔离模式、未开启复核或租户代码非法时拒绝启动。撤掉变量并重启全部节点即可停用对照，保留中央会话复核。
+
+| 路由（前缀 /admin/v1） | 本地数据与对照单位 |
+|---|---|
+| POST /session?bootstrap=true | 在首次登录检查前比较指定租户下所有可监控项目 |
+| GET /tenancy | 每次列表请求取一次范围，对比完整项目集合，包含中央独有的项目 |
+| GET /projects/{p}/overview | 从项目归属查询取得租户，在返回概览或 403 前比较单个项目 |
+| GET /projects/{p}/ops/live | 与概览使用相同授权入口，覆盖高频轮询 |
+
+只处理通过中央复核的会话和已验证的企业 Bearer。普通本地身份、其他租户详情、无有效项目归属的详情跳过。列表仅比较目标租户。项目工作区、心跳、费用及密钥操作保留原权限。服务端取成员代际，生成独立请求编号，SDK 校验计划有效期与版本，适配器再核对主体、成员和调用服务，仅接受指定项目。对照不会改变返回列表、HTTP 状态或本地角色。
+
+每个节点最多同时发起两次范围查询，连接期限 300 毫秒，请求期限 1500 毫秒。同步执行会增加响应时间，单独测量该段耗时。无排队、重试和跨请求缓存。身份复核失败仍按 P2 拒绝。范围查询失败只记录 unavailable，并发已满记录 busy。两者都不计入一致率。
+
+用日志 monitor-shadow 关联请求编号、决定编号、策略及目录代际、本地与中央集合大小、交集大小和耗时。指标 nexus.auth.monitor.shadow 的标签只有 route 和 result。match 表示集合完全相同，local_only 表示仅本地多出项目，central_only 表示仅中央多出项目，mixed 表示双方各有独有项目。排查时先按入口和决定编号核对成员代际、项目映射、授权生效区间和投影版本，保留本地授权。
+
+下一阶段在隔离环境连续观察至少 24 小时，统计各入口一致率、两种服务故障占比和额外延迟。排除演练窗口后，未解释的差异应为零。任何权限扩大、故障或延迟超出约定预算均暂停推进。共享切换还需 P0 回调验收通过。
+
+### 2026-12-20 隔离验收
+
+| 条件 | 已核对的控制面行为 |
+|---|---|
+| 目录尚未发布 | 对照记录 unavailable，本地已授权概览正常返回 |
+| 中央和本地均允许 | 四个入口记录 match，登录和列表均使用实际项目 |
+| 临时推迟本地授权，保留中央授权 | 四个入口均记录 central_only，列表为空，其余三个入口返回 403 |
+| 恢复本地授权后撤销中央项目授权 | 记录 local_only，旧会话仍可读取本地已授权概览，列表内容与撤权前相同 |
+| 中央停用成员或治理服务中断 | 会话和 Bearer 分别按 401、503 拒绝，本地管理员可独立登录 |
+
+scripts/test-monitor-shadow 额外使用阻塞客户端验证双并发上限、无等待跳过、异常恢复、租户过滤及双方各有差异的场景。此项加入通用 CI。真实 SDK 联调由独立验收脚本完成。短时回归不能作为持续观察的结果。

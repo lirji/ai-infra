@@ -57,6 +57,7 @@ trap cleanup EXIT
 if [[ "${1:-}" == --scope ]]; then
   # 使用独立内存图。数据库、服务与 SDK 必须来自同一受信任检出。
   mkdir "$root/runner"
+  scripts/build-monitor-pilot "$root/runner/control.jar"
   (cd "$root/runner" && jar xf "$AUTH_PLATFORM_SOURCE"/auth-platform-server/target/auth-platform-server-*.jar BOOT-INF/lib)
   cp "$AUTH_PLATFORM_SOURCE"/auth-platform-sdk/target/auth-platform-sdk-*.jar "$root/runner/sdk.jar"
   javac -proc:none -cp "$root/runner/sdk.jar:$root/runner/BOOT-INF/lib/*" -d "$root/runner" tests/ProjectScopeProbe.java

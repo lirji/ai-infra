@@ -1,5 +1,7 @@
 # Ai-Infra 进度
 
+2026-12-20｜[MONITOR 逐请求对照](docs/AUTH_PLATFORM.md)。从 c72636b 建立 feat/monitor-shadow，6c0f4b0 接入固定版本平台 3b1151b 的 SDK。隔离脚本覆盖登录首屏、列表、概览和实时监控，允许一致、仅中央允许、仅本地允许及未发布目录四类场景通过。scripts/ci、scripts/test-monitor-shadow 和 scripts/verify-auth-platform --scope 通过。临时容器和网络已清理。对照默认关闭，授权以本地为准。下一阶段需连续观察至少 24 小时，P0 回调验收仍阻止共享切换，未部署生产。
+
 2026-12-16｜[中央会话复核与项目对照](docs/AUTH_PLATFORM.md)。基线 272eac2，feat/auth-platform-scope，310b583 增加 V34 和可选会话复核。auth-platform 的 feat/ai-infra-scope 已合入 main 3b1151b。平台治理、真实投影、公共 API、scripts/ci 和 scripts/verify-auth-platform --scope 通过。双节点轮换、中央停用、断网拒绝、跨租户隔离和单项目撤权通过。对照仅在隔离脚本执行，项目权限仍由本地控制。下一步接入 MONITOR 请求对照和长稳观察。P0 回调负例仍未通过，未切共享或生产。
 
 2026-12-16｜[auth-platform 接入](docs/AUTH_PLATFORM.md)。从 9bcb9f0 开始，分支 feat/auth-platform-pilot。平台 ebda21e。隔离试点使用 .local/auth-pilot、nexus-auth-pilot 网络、独立 PostgreSQL 和 Casdoor。511621e 详细设计，04c0958 试点身份适配。scripts/ci、独立 auth-platform 验收脚本、Keycloak 回归通过。临时服务和网络已清理。试点默认关闭，保留原持续负载。Casdoor v4.11.0 兑换回调负例失败，治理曾间歇 503，禁止共享切换。后续先复验修复版本和稳定性，P2 需新增 ai_infra_project 资源协议及令牌保管。

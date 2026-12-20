@@ -37,7 +37,7 @@ public final class ProjectScopeProbe {
         return "ALLOW".equals(client.checkResource(user,check(tenant),facts).decision());
     }
 
-    public static void main(String[] args){
+    public static void main(String[] args) throws java.io.IOException {
         String tenant=System.getenv("PILOT_TENANT"), subject=System.getenv("PILOT_OWNER");
         String user=System.getenv("PILOT_USER"), key="lab:"+Integer.parseInt(args[1]);
         String issuer="http://localhost:18090";
@@ -71,6 +71,9 @@ public final class ProjectScopeProbe {
                     || !allowed(sdk,user,tenant,key) || allowed(sdk,user,tenant,"other:"+args[1])
                     || allowed(sdk,user,tenant,"lab:"+(Integer.parseInt(args[1])+1)))
                 throw new AssertionError("中央项目集合不匹配");
+            // 父进程在授权有效期内发起真实控制面请求，完成后才撤权。
+            java.nio.file.Files.createFile(java.nio.file.Path.of(args[2]));
+            if(System.in.read()!=1)throw new AssertionError("控制面对照未完成");
             runtime.access().revoke(login,p,id(),grant.id(),1);
             project(runtime,graph,p);
             if(allowed(sdk,user,tenant,key))throw new AssertionError("撤权后旧令牌仍有项目权限");
