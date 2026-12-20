@@ -3,25 +3,11 @@ receivers:
     protocols:
       http:
         endpoint: 127.0.0.1:19330
-  udplog:
-    listen_address: 127.0.0.1:19331
-    operators:
-      - type: regex_parser
-        regex: '^.*nexus: (?P<entry>trace_id=[0-9a-f]{32} request_id=[0-9a-f-]{36} status=[0-9]{3} seconds=[0-9.]+)$'
-        on_error: drop
-      - type: move
-        from: attributes.entry
-        to: body
 processors:
   memory_limiter:
     check_interval: 1s
     limit_mib: 200
     spike_limit_mib: 40
-  resource:
-    attributes:
-      - key: service.name
-        value: nexus-gateway
-        action: upsert
   batch:
     timeout: 1s
     send_batch_size: 128
@@ -44,17 +30,9 @@ exporters:
     endpoint: http://127.0.0.1:4318
     sending_queue: {queue_size: 128}
     retry_on_failure: {max_elapsed_time: 30s}
-  otlphttp/loki:
-    endpoint: http://127.0.0.1:19310/otlp
-    sending_queue: {queue_size: 128}
-    retry_on_failure: {max_elapsed_time: 30s}
 service:
   pipelines:
     traces:
       receivers: [otlp]
       processors: [memory_limiter, transform, filter, batch]
       exporters: [otlphttp/tempo, otlphttp/jaeger]
-    logs:
-      receivers: [udplog]
-      processors: [memory_limiter, resource, batch]
-      exporters: [otlphttp/loki]

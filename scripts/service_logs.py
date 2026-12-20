@@ -25,6 +25,17 @@ def large_logs(directory):
     return result
 
 
+def discard_log(path):
+    """服务已结束后仅删除当前用户独占的普通日志，链接与其他类型保留并报错。"""
+    try:
+        info=path.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.getuid():
+        raise ValueError("拒绝移除非独占服务日志")
+    path.unlink()
+
+
 def open_log(path):
     """原进程退出后重置日志。先核对已打开的文件，防止误清链接指向的其他数据。"""
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_APPEND|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)

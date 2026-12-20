@@ -4,7 +4,7 @@ x-app: &app
   restart: unless-stopped
   security_opt: ["no-new-privileges:true"]
   logging:
-    options: {max-size: 10m, max-file: "3"}
+    driver: "none"
 x-java: &java
   <<: *app
   image: nexus-local/java:current
@@ -40,6 +40,7 @@ x-worker: &worker
 services:
   # 各进程共享同一网络空间，只向本机公开控制台、推理入口和监控。
   pod:
+    logging: {driver: "none"}
     image: nginx:1.27-alpine
     entrypoint: ["sleep","2147483647"]
     restart: unless-stopped

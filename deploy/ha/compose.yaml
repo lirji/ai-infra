@@ -12,15 +12,18 @@ x-postgres: &postgres
   volumes: ["${DRILL_DIR:?}/patroni.yml:/etc/patroni.yml:ro"]
 services:
   proxy:
+    logging: {driver: "none"}
     image: nexus-local/state-proxy:16
     volumes: ["${DRILL_DIR:?}/proxy.cfg:/etc/nexus.cfg:ro"]
     mem_limit: 64m
   etcd:
+    logging: {driver: "none"}
     image: registry.k8s.io/etcd:3.6.8-0
     entrypoint: ["/usr/local/bin/etcd"]
     command: ["--data-dir=/tmp/etcd","--listen-client-urls=http://0.0.0.0:2379","--advertise-client-urls=http://etcd:2379"]
     mem_limit: 192m
   pg1:
+    logging: {driver: "none"}
     <<: *postgres
     environment:
       <<: *common
@@ -28,6 +31,7 @@ services:
       PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg1:5432
       PATRONI_RESTAPI_CONNECT_ADDRESS: pg1:8008
   pg2:
+    logging: {driver: "none"}
     <<: *postgres
     environment:
       <<: *common

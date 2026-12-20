@@ -79,7 +79,7 @@ services={}
 def service(name,image,limit,mount,**params):
     services[name]=dict(image=image,network_mode="service:pod",restart="unless-stopped",
         security_opt=["no-new-privileges:true"],mem_limit=limit,volumes=[name+":"+mount],
-        logging={"options":{"max-size":"5m","max-file":"2"}},**params)
+        logging={"driver":"none"},**params)
 peers=",".join(f"n{i}=http://127.0.0.1:{19640+i}" for i in range(1,4))
 for n in [1,2,3]:
     client=f"http://127.0.0.1:{19630+n}"

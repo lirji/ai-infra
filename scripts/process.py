@@ -1,6 +1,6 @@
 """只管理本工作区启动并记录的本地前台服务。"""
 import urllib.request,shlex
-from service_logs import open_log
+from service_logs import discard_log,open_log
 import os,sys,subprocess,pathlib,time,shutil
 root=pathlib.Path(__file__).resolve().parents[1]
 os.chdir(root)
@@ -67,6 +67,9 @@ for name in targets:
                 time.sleep(.1)
             else:
                 raise RuntimeError(name+" 仍在运行")
+        # 记录已过期或进程确实退出后才清理，PID 复用时不碰无关进程的输出。
+        if subprocess.run(["ps","-p",str(pid)],stdout=subprocess.DEVNULL).returncode==1:
+            discard_log(path.with_suffix(".log"))
         path.unlink()
     if sys.argv[1]=="stop":
         continue

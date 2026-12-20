@@ -31,7 +31,7 @@ def control(workspace="test", credential=password):
         ADMIN_PASSWORD=credential,TEAM_PASSWORD=secrets.token_hex(24),CONTROL_SERVICE_TOKEN=secrets.token_hex(24),
         NEXUS_PROVIDER="openai",NEXUS_WORKSPACE=workspace)
     base=f"http://127.0.0.1:{port}"
-    with open(".local/session-isolated.log","a") as log:
+    with open(os.devnull,"w") as log:
         process=subprocess.Popen(["java","-XX:ActiveProcessorCount=2","-Xmx192m","-jar",
             "control/target/control-1.0-SNAPSHOT.jar",f"--server.port={port}",
             f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:19432/{db}",

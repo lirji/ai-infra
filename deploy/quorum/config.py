@@ -47,7 +47,7 @@ cluster {{
         network_mode="service:pod",user="10001",read_only=True,mem_limit="160m",
         restart="unless-stopped",secrets=[name],volumes=[name+":/tmp"],
         entrypoint=["/usr/local/bin/nats-server","-c","/run/secrets/"+name],
-        logging={"options":{"max-size":"5m","max-file":"2"}},
+        logging={"driver":"none"},
         healthcheck=dict(test=["CMD","wget","-qO-",f"http://127.0.0.1:{19283+i}/healthz?js-enabled-only=true"],
                          interval="5s",retries=12))
 (root/"quorum.json").write_text(json.dumps(config,indent=2))

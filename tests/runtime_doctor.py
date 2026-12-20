@@ -110,6 +110,12 @@ class LogTest(unittest.TestCase):
             os.link(path,root/"linked.log")
             self.assertRaises(ValueError,service_logs.open_log,path)
             self.assertEqual(path.read_bytes(),b"z")
+            self.assertRaises(ValueError,service_logs.discard_log,link)
+            self.assertRaises(ValueError,service_logs.discard_log,path)
+            (root/"linked.log").unlink()
+            service_logs.discard_log(path)
+            service_logs.discard_log(path)
+            self.assertFalse(path.exists())
 
 
 class DiagnosticTest(unittest.TestCase):
@@ -147,7 +153,7 @@ class DiagnosticTest(unittest.TestCase):
              patch.object(Path,"exists",return_value=False) as marker:
             self.assertEqual(doctor.targets(False)["status"],"ok")
             marker.return_value=True
-            self.assertEqual(doctor.targets(False)["missing"],[8888,19283,19310,19320,19340])
+            self.assertEqual(doctor.targets(False)["missing"],[8888,19283,19320,19340])
 
     def test_independent_failures(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(doctor,"OWNER",Path(tmp)/"owner"), \

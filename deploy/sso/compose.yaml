@@ -2,6 +2,7 @@ name: nexus-identity
 # 单机部署共用网络命名空间，服务只经宿主回环发布。数据和密钥独立于验收环境。
 services:
   db:
+    logging: {driver: "none"}
     image: postgres:16
     restart: unless-stopped
     environment:
@@ -21,6 +22,7 @@ services:
       timeout: 2s
       retries: 40
   casdoor:
+    logging: {driver: "none"}
     image: nexus-local/casdoor:u1
     pull_policy: never
     network_mode: service:db
@@ -28,6 +30,7 @@ services:
     volumes:
       - ../../.local/nexus-sso/app.conf:/conf/app.conf:ro
   graph:
+    logging: {driver: "none"}
     image: authzed/spicedb:v1.56.2
     network_mode: service:db
     restart: unless-stopped
@@ -36,6 +39,7 @@ services:
       --datastore-conn-pool-read-min-open=1, --datastore-conn-pool-read-max-open=4,
       --datastore-conn-pool-write-min-open=1, --datastore-conn-pool-write-max-open=2]
   governance:
+    logging: {driver: "none"}
     image: nexus-local/java:current
     pull_policy: never
     network_mode: service:db

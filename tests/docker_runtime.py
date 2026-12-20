@@ -71,7 +71,7 @@ def verify():
     bus=os.path.exists(".local/event-bus")
     extra=set()
     if os.path.exists(".local/observe"):
-        extra.update({"loki","tempo","collector"})
+        extra.update({"tempo","collector"})
     if os.path.exists(".local/pitr"):
         extra.add("backup")
     assert len(targets)==7+int(bus)+len(extra) and all(x["health"]=="up" for x in targets)
@@ -107,9 +107,8 @@ def verify():
     panels=panels+pool_panels
     if os.path.exists(".local/quorum") and os.path.exists(".local/observe"):
         ops=check.call(base+"dashboards/uid/nexus-ops",headers=auth)["dashboard"]["panels"]
-        assert len(ops)==12 and ops[-1]["datasource"]["uid"]=="nexus-loki"
-        panels+=ops[:-1]
-        print("已配置 Loki 日志面板，具体日志由关联测试检查")
+        assert len(ops)==11 and all(panel["type"]!="logs" for panel in ops)
+        panels+=ops
     for panel in panels:
         expr=urllib.parse.quote_plus(panel["targets"][0]["expr"])
         assert check.call(base+"datasources/proxy/uid/nexus/api/v1/query?query="+expr,headers=auth)["data"]["result"],panel["title"]

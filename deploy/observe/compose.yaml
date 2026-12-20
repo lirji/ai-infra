@@ -3,17 +3,11 @@ x-local: &local
   restart: unless-stopped
   security_opt: ["no-new-privileges:true"]
   logging:
-    options: {max-size: 5m, max-file: "2"}
+    driver: "none"
   read_only: true
   environment: {GOMEMLIMIT: 240MiB, GOMAXPROCS: "2"}
   mem_limit: 320m
 services:
-  loki:
-    cpu_shares: 768
-    <<: *local
-    image: grafana/loki@sha256:cd6e176883a90c21755f0315688668991634143423f75bdedfef41441b0fdc3c
-    command: ["-config.file=/cfg/loki.yaml"]
-    volumes: ["../observe:/cfg:ro","logs:/tmp"]
   tempo:
     cpu_shares: 768
     <<: *local
@@ -28,5 +22,4 @@ services:
   grafana:
     volumes: ["../observe/datasources.yml:/etc/grafana/provisioning/datasources/observe.yml:ro"]
 volumes:
-  logs: {}
   traces: {}

@@ -89,7 +89,7 @@ def start(pod):
     env = {k:os.environ[k] for k in ("HOME","PATH","DOCKER_CONFIG","TMPDIR") if k in os.environ}
     if vault:env["NEXUS_LOCAL_VAULT"]="1"
     if source:env["NEXUS_VAULT_AGENT_FILE"]=str(Path(source).absolute())
-    with open(".local/docker-key-session.log","a") as log:
+    with open(os.devnull,"w") as log:
         proc = subprocess.Popen([sys.executable,__file__,"watch",context,pod,token],
              start_new_session=True,stdin=subprocess.PIPE,stdout=log,stderr=log,env=env)
         with proc.stdin:

@@ -1,5 +1,6 @@
 services:
   jetstream:
+    logging: {driver: "none"}
     image: nats@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
     network_mode: service:pod
     entrypoint: ["/usr/local/bin/nats-server","-c","/run/secrets/nats-conf"]
@@ -14,6 +15,7 @@ services:
       interval: 10s
       retries: 6
   event-bridge:
+    logging: {driver: "none"}
     image: nexus-local/bridge:current
     network_mode: service:pod
     secrets: [bus-token,bus-db]

@@ -3,23 +3,23 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(docker context show) == desktop-linux && -f .local/cluster-workers ]]
 compose(){ docker compose -f deploy/docker/compose.yaml -f deploy/docker/cluster.yaml -f deploy/observe/compose.yaml "$@"; }
-compose up --no-deps -d loki tempo collector
+compose up --no-deps -d tempo collector
 web(){ docker exec nexus-openai-web-1 "$@"; }
-for port in 19310 19320 19330;do
+for port in 19320 19330;do
   for i in {1..60};do
     if web nc -z 127.0.0.1 "$port" 2>/dev/null;then break;fi
     sleep 1
   done
   web nc -z 127.0.0.1 "$port"
 done
+rm -f .local/worker-tls/trace.access
 cp deploy/observe/trace.* .local/worker-tls/
 web nginx -t
 web nginx -s reload
 compose up --no-deps -d grafana
 touch .local/observe
 cat >deploy/docker/monitoring/local-platform-observe.json <<'JSON'
-[{"targets":["127.0.0.1:19310"],"labels":{"component":"loki"}},
- {"targets":["127.0.0.1:19320"],"labels":{"component":"tempo"}},
+[{"targets":["127.0.0.1:19320"],"labels":{"component":"tempo"}},
  {"targets":["127.0.0.1:8888"],"labels":{"component":"collector"}}]
 JSON
 bash deploy/observe/reload

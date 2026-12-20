@@ -482,35 +482,6 @@
         },
         "overrides": []
       }
-    },
-    {
-      "id": 12,
-      "title": "网关访问日志 · 展开后点击 TraceID 查看链路",
-      "type": "logs",
-      "gridPos": {
-        "x": 0,
-        "y": 18,
-        "w": 24,
-        "h": 10
-      },
-      "datasource": {
-        "type": "loki",
-        "uid": "nexus-loki"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "{service_name=\"nexus-gateway\"}",
-          "maxLines": 100,
-          "queryType": "range"
-        }
-      ],
-      "options": {
-        "showTime": true,
-        "wrapLogMessage": true,
-        "enableLogDetails": true,
-        "sortOrder": "Descending"
-      }
     }
   ],
   "links": [

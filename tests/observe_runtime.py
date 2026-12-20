@@ -1,4 +1,4 @@
-"""通过真实入口和 Grafana 数据源验证日志、链路关联，探针不携带调用凭据。"""
+"""通过真实入口和 Grafana 数据源验证禁用日志及双链路关联，探针不携带调用凭据。"""
 import base64
 import json
 import os
@@ -31,10 +31,9 @@ def verify(fallback=False):
     auth = {"Authorization":"Basic "+base64.b64encode(("admin:"+os.environ["GRAFANA_PASSWORD"]).encode()).decode()}
     base = "http://127.0.0.1:19206/api/datasources/"
     if not fallback:
-        fields = fetch(base+"uid/nexus-loki",auth)["jsonData"]["derivedFields"][0]
-        assert fields["datasourceUid"] == "nexus-tempo" and fields["url"] == "${__value.raw}"
-        query = fetch(base+"uid/nexus-tempo",auth)["jsonData"]["tracesToLogsV2"]
-        assert query["datasourceUid"] == "nexus-loki" and "${__span.traceId}" in query["query"]
+        sources=fetch(base,auth)
+        assert not any(item["uid"]=="nexus-loki" for item in sources)
+        assert any(item["uid"]=="nexus-tempo" for item in sources)
     for _ in range(20):
         time.sleep(1)
         try:
@@ -44,19 +43,13 @@ def verify(fallback=False):
             if fallback:
                 print("Jaeger fallback verified",trace)
                 return
-            logs = fetch(base+"proxy/uid/nexus-loki/loki/api/v1/query_range?"+urllib.parse.urlencode(
-                {"query":'{service_name="nexus-gateway"} |= "'+trace+'"'}),auth)
-            if not logs["data"]["result"]:
-                continue
-            line = logs["data"]["result"][0]["values"][0][1]
-            assert re.fullmatch(f"trace_id={trace} request_id={request} status=401 seconds=[0-9.]+",line)
             data = fetch(base+"proxy/uid/nexus-tempo/api/traces/"+trace,{**auth,"Accept":"application/json"})
             assert "privacy_probe" not in json.dumps(data)
             assert any(span["name"]=="gateway.request" and
                        any(a["key"]=="request.id" and a["value"]["stringValue"]==request
                            for a in span["attributes"])
                        for batch in data["batches"] for scope in batch["scopeSpans"] for span in scope["spans"])
-            print("Grafana Loki + Tempo + Jaeger",trace)
+            print("Grafana Tempo + Jaeger, no Loki",trace)
             return
         except urllib.error.HTTPError as exc:
             if exc.code != 404:

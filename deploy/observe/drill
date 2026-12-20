@@ -1,5 +1,5 @@
 #!/bin/bash
-# 仅在本机验证收集器不可用时 Jaeger 路径，停止期间访问日志可能丢失。
+# 仅在本机验证收集器不可用时 Jaeger 路径，停止期间 Tempo 采样可能中断。
 set -eo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(docker context show) == desktop-linux && -f .local/observe ]]
@@ -10,7 +10,7 @@ PYTHONPATH=tests python3 -c 'import observe_runtime; observe_runtime.verify(fall
 docker start nexus-openai-collector-1
 trap - EXIT
 sleep 7
-# UDP 在中断后首包可能仍收到上一包的 ICMP 错误，独立核验首条链路回切。
+# 独立核验恢复后的首条追踪已回切。
 PYTHONPATH=tests python3 - <<'PYTHON'
 import observe_runtime as runtime
 import subprocess,time
