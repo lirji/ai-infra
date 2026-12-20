@@ -67,7 +67,7 @@ public class ConsoleSessions {
         Map<String,Object> identity=null;
         if(bootstrap){
             var scopes=tenants.scopes(auth.getName());
-            shadow.list(auth,scopes,"bootstrap");
+            scopes=shadow.list(auth,scopes,"bootstrap");
             if(scopes.stream().noneMatch(s->Boolean.TRUE.equals(s.get("enabled"))))
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN);
             identity=TenantApi.identityWithProjects(auth,scopes);

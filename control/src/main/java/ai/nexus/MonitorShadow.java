@@ -6,21 +6,29 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 
-/** 只观察 MONITOR，不向授权路径返回判定，不跨请求保存用户凭据或范围。 */
+/** 单租户 MONITOR 对照或双重授权。中央范围只能缩小本地授权，不跨请求保存。 */
 @Component
 final class MonitorShadow {
     private static final org.slf4j.Logger LOG=LoggerFactory.getLogger(MonitorShadow.class);
-    private final String tenant=System.getenv("NEXUS_AUTH_MONITOR_SHADOW");
+    private final String tenant;
+    private final boolean enforce;
     private final MonitorScope sdk;
     private final MeterRegistry meters;
     private final Semaphore slots=new Semaphore(2);
 
     MonitorShadow(Enterprise enterprise,MeterRegistry meters){
         this.meters=meters;
+        String observe=System.getenv("NEXUS_AUTH_MONITOR_SHADOW");
+        String strict=System.getenv("NEXUS_AUTH_MONITOR_ENFORCE");
+        if(strict!=null && observe!=null)throw new IllegalStateException("监控对照和强制模式不能同时启用");
+        enforce=strict!=null;
+        tenant=enforce?strict:observe;
         if(tenant==null){sdk=null;return;}
         if(enterprise.vault==null || !tenant.matches("[a-z][a-z0-9-]{1,31}"))
             throw new IllegalStateException("监控对照要求隔离试点、会话复核和单个本地租户");
@@ -42,24 +50,43 @@ final class MonitorShadow {
     void detail(Principal user,int project,Map<String,Object> scope,boolean allowed,String route){
         if(sdk==null || scope==null || !tenant.equals(scope.get("tenant")))return;
         String key=tenant+":"+project;
-        compare(user,route,allowed?Set.of(key):Set.of(),key);
+        Set<String> central=compare(user,route,allowed?Set.of(key):Set.of(),key);
+        if(enforce && !central.contains(key))throw new ResponseStatusException(HttpStatus.FORBIDDEN);
     }
 
     /** 列表一次取完整计划，包含中央允许却未进入本地列表的项目。 */
-    void list(Principal user,List<Map<String,Object>> scopes,String route){
-        if(sdk==null)return;
+    List<Map<String,Object>> list(Principal user,List<Map<String,Object>> scopes,String route){
+        if(sdk==null)return scopes;
         Set<String> local=new HashSet<>();
         for(var scope:scopes)if(tenant.equals(scope.get("tenant")) && TenantApi.permissions(scope).contains("MONITOR"))
             local.add(tenant+":"+scope.get("id"));
-        compare(user,route,local,null);
+        if(enforce && local.isEmpty())return scopes;
+        Set<String> central=compare(user,route,local,null);
+        if(!enforce)return scopes;
+        // 只移除目标租户的监控能力，保留财务等独立动作。纯监控项目被拒绝后不能再出现在列表。
+        var visible=new ArrayList<Map<String,Object>>();
+        for(var scope:scopes){
+            if(tenant.equals(scope.get("tenant")) && !central.contains(tenant+":"+scope.get("id"))){
+                var actions=new HashSet<>(TenantApi.permissions(scope));
+                if(actions.remove("MONITOR")){
+                    if(actions.isEmpty())continue;
+                    scope=new HashMap<>(scope);
+                    scope.put("permissions",actions.stream().sorted().toList());
+                }
+            }
+            visible.add(scope);
+        }
+        return visible;
     }
 
-    private void compare(Principal user,String route,Set<String> local,String key){
+    private Set<String> compare(Principal user,String route,Set<String> local,String key){
         Proof proof;
         if(user instanceof JwtAuthenticationToken jwt && jwt.getDetails() instanceof String member)
             proof=new Proof(jwt.getToken().getTokenValue(),member);
         else if(user instanceof Authentication auth && auth.getDetails() instanceof Proof known)proof=known;
-        else return;
+        // Basic 及其衍生会话缺少中央身份证明，即使是本地管理员也不能直接访问试点监控。
+        else return Set.of();
+        Set<String> decision=null;
         long start=System.nanoTime();
         String id=UUID.randomUUID().toString(),result="busy";
         if(slots.tryAcquire()){
@@ -68,6 +95,7 @@ final class MonitorShadow {
                 Set<String> central=new HashSet<>();
                 for(String resource:plan.projects())
                     if(key==null?resource.startsWith(tenant+":"):key.equals(resource))central.add(resource);
+                decision=central;
                 long both=local.stream().filter(central::contains).count();
                 result=local.equals(central)?"match":both==local.size()?"central_only":
                     both==central.size()?"local_only":"mixed";
@@ -76,13 +104,16 @@ final class MonitorShadow {
                     local.size(),central.size(),both,(System.nanoTime()-start)/1000);
             }catch(RuntimeException unavailable){
                 // 计划查询异常与身份复核失败分开处理，禁止记录 SDK 异常正文。
+                decision=null;
                 result="unavailable";
             }finally{slots.release();}
         }
         if(result.equals("busy") || result.equals("unavailable"))
             LOG.warn("monitor-shadow route={} result={} request={} tenant={} micros={}",
                 route,result,id,tenant,(System.nanoTime()-start)/1000);
-        meters.timer("nexus.auth.monitor.shadow","route",route,"result",result)
+        meters.timer("nexus.auth.monitor.shadow","route",route,"result",result,"mode",enforce?"enforce":"shadow")
             .record(System.nanoTime()-start,TimeUnit.NANOSECONDS);
+        if(enforce && decision==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        return decision==null?Set.of():decision;
     }
 }

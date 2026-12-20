@@ -26,13 +26,21 @@ public final class MonitorShadowTest implements MonitorScope {
         return new Plan(requestId,1,1,Set.of("lab:3","other:5"));
     }
 
+    private static void status(int expected,Runnable action){
+        try{action.run();throw new AssertionError("未按预期拒绝");}
+        catch(org.springframework.web.server.ResponseStatusException failure){
+            assert failure.getStatusCode().value()==expected;
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var registry=new SimpleMeterRegistry();
         var shadow=new MonitorShadow(new Enterprise(),registry);
         var auth=UsernamePasswordAuthenticationToken.authenticated("user",null,List.of());
         Map<String,Object> lab=Map.of("tenant","lab","id",3,"role","VIEWER");
         Runnable check=()->shadow.detail(auth,3,lab,true,"overview");
-        check.run();
+        boolean strict=args.length>0;
+        if(strict)status(403,check);else check.run();
         shadow.attach(auth,"fixture","member");
         shadow.detail(auth,3,Map.of("tenant","other"),true,"overview");
         assert calls.get()==0;
@@ -41,11 +49,24 @@ public final class MonitorShadowTest implements MonitorScope {
             var second=pool.submit(check);
             try{
                 assert started.await(5,TimeUnit.SECONDS);
-                check.run();
+                if(strict)status(503,check);else check.run();
                 assert calls.get()==2;
             }finally{release.countDown();}
             first.get();
             second.get();
+        }
+        if(strict){
+            status(503,check);
+            check.run();
+            status(403,()->shadow.detail(auth,4,lab,true,"overview"));
+            Map<String,Object> viewer=Map.of("tenant","lab","id",4,"role","VIEWER");
+            Map<String,Object> multi=Map.of("tenant","lab","id",5,"role","OPERATOR");
+            var filtered=shadow.list(auth,List.of(lab,viewer,multi),"tenancy");
+            assert filtered.size()==2 && filtered.contains(lab);
+            assert filtered.getLast().get("permissions").equals(List.of("KEYS","WORKSPACE"));
+            assert !multi.containsKey("permissions");
+            System.out.println("PASS enforced MONITOR busy, unavailable, recovery, denied and mixed-role list");
+            return;
         }
         check.run();
         shadow.detail(auth,3,lab,false,"overview");

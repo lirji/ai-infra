@@ -14,5 +14,9 @@ export NEXUS_OIDC_MODE=auth-platform-pilot NEXUS_OIDC_ISSUER=http://localhost:18
 export NEXUS_OIDC_CLIENT=fixture NEXUS_OIDC_AUDIENCE=fixture NEXUS_AUTH_ORG=fixture
 export NEXUS_AUTH_URL=http://127.0.0.1:18091 NEXUS_AUTH_TENANT=00000000-0000-0000-0000-000000000001
 export NEXUS_AUTH_SERVICE_TOKEN=$(openssl rand -hex 32) NEXUS_AUTH_SESSION_KEYS="fixture:$(openssl rand -base64 32)"
+unset NEXUS_AUTH_MONITOR_ENFORCE
 export NEXUS_AUTH_MONITOR_SHADOW=lab
 java -ea -cp "$classpath" ai.nexus.MonitorShadowTest
+unset NEXUS_AUTH_MONITOR_SHADOW
+export NEXUS_AUTH_MONITOR_ENFORCE=lab
+java -ea -cp "$classpath" ai.nexus.MonitorShadowTest enforce

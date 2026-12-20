@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 source_dir=$(cd "${AUTH_PLATFORM_SOURCE:?需提供受信任的平台仓库}" && pwd)
-version=3b1151ba9fee2cafa491e609371bf2807bd81427
+version=e71b86aac5a2f7d644bc18f9c0a9c23da87f550f
 [[ $(git -C "$source_dir" rev-parse HEAD) == "$version" ]] || { echo "平台提交与试点基线不符" >&2; exit 1; }
 git -C "$source_dir" diff --quiet HEAD -- auth-platform-protocol auth-platform-sdk
 output=${1:?需指定新建试点包路径}
