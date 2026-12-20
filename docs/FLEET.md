@@ -56,8 +56,10 @@ python3 runtime/gpu_lab.py plan vllm --model /models/checkpoint --tp 2
 python3 runtime/gpu_lab.py plan sglang --model /models/checkpoint --tp 2
 python3 runtime/gpu_lab.py measure mock
 python3 cluster/test_plan.py
-python3 runtime/metal_lab.py
+python3 runtime/metal_lab.py --samples 40
 ```
+
+Metal 实验在同一块本机 GPU 上使用固定合成输入。每组预热 3 次，`--samples` 可选 12 到 100 次，默认 12。增加 `--no-save` 可仅打印本轮统计。默认在所有测量成功后原子替换 `.local/metal.json`，供原生管理员查看。报告含每组原始耗时、中位数和 P95，以及交替执行两种注意力实现的逐对耗时比中位数与融合更快次数。报告超过控制面读取上限或含无效数值时不会覆盖原报告。
 
 plan 仅打印启动命令。切换到 serve 需真实 NVIDIA 测试机、已安装的对应引擎和本地模型；measure 的真实模式也需设备与权重，报告中显式填入精度、引擎版本和并行度。脚本校验权重目录摘要，分别保存原始 TTFT、总延迟、输出量和固定算术题准确率。模拟结果不允许通过质量门槛。实际比较前核实引擎使用的确为同一份权重，确认设备拓扑与预算，不能仅凭同一别名推断等价。
 
