@@ -8,7 +8,7 @@ For a single simulated chat request, use the [standalone sandbox](../README.md#q
 
 Run `scripts/nexus doctor` or `scripts/nexus doctor --json` when both the native and Docker stacks are configured. Exit code 1 indicates failed or missing checks. The command compares gateway readiness, policy acknowledgements, active workers, monitoring and the sole billing owner. It reads Vault status when enabled. It never unseals Vault, changes billing or calls a model. The project 2 pulse uses the existing emergency admin after checking the local Casdoor settings, or team in other modes. It uses fixed loopback addresses and rejects redirects.
 
-The `large_log_bytes` warning lists local logs of at least 256 MiB with a PID file. On the next service start, `scripts/process.py` moves large logs to unique sibling archives. Archives retain the original bytes and still occupy disk space.
+The `large_log_bytes` warning lists local logs of at least 256 MiB with a PID file. When a service starts, `scripts/process.py` resets its log and keeps only the current run. It creates no archive. This policy leaves account audits, ledgers and test reports intact.
 
 ## Start a test workspace
 

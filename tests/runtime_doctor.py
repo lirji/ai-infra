@@ -92,23 +92,24 @@ class LogTest(unittest.TestCase):
             root=Path(tmp)
             path=root/"control.log"
             path.with_suffix(".pid").touch()
-            for content in (b"ab",b"cd"):
-                with service_logs.open_log(path) as log:
-                    log.write(content)
+            with service_logs.open_log(path) as log:
+                log.write(b"ab")
+                log.write(b"cd")
             self.assertEqual(service_logs.large_logs(root),{"control":4})
-            with patch.object(Path,"replace",side_effect=OSError):
-                self.assertRaises(OSError,service_logs.open_log,path)
-            self.assertEqual(path.read_bytes(),b"abcd")
             for content in (b"1234",b"z"):
                 with service_logs.open_log(path) as log:
+                    self.assertEqual(path.stat().st_size,0)
                     log.write(content)
-            self.assertEqual(sorted(p.read_bytes() for p in root.glob("*.archive")),[b"1234",b"abcd"])
-            self.assertEqual(path.read_bytes(),b"z")
+                self.assertEqual(path.read_bytes(),content)
+            self.assertFalse(list(root.glob("*.archive")))
             self.assertEqual(service_logs.large_logs(root),{})
             self.assertEqual(path.stat().st_mode & 0o077,0)
             link=root/"other.log"
             link.symlink_to(path)
-            self.assertRaises(ValueError,service_logs.open_log,link)
+            self.assertRaises(OSError,service_logs.open_log,link)
+            os.link(path,root/"linked.log")
+            self.assertRaises(ValueError,service_logs.open_log,path)
+            self.assertEqual(path.read_bytes(),b"z")
 
 
 class DiagnosticTest(unittest.TestCase):
