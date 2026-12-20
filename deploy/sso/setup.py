@@ -1,15 +1,23 @@
 """仅为本机 Ai-Infra 日常实例开通独立身份域。重复运行不得覆盖现有账号或重新授予已撤销的权限。"""
-import base64, hashlib, json, os, secrets, shutil, subprocess, time, uuid
+import argparse, base64, hashlib, json, os, secrets, shutil, subprocess, time, uuid
 from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler
 from urllib.parse import urlencode
 
+parser = argparse.ArgumentParser()
+parser.add_argument('--platform-admin', action='store_true', help='在已完成绑定的本机控制台开通专用管理员')
+args = parser.parse_args()
 os.umask(0o077)
 os.chdir(Path(__file__).resolve().parents[2])
 root = Path('.local/nexus-sso')
 root.mkdir(mode=0o700, exist_ok=True)
 if root.is_symlink() or root.stat().st_mode & 0o077:
     raise RuntimeError('身份目录必须私有')
+if args.platform_admin:
+    if not all((root/name).is_file() for name in ('bound-19104','bound-19204','grant','enabled')):
+        raise RuntimeError('请先完成双控制台项目绑定')
+    if (root/'platform.ready').exists():
+        raise RuntimeError('已执行过管理员开通，请核对已有配置，禁止重复授权')
 source = Path(os.getenv('AUTH_PLATFORM_SOURCE', '../LLM/auth-platform')).resolve()
 issuer = 'http://127.0.0.1:18190'
 app, org = 'nexus-console', 'nexus'
@@ -195,3 +203,28 @@ for workspace in ('native','docker'):
                     secret(workspace+'.key', lambda:base64.b64encode(secrets.token_bytes(32)).decode()))
     save(workspace+'.env',props(settings),workspace=='docker')
 print('本机身份服务已配置')
+
+# 只有明确要求时才开通应用管理员。独立身份不具有 Casdoor 系统管理权限。
+if args.platform_admin:
+    login = 'nexus-admin'
+    subject = uid('platform.subject')
+    principal = uid('platform.principal')
+    membership = uid('platform.member')
+    create('user',org,login,id=subject,displayName='Nexus 平台管理员',type='normal-user',
+           password=secret('platform.password'),isAdmin=False,signupApplication=app)
+    save('platform.properties',props({
+        'command.id':uid('platform.command'),'operator.ref':'nexus-local','tenant.id':tenant,
+        'tenant.code':'nexus-'+tenant,'principal.id':principal,'issuer':issuer,
+        'subject':subject,'membership.id':membership,'valid.from':'2026-01-01T00:00:00Z',
+        'source.system':'ai-infra','source.tenant.ref':tenant,'source.subject.ref':login}))
+    run('java','-Dloader.main=com.lrj.authz.governance.cli.GovernanceCli','-cp',jar,
+        'org.springframework.boot.loader.launch.PropertiesLauncher','bootstrap',
+        root/'database.properties',root/'platform.properties')
+    uid('platform.grant-command')
+    uid('platform.grant-source')
+    secret('platform.start',lambda:str(int(time.time())))
+    run('deploy/sso/bind','platform')
+    # 投影成功后才写入两端共用的绑定。普通 setup 不得恢复被移除的配置。
+    save('platform.env',props({'NEXUS_AUTH_LOCAL_ADMIN':f'{subject}:{principal}:{membership}:1'}))
+    save('platform.ready','1')
+    print('nexus-admin 已开通，请重新加载本机双控制面')

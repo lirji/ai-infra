@@ -1,5 +1,7 @@
 # Ai-Infra 进度
 
+2026-12-20｜[本机 Casdoor 全权限管理员](docs/AUTH_PLATFORM.md)。基线 0f6555e，feat/local-casdoor-admin。原生 19104 和 Docker 19204 已滚动更新，nexus-admin 显式绑定平台管理员，保留 nexus-viewer 和应急入口。项目 1、2、6 均通过 Chrome 登录刷新、八项权限与监控校验，两端临时角色创建、读回和删除成功。scripts/ci、只读隔离、退出重放和应急登录通过。中央监控授权覆盖项目 6，2027-12-20 到期。未变更共享或生产环境。
+
 2026-12-20｜[本机日常 Casdoor 统一登录](docs/AUTH_PLATFORM.md)。基线 303f995，feat/casdoor-default。原生 19104、Docker 19204 已连接独立 18190 和 18191。nexus-viewer 仅有 nexus-sso 项目 6 的监控读权限，中央与本地双重校验。两端 Chrome 登录、自动进入、跨项目拒绝、退出重放、应急管理和会话刷新通过，scripts/ci 通过。未迁移旧账号或变更共享部署。原 24 小时对照继续独立运行。
 
 2026-12-20｜[Casdoor 回调修复与 MONITOR 双重授权](docs/AUTH_PLATFORM.md)。基线 c24f0f0，feat/monitor-enforce，eb89584 强制节点与列表过滤。auth-platform feat/casdoor-callback 已合入 main e71b86a。固定源码补丁及隔离镜像完整 code-flow、真实浏览器、中央与本地撤权、Basic 拒绝、并发保护、scripts/ci、双轮观察及撤权通过。后台首次就绪超时后清理，配置回环直连后启动独立 24 小时观察，09:06 左右开始。检查 .local/casdoor-u1/window.log 和 .local/iam-T19zbgiG/monitor.jsonl，勿重复启动。已看到首轮四个入口一致，最终结果待查。未动共享或生产。后续先查窗口与迁移回退，再评估扩大权限覆盖。

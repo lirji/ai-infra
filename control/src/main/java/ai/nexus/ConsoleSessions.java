@@ -10,7 +10,6 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.dao.DataAccessException;
 import org.springframework.transaction.TransactionException;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.http.*;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.*;
@@ -138,9 +137,9 @@ public class ConsoleSessions {
         String version;
         Collection<? extends GrantedAuthority> authorities;
         if(entry.subject()!=null){
-            if(!Enterprise.enabled()||!entry.login().equals(tenants.resolve(Enterprise.issuer(),entry.subject())))return null;
+            if(!Enterprise.enabled())return null;
             version=enterpriseVersion();
-            authorities=List.of(new SimpleGrantedAuthority("ROLE_MEMBER"));
+            authorities=Enterprise.authorities(entry.login());
         }else{
             try{
                 UserDetails user=users.loadUserByUsername(entry.login());
@@ -171,12 +170,21 @@ public class ConsoleSessions {
             }
             var auth=UsernamePasswordAuthenticationToken.authenticated(entry.login(),null,authorities);
             // 不在数据库事务内访问治理服务。签名失效、成员代际变化和依赖异常都不得回落本地权限。
+            String member=null;
             if(entry.subject()!=null && enterprise.vault!=null){
                 var proof=sessions.proof(fingerprint);
                 if(proof==null)return false;
                 var parts=enterprise.vault.open(fingerprint,entry.binding(),proof);
                 if(parts==null || parts.length!=2 || !parts[0].equals(enterprise.platform.resolve(parts[1])))return false;
-                shadow.attach(auth,parts[1],parts[0]);
+                member=parts[0];
+                shadow.attach(auth,parts[1],member);
+            }
+            if(entry.subject()!=null){
+                var mapped=tenants.resolve(Enterprise.issuer(),entry.subject());
+                if(!entry.login().equals(Enterprise.resolve(entry.subject(),member,mapped))){
+                    sessions.revoke(fingerprint);
+                    return false;
+                }
             }
             req.setAttribute(PATH,fingerprint);
             SecurityContextHolder.getContext().setAuthentication(auth);

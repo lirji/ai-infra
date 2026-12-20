@@ -7,6 +7,8 @@
 [原生控制台](http://127.0.0.1:19104/) 和 [Docker 控制台](http://127.0.0.1:19204/) 已选择 `auth-platform-local`。两个入口共用本机独立的 Casdoor、auth-platform 和 SpiceDB。它们与已有 WMS、其他组织、生产和 18090 隔离验收环境互不共用账号或密钥。控制面和会话库仍分别独立。下方 V5 记录原试点基线与扩大迁移范围的条件。
 
 - 首次访问自动跳转 Casdoor。已有同组织会话时自动回到原入口。普通用户的密码只在 Casdoor 输入。退出只撤销本控制台当前会话，页面停留在退出状态。共享设备还需在 Casdoor 退出或关闭独立浏览器配置。
+- 本机全权限账号为 **`nexus-admin`**。初始密码保存在 `.local/nexus-sso/platform.password`，在仓库根目录运行 `pbcopy < .local/nexus-sso/platform.password` 即可复制。浏览器仍自动进入观察员账号时，用新的无痕窗口登录。成功后控制台显示「平台管理员」。
+- 此账号在 Ai-Infra 中对应 `admin`，拥有全部启用项目的租户、成员、账单、监控、工作区、密钥、发布及系统权限。操作审计显示 `admin`，登录会话另存企业主体。已停用租户只保留租户管理。受控租户仍需中央监控授权，当前覆盖项目 6，截止时间见 `.local/nexus-sso/platform.grant` 第二行。以后在该租户新增项目需另外登记监控范围。该身份在 Casdoor 中是普通用户。
 - 本机组织 `nexus` 已创建 `nexus-viewer`，初始密码仅存于本机私有目录 `.local/nexus-sso/viewer.password`。仅分配 `nexus-sso` 租户“运行观察”项目的 VIEWER。中央指定资源授权期限为 365 天，截止时间在 `.local/nexus-sso/grant` 第二行。到期需重新评估，启动脚本不自动续期。
 - 签发方为 `http://127.0.0.1:18190`。只接受固定应用、组织和用途的访问令牌。浏览器经授权码、PKCE 与 nonce 建立 Nexus 会话，最长受一小时访问令牌有效期限制。每次请求通过本机 18191 复核中央成员和代际，并检查本地绑定与项目状态。新租户的 MONITOR 取中央范围与本地项目授权交集。其他租户和动作仍在本地授权。未按姓名或邮箱迁移旧账号。
 - 管理员在 Casdoor 创建用户并在 auth-platform 开通成员，再通过「租户与权限」的「绑定 Casdoor 账号」填写用户 ID 与本地项目范围。绑定只创建新账号。历史同名账号需要独立核对归属。监控受中央管控时还须在中央授予对应项目。只改本地角色不会扩大中央范围。
@@ -30,6 +32,19 @@ deploy/sso/bind
 ```
 
 首次执行 bind 会在两个工作区各创建一个新项目，每日预算上限 1 美元，不创建推理密钥，也不发起推理。脚本要求两个项目 ID 一致，冲突时停止。完成后重跑只补投影。日常备份须配对保管身份库卷与整个私有配置目录。不能将密钥、密码、Cookie 或配置文件提交仓库。需要恢复身份服务时使用 `docker compose -f deploy/sso/compose.yaml up -d`，保留卷和私有文件。故障时优先通过应急入口处理，移除启用标记会恢复旧的本地密码策略，须另行授权。
+
+### 显式开通本机平台管理员
+
+仅在双端完成上述绑定且获得授权后执行一次。普通 setup 和 bind 不会开通或恢复管理员。已完成开通的本机只需按需运行最后一条测试。加 `--write` 会在受控租户新建并删除临时角色，留下版本变化和审计记录。
+
+```bash
+python3 deploy/sso/setup.py --platform-admin
+scripts/roll-native-control
+scripts/docker-openai roll-identity
+node tests/casdoor_admin.mjs
+```
+
+本机控制面启动时从私有目录的 `platform.env` 加载 `NEXUS_AUTH_LOCAL_ADMIN`，精确匹配 Casdoor sub、中央主体、成员编号与首次代际。不按用户名、邮箱或组提权。普通企业绑定不能占用该主体。紧急撤权时先停用中央成员，后续请求会被拒绝。移走 `platform.env` 并滚动更新两端可移除本机映射，保留 `platform.ready` 防止重复开通。应急密码入口独立保留。
 
 ## 建议与边界
 

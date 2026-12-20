@@ -194,6 +194,7 @@ public class TenantApi {
                         if("FEDERATE".equals(action)){
                             Api.require(root&&Enterprise.enabled(),FORBIDDEN);
                             Api.require(valid(g.subject,255),BAD_REQUEST);
+                            Api.require(!Enterprise.reserved(g.subject),FORBIDDEN);
                             Api.require(tenants.bind(Enterprise.issuer(),g.subject,g.login)==1,CONFLICT);
                         }else result.put("password",secret);
                     }

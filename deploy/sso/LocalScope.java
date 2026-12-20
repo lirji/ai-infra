@@ -14,7 +14,7 @@ import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 
-/** 仅在独立日常库初始化目录与单个项目的只读权限。应用所有者与只读用户分离。 */
+/** 在独立日常库按账号分别授予受控项目监控权限。应用所有者不参与控制台登录。 */
 public final class LocalScope {
     private static final String APP="ai-infra", CAP=APP+".project.monitor", TYPE="ai_infra_project";
     private static final Path ROOT=Path.of(".local/nexus-sso");
@@ -53,6 +53,22 @@ public final class LocalScope {
                 var end=now.plus(Duration.ofDays(365));
                 var grant=runtime.access().grantScoped(login,p,id(),value("member"),1,role.id(),rule,id(),now,end);
                 Files.writeString(ROOT.resolve("grant"),grant.id()+"\n"+end,StandardOpenOption.CREATE_NEW);
+            }
+            // 平台管理员仍须取得中央监控授权。固定命令和起止时间，意外中断重试不延长授权。
+            if("platform".equals(args[1]) && !Files.exists(ROOT.resolve("platform.grant"))){
+                int project=Integer.parseInt(args[0]);
+                if(project<=0)throw new IllegalArgumentException("无效项目");
+                var role=runtime.access().state(login,p,null,null).roles().stream()
+                    .filter(r->r.roleCode().equals("monitor") && r.version()==1
+                            && r.capabilitiesJson().equals(AccessValues.json(List.of(CAP))))
+                    .findFirst().orElseThrow();
+                var rule=new Rule(1,TYPE,List.of(new Clause(Kind.SPECIFIED_RESOURCES,
+                        List.of("nexus-sso:"+project),false)));
+                var start=Instant.ofEpochSecond(Long.parseLong(value("platform.start")));
+                var end=start.plus(Duration.ofDays(365));
+                var grant=runtime.access().grantScoped(login,p,value("platform.grant-command"),
+                    value("platform.member"),1,role.id(),rule,value("platform.grant-source"),start,end);
+                Files.writeString(ROOT.resolve("platform.grant"),grant.id()+"\n"+end,StandardOpenOption.CREATE_NEW);
             }
             // 重跑只补投影，不重新开通、续期或覆盖人工撤销。
             for(var kind:List.of(ProjectionModels.Kind.POLICY,ProjectionModels.Kind.DIRECTORY))

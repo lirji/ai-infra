@@ -40,6 +40,21 @@ public final class MonitorShadowTest implements MonitorScope {
             var enterprise=new Enterprise();
             assert enterprise.config().equals(Map.of("enabled",true,"primary","casdoor","client","nexus-console",
                     "scope","openid","issuer","http://127.0.0.1:18190"));
+            // 同名账号、错误代际、冲突绑定和未配置管理员时都不能进入平台管理。
+            String subject="00000000-0000-0000-0000-000000000002";
+            String member="00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000004:1";
+            assert Enterprise.resolve("nexus-admin",member,null)==null;
+            assert Enterprise.resolve("other",member,"admin")==null;
+            assert "nexus-viewer".equals(Enterprise.resolve("other",member,"nexus-viewer"));
+            assert Enterprise.resolve(subject,null,null)==null;
+            assert Enterprise.resolve(subject,member.replaceFirst(":1$",":2"),null)==null;
+            assert Enterprise.resolve(subject,member.replace("003:","005:"),null)==null;
+            if(System.getenv("NEXUS_AUTH_LOCAL_ADMIN")!=null){
+                assert Enterprise.reserved(subject);
+                assert Enterprise.resolve(subject,member,"ordinary")==null;
+                assert "admin".equals(Enterprise.resolve(subject,member,null));
+                assert "ROLE_ADMIN".equals(Enterprise.authorities("admin").getFirst().getAuthority());
+            }else assert Enterprise.resolve(subject,member,null)==null;
             var users=new Control().users(null);
             assert users.loadUserByUsername("admin").getUsername().equals("admin");
             for(String name:List.of("team","viewer","finance","member")){

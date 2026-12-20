@@ -41,6 +41,11 @@ sso=root/".local/nexus-sso"
 identity={}
 if live and sys.argv[1]!="stop" and (sso/"enabled").exists() and set(targets)&{"control","standby-control"}:
     identity=dict(line.split("=",1) for line in (sso/"native.env").read_text().splitlines())
+    admin=sso/"platform.env"
+    if admin.exists():
+        key,value=admin.read_text().strip().split("=",1)
+        if key!="NEXUS_AUTH_LOCAL_ADMIN":raise RuntimeError("本机管理员配置无效")
+        identity[key]=value
     if identity.get("NEXUS_OIDC_MODE")!="auth-platform-local" or not (sso/"control.jar").is_file() or not all(
             key.startswith(("NEXUS_AUTH_","NEXUS_OIDC_")) for key in identity):
         raise RuntimeError("日常身份配置或控制面包不完整")

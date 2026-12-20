@@ -16,6 +16,37 @@ public class Enterprise {
     final SessionVault vault = platform != null && System.getenv("NEXUS_AUTH_SESSION_KEYS") != null
             ? new SessionVault(System.getenv("NEXUS_AUTH_SESSION_KEYS")) : null;
 
+    private record Administrator(String subject,String member){}
+    private static final Administrator ADMINISTRATOR=localAdministrator();
+
+    /** 仅本机日常实例可指定一个管理员。依次固定签发主体、中央主体、成员及代际。 */
+    private static Administrator localAdministrator(){
+        var binding=System.getenv("NEXUS_AUTH_LOCAL_ADMIN");
+        if(binding==null)return null;
+        var parts=binding.split(":",-1);
+        if(!AuthPlatform.local() || parts.length!=4 || !"1".equals(parts[3]))
+            throw new IllegalStateException("本机管理员绑定无效");
+        for(int i=0;i<3;i++)
+            if(!UUID.fromString(parts[i]).toString().equals(parts[i]))
+                throw new IllegalStateException("管理员标识格式无效");
+        return new Administrator(parts[0],parts[1]+":"+parts[2]+":"+parts[3]);
+    }
+
+    /** 首次登录和已复核的会话使用同一规则。冲突绑定拒绝登录，普通企业账号不能映射到 admin。 */
+    static String resolve(String subject,String member,String mapped){
+        if(reserved(subject))
+            return mapped==null && ADMINISTRATOR.member().equals(member) ? "admin" : null;
+        return "admin".equals(mapped)?null:mapped;
+    }
+
+    static boolean reserved(String subject){
+        return ADMINISTRATOR!=null && ADMINISTRATOR.subject().equals(subject);
+    }
+
+    static List<SimpleGrantedAuthority> authorities(String login){
+        return List.of(new SimpleGrantedAuthority("admin".equals(login)?"ROLE_ADMIN":"ROLE_MEMBER"));
+    }
+
     static String issuer(){return System.getenv("NEXUS_OIDC_ISSUER");}
     static boolean enabled(){return issuer()!=null&&!issuer().isBlank();}
     private static String setting(String key){
@@ -64,9 +95,9 @@ public class Enterprise {
                (group!=null&&!(groups instanceof Collection<?> c&&c.contains(group))))
                 throw new InvalidBearerTokenException("企业令牌范围无效");
             String member=platform==null?null:platform.verify(jwt);
-            String login=tenants.resolve(issuer(),jwt.getSubject());
+            String login=resolve(jwt.getSubject(),member,tenants.resolve(issuer(),jwt.getSubject()));
             if(login==null)throw new InvalidBearerTokenException("未绑定企业身份");
-            var auth=new JwtAuthenticationToken(jwt,List.of(new SimpleGrantedAuthority("ROLE_MEMBER")),login);
+            var auth=new JwtAuthenticationToken(jwt,authorities(login),login);
             if(member!=null)auth.setDetails(member);
             return auth;
         })));

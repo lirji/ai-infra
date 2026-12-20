@@ -1,5 +1,8 @@
 # 与 deploy/docker/compose.yaml 合用。沿用已部署镜像和密码文件，单独加载身份配置。
 x-auth: &auth
+  env_file:
+    - path: ../../.local/nexus-sso/platform.env
+      required: false
   volumes:
     - ../../.local/nexus-sso/control.jar:/app/control.jar:ro
     - ../../.local/nexus-sso/docker.env:/run/secrets/identity:ro

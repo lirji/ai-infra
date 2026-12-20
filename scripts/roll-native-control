@@ -21,9 +21,12 @@ ready(){
   for attempt in {1..90}; do
     if kill -0 "$(cat ".local/$2.pid")" && python3 - "$1" <<'PY'
 import os,json,urllib.request,sys,base64
-h={"Authorization":"Basic "+base64.b64encode(("team:"+os.environ["TEAM_PASSWORD"]).encode()).decode()}
+# 统一登录模式已禁止普通密码账号，回环探针使用应急管理员检查策略同步。
+login="admin" if os.path.isfile(".local/nexus-sso/enabled") else "team"
+h={"Authorization":"Basic "+base64.b64encode((login+":"+os.environ[login.upper()+"_PASSWORD"]).encode()).decode()}
+http=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 try:
-    with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:"+sys.argv[1]+"/admin/v1/projects/2/pulse",headers=h),timeout=1.5) as r:
+    with http.open(urllib.request.Request("http://127.0.0.1:"+sys.argv[1]+"/admin/v1/projects/2/pulse",headers=h),timeout=1.5) as r:
         p=json.load(r)["policy"]
         assert p["version"]==p["ack"]>0
 except (OSError,AssertionError):sys.exit(1)
