@@ -33,6 +33,29 @@ public final class MonitorShadowTest implements MonitorScope {
         }
     }
 
+    /** 回环桩仅记录次数，确认拒绝不重试、瞬断可恢复、持续失败有界。 */
+    private static void verifyContextRetry() throws Exception {
+        var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/",exchange->{
+            int count=calls.incrementAndGet();
+            int code=Integer.parseInt(exchange.getRequestURI().getPath().substring(1));
+            exchange.sendResponseHeaders(code==502 && count==2?200:code,-1);
+            exchange.close();
+        });
+        server.start();
+        try(var client=java.net.http.HttpClient.newBuilder().proxy(java.net.http.HttpClient.Builder.NO_PROXY).build()){
+            for(int status:new int[]{401,403,429,502,503}){
+                calls.set(0);
+                var url=java.net.URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/"+status);
+                var req=java.net.http.HttpRequest.newBuilder(url).timeout(java.time.Duration.ofSeconds(3))
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{}")).build();
+                assert AuthPlatform.context(client,req).statusCode()==(status==502?200:status);
+                assert calls.get()==(status>=500?2:1);
+            }
+        }finally{server.stop(0);}
+    }
+
     public static void main(String[] args) throws Exception {
         var registry=new SimpleMeterRegistry();
         if(AuthPlatform.local()){
@@ -50,9 +73,16 @@ public final class MonitorShadowTest implements MonitorScope {
             assert Enterprise.resolve(subject,member.replaceFirst(":1$",":2"),null)==null;
             assert Enterprise.resolve(subject,member.replace("003:","005:"),null)==null;
             if(System.getenv("NEXUS_AUTH_LOCAL_ADMIN")!=null){
+                verifyContextRetry();
                 assert Enterprise.reserved(subject);
                 assert Enterprise.resolve(subject,member,"ordinary")==null;
-                assert "admin".equals(Enterprise.resolve(subject,member,null));
+                assert ("@"+subject).equals(Enterprise.resolve(subject,member,null));
+                assert Enterprise.isPlatform("@"+subject);
+                assert !Enterprise.isPlatform("@not-bound");
+                assert Enterprise.resolve("other",member,"@"+subject)==null;
+                String second=subject.replaceFirst("002$","005");
+                assert ("@"+second).equals(Enterprise.resolve(second,member.replace("003:","006:").replace("004:","007:"),null));
+                assert Enterprise.resolve(second,member,null)==null;
                 assert "ROLE_ADMIN".equals(Enterprise.authorities("admin").getFirst().getAuthority());
             }else assert Enterprise.resolve(subject,member,null)==null;
             var users=new Control().users(null);

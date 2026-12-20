@@ -35,7 +35,7 @@ public class TenantApi {
     static Map<String,Object> identityWithProjects(Principal user,List<Map<String,Object>> scopes){
         // 不同 JVM 的不可变集合迭代顺序可能不同，统一对外数组顺序，授权仍按集合判断。
         for(var s:scopes)s.putIfAbsent("permissions",permissions(s).stream().sorted().toList());
-        return Map.of("login",user.getName(),"platform","admin".equals(user.getName()),"projects",scopes);
+        return Map.of("login",user.getName(),"platform",Enterprise.isPlatform(user.getName()),"projects",scopes);
     }
 
     /** 自定义角色仅能组合明确允许委派的项目动作。 */
@@ -87,6 +87,17 @@ public class TenantApi {
             "casdoor",AuthPlatform.local(),"centralMonitor",shadow.enforced(code),"events",tenants.events(code));
     }
 
+    /** 只预览所管理租户的实际生效项目，跨账号不能代替本人请求中央裁决。 */
+    @GetMapping("/tenancy/{code}/preview")
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String,Object> preview(Principal user,@PathVariable String code,@RequestParam String login){
+        managed(user,code);
+        Api.require(tenants.members(code).stream().anyMatch(m->login.equals(m.get("login"))),FORBIDDEN);
+        var projects=tenants.scopes(login).stream().filter(p->code.equals(p.get("tenant"))).toList();
+        for(var project:projects)project.put("permissions",permissions(project).stream().sorted().toList());
+        return Map.of("projects",projects,"central",shadow.enforced(code));
+    }
+
     public record Provision(String code,String title,String project,BigDecimal budget){}
     private int project(String code,String name,BigDecimal budget){
         Api.require(valid(name,60)&&budget!=null&&budget.signum()>0&&budget.scale()<=7&&budget.compareTo(BigDecimal.valueOf(100000))<0,BAD_REQUEST);
@@ -104,7 +115,7 @@ public class TenantApi {
     @PostMapping(value="/tenancy",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> create(Principal user,@RequestBody Provision body){
-        Api.require("admin".equals(user.getName()),FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
         Api.require(body.code!=null&&body.code.matches("[a-z][a-z0-9-]{1,31}")&&valid(body.title,60),BAD_REQUEST);
         Api.require(tenants.createTenant(body.code,body.title.strip())==1,CONFLICT);
         int p=project(body.code,body.project,body.budget);
@@ -117,10 +128,11 @@ public class TenantApi {
     /** 不允许通过角色组合委派系统权限、负责人权限或跨项目权限。 */
     private String actions(Grant g){
         Api.require(valid(g.name,60)&&g.hours!=null&&g.hours>=1&&g.hours<=720&&g.actions!=null&&!g.actions.isEmpty(),BAD_REQUEST);
-        var allowed=Set.of("WORKSPACE","MONITOR","BILLING","KEYS","RELEASE");
+        var allowed=Set.of("WORKSPACE","MONITOR","BILLING","KEYS","RELEASE",
+                "KEY_ISSUE","KEY_ROTATE","KEY_REVOKE","MODEL_CREATE","MODEL_PUBLISH");
         var a=new TreeSet<String>();
         for(String item:g.actions)Api.require(item!=null&&allowed.contains(item)&&a.add(item),BAD_REQUEST);
-        if(a.contains("KEYS")||a.contains("RELEASE"))a.add("WORKSPACE");
+        if(a.stream().anyMatch(x->x.startsWith("KEY")||x.startsWith("MODEL_")||x.equals("RELEASE")))a.add("WORKSPACE");
         if(a.contains("WORKSPACE"))a.add("MONITOR");
         return String.join(",",a);
     }
@@ -137,7 +149,7 @@ public class TenantApi {
     @Transactional
     public Map<String,Object> change(Principal user,@PathVariable String code,@RequestBody Grant g){
         String actor=user.getName();
-        boolean root="admin".equals(actor);
+        boolean root=Enterprise.isPlatform(actor);
         var scope=managed(user,code).getFirst();
         int p=((Number)scope.get("id")).intValue();
         Api.require(g.action!=null,BAD_REQUEST);

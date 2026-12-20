@@ -24,6 +24,17 @@ final class AuthPlatform {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofMillis(500)).followRedirects(HttpClient.Redirect.NEVER).build();
+    private final Semaphore waiting=new Semaphore(8);
+
+    /** 本机多个标签页短时排队，队列满或超时仍拒绝，不复用旧授权结果。 */
+    private boolean acquire(){
+        if(permits.tryAcquire())return true;
+        if(!AuthPlatform.local() || !waiting.tryAcquire())return false;
+        try{return permits.tryAcquire(400,java.util.concurrent.TimeUnit.MILLISECONDS);}
+        catch(InterruptedException interrupted){Thread.currentThread().interrupt();return false;}
+        finally{waiting.release();}
+    }
+
     private final Semaphore permits = new Semaphore(8);
     private final String tenant = UUID.fromString(setting("TENANT")).toString();
     private final String organization = setting("ORG");
@@ -64,9 +75,23 @@ final class AuthPlatform {
         return resolve(jwt.getTokenValue());
     }
 
+    /** 仅本机只读解析遇到明确的网关或依赖故障时重试一次，两个请求共享三秒预算。 */
+    static HttpResponse<byte[]> context(HttpClient client,HttpRequest request) throws IOException,InterruptedException {
+        long deadline=System.nanoTime()+request.timeout().orElseThrow().toNanos();
+        var first=client.send(request,HttpResponse.BodyHandlers.ofByteArray());
+        if(!local() || !Set.of(502,503,504).contains(first.statusCode()) || first.headers().firstValue("Retry-After").isPresent())
+            return first;
+        if(deadline-System.nanoTime()<600_000_000L)return first;
+        Thread.sleep(java.util.concurrent.ThreadLocalRandom.current().nextInt(150,350));
+        long remaining=deadline-System.nanoTime();
+        if(remaining<200_000_000L)return first;
+        var retry=HttpRequest.newBuilder(request,(key,value)->true).timeout(Duration.ofNanos(remaining)).build();
+        return client.send(retry,HttpResponse.BodyHandlers.ofByteArray());
+    }
+
     /** 每次重新解析主体与成员代际，停用后重新加入不能复用旧会话。 */
     String resolve(String token) {
-        if (!permits.tryAcquire()) throw unavailable();
+        if (!acquire()) throw unavailable();
         try {
             var request = HttpRequest.newBuilder(URI.create(BASE + "/internal/governance/v1/context/resolve"))
                     .timeout(Duration.ofSeconds(3))
@@ -75,7 +100,7 @@ final class AuthPlatform {
                     .header("X-User-Access-Token", token)
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("tenant_id", tenant))))
                     .build();
-            var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            var response = context(http,request);
             if (response.statusCode() == 401 || response.statusCode() == 403)
                 throw new InvalidBearerTokenException("中央身份或成员资格无效");
             if (response.statusCode() != 200 || response.body().length > 16384) throw unavailable();

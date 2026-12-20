@@ -49,7 +49,7 @@ public class FleetApi {
         api.access(user,p);
         var result=new HashMap<String,Object>();
         result.put("settings",fleet.settings(p));
-        boolean admin="admin".equals(user.getName());
+        boolean admin=Enterprise.isPlatform(user.getName());
         result.put("admin",admin);
         // 集群观测由独立控制器原子刷新，Web 进程不接触 kubeconfig。
         var file=java.nio.file.Path.of(".local","cluster.json");
@@ -84,7 +84,7 @@ public class FleetApi {
     @PostMapping(value="/admin/v1/projects/{p}/fleet",headers="X-Nexus=console")
     public Map<String,Object> change(Principal user,@PathVariable int p,@RequestBody Rules r){
         api.access(user,p);
-        Api.require(user.getName().equals("admin"),HttpStatus.FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
         Api.require(r.strategy()!=null && Set.of("round","least","prefix","adaptive").contains(r.strategy())
             && List.of(r.a(),r.b(),r.c()).stream().allMatch(x->x>=0&&x<=100)
             && r.a()+r.b()+r.c()>0 && r.rpm()>0 && r.rpm()<=100000 && r.tpm()>0 && r.tpm()<=100000000

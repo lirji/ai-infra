@@ -87,10 +87,11 @@
   <select id="policy" resultType="map">select version,ack,seen from policy</select>
   <insert id="register">insert into deployment(id,project,provider,model) values(#{id}::uuid,#{p},#{provider},#{model})</insert>
   <insert id="issue">
+    <bind name="platform" value="@ai.nexus.Enterprise@isPlatform(actor)"/>
     insert into api_key(id,project,digest,label,expires,issued_by)
     select #{id}::uuid,p.id,#{digest},#{label},least(statement_timestamp()+least(#{hours},m.hours)*interval '1 hour',m.expires),#{actor}
     from project p join tenant t on t.code=p.tenant left join effective_member m on m.project=p.id and m.login=#{actor}
-    where t.enabled and p.id=#{p} and (#{actor}='admin' or m.role in ('OWNER','OPERATOR','MAINTAINER') or 'KEYS'=any(m.actions))
+    where t.enabled and p.id=#{p} and (#{platform} or m.role in ('OWNER','OPERATOR','MAINTAINER') or m.actions &amp;&amp; array['KEYS','KEY_ISSUE'])
   </insert>
   <update id="transition">
     with pair as materialized (

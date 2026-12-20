@@ -9,7 +9,8 @@
     select exists(select from api_key where project=#{p} and id=#{key}::uuid and issued_by=#{login})
   </select>
   <sql id="projectRole">
-    select p.tenant,case when #{login}='admin' then 'PLATFORM' else m.role end as role,array_to_string(m.actions,',') actions
+    <bind name="platform" value="@ai.nexus.Enterprise@isPlatform(login)"/>
+    select p.tenant,case when #{platform} then 'PLATFORM' else m.role end as role,array_to_string(m.actions,',') actions
     from project p join tenant t on t.code=p.tenant
     left join effective_member m on m.project=p.id and m.login=#{login}
     where p.id=#{p} and t.enabled
@@ -20,7 +21,7 @@
     from (
       <!-- 管理员仍校验项目和租户。成员视图已约束启用状态、项目集合和授权时段，避免重复关联。 -->
       <choose>
-        <when test="login == 'admin'">
+        <when test="@ai.nexus.Enterprise@isPlatform(login)">
           select 'PLATFORM' as role,null::text as actions
           from project p join tenant t on t.code=p.tenant where p.id=#{p} and t.enabled
         </when>
@@ -37,11 +38,12 @@
     ) state
   </select>
   <select id="scopes" resultType="map">
+    <bind name="platform" value="@ai.nexus.Enterprise@isPlatform(login)"/>
     select p.id,p.name,t.code tenant,t.title,t.version,t.enabled,m.title role_title,array_to_string(m.actions,',') actions,m.hours,
-      case when #{login}='admin' then 'PLATFORM' else m.role end as role
+      case when #{platform} then 'PLATFORM' else m.role end as role
     from project p join tenant t on t.code=p.tenant
     left join effective_member m on m.project=p.id and m.login=#{login}
-    where #{login}='admin' or m.role is not null order by p.id
+    where #{platform} or m.role is not null order by p.id
   </select>
   <select id="members" resultType="map">
     select login,role,project_id,starts,expires,array_to_string(projects,',') projects from tenant_member where tenant=#{tenant} order by login

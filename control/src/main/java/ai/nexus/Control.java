@@ -37,13 +37,16 @@ public class Control {
             return User.withUsername(name).password("{bcrypt}"+digest).roles("MEMBER").build();
         };
     }
-    @Bean SecurityFilterChain auth(HttpSecurity h,TenantMapper tenants,ConsoleSessions sessions,Enterprise enterprise) throws Exception {
+    @Bean SecurityFilterChain auth(HttpSecurity h,TenantMapper tenants,ConsoleSessions sessions,Enterprise enterprise,AccountMapper accounts,
+            org.springframework.transaction.support.TransactionTemplate transactions) throws Exception {
         enterprise.install(h,tenants);
+        h.addFilterBefore(new LoginGuard(accounts,transactions),
+                org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter.class);
         h.addFilterBefore(sessions.filter(),org.springframework.security.web.authentication.AnonymousAuthenticationFilter.class);
         return h.csrf(c->c.disable()).sessionManagement(s->s.sessionCreationPolicy(
           org.springframework.security.config.http.SessionCreationPolicy.STATELESS))
           .authorizeHttpRequests(a->a.dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll().requestMatchers("/internal/**","/actuator/**","/admin/v1/sso").permitAll()
-          .requestMatchers(ConsoleSessions.PATH,"/admin/v1/identity","/admin/v1/tenancy","/admin/v1/tenancy/**").authenticated()
+          .requestMatchers(ConsoleSessions.PATH,"/admin/v1/account","/admin/v1/account/**","/admin/v1/identity","/admin/v1/tenancy","/admin/v1/tenancy/**").authenticated()
           .requestMatchers(org.springframework.http.HttpMethod.GET,"/admin/v1/projects/*/ledger","/admin/v1/projects/*/ops/billing","/admin/v1/projects/*/ops/billing/lines").hasAnyRole("ADMIN","FINANCE","MEMBER")
           .requestMatchers(org.springframework.http.HttpMethod.GET,"/admin/v1/projects/*/overview","/admin/v1/projects/*/ops/live").hasAnyRole("ADMIN","TEAM","VIEWER","MEMBER")
           .anyRequest().hasAnyRole("ADMIN","TEAM","MEMBER")).httpBasic(withDefaults()).build();

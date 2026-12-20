@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.AccountMapper">
+  <update id="touch">
+    update console_session set last_seen=now() where workspace=#{workspace} and fingerprint=#{fp}
+      and (last_seen is null or last_seen &lt; now()-interval '1 minute')
+  </update>
+  <insert id="login">
+    insert into console_event(workspace,login,actor,event,client_ip,device,browser,warning)
+    select s.workspace,s.login,s.login,'LOGIN',s.client_ip,s.device,s.browser,
+      exists(select from console_event e where e.workspace=s.workspace and e.login=s.login and e.event='LOGIN')
+      and not exists(select from console_event e where e.workspace=s.workspace and e.login=s.login and e.event='LOGIN'
+        and e.client_ip=s.client_ip and e.device=s.device and e.browser=s.browser and e.occurred>now()-interval '30 days')
+    from console_session s where s.workspace=#{workspace} and s.fingerprint=#{fp}
+  </insert>
+  <!-- 删除与日志使用同一条语句。个人操作只能触及自己的其他设备。 -->
+  <insert id="end">
+    with removed as (
+      delete from console_session where workspace=#{workspace}
+      <choose>
+        <when test="event=='LOGOUT' or event=='INVALID'">and fingerprint=#{fp}</when>
+        <when test="event=='ADMIN_TERMINATE' and id!=null">
+          and fingerprint!=#{fp} and expires_at>now() and public_id=#{id}::uuid
+        </when>
+        <when test="event=='TERMINATE' and owner!=null">
+          and fingerprint!=#{fp} and expires_at>now() and login=#{owner}
+          <if test="id!=null">and public_id=#{id}::uuid</if>
+        </when>
+        <otherwise>and false</otherwise>
+      </choose>
+      returning workspace,login,client_ip,device,browser
+    )
+    insert into console_event(workspace,login,actor,event,client_ip,device,browser)
+    select workspace,login,coalesce(#{actor},login),#{event},client_ip,device,browser from removed
+  </insert>
+  <select id="devices" resultType="map">
+    select public_id::text id,device,browser,client_ip,issued_at,last_seen,expires_at,fingerprint=#{fp} current_session
+    from console_session where workspace=#{workspace} and login=#{login} and expires_at>now()
+    order by current_session desc,last_seen desc nulls last
+  </select>
+  <select id="events" resultType="map">
+    select login,actor,event,occurred,client_ip,device,browser,warning from console_event
+    where workspace=#{workspace} <if test="login!=null">and login=#{login}</if> order by id desc limit 100
+  </select>
+  <select id="profile" resultType="map">
+    select nickname,avatar from console_profile where workspace=#{workspace} and login=#{login}
+  </select>
+  <insert id="save">
+    insert into console_profile(workspace,login,nickname,avatar) values(#{workspace},#{login},#{nickname},#{avatar})
+    on conflict(workspace,login) do update set nickname=excluded.nickname,avatar=excluded.avatar
+  </insert>
+  <insert id="rejected">
+    insert into console_event(workspace,login,actor,event,client_ip,device,browser,warning)
+    values(#{workspace},#{login},'',#{event},#{client.ip},#{client.device},#{client.browser},#{warning})
+  </insert>
+  <select id="locked" resultType="boolean">
+    select exists(select from console_guard where workspace=#{workspace} and failures>=5 and until_at>now())
+  </select>
+  <select id="failed" resultType="int" affectData="true" flushCache="true">
+    insert into console_guard as g values(#{workspace},1,now()+interval '15 minutes')
+    on conflict(workspace) do update set
+      failures=case when g.until_at&lt;=now() then 1 else g.failures+1 end,
+      until_at=case when g.until_at&lt;=now() or g.failures=4 then excluded.until_at else g.until_at end
+    returning failures
+  </select>
+  <delete id="reset">delete from console_guard where workspace=#{workspace} and (failures&lt;5 or until_at&lt;=now())</delete>
+</mapper>

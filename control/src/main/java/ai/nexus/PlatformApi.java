@@ -20,7 +20,7 @@ public class PlatformApi {
     }
     private void admin(Principal user,int p){
         api.access(user,p);
-        Api.require("admin".equals(user.getName()),FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
         Api.require(fleet.lock(p)!=null,NOT_FOUND);
     }
     /** 一次读取统一快照；共享节点信息和提示词正文仅管理员可见。 */
@@ -28,7 +28,7 @@ public class PlatformApi {
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> summary(Principal user,@PathVariable int p){
         api.access(user,p);
-        boolean admin="admin".equals(user.getName());
+        boolean admin=Enterprise.isPlatform(user.getName());
         return Map.of("nodes",admin?data.nodes():List.of(),"policy",data.policy(p),
             "decisions",data.decisions(p),"sources",data.sources(p),"keys",admin?data.keys(p):List.of(),
             "prompts",admin?data.prompts(p):List.of(),"scores",data.scores(p),"datasets",data.datasets(p),

@@ -300,12 +300,17 @@ def main():
         call(api + f"/projects/{project}/overview", headers=local, status=403)
         smoke.private(run / "lifecycle.properties", db + smoke.props({
             "lifecycle.operator-ref": "nexus-pilot", "lifecycle.scope": tenant}))
+        # 保留另一份未复核会话区分明确停用与治理服务故障。
+        peer = call(api + "/session", {}, bearer, raw=True)
+        unseen = {"Authorization": "Nexus " + json.load(peer)["id"],
+                  "Cookie": peer.headers["Set-Cookie"].split(";")[0]}
         command("LifecycleCli", "suspend-member", run / "lifecycle.properties", {
             "command.id": str(uuid.uuid4()), "target.id": member, "expected.version": 1, "reason": "pilot completed"})
         call(api + "/identity", headers=bearer, status=401)
         call(api + "/identity", headers=local, status=401)
         smoke.stop(governance)
-        call(api + "/identity", headers=local, status=503)
+        call(api + "/identity", headers=local, status=401)
+        call(api + "/identity", headers=unseen, status=503)
         sql("delete from console_session where subject is not null")
         assert sql("select count(*) from console_session_proof") == "0"
         call(api + "/identity", headers=bearer, status=503)

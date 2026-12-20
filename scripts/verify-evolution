@@ -17,6 +17,8 @@ for key in list(os.environ):
 sys.path.insert(0,"tests")
 for name in ("DB_PASSWORD","ADMIN_PASSWORD","TEAM_PASSWORD"):os.environ[name]=secrets.token_hex(20)
 from private_database import isolated
+from account_security import account_security
+isolated(account_security)
 from governance_studio import studio
 from intelligence import intelligence
 isolated(intelligence,{"SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE":"2","JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2"})

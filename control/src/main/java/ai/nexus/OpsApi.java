@@ -20,21 +20,21 @@ public class OpsApi {
     }
     private void admin(Principal user,int p){
         api.access(user,p);
-        Api.require("admin".equals(user.getName()),FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
     }
     /** 分钟聚合不包含正文、令牌或凭证。 */
     @GetMapping("/live")
     public Map<String,Object> live(Principal user,@PathVariable int p) {
         api.monitor(user,p,"live");
         return Map.of("points",data.points(p),"lanes",data.lanes(p),"patterns",data.patterns(p),
-          "clusters",data.clusters(p),"matches",data.matches(p),"savings",data.savings(p),"nodes","admin".equals(user.getName())?platform.nodes():List.of());
+          "clusters",data.clusters(p),"matches",data.matches(p),"savings",data.savings(p),"nodes",Enterprise.isPlatform(user.getName())?platform.nodes():List.of());
     }
     /** 仅管理账号能读取责任人、审计、异常费用与批次明细。 */
     @GetMapping("/{area}")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> report(Principal user,@PathVariable int p,@PathVariable String area){
         if("billing".equals(area))api.permit(user,p,"BILLING",false);else api.access(user,p);
-        if("quality".equals(area))return Map.of("experiments",data.experiments(p),"review","admin".equals(user.getName())?data.review(p):List.of(),"result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
+        if("quality".equals(area))return Map.of("experiments",data.experiments(p),"review",Enterprise.isPlatform(user.getName())?data.review(p):List.of(),"result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
         if (!"billing".equals(area))admin(user,p);
         return switch(area){
           case "billing" -> Map.of("anomalies",data.anomalies(p),"forecast",data.forecast(p),"accepted",data.accepted(p),"costs",data.costs(p),"daily",data.daily(p),"pending",data.unknown(p),"invoices",data.invoices(p),"periods",data.periods(p));

@@ -85,18 +85,15 @@ public class ConsoleSessions {
         String id=nonce(),secret=nonce(),login=auth.getName();
         String version=subject==null?users.loadUserByUsername(login).getPassword():enterpriseVersion();
         var entry=new SessionMapper.Entry(login,subject,binding(secret,login,subject,expires,version),expires);
-        String agent=String.valueOf(req.getHeader("User-Agent"));
-        String browser=agent.contains("Edg/")?"Edge":agent.contains("Firefox/")?"Firefox":
-            agent.contains("Chrome/")?"Chrome":agent.contains("Safari/")?"Safari":"其他";
         byte[] fingerprint=hash(id+secret);
         SessionVault.Sealed proof=null;
         if(enterprise.vault!=null && auth instanceof JwtAuthenticationToken jwt){
             if(!(jwt.getDetails() instanceof String member))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
             proof=enterprise.vault.seal(fingerprint,entry.binding(),member,jwt.getToken().getTokenValue());
         }
-        if(!sessions.create(fingerprint,entry,browser,proof))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        if(!sessions.create(fingerprint,entry,AccountApi.client(req),proof))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
         cookie(req,res,id,secret,Duration.between(now,expires));
-        return bootstrap?Map.of("id",id,"identity",identity):Map.of("id",id);
+        return bootstrap?Map.of("id",id,"identity",identity,"expiresAt",expires):Map.of("id",id);
     }
 
     /** 先撤销服务端记录，再通知浏览器删除凭据。 */
@@ -104,7 +101,7 @@ public class ConsoleSessions {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(HttpServletRequest req,HttpServletResponse res){
         if(req.getAttribute(PATH) instanceof byte[] fingerprint){
-            sessions.revoke(fingerprint);
+            sessions.revoke(fingerprint,"LOGOUT");
             cookie(req,res,req.getHeader(HttpHeaders.AUTHORIZATION).substring(6),"",Duration.ZERO);
         }
     }
@@ -165,7 +162,7 @@ public class ConsoleSessions {
             if(entry==null)return false;
             var authorities=roles(entry,cookie.getValue());
             if(authorities==null){
-                sessions.revoke(fingerprint);
+                sessions.revoke(fingerprint,"INVALID");
                 return false;
             }
             var auth=UsernamePasswordAuthenticationToken.authenticated(entry.login(),null,authorities);
@@ -175,17 +172,29 @@ public class ConsoleSessions {
                 var proof=sessions.proof(fingerprint);
                 if(proof==null)return false;
                 var parts=enterprise.vault.open(fingerprint,entry.binding(),proof);
-                if(parts==null || parts.length!=2 || !parts[0].equals(enterprise.platform.resolve(parts[1])))return false;
+                if(parts==null || parts.length!=2)return false;
+                try{
+                    if(!parts[0].equals(enterprise.platform.resolve(parts[1]))){
+                        sessions.revoke(fingerprint,"INVALID");
+                        return false;
+                    }
+                }catch(org.springframework.security.oauth2.server.resource.InvalidBearerTokenException rejected){
+                    // 已明确停用或注销的会话不能在账号重新启用后恢复。服务故障仍保留重试机会。
+                    sessions.revoke(fingerprint,"INVALID");
+                    return false;
+                }
                 member=parts[0];
                 shadow.attach(auth,parts[1],member);
             }
             if(entry.subject()!=null){
                 var mapped=tenants.resolve(Enterprise.issuer(),entry.subject());
                 if(!entry.login().equals(Enterprise.resolve(entry.subject(),member,mapped))){
-                    sessions.revoke(fingerprint);
+                    sessions.revoke(fingerprint,"INVALID");
                     return false;
                 }
             }
+            if(!"/admin/v1/identity".equals(req.getRequestURI()))sessions.touch(fingerprint);
+            req.setAttribute(PATH+".expires",entry.expires().toString());
             req.setAttribute(PATH,fingerprint);
             SecurityContextHolder.getContext().setAuthentication(auth);
             return true;
@@ -201,6 +210,7 @@ public class ConsoleSessions {
                 if(header!=null&&header.startsWith("Nexus ")){
                     try{
                         if(!authenticate(req,header.substring(6))){res.setStatus(401);return;}
+                        res.setHeader("X-Nexus-Expires",(String)req.getAttribute(PATH+".expires"));
                     }catch(org.springframework.security.oauth2.core.OAuth2AuthenticationException failure){
                         res.setStatus(AuthPlatform.UNAVAILABLE.equals(failure.getError().getErrorCode())?503:401);
                         return;

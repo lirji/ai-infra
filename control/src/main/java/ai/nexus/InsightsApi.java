@@ -56,14 +56,14 @@ public class InsightsApi {
     public Map<String,Object> insights(Principal user,@PathVariable int p,@RequestParam(defaultValue="7") int days){
         api.access(user,p);
         Api.require(days==7 || days==30,HttpStatus.BAD_REQUEST);
-        return Map.of("admin","admin".equals(user.getName()),"quality",data.quality(p),"budget",fleet.settings(p),"costs",data.costs(p,days),
+        return Map.of("admin",Enterprise.isPlatform(user.getName()),"quality",data.quality(p),"budget",fleet.settings(p),"costs",data.costs(p,days),
             "samples",data.samples(p),"today",LocalDate.now(ZoneOffset.UTC),"days",days);
     }
 
     /** 实时采样固定的控制面与网关指标。未知、过期或抓取失败时不复用旧值。 */
     @GetMapping("/admin/v1/projects/{p}/runtime-health")
     public Map<String,Object> runtimeHealth(Principal user,@PathVariable int p){
-        Api.require("admin".equals(user.getName()),HttpStatus.FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
         api.access(user,p);
         var database=data.databaseActivity();
         var nodes=new TreeMap<String,Map<String,Double>>();
@@ -105,7 +105,7 @@ public class InsightsApi {
     /** 只允许固定入口和固定一小时窗口，不把内部标签与 PromQL 传给控制台。 */
     @GetMapping("/admin/v1/projects/{p}/patrol")
     public Map<String,Object> patrol(Principal user,@PathVariable int p){
-        Api.require("admin".equals(user.getName()),HttpStatus.FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
         api.access(user,p);
         int step=15;
         long end=Instant.now().getEpochSecond()/step*step;
@@ -139,7 +139,7 @@ public class InsightsApi {
     public List<Map<String,String>> alerts(Principal user,@PathVariable int p,
             @RequestParam(defaultValue="false") boolean runtime){
         api.access(user,p);
-        Api.require("admin".equals(user.getName()),HttpStatus.FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
         try {
             var response=prometheus.get().uri("/api/v1/rules").retrieve().body(JsonNode.class);
             Api.require(response!=null && response.path("status").asText().equals("success"),HttpStatus.SERVICE_UNAVAILABLE);
@@ -164,7 +164,7 @@ public class InsightsApi {
     /** 分析只读已核对快照，按服务端工作区和项目逐行隔离，不占用账本事务。 */
     @GetMapping("/admin/v1/projects/{p}/analytics")
     public Map<String,Object> analytics(Principal user,@PathVariable int p){
-        Api.require("admin".equals(user.getName()),HttpStatus.FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
         api.access(user,p);
         String workspace=System.getenv("NEXUS_WORKSPACE");
         if(!"native".equals(workspace)&&!"docker".equals(workspace))return Map.of("available",false);
@@ -188,7 +188,7 @@ public class InsightsApi {
     public Map<String,String> evaluate(Principal user,@PathVariable int p){
         Api.require(!"1".equals(System.getenv("NEXUS_LIVE")),HttpStatus.FORBIDDEN);
         api.access(user,p);
-        Api.require("admin".equals(user.getName()),HttpStatus.FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
         Api.require(slot.tryAcquire(),HttpStatus.TOO_MANY_REQUESTS);
         try {
             var cases=data.cases();

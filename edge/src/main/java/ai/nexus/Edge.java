@@ -79,13 +79,16 @@ public class Edge {
 
     /** 边缘层只校验身份，不缓存租户权限。转发后控制面独立鉴权并按目标资源校验。 */
     @Bean ReactiveAuthenticationManager accounts(WebClient identityClient){
-        return auth->identityClient.get().uri(identity())
+        return auth->Mono.deferContextual(context->identityClient.get().uri(identity())
+            .header("User-Agent",context.getOrDefault("nexus.agent",""))
             .headers(headers->headers.setBasicAuth(auth.getName(),auth.getCredentials().toString()))
             .retrieve().toBodilessEntity().retryWhen(identityRetry()).timeout(Duration.ofSeconds(4))
-            .<org.springframework.security.core.Authentication>map(ok->UsernamePasswordAuthenticationToken.authenticated(auth.getName(),null,java.util.List.of()))
+            .<org.springframework.security.core.Authentication>map(ok->UsernamePasswordAuthenticationToken.authenticated(auth.getName(),null,java.util.List.of())))
             // 仅控制面明确拒绝身份时提示密码错误。连接失败、超时和服务故障保留可重试语义。
             .onErrorMap(e->e instanceof org.springframework.web.reactive.function.client.WebClientResponseException.Unauthorized
                 ?new BadCredentialsException("身份校验失败")
+                :e instanceof org.springframework.web.reactive.function.client.WebClientResponseException.TooManyRequests
+                ?new org.springframework.web.server.ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)
                 :new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"身份服务暂时不可用"));
     }
@@ -95,6 +98,7 @@ public class Edge {
         var bearer=new org.springframework.security.web.server.authentication.AuthenticationWebFilter(
             (ReactiveAuthenticationManager) auth->identityClient.get().uri(identity())
             .header("Authorization",auth.getCredentials().toString())
+            .header("User-Agent",auth.getDetails() instanceof String agent?agent:"")
             .cookies(c->{if(auth.getDetails() instanceof org.springframework.http.HttpCookie cookie)
                 c.add(cookie.getName(),cookie.getValue());}).retrieve().toBodilessEntity().retryWhen(identityRetry()).timeout(Duration.ofSeconds(4))
             .<org.springframework.security.core.Authentication>map(ok->UsernamePasswordAuthenticationToken.authenticated("enterprise",null,java.util.List.of()))
@@ -121,8 +125,13 @@ public class Edge {
                     token.setDetails(exchange.getRequest().getCookies().getFirst("nexus_sid_"+id));
                     expireRejectedLogout(exchange,id);
                 }
+                if(v.startsWith("Bearer "))token.setDetails(exchange.getRequest().getHeaders().getFirst("User-Agent"));
                 return token;
             }));
+        // 内部身份请求仅透传浏览器类别判定所需的请求头，不转发客户端声明的 IP。
+        h.addFilterBefore((exchange,chain)->chain.filter(exchange).contextWrite(context->
+            context.put("nexus.agent",java.util.Objects.toString(exchange.getRequest().getHeaders().getFirst("User-Agent"),""))),
+            org.springframework.security.config.web.server.SecurityWebFiltersOrder.AUTHENTICATION);
         h.addFilterAt(bearer,org.springframework.security.config.web.server.SecurityWebFiltersOrder.AUTHENTICATION);
         return h.csrf(c->c.disable()).securityContextRepository(org.springframework.security.web.server.context.NoOpServerSecurityContextRepository.getInstance())
           .authorizeExchange(a->a.pathMatchers("/actuator/**","/admin/v1/sso").permitAll()

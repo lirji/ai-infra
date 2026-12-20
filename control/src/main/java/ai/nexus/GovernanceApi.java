@@ -26,7 +26,7 @@ public class GovernanceApi {
         this.db=db;this.store=store;this.fleet=fleet;this.api=api;
     }
     private void admin(Principal user,int p,boolean write){
-        Api.require("admin".equals(user.getName()),FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
         api.permit(user,p,"WORKSPACE",write);
         if(write)Api.require(fleet.lock(p)!=null,NOT_FOUND);
     }
@@ -46,7 +46,7 @@ public class GovernanceApi {
     @Transactional
     public void terminate(Principal user,@PathVariable int p,@PathVariable UUID id,jakarta.servlet.http.HttpServletRequest req){
         admin(user,p,true);
-        Api.require(sessions.terminate(id.toString(),current(req)),CONFLICT);
+        Api.require(sessions.terminate(id.toString(),current(req),user.getName()),CONFLICT);
         store.change(p,user.getName(),"SESSION_TERMINATE",id.toString());
     }
 

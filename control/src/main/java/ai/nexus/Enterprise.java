@@ -16,35 +16,44 @@ public class Enterprise {
     final SessionVault vault = platform != null && System.getenv("NEXUS_AUTH_SESSION_KEYS") != null
             ? new SessionVault(System.getenv("NEXUS_AUTH_SESSION_KEYS")) : null;
 
-    private record Administrator(String subject,String member){}
-    private static final Administrator ADMINISTRATOR=localAdministrator();
+    private static final Map<String,String> ADMINS=administrators();
 
-    /** 仅本机日常实例可指定一个管理员。依次固定签发主体、中央主体、成员及代际。 */
-    private static Administrator localAdministrator(){
+    /** 仅本机允许固定多个主体，每个中央主体和成员都只能绑定一次。 */
+    private static Map<String,String> administrators(){
         var binding=System.getenv("NEXUS_AUTH_LOCAL_ADMIN");
-        if(binding==null)return null;
-        var parts=binding.split(":",-1);
-        if(!AuthPlatform.local() || parts.length!=4 || !"1".equals(parts[3]))
-            throw new IllegalStateException("本机管理员绑定无效");
-        for(int i=0;i<3;i++)
-            if(!UUID.fromString(parts[i]).toString().equals(parts[i]))
-                throw new IllegalStateException("管理员标识格式无效");
-        return new Administrator(parts[0],parts[1]+":"+parts[2]+":"+parts[3]);
+        if(binding==null)return Map.of();
+        var admins=new HashMap<String,String>();
+        var principals=new HashSet<String>();
+        var members=new HashSet<String>();
+        for(String item:binding.split(",",-1)){
+            var parts=item.split(":",-1);
+            if(!AuthPlatform.local() || parts.length!=4 || !"1".equals(parts[3]))
+                throw new IllegalStateException("本机管理员绑定无效");
+            for(int i=0;i<3;i++)
+                if(!UUID.fromString(parts[i]).toString().equals(parts[i]))
+                    throw new IllegalStateException("管理员标识格式无效");
+            if(!principals.add(parts[1]) || !members.add(parts[2]) ||
+                    admins.put(parts[0],item.substring(parts[0].length()+1))!=null)
+                throw new IllegalStateException("管理员重复绑定");
+        }
+        return Map.copyOf(admins);
     }
 
-    /** 首次登录和已复核的会话使用同一规则。冲突绑定拒绝登录，普通企业账号不能映射到 admin。 */
+    /** 审计使用独立的主体标识，保留 admin 专供本地密码入口。 */
     static String resolve(String subject,String member,String mapped){
-        if(reserved(subject))
-            return mapped==null && ADMINISTRATOR.member().equals(member) ? "admin" : null;
-        return "admin".equals(mapped)?null:mapped;
+        if(reserved(subject))return mapped==null && ADMINS.get(subject).equals(member) ? "@"+subject : null;
+        return mapped!=null && (mapped.startsWith("@") || "admin".equals(mapped))?null:mapped;
     }
 
-    static boolean reserved(String subject){
-        return ADMINISTRATOR!=null && ADMINISTRATOR.subject().equals(subject);
+    static boolean reserved(String subject){return subject!=null && ADMINS.containsKey(subject);}
+
+    /** 仅接受服务器验证过的主体，用户名或前缀本身不授予权限。 */
+    public static boolean isPlatform(String login){
+        return "admin".equals(login) || (login!=null && login.startsWith("@") && reserved(login.substring(1)));
     }
 
     static List<SimpleGrantedAuthority> authorities(String login){
-        return List.of(new SimpleGrantedAuthority("admin".equals(login)?"ROLE_ADMIN":"ROLE_MEMBER"));
+        return List.of(new SimpleGrantedAuthority(isPlatform(login)?"ROLE_ADMIN":"ROLE_MEMBER"));
     }
 
     static String issuer(){return System.getenv("NEXUS_OIDC_ISSUER");}

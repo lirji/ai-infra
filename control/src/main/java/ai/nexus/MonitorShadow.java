@@ -20,6 +20,17 @@ final class MonitorShadow {
     private final boolean enforce;
     private final MonitorScope sdk;
     private final MeterRegistry meters;
+    private final Semaphore waiting=new Semaphore(8);
+
+    /** 本机多个标签页短时排队，队列满或超时仍拒绝，不复用旧授权结果。 */
+    private boolean acquire(){
+        if(slots.tryAcquire())return true;
+        if(!AuthPlatform.local() || !waiting.tryAcquire())return false;
+        try{return slots.tryAcquire(400,java.util.concurrent.TimeUnit.MILLISECONDS);}
+        catch(InterruptedException interrupted){Thread.currentThread().interrupt();return false;}
+        finally{waiting.release();}
+    }
+
     private final Semaphore slots=new Semaphore(2);
 
     MonitorShadow(Enterprise enterprise,MeterRegistry meters){
@@ -95,7 +106,7 @@ final class MonitorShadow {
         Set<String> decision=null;
         long start=System.nanoTime();
         String id=UUID.randomUUID().toString(),result="busy";
-        if(slots.tryAcquire()){
+        if(acquire()){
             try{
                 var plan=sdk.read(proof.token,proof.member,id);
                 Set<String> central=new HashSet<>();

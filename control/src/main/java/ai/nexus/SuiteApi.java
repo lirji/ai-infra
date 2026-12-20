@@ -23,7 +23,7 @@ public class SuiteApi {
         this.api=api;this.db=db;this.store=store;this.fleet=fleet;this.gov=gov;
     }
     private void admin(Principal user,int p){
-        Api.require("admin".equals(user.getName()),FORBIDDEN);
+        Api.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
         api.permit(user,p,"WORKSPACE",false);
     }
     private String access(Principal user,int p,boolean lock){

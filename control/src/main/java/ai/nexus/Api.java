@@ -39,7 +39,11 @@ public class Api {
         // 先等并发撤权事务结束，再使用新语句的快照读取成员权限。
         if(lock)require(tenants.lockScope(p)!=null,HttpStatus.FORBIDDEN);
         var scope=tenants.role(user.getName(),p);
-        require(scope!=null && TenantApi.permissions(scope).contains(action),HttpStatus.FORBIDDEN);
+        require(scope!=null,HttpStatus.FORBIDDEN);
+        var grants=TenantApi.permissions(scope);
+        // 保留原有整组授权，细分动作只允许对应的写接口。
+        require(grants.contains(action) || action.startsWith("KEY_") && grants.contains("KEYS")
+                || action.startsWith("MODEL_") && grants.contains("RELEASE"),HttpStatus.FORBIDDEN);
         return (String)scope.get("role");
     }
     /** 记录两种判定的差异，响应始终按当前本地项目授权处理。 */
@@ -100,7 +104,7 @@ public class Api {
             live.put("recovery",Map.of("required",window.get("required"),"threshold",window.get("threshold")));
         }
         return Map.of("live","1".equals(System.getenv("NEXUS_LIVE")),"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",tenants.scopes(user.getName()),
-          "models",db.models(p),"keys",actions.contains("KEYS")?db.keys(p):List.of(),"history",history,"policy",visiblePolicy(),
+          "models",db.models(p),"keys",actions.stream().anyMatch(x->x.startsWith("KEY"))?db.keys(p):List.of(),"history",history,"policy",visiblePolicy(),
           "usage",db.usage(p,page*20,trace),"totals",db.totals(p));
     }
 
@@ -109,7 +113,7 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/keys",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> issue(Principal user,@PathVariable int p,@RequestBody Issue body) throws NoSuchAlgorithmException {
-        permit(user,p,"KEYS",true);
+        permit(user,p,"KEY_ISSUE",true);
         require(body.label()!=null&&!body.label().isBlank()&&body.label().length()<=48&&body.hours()>=1&&body.hours()<=720,HttpStatus.BAD_REQUEST);
         String key=id(),secret="nx_"+id()+id();
         String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(secret.getBytes(UTF_8)));
@@ -121,7 +125,7 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/keys/{oldId}/transition/{nextId}",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> transition(Principal user,@PathVariable int p,@PathVariable UUID oldId,@PathVariable UUID nextId){
-        permit(user,p,"KEYS",true);
+        permit(user,p,"KEY_ROTATE",true);
         require(!oldId.equals(nextId),HttpStatus.BAD_REQUEST);
         require(db.transition(p,oldId.toString(),nextId.toString(),user.getName())==1,HttpStatus.CONFLICT);
         return Map.of("version",audit(p,user,"KEY_TRANSITION",oldId.toString()));
@@ -131,7 +135,7 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/keys/{key}/revoke",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> revoke(Principal user,@PathVariable int p,@PathVariable UUID key){
-        var role=permit(user,p,"KEYS",true);
+        var role=permit(user,p,"KEY_REVOKE",true);
         String issuer=(role.equals("OPERATOR")||role.startsWith("C_"))?user.getName():null;
         if(issuer!=null)require(tenants.owns(p,key.toString(),issuer),HttpStatus.FORBIDDEN);
         if(db.revoke(p,key.toString(),issuer)==1) audit(p,user,"REVOKE",key.toString());
@@ -150,7 +154,7 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/models",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> register(Principal user,@PathVariable int p,@RequestBody Model body){
-        permit(user,p,"RELEASE",true);
+        permit(user,p,"MODEL_CREATE",true);
         require(!"1".equals(System.getenv("NEXUS_LIVE")) || "openai".equals(body.provider()),HttpStatus.FORBIDDEN);
         boolean mock="mock".equals(body.provider());
         boolean compatible=body.provider()!=null&&Set.of("deepseek","gemini","anthropic").contains(body.provider());
@@ -169,7 +173,7 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/revisions",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> publish(Principal user,@PathVariable int p,@RequestBody Publish body){
-        permit(user,p,"RELEASE",true);
+        permit(user,p,"MODEL_PUBLISH",true);
         require(body.idem()!=null&&body.deployment()!=null,HttpStatus.BAD_REQUEST);
         int percent=body.percent()==null?100:body.percent();
         require(percent>=1 && percent<=100,HttpStatus.BAD_REQUEST);
