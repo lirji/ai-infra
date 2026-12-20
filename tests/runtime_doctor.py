@@ -137,6 +137,13 @@ class DiagnosticTest(unittest.TestCase):
         with patch.object(doctor,"fingerprint",return_value=dict(usage=[1,6],drift=1)):
             self.assertEqual(doctor.replicas()["differences"],["drift"])
 
+    def test_replica_identifiers(self):
+        a=dict(routing=[1,4],deployment_ids=[1,7],drift=0)
+        with patch.object(doctor,"fingerprint",side_effect=[a,dict(a,deployment_ids=[1,9])]):
+            self.assertEqual(doctor.replicas(),dict(status="ok",differences=[],local_deployment_ids_differ=True))
+        with patch.object(doctor,"fingerprint",side_effect=[a,dict(a,routing=[1,5])]):
+            self.assertEqual(doctor.replicas()["differences"],["routing"])
+
     def test_samples(self):
         values=dict(up=1,nexus_policy=123,nexus_workers_online=2,nexus_budget_owner=0)
         rows=[dict(metric={"node":node,"__name__":key},values=[[5,"0"],[10,str(v)]])

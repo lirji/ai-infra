@@ -5,7 +5,7 @@ import {platformTabs} from "./PlatformTabs";
 import {ChartNoAxesCombined, Wallet, ListChecks} from "lucide-react";
 import React,{useEffect,useState} from "react";
 import {NavLink,useLocation} from "react-router-dom";
-import {useQuery} from "@tanstack/react-query";
+import {useQuery,useQueryClient} from "@tanstack/react-query";
 import axios from "axios";
 import {Alert,App,Button,Space,Form,Input,Modal,Pagination,Popconfirm,Select,Spin,Table,Tag,Typography} from "antd";
 import {Activity,Boxes,KeyRound,Terminal,Layers,LogOut,RefreshCw,ArrowUpRight,ArrowRight,Plus} from "lucide-react";
@@ -130,7 +130,14 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   const view=({"/":"HOME","/usage":"USAGE","/keys":"KEYS","/models":"MODELS"} as Record<string,string>)[path] ?? "SHELL";
   const detailed=view!=="SHELL";
   const cursor = path==="/usage" && !trace && page>1 ? cursors[page] : undefined;
+  // 同一授权范围切到工具页时只沿用刚加载的概览头部，明细与密钥不进入该页缓存。
+  const cache=useQueryClient();
+  const home=!detailed ? cache.getQueryState<Data>(["project",p,"HOME",0,"",undefined]) : undefined;
+  const seed=home?.status==="success" && Date.now()-home.dataUpdatedAt<10000 ? home.data : undefined;
   const q = useQuery({
+    initialData:seed ? {...seed,usage:[],keys:[],models:[],projects:[],history:seed.history.slice(0,1)} : undefined,
+    initialDataUpdatedAt:seed ? home?.dataUpdatedAt : undefined,
+    staleTime:detailed ? 0 : 10000,
     queryKey: ["project", p, view, offset, trace, cursor],
     queryFn: async ({ signal }) =>
       (

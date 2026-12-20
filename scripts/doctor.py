@@ -135,7 +135,16 @@ def fingerprint(container):
     """固定回环容器内只读计算摘要，不导出明细、口令、提示词或身份记录。"""
     sources={
         "policy":"select version from policy",
-        "routing":"select project,revision,deployment,percent,baseline from route_revision",
+        "deployment_ids":"select project,revision,deployment from route_revision",
+        "routing":"""select r.project,r.revision,d.provider,d.model,r.percent,r.baseline,r.automatic,
+                    p.revision=r.revision as active,m.context_limit,m.streaming,m.enabled
+                    from route_revision r join project p on r.project=p.id
+                    join deployment d on d.id=r.deployment
+                    left join model_profile m on r.project=m.project and r.deployment=m.deployment""",
+        "guards":"select project,version,mode,outbound,injection,inspect,key_rpm,model_rpm,model_allow,preference from gateway_guard",
+        "strategy":"select project,version,gap,cutoff,shadow,warning,approved_run from routing_policy",
+        "prompts":"select project,version,body,percent,baseline from prompt_revision",
+        "embedding":"select * from embedding_day",
         "limits":"select * from fleet",
         "rates":"select * from openai_text_rate",
         "usage":"select id,project,revision,outcome,input_tokens,output_tokens,cached_tokens,estimated_usd from effective_usage",
@@ -157,10 +166,14 @@ def fingerprint(container):
 
 def replicas():
     left,right=map(fingerprint,("nexusai-db-1","nexus-openai-db-1"))
-    changed=sorted(k for k in left if left[k]!=right[k])
+    # 独立登记的部署可使用不同本地编号。仍逐版本比较实际出口、流量和配置。
+    changed=sorted(k for k in left if k!="deployment_ids" and left[k]!=right[k])
     if (left["drift"] or right["drift"]) and "drift" not in changed:
         changed.append("drift")
-    return dict(status="different" if changed else "ok",differences=changed)
+    result=dict(status="different" if changed else "ok",differences=changed)
+    if left.get("deployment_ids")!=right.get("deployment_ids"):
+        result["local_deployment_ids_differ"]=True
+    return result
 
 
 def diagnose():
