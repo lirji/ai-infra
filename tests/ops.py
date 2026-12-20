@@ -1,9 +1,10 @@
 """真实控制台的写入冲突、跨项目拒绝和记忆隔离。"""
 from live import api,wait,call,manage
 import urllib.request,json,uuid
+denied=401 if call("http://127.0.0.1:19100/admin/v1/sso").get("primary")=="casdoor" else 403
 for area in ("access","billing","incidents"):
-    manage("/ops/"+area,status=403)
-    manage("/ops/"+area,status=403,p=1)
+    manage("/ops/"+area,status=denied)
+    manage("/ops/"+area,status=denied,p=1)
 assert len(api("/ops/live")["points"])==60
 manage("/ops/incident",{"id":str(uuid.uuid4()),"rule":"not_registered"},409,p=1,user="admin")
 keys=[]

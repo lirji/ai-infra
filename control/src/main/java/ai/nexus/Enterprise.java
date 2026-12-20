@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.*;
 /** 只信任部署方设置的签发方与资源受众，外部声明不能直接授予本地角色。 */
 @RestController
 public class Enterprise {
-    final AuthPlatform platform = AuthPlatform.pilot() ? new AuthPlatform(setting("CLIENT"),setting("AUDIENCE")) : null;
+    final AuthPlatform platform = AuthPlatform.enabled() ? new AuthPlatform(setting("CLIENT"),setting("AUDIENCE")) : null;
     final SessionVault vault = platform != null && System.getenv("NEXUS_AUTH_SESSION_KEYS") != null
             ? new SessionVault(System.getenv("NEXUS_AUTH_SESSION_KEYS")) : null;
 
@@ -28,22 +28,28 @@ public class Enterprise {
     @GetMapping("/admin/v1/sso")
     public Map<String,Object> config(){
         if(!enabled())return Map.of("enabled",false);
-        return Map.of("enabled",true,"issuer",issuer(),"client",setting("CLIENT"),"scope",System.getenv().getOrDefault("NEXUS_OIDC_SCOPE","openid"));
+        var data = new LinkedHashMap<String,Object>(Map.of("enabled",true,"issuer",issuer(),"client",setting("CLIENT"),"scope",System.getenv().getOrDefault("NEXUS_OIDC_SCOPE","openid")));
+        if(AuthPlatform.local())data.put("primary","casdoor");
+        return data;
     }
 
     void install(HttpSecurity h,TenantMapper tenants) throws Exception {
-        boolean pilot=AuthPlatform.pilot();
-        if(!enabled()&&!pilot)return;
-        if(!enabled())throw new IllegalStateException("试点必须配置企业签发方");
+        boolean central=AuthPlatform.enabled();
+        if(!enabled()&&!central)return;
+        if(!enabled())throw new IllegalStateException("中央认证必须配置企业签发方");
         URI uri=URI.create(issuer());
-        if(!pilot && (uri.getHost()==null||uri.getUserInfo()!=null||uri.getQuery()!=null||uri.getFragment()!=null||
+        if(!central && (uri.getHost()==null||uri.getUserInfo()!=null||uri.getQuery()!=null||uri.getFragment()!=null||
            !("https".equals(uri.getScheme())||("http".equals(uri.getScheme())&&"127.0.0.1".equals(uri.getHost())))))
             throw new IllegalStateException("企业签发方必须使用 HTTPS 或本机回环");
         String audience=setting("AUDIENCE"),client=setting("CLIENT"),group=System.getenv("NEXUS_OIDC_GROUP");
-        if(!pilot && client.equals(audience))throw new IllegalStateException("资源受众必须与客户端标识分离");
-        var decoder=NimbusJwtDecoder.withIssuerLocation(issuer()).build();
+        if(!central && client.equals(audience))throw new IllegalStateException("资源受众必须与客户端标识分离");
+        // 日常入口延迟加载固定 JWKS，身份服务故障时仍可独立启动并使用应急账号。
+        if(AuthPlatform.local() && vault==null)throw new IllegalStateException("日常登录必须开启中央成员复核");
+        var decoder=AuthPlatform.local()
+                ? NimbusJwtDecoder.withJwkSetUri(issuer()+"/.well-known/jwks").build()
+                : NimbusJwtDecoder.withIssuerLocation(issuer()).build();
         decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer()));
-        if(pilot)h.oauth2ResourceServer(o->o.authenticationEntryPoint((req,res,error)->{
+        if(central)h.oauth2ResourceServer(o->o.authenticationEntryPoint((req,res,error)->{
             if(error instanceof org.springframework.security.oauth2.core.OAuth2AuthenticationException failure
                     && AuthPlatform.UNAVAILABLE.equals(failure.getError().getErrorCode()))res.setStatus(503);
             else new org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint()

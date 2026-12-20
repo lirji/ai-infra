@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+. scripts/env.sh
+python3 deploy/sso/bind.py
+project=$(python3 - <<'PY'
+import json
+ids = {json.load(open(f'.local/nexus-sso/project-{port}'))['project'] for port in (19104,19204)}
+if len(ids) != 1:
+    raise SystemExit('工作区编号不一致，不能共享授权范围')
+print(ids.pop())
+PY
+)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+jarfile="$PWD/.local/nexus-sso/server.jar"
+(cd "$work" && jar xf "$jarfile" BOOT-INF/lib)
+javac -proc:none -cp "$work/BOOT-INF/lib/*" -d "$work" deploy/sso/LocalScope.java
+java -cp "$work:$work/BOOT-INF/lib/*" ai.nexus.LocalScope "$project" init

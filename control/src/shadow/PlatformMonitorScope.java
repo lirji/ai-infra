@@ -8,8 +8,8 @@ import java.util.*;
 
 /** 固定回环服务及应用分区，只接受 SDK 验证后的指定项目规则。 */
 public final class PlatformMonitorScope implements MonitorScope {
-    private final CentralAccessClient sdk=new CentralAccessClient("http://127.0.0.1:18091",
-        System.getenv("NEXUS_AUTH_SERVICE_TOKEN"),"ai-infra","isolated",Duration.ofMillis(300),Duration.ofMillis(1500));
+    private final CentralAccessClient sdk=new CentralAccessClient(AuthPlatform.BASE,
+        System.getenv("NEXUS_AUTH_SERVICE_TOKEN"),"ai-infra",AuthPlatform.ENVIRONMENT,Duration.ofMillis(300),Duration.ofMillis(1500));
 
     /** 区分空授权和依赖异常，复核计划主体与本次身份解析结果一致。 */
     @Override public Plan read(String token,String member,String requestId){

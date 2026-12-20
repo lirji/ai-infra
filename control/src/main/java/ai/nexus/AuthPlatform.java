@@ -12,11 +12,15 @@ import org.springframework.security.oauth2.core.*;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 
-/** 仅用于回环试点。中央服务验证成员身份，本地仍独立决定项目权限。 */
+/** 本机服务和隔离中央认证使用不同的固定端点。中央服务验证成员身份，本地仍独立决定项目权限。 */
 final class AuthPlatform {
-    static final String ISSUER = "http://localhost:18090";
+    static final String ISSUER = local() ? "http://127.0.0.1:18190" : "http://localhost:18090";
     static final String UNAVAILABLE = "temporarily_unavailable";
-    private static final String BASE = "http://127.0.0.1:18091";
+    static final String BASE = local() ? "http://127.0.0.1:18191" : "http://127.0.0.1:18091";
+    static final String ENVIRONMENT = local() ? "local" : "isolated";
+
+    /** 日常环境只接受 Casdoor 用户和独立应急管理员。 */
+    static boolean local(){return "auth-platform-local".equals(System.getenv("NEXUS_OIDC_MODE"));}
     private static final ObjectMapper JSON = new ObjectMapper();
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofMillis(500)).followRedirects(HttpClient.Redirect.NEVER).build();
@@ -26,24 +30,25 @@ final class AuthPlatform {
     private final String credential = setting("SERVICE_TOKEN");
 
     /** 未知模式在启动时拒绝，避免配置错误隐式进入其他认证路径。 */
-    static boolean pilot() {
+    static boolean enabled() {
         return switch (System.getenv().getOrDefault("NEXUS_OIDC_MODE", "oidc")) {
             case "oidc" -> false;
-            case "auth-platform-pilot" -> true;
+            case "auth-platform-local", "auth-platform-pilot" -> true;
             default -> throw new IllegalStateException("未知企业登录模式");
         };
     }
 
     private static String setting(String key) {
         var value = System.getenv("NEXUS_AUTH_" + key);
-        if (value == null || value.isBlank()) throw new IllegalStateException("缺少试点配置 " + key);
+        if (value == null || value.isBlank()) throw new IllegalStateException("缺少中央认证配置 " + key);
         return value;
     }
 
     AuthPlatform(String client, String audience) {
         if (!ISSUER.equals(Enterprise.issuer()) || !BASE.equals(setting("URL"))
+                || (local() && (!"nexus-console".equals(client) || !"nexus".equals(organization)))
                 || !client.equals(audience) || !credential.matches("[A-Za-z0-9_-]{32,512}"))
-            throw new IllegalStateException("试点签发方、服务地址、受众或服务凭据不符合隔离契约");
+            throw new IllegalStateException("中央认证签发方、服务地址、受众或服务凭据不符合隔离契约");
     }
 
     private static OAuth2AuthenticationException unavailable() {
@@ -55,7 +60,7 @@ final class AuthPlatform {
         if (!"access-token".equals(jwt.getClaimAsString("tokenType"))
                 || !organization.equals(jwt.getClaimAsString("owner"))
                 || jwt.getAudience().size() != 1 || jwt.getSubject().isBlank())
-            throw new InvalidBearerTokenException("试点身份不匹配");
+            throw new InvalidBearerTokenException("中央认证身份不匹配");
         return resolve(jwt.getTokenValue());
     }
 
@@ -77,7 +82,7 @@ final class AuthPlatform {
             JsonNode context = JSON.readTree(response.body());
             if (context == null || !tenant.equals(context.path("tenant_id").textValue())
                     || !"ai-infra".equals(context.path("application_id").textValue())
-                    || !"isolated".equals(context.path("environment").textValue())
+                    || !ENVIRONMENT.equals(context.path("environment").textValue())
                     || !"ai-infra-control".equals(context.path("caller_service_id").textValue())
                     || !"HUMAN".equals(context.path("actor_type").textValue())
                     || !context.path("membership_generation").isIntegralNumber()

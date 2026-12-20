@@ -10,7 +10,7 @@ try {
   page.on("request",r=>{if(r.url().endsWith("/session?bootstrap=true"))issued++});
   await page.route(identity,r=>{checked++;return r.continue()});
   await page.route(pulse,r=>r.fulfill({status:403}));
-  await page.goto(base);
+  await page.goto(base+"/?emergency=1");
   await page.locator("input[type=password]").fill(process.env.ADMIN_PASSWORD);
   await page.locator("button[type=submit]").click();
   await page.getByText("当前登录或项目授权已失效").waitFor({timeout:15000});
@@ -32,6 +32,6 @@ try {
   await page.getByRole("button",{name:/重\s*试/}).click();
   await page.locator('[data-area="live"]').waitFor();
   await page.getByRole("button",{name:"退出登录"}).first().click();
-  await page.locator('input[type=password]').waitFor();
+  await page.locator('input[type=password]').or(page.getByText("使用 Casdoor 登录",{exact:true})).waitFor();
   console.log(base,"PASS one login request, denied pulse, slow refresh, workspace retry");
 } finally {await browser.close()}

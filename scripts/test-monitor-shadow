@@ -20,3 +20,12 @@ java -ea -cp "$classpath" ai.nexus.MonitorShadowTest
 unset NEXUS_AUTH_MONITOR_SHADOW
 export NEXUS_AUTH_MONITOR_ENFORCE=lab
 java -ea -cp "$classpath" ai.nexus.MonitorShadowTest enforce
+
+export NEXUS_OIDC_MODE=auth-platform-local NEXUS_OIDC_ISSUER=http://127.0.0.1:18190
+export NEXUS_OIDC_CLIENT=nexus-console NEXUS_OIDC_AUDIENCE=nexus-console NEXUS_AUTH_ORG=nexus
+export NEXUS_AUTH_URL=http://127.0.0.1:18191 NEXUS_OIDC_SCOPE=openid
+export ADMIN_PASSWORD=$(openssl rand -hex 32) TEAM_PASSWORD=$(openssl rand -hex 32)
+unset NEXUS_AUTH_MONITOR_ENFORCE
+java -ea -cp "$classpath" ai.nexus.MonitorShadowTest missingScope
+export NEXUS_AUTH_MONITOR_ENFORCE=nexus-sso
+java -ea -cp "$classpath" ai.nexus.MonitorShadowTest

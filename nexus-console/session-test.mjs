@@ -13,7 +13,7 @@ try {
     await page.locator('button[type=submit]').click();
     await live.waitFor();
   };
-  await page.goto(base);
+  await page.goto(base+"/?emergency=1");
   await login();
   const cookies=await context.cookies(base+"/admin/v1/tenancy");
   const session=cookies.find(c=>c.name.startsWith("nexus_sid_"));
@@ -23,7 +23,7 @@ try {
   const stored=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
   assert(!stored.includes("Basic ")&&!stored.includes(session.value)&&!stored.includes(process.env.ADMIN_PASSWORD));
   const other=await context.newPage();
-  await other.goto(base);
+  await other.goto(base+"/?emergency=1");
   await other.locator('input[type=password]').waitFor();
   await other.close();
   await page.route("**/admin/v1/tenancy",r=>r.fulfill({status:503}),{times:1});
@@ -35,14 +35,15 @@ try {
   await page.getByRole("button",{name:"退出登录"}).first().click();
   assert.equal((await response).status(),204);
   await page.reload();
-  await password.waitFor();
+  await page.locator('input[type=password]').or(page.getByText("使用 Casdoor 登录",{exact:true})).waitFor();
   const old=await context.request.get(base+"/admin/v1/tenancy",{headers:{
     Cookie:session.name+"="+session.value,Authorization:"Nexus "+session.name.slice("nexus_sid_".length)}});
   assert.equal(old.status(),401);
+  await page.goto(base+"/?emergency=1");
   await login();
   await context.clearCookies();
   await page.reload();
-  await password.waitFor();
+  await page.locator('input[type=password]').or(page.getByText("使用 Casdoor 登录",{exact:true})).waitFor();
   assert(!await live.count());
   console.log("logout, revoked session and missing cookie OK");
 } finally {await browser.close();}

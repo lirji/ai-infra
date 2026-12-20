@@ -1,79 +1,106 @@
-import { useEffect, useState } from "react";
-import { Button, Alert } from "antd";
+import { useEffect, useState, type ReactNode } from "react";
+import { Button, Alert, Spin } from "antd";
 import axios from "axios";
 import type { OidcClient } from "oidc-client-ts";
 
 export function Enterprise({
-  accept,
+  accept, localForm, error, paused,
 }: {
   accept: (token: string) => Promise<void>;
+  localForm: (emergency: boolean) => ReactNode;
+  error: string;
+  paused: boolean;
 }) {
+  const signedOut = paused || new URLSearchParams(location.search).has("signedOut");
   const [client, setup] = useState<OidcClient>();
-  const [error, fail] = useState(false);
+  const [mode, setMode] = useState<"waiting"|"local"|"primary"|"emergency"|"offline">("waiting");
+  const [failed, fail] = useState(false);
   const [busy, lock] = useState(false);
+
+  async function begin(c: OidcClient) {
+    lock(true);
+    fail(false);
+    try {
+      const request = await c.createSigninRequest({
+        nonce: crypto.randomUUID(),
+        state: location.hash,
+      });
+      location.replace(request.url);
+    } catch {
+      fail(true);
+      lock(false);
+    }
+  }
+
   useEffect(() => {
     const query = new URLSearchParams(location.search);
-    const callback =
-      query.has("state") && (query.has("code") || query.has("error"));
+    const callback = query.has("state") && (query.has("code") || query.has("error"));
     const url = location.href;
     if (callback) history.replaceState(null, "", location.pathname);
-    axios
-      .get("/admin/v1/sso", { timeout: 6000 })
-      .then(async ({ data }) => {
-        if (!data.enabled) {
-          if (callback) fail(true);
-          return;
-        }
-        const {OidcClient, WebStorageStateStore}=await import("oidc-client-ts");
-        const c = new OidcClient({
-          authority: data.issuer,
-          client_id: data.client,
-          redirect_uri: location.origin + "/",
-          response_type: "code",
-          scope: data.scope,
-          disablePKCE: false,
-          stateStore: new WebStorageStateStore({ store: sessionStorage }),
-          loadUserInfo: false,
-        });
-        setup(c);
-        if (callback) {
-          lock(true);
-          const result = await c.processSigninResponse(url);
-          if (!result.access_token || !result.id_token) throw Error();
-          await accept("Bearer " + result.access_token);
-        }
-      })
-      .catch(() => fail(true))
-      .finally(() => lock(false));
+    if (!callback && query.get("emergency") === "1") {
+      setMode("emergency");
+      return;
+    }
+    axios.get("/admin/v1/sso", { timeout: 6000 }).then(async ({ data }) => {
+      if (typeof data.enabled !== "boolean") throw Error();
+      const primary = data.enabled && data.primary === "casdoor";
+      setMode(primary ? "primary" : "local");
+      if (!data.enabled) {
+        if (callback) fail(true);
+        return;
+      }
+      const {OidcClient, WebStorageStateStore}=await import("oidc-client-ts");
+      const c = new OidcClient({
+        authority: data.issuer,
+        client_id: data.client,
+        redirect_uri: location.origin + "/",
+        response_type: "code",
+        scope: data.scope,
+        disablePKCE: false,
+        stateStore: new WebStorageStateStore({ store: sessionStorage }),
+        loadUserInfo: false,
+      });
+      setup(c);
+      if (callback) {
+        lock(true);
+        const result = await c.processSigninResponse(url);
+        if (!result.access_token || !result.id_token) throw Error();
+        // 只恢复本标签页在授权前保存的站内路由，忽略地址栏中的外部跳转参数。
+        if (typeof result.userState === "string" && result.userState.startsWith("#/"))
+          history.replaceState(null, "", "/" + result.userState);
+        await accept("Bearer " + result.access_token);
+        lock(false);
+      } else if (primary && !signedOut) {
+        await begin(c);
+      }
+    }).catch(() => {
+      setMode(m => m === "waiting" ? "offline" : m);
+      fail(true);
+      lock(false);
+    });
   }, []);
-  return (
-    <>
-      {client && (
-        <Button
-          block
-          loading={busy}
-          onClick={async () => {
-            lock(true);
-            try {
-              const request = await client.createSigninRequest({
-                nonce: crypto.randomUUID(),
-              });
-              location.assign(request.url);
-            } catch {
-              fail(true);
-              lock(false);
-            }
-          }}
-        >
-          企业单点登录
-        </Button>
-      )}
-      {error && (
-        <Alert
-          type="warning"
-          message="企业登录不可用，请检查身份绑定或重新登录"
-        />
-      )}
-    </>
-  );
+
+  if (mode === "waiting") return <Spin aria-label="正在检查登录方式" />;
+  if (mode === "emergency") return <>
+    <h1>应急管理员登录</h1>
+    <p>仅限本机管理员在统一登录不可用时使用。</p>
+    {localForm(true)}
+    <small><a href="/">返回统一登录</a></small>
+  </>;
+  const primary = mode !== "local";
+  return <>
+    <h1>{primary ? "统一身份登录" : "登录推理控制台"}</h1>
+    <p>{primary ? busy ? "正在连接 Casdoor…" : signedOut && !error
+      ? "已退出本控制台。Casdoor 登录状态仍可用于其他应用。" : "使用 Casdoor 身份访问已授权的项目。"
+      : "管理模型发布、访问凭证与请求用量"}</p>
+    {!primary && localForm(false)}
+    {primary && error && <Alert type="error" message={error}/>}
+    {failed && <Alert type="warning" message={mode === "offline" ? "无法获取登录方式，请检查管理服务" : "企业登录未完成，请重试或联系管理员检查身份绑定与项目权限"}/>}
+    {client && <Button block type={primary ? "primary" : "default"} size="large"
+      loading={busy} onClick={() => begin(client)}>
+      {primary ? "使用 Casdoor 登录" : "企业单点登录"}
+    </Button>}
+    {!client && failed && <Button block onClick={() => location.reload()}>重新连接</Button>}
+    <small>{primary ? <a href="/?emergency=1">应急管理员登录</a> : "租户账号请使用管理员分配的凭证"}</small>
+  </>;
 }

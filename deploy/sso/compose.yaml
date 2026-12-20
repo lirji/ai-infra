@@ -1,0 +1,55 @@
+name: nexus-identity
+# 单机部署共用网络命名空间，服务只经宿主回环发布。数据和密钥独立于验收环境。
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/db
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - identity:/var/lib/postgresql/data
+      - ../../.local/nexus-sso/db:/run/secrets/db:ro
+    ports:
+      - "127.0.0.1:18190:18190"
+      - "127.0.0.1:18191:18191"
+      - "127.0.0.1:18192:5432"
+      - "127.0.0.1:18193:8443"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 2s
+      retries: 40
+  casdoor:
+    image: nexus-local/casdoor:u1
+    pull_policy: never
+    network_mode: service:db
+    restart: unless-stopped
+    volumes:
+      - ../../.local/nexus-sso/app.conf:/conf/app.conf:ro
+  graph:
+    image: authzed/spicedb:v1.56.2
+    network_mode: service:db
+    restart: unless-stopped
+    env_file: ../../.local/nexus-sso/graph.env
+    command: [serve, --http-enabled, "--http-addr=:8443", "--grpc-addr=127.0.0.1:50051",
+      --datastore-conn-pool-read-min-open=1, --datastore-conn-pool-read-max-open=4,
+      --datastore-conn-pool-write-min-open=1, --datastore-conn-pool-write-max-open=2]
+  governance:
+    image: nexus-local/java:current
+    pull_policy: never
+    network_mode: service:db
+    restart: unless-stopped
+    entrypoint: [java, -XX:ActiveProcessorCount=2, -Xmx256m, -jar, /app/server.jar]
+    command: [--server.port=18191, --authz.governance.enabled=true,
+      --authz.governance.configuration=/run/secrets/server.properties,
+      --authz.governance.access.enabled=true, --authz.governance.scope.enabled=true]
+    volumes:
+      - ../../.local/nexus-sso/server.jar:/app/server.jar:ro
+      - ../../.local/nexus-sso/server.properties:/run/secrets/server.properties:ro
+volumes:
+  identity:
+networks:
+  default:
+    ipam:
+      config: [{subnet: 10.227.215.0/28}]

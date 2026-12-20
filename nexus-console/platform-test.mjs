@@ -8,7 +8,7 @@ try {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.name));
     page.setDefaultTimeout(9000);
-    await page.goto("http://127.0.0.1:19104/");
+    await page.goto("http://127.0.0.1:19104/?emergency=1");
     await page.locator("input[type=password]").fill(process.env.ADMIN_PASSWORD);
     await page.locator("button[type=submit]").click();
     async function via(name, match) {

@@ -1,0 +1,3 @@
+# 仅向控制面所在的共享网络命名空间开放，保持 issuer、JWKS 和 SDK 的回环契约。
+server { listen 127.0.0.1:18190; proxy_pass host.docker.internal:18190; }
+server { listen 127.0.0.1:18191; proxy_pass host.docker.internal:18191; }

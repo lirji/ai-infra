@@ -12,7 +12,7 @@ try {
         errors.push([r.status(), new URL(r.url()).pathname]);
     });
     page.setDefaultTimeout(20000);
-    await page.goto("http://127.0.0.1:19204/");
+    await page.goto("http://127.0.0.1:19204/?emergency=1");
     await page.locator("input[type=password]").fill(process.env.ADMIN_PASSWORD);
     await page.locator("button[type=submit]").click();
     await page.locator('[data-area="live"]').waitFor();

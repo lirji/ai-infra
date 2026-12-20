@@ -7,11 +7,13 @@ def admin(path=""):
 def prom(path):
     return check.call("http://127.0.0.1:19205/api/v1/"+path)["data"]
 def verify():
+    casdoor=check.call("http://127.0.0.1:19204/admin/v1/sso").get("primary")=="casdoor"
+    denied=401 if casdoor else 403
     project=admin()
     assert project["live"] and project["enabled"]=="openai" and project["history"][0]["provider"]=="openai"
     assert project["policy"]["version"]==project["policy"]["ack"]
     print("OpenAI",project["history"][0]["model"],"policy",project["policy"]["version"])
-    check.manage("/governance/profiles",p=1,status=403)
+    check.manage("/governance/profiles",p=1,status=denied)
     assert check.call("http://127.0.0.1:19220/ready")==2
     check.call("http://127.0.0.1:19220/v1/models",status=401)
     check.call("http://127.0.0.1:19220/internal/v1/snapshots/current",status=404,raw=True)
@@ -19,12 +21,13 @@ def verify():
     pulse=admin("/pulse")
     assert pulse["policy"]["version"]==project["policy"]["version"]
     print("billingActive",pulse["billingActive"])
-    check.manage("/runtime-health",p=2,user="team",status=403)
-    check.manage("/pulse",p=1,user="team",status=403)
-    assert set(check.manage("/pulse",p=2,user="team")["policy"])=={"version","ack","seen"}
+    check.manage("/runtime-health",p=2,user="team",status=denied)
+    check.manage("/pulse",p=1,user="team",status=denied)
+    if casdoor:check.manage("/pulse",p=2,user="team",status=401)
+    else:assert set(check.manage("/pulse",p=2,user="team")["policy"])=={"version","ack","seen"}
     for area in ("cockpit","diagnosis","trends","settings","capacity","releases","sessions","database","flow"):
-        check.manage("/governance/"+area,p=2,user="team",status=403)
-    check.manage("/patrol",p=2,user="team",status=403)
+        check.manage("/governance/"+area,p=2,user="team",status=denied)
+    check.manage("/patrol",p=2,user="team",status=denied)
     patrol=admin("/patrol")
     assert len(patrol["samples"])==240 and set(patrol["samples"])<={-1,0,1,2}
     assert patrol["step"]==15 and any(s>=0 for s in patrol["samples"])

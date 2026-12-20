@@ -29,12 +29,18 @@ final class MonitorShadow {
         if(strict!=null && observe!=null)throw new IllegalStateException("监控对照和强制模式不能同时启用");
         enforce=strict!=null;
         tenant=enforce?strict:observe;
+        // 本机已启用中央监控授权，配置缺失不能悄悄降级到本地判定。
+        if(AuthPlatform.local() && !"nexus-sso".equals(strict))
+            throw new IllegalStateException("日常身份服务必须启用指定租户的中央监控权限");
         if(tenant==null){sdk=null;return;}
         if(enterprise.vault==null || !tenant.matches("[a-z][a-z0-9-]{1,31}"))
             throw new IllegalStateException("监控对照要求隔离试点、会话复核和单个本地租户");
         sdk=ServiceLoader.load(MonitorScope.class).findFirst()
             .orElseThrow(()->new IllegalStateException("缺少监控对照 SDK"));
     }
+
+    /** 返回租户实际生效的策略来源，供成员管理页解释授权边界。 */
+    boolean enforced(String code){return enforce && code.equals(tenant);}
 
     /** 仅在已复核的请求认证对象上暂存，避免默认诊断输出包含令牌。 */
     private static final class Proof {

@@ -10,20 +10,37 @@ compose(){
   if [[ -e .local/quorum ]];then options+=(-f .local/docker-secrets/quorum.json -f deploy/quorum/active.yaml);fi
   if [[ -e .local/pitr ]];then options+=(-f deploy/recovery/compose.yaml);fi
   if [[ -e .local/observe ]];then options+=(-f deploy/observe/compose.yaml);fi
+  if [[ -e .local/nexus-sso/enabled ]];then options+=(-f deploy/sso/console.yaml);fi
   docker compose "${options[@]}" "$@"
 }
 case ${1:-status} in
  build) if [[ -e .local/event-bus ]];then docker build -t nexus-local/bridge:current deploy/bus;fi
   if [[ -e .local/state-ha ]];then bash deploy/state/build;else docker build -t nexus-local/state-proxy:16 deploy/state;fi; bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
  verify) . scripts/env.sh; python3 tests/state_runtime.py; python3 tests/runtime_ha.py; python3 tests/docker_runtime.py; python3 tests/ops_evidence.py; python3 tests/observe_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
- roll-control)
+ roll-control|roll-identity)
   # 仅适用于已切换到双控制面的空闲备用环境。先核对另一实例，再逐个更新。
   [[ $(cat .local/budget/owner) == native ]]
-  for node in control-peer control; do
+  nodes=(control-peer control)
+  if [[ $1 == roll-identity ]];then
+    [[ -f .local/nexus-sso/enabled && -s .local/nexus-sso/control.jar && -s .local/nexus-sso/site/index.html ]]
+    nodes=(web control-peer control)
+  fi
+  for node in "${nodes[@]}"; do
     [[ $(compose exec -T db psql -U nexus -XAtq -c "select (select count(*) from api_key where not revoked and expires>now())+(select count(*) from quality_job where state in ('queued','running'))+(select count(*) from batch_cipher where waiting>0 or worker is not null)") == 0 ]]
     for port in 19134 19135 19101;do
       compose exec -T pod wget -q -T 3 -O /dev/null "http://127.0.0.1:$port/actuator/health"
     done
+    if [[ $1 == roll-identity ]];then
+      # 身份包使用只读文件挂载，原子换包后必须重新挂载。单独验证两个控制面和签发方。
+      compose up -d --force-recreate --no-deps --wait --wait-timeout 120 "$node"
+      if [[ $node == web ]]; then
+        compose exec -T control curl -fsS --max-time 5 http://127.0.0.1:18190/.well-known/openid-configuration -o /dev/null
+      else
+        compose exec -T "$node" sh -ec 'curl -fsS --max-time 5 "http://127.0.0.1:$SERVER_PORT/admin/v1/sso"' |
+          python3 -c 'import json,sys;sys.exit(json.load(sys.stdin).get("primary")!="casdoor")'
+      fi
+      continue
+    fi
     compose up -d --no-deps --wait --wait-timeout 120 "$node"
     # 直接校验刚更新的实例，避免共享入口一直选中另一台。凭据只在容器内经标准输入传递。
     # 预热查询、序列化和预算目录读取，连续三轮策略同步且入口双机就绪后再更新下一台。
@@ -31,7 +48,11 @@ case ${1:-status} in
     for attempt in {1..12};do
       sleep 1
       if compose exec -T "$node" /start sh -ec '
-        token=$(printf "team:%s" "$TEAM_PASSWORD" | base64 -w0)
+        if [ -f /run/secrets/identity ];then
+          token=$(printf "admin:%s" "$ADMIN_PASSWORD" | base64 -w0)
+        else
+          token=$(printf "team:%s" "$TEAM_PASSWORD" | base64 -w0)
+        fi
         printf "Authorization: Basic %s\n" "$token" |
           curl -q -fs --noproxy "*" --max-time 1.5 -H @- "http://127.0.0.1:$SERVER_PORT/admin/v1/projects/2/pulse"
       ' | python3 -c 'import json,sys
@@ -54,7 +75,7 @@ except (ValueError,KeyError,TypeError):sys.exit(1)' &&
  stop) python3 deploy/docker/key_session.py stop; compose stop;exit;;
  owner) shift; . scripts/env.sh; python3 deploy/docker/owner.py "$@"; exit;;
  seed|up|vault) ;;
- *) echo 'scripts/docker-openai build | seed | up | roll-control | vault | verify | owner | status | stop';exit 2;;
+ *) echo 'scripts/docker-openai build | seed | up | roll-control | roll-identity | vault | verify | owner | status | stop';exit 2;;
 esac
 . scripts/env.sh
 test -f .local/openai-profile

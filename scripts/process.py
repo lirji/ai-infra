@@ -36,6 +36,14 @@ commands["operator"]=["python3","cluster/controller.py","--watch"]
 targets=sys.argv[2:] or default
 if sys.argv[1]!="stop" and (root/".local/openai-profile").exists() and not live and set(targets)&{"control","standby-control","gateway","peer","console","mock","mock2","mock3"}:
     raise RuntimeError("真实工作区请使用 scripts/nexus restart，禁止降级启动")
+# 日常控制面使用独立身份包。重启前验证配置，避免错误时先停掉正在运行的实例。
+sso=root/".local/nexus-sso"
+identity={}
+if live and sys.argv[1]!="stop" and (sso/"enabled").exists() and set(targets)&{"control","standby-control"}:
+    identity=dict(line.split("=",1) for line in (sso/"native.env").read_text().splitlines())
+    if identity.get("NEXUS_OIDC_MODE")!="auth-platform-local" or not (sso/"control.jar").is_file() or not all(
+            key.startswith(("NEXUS_AUTH_","NEXUS_OIDC_")) for key in identity):
+        raise RuntimeError("日常身份配置或控制面包不完整")
 for name in targets:
     command=commands[name]
     path=root/".local"/(name+".pid")
@@ -46,7 +54,8 @@ for name in targets:
             if sys.argv[1]=="start":
                 continue
             os.kill(pid,15)
-            for i in range(80):
+            # 控制面退出时可能等待遥测导出超时，留足 JVM 优雅关闭窗口。
+            for i in range(300 if name in ("control","standby-control") else 80):
                 if subprocess.call(["ps","-p",str(pid)],stdout=subprocess.DEVNULL):
                     break
                 time.sleep(.1)
@@ -72,6 +81,9 @@ for name in targets:
     if role=="control":
         for key in ("VIEWER_PASSWORD","FINANCE_PASSWORD","NEXUS_OIDC_ISSUER","NEXUS_OIDC_CLIENT","NEXUS_OIDC_AUDIENCE","NEXUS_OIDC_GROUP","NEXUS_OIDC_SCOPE"):
             if os.getenv(key):env[key]=os.environ[key]
+    if role=="control" and identity:
+        env.update(identity)
+        command=[*command[:-1],str(sso/"control.jar")]
     if role=="gateway":env["NEXUS_BATCH_STORE"]=os.getenv("NEXUS_BATCH_STORE","local")
     if role=="gateway" and os.getenv("NEXUS_EMBEDDINGS")=="1":env["NEXUS_EMBEDDINGS"]="1"
     if role in ("control","gateway") and os.getenv("NEXUS_LIVE")=="1":env["NEXUS_LIVE"]="1"

@@ -2,6 +2,35 @@
 
 2026-12-20 · 实施基线 · Ai-Infra c24f0f0 / auth-platform e71b86a
 
+## 2026-12-20 本机日常入口
+
+[原生控制台](http://127.0.0.1:19104/) 和 [Docker 控制台](http://127.0.0.1:19204/) 已选择 `auth-platform-local`。两个入口共用本机独立的 Casdoor、auth-platform 和 SpiceDB。它们与已有 WMS、其他组织、生产和 18090 隔离验收环境互不共用账号或密钥。控制面和会话库仍分别独立。下方 V5 记录原试点基线与扩大迁移范围的条件。
+
+- 首次访问自动跳转 Casdoor。已有同组织会话时自动回到原入口。普通用户的密码只在 Casdoor 输入。退出只撤销本控制台当前会话，页面停留在退出状态。共享设备还需在 Casdoor 退出或关闭独立浏览器配置。
+- 本机组织 `nexus` 已创建 `nexus-viewer`，初始密码仅存于本机私有目录 `.local/nexus-sso/viewer.password`。仅分配 `nexus-sso` 租户“运行观察”项目的 VIEWER。中央指定资源授权期限为 365 天，截止时间在 `.local/nexus-sso/grant` 第二行。到期需重新评估，启动脚本不自动续期。
+- 签发方为 `http://127.0.0.1:18190`。只接受固定应用、组织和用途的访问令牌。浏览器经授权码、PKCE 与 nonce 建立 Nexus 会话，最长受一小时访问令牌有效期限制。每次请求通过本机 18191 复核中央成员和代际，并检查本地绑定与项目状态。新租户的 MONITOR 取中央范围与本地项目授权交集。其他租户和动作仍在本地授权。未按姓名或邮箱迁移旧账号。
+- 管理员在 Casdoor 创建用户并在 auth-platform 开通成员，再通过「租户与权限」的「绑定 Casdoor 账号」填写用户 ID 与本地项目范围。绑定只创建新账号。历史同名账号需要独立核对归属。监控受中央管控时还须在中央授予对应项目。只改本地角色不会扩大中央范围。
+- [原生应急入口](http://127.0.0.1:19104/?emergency=1) 和 [Docker 应急入口](http://127.0.0.1:19204/?emergency=1) 只允许原有本机 admin。Casdoor 故障时无需停用统一认证。普通本地密码、已签发的普通密码会话及本地账号创建均被拒绝。管理员也不能绕过受控项目的监控检查。已运行的旧登录页面需要刷新。
+
+### 部署与复验
+
+仅适用于本机 Docker Desktop、已初始化的原生及 Docker 双控制面、相同项目编号及可用的本地 Java 镜像。宿主只绑定回环。所需 auth-platform 源码及构建产物固定至 e71b86a。使用同仓库回调修复脚本生成的 U1 镜像，首次配置可通过 NEXUS_CASDOOR_CALLBACK_IMAGE 指定镜像 ID。已部署环境正常重启无需重新开通。
+
+```bash
+export AUTH_PLATFORM_SOURCE="$PWD/../LLM/auth-platform"
+python3 deploy/sso/setup.py
+mvn -B -q package
+scripts/web-build
+deploy/sso/build
+touch .local/nexus-sso/enabled
+( . scripts/env.sh && NEXUS_LIVE=1 NEXUS_PROVIDER=openai python3 scripts/process.py restart control )
+scripts/docker-openai roll-identity
+deploy/sso/bind
+( . scripts/env.sh && node nexus-console/casdoor-test.mjs )
+```
+
+首次执行 bind 会在两个工作区各创建一个新项目，每日预算上限 1 美元，不创建推理密钥，也不发起推理。脚本要求两个项目 ID 一致，冲突时停止。完成后重跑只补投影。日常备份须配对保管身份库卷与整个私有配置目录。不能将密钥、密码、Cookie 或配置文件提交仓库。需要恢复身份服务时使用 `docker compose -f deploy/sso/compose.yaml up -d`，保留卷和私有文件。故障时优先通过应急入口处理，移除启用标记会恢复旧的本地密码策略，须另行授权。
+
 ## 建议与边界
 
 先让一个试点租户的只读成员通过 Casdoor 登录，仍由 Ai-Infra 控制项目授权。再接入 auth-platform 的治理接口，对比两边判定。差异解释清楚、撤权和故障演练通过后，按租户和动作启用中央授权。首个可独立交付的成果是统一登录。只需要统一登录时可以停在第二阶段。

@@ -1,0 +1,20 @@
+#!/bin/bash
+# 只替换日常认证包和静态站点，不重建镜像，不修改运行中的 JVM 文件。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export AUTH_PLATFORM_SOURCE="${AUTH_PLATFORM_SOURCE:-$PWD/../LLM/auth-platform}"
+root=.local/nexus-sso
+test -f "$root/native.env" && test -f "$root/docker.env" || exit 1
+stage=$(mktemp -d "$root/build-XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+scripts/build-monitor-pilot "$stage/control.jar"
+VITE_NEXUS_DOCKER=1 scripts/web-build --outDir "../$stage/site" --emptyOutDir
+chmod 444 "$stage/control.jar"
+chmod -R a+rX "$stage/site"
+mv -f "$stage/control.jar" "$root/control.jar"
+# 保持站点目录的挂载点不变。先放入带内容哈希的资源，再切换入口。
+mkdir -p "$root/site/assets"
+chmod 755 "$root/site" "$root/site/assets"
+cp -R "$stage/site/assets/." "$root/site/assets/"
+chmod -R a+rX "$root/site/assets"
+mv -f "$stage/site/index.html" "$root/site/index.html"

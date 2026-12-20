@@ -1,0 +1,14 @@
+# 与 deploy/docker/compose.yaml 合用。沿用已部署镜像和密码文件，单独加载身份配置。
+x-auth: &auth
+  volumes:
+    - ../../.local/nexus-sso/control.jar:/app/control.jar:ro
+    - ../../.local/nexus-sso/docker.env:/run/secrets/identity:ro
+  entrypoint: ["/start","sh","-ec",'set -a; . /run/secrets/identity; exec java -XX:ActiveProcessorCount=2 -XX:+ExitOnOutOfMemoryError "$$@"',"control"]
+services:
+  control: *auth
+  control-peer: *auth
+  web:
+    volumes:
+      - ../../.local/nexus-sso/site:/app:ro
+      - ../sso/identity.stream:/etc/nginx/nexus/identity.stream:ro
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro

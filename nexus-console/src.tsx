@@ -34,7 +34,10 @@ function Root() {
   const [p,project]=useState(()=>Number(sessionStorage.getItem(projectKey))||1)
   const [busy, loading] = useState(false),
     [error, report] = useState("");
+  const [paused,pause]=useState(false)
   function logout(){
+    pause(true)
+    history.replaceState(null,"","/?signedOut=1")
     const previous=auth
     sessionStorage.removeItem(sessionKey)
     sessionStorage.removeItem(projectKey)
@@ -85,6 +88,7 @@ function Root() {
         report("当前账号没有有效项目授权")
         return
       }
+      history.replaceState(null,"","/"+location.hash)
       sessionStorage.setItem(sessionKey,id)
       sessionStorage.setItem(projectKey,String(first.id))
       seed(data)
@@ -112,15 +116,14 @@ function Root() {
       <main className="login">
         <section>
           {brand}
-          <h1>登录推理控制台</h1>
-          <p>管理模型发布、访问凭证与请求用量</p>
+          <Enterprise {...{accept,error,paused}} localForm={emergency => (
           <Form
             layout="vertical"
             initialValues={{ user: "admin" }}
             onFinish={login}
           >
             <Form.Item name="user" label="本地账号">
-              <Input autoComplete="username" />
+              <Input readOnly={emergency} autoComplete="username" />
             </Form.Item>
             <Form.Item
               name="password"
@@ -140,8 +143,7 @@ function Root() {
               登录 <ArrowRight size={16} />
             </Button>
           </Form>
-          <Enterprise accept={accept}/>
-          <small>租户账号请使用管理员分配的凭证</small>
+          )}/>
         </section>
       </main>
     );

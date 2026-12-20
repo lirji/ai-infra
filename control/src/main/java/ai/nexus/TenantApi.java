@@ -83,7 +83,8 @@ public class TenantApi {
         builtins.put("MAINTAINER",permissions(Map.of("role","MAINTAINER")).stream().sorted().toList());
         return Map.of("scope",scope,"builtins",builtins,
             "projects",projects.stream().map(p->Map.of("id",p.get("id"),"name",p.get("name"))).toList(),
-            "members",tenants.members(code),"roles",tenants.roles(code),"enterprise",Enterprise.enabled(),"events",tenants.events(code));
+            "members",tenants.members(code),"roles",tenants.roles(code),"enterprise",Enterprise.enabled(),
+            "casdoor",AuthPlatform.local(),"centralMonitor",shadow.enforced(code),"events",tenants.events(code));
     }
 
     public record Provision(String code,String title,String project,BigDecimal budget){}
@@ -172,6 +173,7 @@ public class TenantApi {
                 }
             }
             case "CREATE","ASSIGN","REMOVE","FEDERATE" -> {
+                Api.require(!AuthPlatform.local() || !"CREATE".equals(action),FORBIDDEN);
                 Api.require(Boolean.TRUE.equals(scope.get("enabled")),FORBIDDEN);
                 Api.require(g.login!=null&&g.login.matches("[a-z][a-z0-9_.-]{2,39}"),BAD_REQUEST);
                 Api.require(!Set.of("admin","team","viewer","finance").contains(g.login)&&!actor.equals(g.login),FORBIDDEN);

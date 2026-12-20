@@ -35,6 +35,8 @@ type Detail = {
   scope: Scope;
   roles: Custom[];
   enterprise: boolean;
+  casdoor?: boolean;
+  centralMonitor?: boolean;
   members: Member[];
   builtins?: Record<string, string[]>;
   projects?: Project[];
@@ -217,6 +219,13 @@ export function TenantPanel({
             ) : (
               detail && (
                 <div key={code}>
+                  {detail.casdoor && <Alert
+                    showIcon type="info" style={{marginTop: 16}}
+                    message="登录身份由 Casdoor 验证"
+                    description={detail.centralMonitor
+                      ? "监控权限需要同时满足 auth-platform 的项目范围和此处的成员授权。"
+                      : "成员需先在 auth-platform 中启用。项目、角色和有效期在这里管理。"}
+                  />}
                   <h3>项目与访问状态 · 版本 {detail.scope.version}</h3>
                   {projects.map((p) => (
                     <Tag key={p.id}>
@@ -328,7 +337,7 @@ export function TenantPanel({
                         form={form}
                         layout="vertical"
                         disabled={busy}
-                        initialValues={{ role: "VIEWER", action: "CREATE" }}
+                        initialValues={{ role: "VIEWER", action: detail.casdoor ? (root ? "FEDERATE" : "ASSIGN") : "CREATE" }}
                         onFinish={(v) =>
                           save({
                             ...v,
@@ -349,11 +358,11 @@ export function TenantPanel({
                                 ? [
                                     {
                                       value: "FEDERATE",
-                                      label: "绑定企业新账号",
+                                      label: detail.casdoor ? "绑定 Casdoor 账号" : "绑定企业新账号",
                                     },
                                   ]
                                 : []),
-                              { value: "CREATE", label: "新建账号" },
+                              ...(detail.casdoor ? [] : [{ value: "CREATE", label: "新建账号" }]),
                               { value: "ASSIGN", label: "授权或变更已有账号" },
                             ]}
                           />
@@ -373,7 +382,7 @@ export function TenantPanel({
                           <Input maxLength={40} />
                         </Form.Item>
                         {action === "FEDERATE" &&
-                          field("subject", "企业用户标识（sub）", 255)}
+                          field("subject", detail.casdoor ? "Casdoor 用户 ID（sub）" : "企业用户标识（sub）", 255)}
                         <Form.Item name="role" label="角色">
                           <Select
                             options={[

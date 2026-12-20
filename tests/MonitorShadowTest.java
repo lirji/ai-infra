@@ -35,6 +35,24 @@ public final class MonitorShadowTest implements MonitorScope {
 
     public static void main(String[] args) throws Exception {
         var registry=new SimpleMeterRegistry();
+        if(AuthPlatform.local()){
+            // 默认登录只公开公共客户端数据，后端禁止旧密码与租户账号绕过 Casdoor。
+            var enterprise=new Enterprise();
+            assert enterprise.config().equals(Map.of("enabled",true,"primary","casdoor","client","nexus-console",
+                    "scope","openid","issuer","http://127.0.0.1:18190"));
+            var users=new Control().users(null);
+            assert users.loadUserByUsername("admin").getUsername().equals("admin");
+            for(String name:List.of("team","viewer","finance","member")){
+                try{users.loadUserByUsername(name);throw new AssertionError("本地账号绕过统一登录");}
+                catch(org.springframework.security.core.userdetails.UsernameNotFoundException expected){}
+            }
+            try{
+                var daily=new MonitorShadow(enterprise,registry);
+                assert args.length==0 && daily.enforced("nexus-sso") && !daily.enforced("other");
+            }catch(IllegalStateException invalid){assert args.length==1;}
+            System.out.println("PASS local Casdoor, emergency admin and required scope");
+            return;
+        }
         var shadow=new MonitorShadow(new Enterprise(),registry);
         var auth=UsernamePasswordAuthenticationToken.authenticated("user",null,List.of());
         Map<String,Object> lab=Map.of("tenant","lab","id",3,"role","VIEWER");

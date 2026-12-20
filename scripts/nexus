@@ -44,6 +44,7 @@ case "${1:-help}" in
    mvn -B package
    (cd gateway && go test -race ./... && go build -o ../.local/gateway .)
    (cd nexus-console && npm ci --ignore-scripts --prefer-offline --no-audit --no-fund && ../scripts/web-build)
+   if [[ -f .local/nexus-sso/enabled ]]; then deploy/sso/build; fi
    ;;
  up|restart|manual|openai)
    if [[ ${NEXUS_LIVE:-} = 1 ]]; then

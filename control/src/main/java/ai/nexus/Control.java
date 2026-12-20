@@ -29,6 +29,8 @@ public class Control {
         var builtin=new org.springframework.security.provisioning.InMemoryUserDetailsManager(users);
         return name->{
             if(!name.matches("[a-z][a-z0-9_.-]{2,39}"))throw new UsernameNotFoundException("账号不存在");
+            // Basic 登录与存量密码会话共用此校验，禁止从旧登录页或直接调用接口绕行。
+            if(AuthPlatform.local() && !"admin".equals(name))throw new UsernameNotFoundException("请使用统一身份登录");
             if(builtin.userExists(name))return builtin.loadUserByUsername(name);
             String digest=tenants.digest(name);
             if(digest==null)throw new UsernameNotFoundException("账号不存在");

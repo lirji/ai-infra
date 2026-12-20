@@ -13,5 +13,6 @@ arch=$(docker version -f '{{.Server.Arch}}')
 cp deploy/docker/start.sh "$d/go"
 docker build --network=none -f deploy/docker/Gateway.Dockerfile -t nexus-local/gateway:current "$d/go"
 (cd nexus-console; test -x node_modules/.bin/vite || npm ci; VITE_NEXUS_DOCKER=1 ../scripts/web-build --outDir ../"$d/web/site" --emptyOutDir)
+if [[ -f .local/nexus-sso/enabled ]]; then deploy/sso/build; fi
 cp deploy/docker/nginx.conf "$d/web/"
 docker build --network=none -f deploy/docker/Web.Dockerfile -t nexus-local/web:current "$d/web"
