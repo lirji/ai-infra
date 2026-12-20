@@ -1,0 +1,18 @@
+#!/bin/bash
+# 仅使用本仓库构建产物，不需要平台仓库、网络或真实凭据。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+testdir=$(mktemp -d)
+trap 'rm -rf "$testdir"' EXIT
+jarfile="$PWD/control/target/control-1.0-SNAPSHOT.jar"
+(cd "$testdir" && jar xf "$jarfile" BOOT-INF/lib)
+classpath="control/target/classes:$testdir:$testdir/BOOT-INF/lib/*"
+mkdir -p "$testdir/META-INF/services"
+echo ai.nexus.MonitorShadowTest > "$testdir/META-INF/services/ai.nexus.MonitorScope"
+javac -proc:none -cp "$classpath" -d "$testdir" tests/MonitorShadowTest.java
+export NEXUS_OIDC_MODE=auth-platform-pilot NEXUS_OIDC_ISSUER=http://localhost:18090
+export NEXUS_OIDC_CLIENT=fixture NEXUS_OIDC_AUDIENCE=fixture NEXUS_AUTH_ORG=fixture
+export NEXUS_AUTH_URL=http://127.0.0.1:18091 NEXUS_AUTH_TENANT=00000000-0000-0000-0000-000000000001
+export NEXUS_AUTH_SERVICE_TOKEN=$(openssl rand -hex 32) NEXUS_AUTH_SESSION_KEYS="fixture:$(openssl rand -base64 32)"
+export NEXUS_AUTH_MONITOR_SHADOW=lab
+java -ea -cp "$classpath" ai.nexus.MonitorShadowTest

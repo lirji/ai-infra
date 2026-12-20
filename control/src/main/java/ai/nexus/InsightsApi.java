@@ -40,7 +40,7 @@ public class InsightsApi {
     /** 只读账号仅查看汇总，不返回密钥、请求、账单和全局规则。 */
     @GetMapping("/admin/v1/projects/{p}/overview")
     public Map<String,Object> overview(Principal user,@PathVariable int p){
-        api.permit(user,p,"MONITOR",false);
+        api.monitor(user,p,"overview");
         return data.quality(p);
     }
 

@@ -15,12 +15,14 @@ import org.springframework.dao.DataIntegrityViolationException;
 @RestController
 public class Api {
     private final Store db;
+    private final MonitorShadow shadow;
     private final FleetMapper fleet;
     private final TenantMapper tenants;
     private final PulseReader heartbeat;
     private final Timer pulseQuery,pulseOwner,snapshotQuery;
     /** 按固定阶段记录最近峰值，不使用项目、账号等高基数标签。 */
-    public Api(Store db,FleetMapper fleet,TenantMapper tenants,MeterRegistry meters,PulseReader heartbeat) {
+    public Api(Store db,FleetMapper fleet,TenantMapper tenants,MeterRegistry meters,PulseReader heartbeat,MonitorShadow shadow) {
+        this.shadow=shadow;
         this.heartbeat=heartbeat;
         this.db=db; this.fleet=fleet;this.tenants=tenants;
         pulseQuery=meters.timer("nexus.pulse.query");
@@ -39,6 +41,13 @@ public class Api {
         var scope=tenants.role(user.getName(),p);
         require(scope!=null && TenantApi.permissions(scope).contains(action),HttpStatus.FORBIDDEN);
         return (String)scope.get("role");
+    }
+    /** 记录两种判定的差异，响应始终按当前本地项目授权处理。 */
+    void monitor(Principal user,int project,String route){
+        var scope=tenants.role(user.getName(),project);
+        boolean allowed=scope!=null && TenantApi.permissions(scope).contains("MONITOR");
+        shadow.detail(user,project,scope,allowed,route);
+        require(allowed,HttpStatus.FORBIDDEN);
     }
     static void service(String value) {
         require(MessageDigest.isEqual(value.getBytes(UTF_8),System.getenv("CONTROL_SERVICE_TOKEN").getBytes(UTF_8)),HttpStatus.FORBIDDEN);

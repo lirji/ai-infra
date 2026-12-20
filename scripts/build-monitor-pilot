@@ -1,0 +1,23 @@
+#!/bin/bash
+# 单独生成隔离试点包，普通构建不依赖私有仓库，也不加载平台 Starter。
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+source_dir=$(cd "${AUTH_PLATFORM_SOURCE:?需提供受信任的平台仓库}" && pwd)
+version=3b1151ba9fee2cafa491e609371bf2807bd81427
+[[ $(git -C "$source_dir" rev-parse HEAD) == "$version" ]] || { echo "平台提交与试点基线不符" >&2; exit 1; }
+git -C "$source_dir" diff --quiet HEAD -- auth-platform-protocol auth-platform-sdk
+output=${1:?需指定新建试点包路径}
+[[ ! -e "$output" && ! -L "$output" ]]
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/BOOT-INF/classes/META-INF/services"
+# 仅打入协议和 SDK 类，排除平台自动配置清单及治理服务实现。
+for name in protocol sdk; do
+  (cd "$work/BOOT-INF/classes" && jar xf "$source_dir/auth-platform-$name/target/auth-platform-$name-0.1.0-SNAPSHOT.jar" "com/lrj/authz/$name")
+done
+javac -proc:none -cp "control/target/classes:$work/BOOT-INF/classes" -d "$work/BOOT-INF/classes" control/src/shadow/PlatformMonitorScope.java
+echo ai.nexus.PlatformMonitorScope > "$work/BOOT-INF/classes/META-INF/services/ai.nexus.MonitorScope"
+cp control/target/control-1.0-SNAPSHOT.jar "$work/pilot.jar"
+jar uf "$work/pilot.jar" -C "$work" BOOT-INF/classes
+mv -n "$work/pilot.jar" "$output"

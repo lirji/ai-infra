@@ -31,10 +31,12 @@ public class ConsoleSessions {
     private final SecureRandom random=new SecureRandom();
     private final SessionStore sessions;
     private final Enterprise enterprise;
+    private final MonitorShadow shadow;
     private final TenantMapper tenants;
     private final UserDetailsService users;
 
-    public ConsoleSessions(TenantMapper tenants,UserDetailsService users,SessionStore sessions,Enterprise enterprise){
+    public ConsoleSessions(TenantMapper tenants,UserDetailsService users,SessionStore sessions,Enterprise enterprise,MonitorShadow shadow){
+        this.shadow=shadow;
         this.enterprise=enterprise;
         this.sessions=sessions;
         this.tenants=tenants;
@@ -65,6 +67,7 @@ public class ConsoleSessions {
         Map<String,Object> identity=null;
         if(bootstrap){
             var scopes=tenants.scopes(auth.getName());
+            shadow.list(auth,scopes,"bootstrap");
             if(scopes.stream().noneMatch(s->Boolean.TRUE.equals(s.get("enabled"))))
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN);
             identity=TenantApi.identityWithProjects(auth,scopes);
@@ -166,16 +169,17 @@ public class ConsoleSessions {
                 sessions.revoke(fingerprint);
                 return false;
             }
+            var auth=UsernamePasswordAuthenticationToken.authenticated(entry.login(),null,authorities);
             // 不在数据库事务内访问治理服务。签名失效、成员代际变化和依赖异常都不得回落本地权限。
             if(entry.subject()!=null && enterprise.vault!=null){
                 var proof=sessions.proof(fingerprint);
                 if(proof==null)return false;
                 var parts=enterprise.vault.open(fingerprint,entry.binding(),proof);
                 if(parts==null || parts.length!=2 || !parts[0].equals(enterprise.platform.resolve(parts[1])))return false;
+                shadow.attach(auth,parts[1],parts[0]);
             }
             req.setAttribute(PATH,fingerprint);
-            SecurityContextHolder.getContext().setAuthentication(
-                UsernamePasswordAuthenticationToken.authenticated(entry.login(),null,authorities));
+            SecurityContextHolder.getContext().setAuthentication(auth);
             return true;
         }
         return false;

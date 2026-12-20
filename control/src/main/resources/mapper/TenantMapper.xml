@@ -9,7 +9,7 @@
     select exists(select from api_key where project=#{p} and id=#{key}::uuid and issued_by=#{login})
   </select>
   <sql id="projectRole">
-    select case when #{login}='admin' then 'PLATFORM' else m.role end as role,array_to_string(m.actions,',') actions
+    select p.tenant,case when #{login}='admin' then 'PLATFORM' else m.role end as role,array_to_string(m.actions,',') actions
     from project p join tenant t on t.code=p.tenant
     left join effective_member m on m.project=p.id and m.login=#{login}
     where p.id=#{p} and t.enabled

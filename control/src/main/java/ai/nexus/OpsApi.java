@@ -25,7 +25,7 @@ public class OpsApi {
     /** 分钟聚合不包含正文、令牌或凭证。 */
     @GetMapping("/live")
     public Map<String,Object> live(Principal user,@PathVariable int p) {
-        api.permit(user,p,"MONITOR",false);
+        api.monitor(user,p,"live");
         return Map.of("points",data.points(p),"lanes",data.lanes(p),"patterns",data.patterns(p),
           "clusters",data.clusters(p),"matches",data.matches(p),"savings",data.savings(p),"nodes","admin".equals(user.getName())?platform.nodes():List.of());
     }

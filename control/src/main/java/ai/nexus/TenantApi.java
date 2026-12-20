@@ -15,8 +15,9 @@ import static org.springframework.http.HttpStatus.*;
 public class TenantApi {
     private final TenantMapper tenants;
     private final Store store;
+    private final MonitorShadow shadow;
     private final SecureRandom random=new SecureRandom();
-    public TenantApi(TenantMapper tenants,Store store){this.tenants=tenants;this.store=store;}
+    public TenantApi(TenantMapper tenants,Store store,MonitorShadow shadow){this.shadow=shadow;this.tenants=tenants;this.store=store;}
 
     /** 边缘认证只读取身份，不接受代理传入的角色。 */
     @GetMapping("/identity")
@@ -25,7 +26,9 @@ public class TenantApi {
     /** 动作代码供控制台判断入口，写请求仍会单独授权。 */
     @GetMapping("/tenancy")
     public Map<String,Object> tenancy(Principal user){
-        return identityWithProjects(user,tenants.scopes(user.getName()));
+        var scopes=tenants.scopes(user.getName());
+        shadow.list(user,scopes,"tenancy");
+        return identityWithProjects(user,scopes);
     }
 
     /** 初次登录与刷新共用项目和权限映射，避免两条路径产生差异。 */

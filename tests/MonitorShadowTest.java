@@ -1,0 +1,62 @@
+package ai.nexus;
+
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+
+/** 模拟阻塞的治理客户端，验证并发上限、失败后的槽位释放和指标分组。 */
+public final class MonitorShadowTest implements MonitorScope {
+    private static final CountDownLatch started=new CountDownLatch(2),release=new CountDownLatch(1);
+    private static final AtomicInteger calls=new AtomicInteger();
+    private static final Set<String> requests=ConcurrentHashMap.newKeySet();
+
+    /** 不访问网络，测试凭据只能来自调用线程的已验证身份。 */
+    @Override public Plan read(String token,String member,String requestId){
+        assert "fixture".equals(token) && "member".equals(member);
+        assert requests.add(requestId);
+        int index=calls.incrementAndGet();
+        if(index<=2){
+            started.countDown();
+            try{if(!release.await(5,TimeUnit.SECONDS))throw new AssertionError("并发保护超时");}
+            catch(InterruptedException failure){throw new AssertionError(failure);}
+        }
+        if(index==3)throw new IllegalStateException();
+        return new Plan(requestId,1,1,Set.of("lab:3","other:5"));
+    }
+
+    public static void main(String[] args) throws Exception {
+        var registry=new SimpleMeterRegistry();
+        var shadow=new MonitorShadow(new Enterprise(),registry);
+        var auth=UsernamePasswordAuthenticationToken.authenticated("user",null,List.of());
+        Map<String,Object> lab=Map.of("tenant","lab","id",3,"role","VIEWER");
+        Runnable check=()->shadow.detail(auth,3,lab,true,"overview");
+        check.run();
+        shadow.attach(auth,"fixture","member");
+        shadow.detail(auth,3,Map.of("tenant","other"),true,"overview");
+        assert calls.get()==0;
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var first=pool.submit(check);
+            var second=pool.submit(check);
+            try{
+                assert started.await(5,TimeUnit.SECONDS);
+                check.run();
+                assert calls.get()==2;
+            }finally{release.countDown();}
+            first.get();
+            second.get();
+        }
+        check.run();
+        shadow.detail(auth,3,lab,false,"overview");
+        shadow.detail(auth,4,lab,true,"overview");
+        shadow.list(auth,List.of(lab),"tenancy");
+        shadow.list(auth,List.of(Map.of("tenant","lab","id",4,"role","VIEWER")),"tenancy");
+        assert calls.get()==7;
+        for(String result:List.of("busy","unavailable","local_only","central_only","mixed"))
+            assert registry.get("nexus.auth.monitor.shadow").tag("result",result).timer().count()==1;
+        assert registry.get("nexus.auth.monitor.shadow").tags("route","overview","result","match").timer().count()==2;
+        assert registry.get("nexus.auth.monitor.shadow").tags("route","tenancy","result","match").timer().count()==1;
+        System.out.println("PASS monitor shadow isolation, bounded concurrency, recovery and directional differences");
+    }
+}
