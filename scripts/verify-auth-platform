@@ -8,8 +8,17 @@ export AUTH_PLATFORM_SOURCE="$(cd "$AUTH_PLATFORM_SOURCE" && pwd)"
 export NEXUS_TEST_PG_BIN=${NEXUS_TEST_PG_BIN:-"$PWD/.local/private-pg/package/native/bin"}
 test -x "$NEXUS_TEST_PG_BIN/initdb"
 test -f "$AUTH_PLATFORM_SOURCE/deploy/governance-context-smoke.py"
-if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--scope" ) ]]; then exit 2; fi
-unset NEXUS_SCOPE_GRAPH
+unset NEXUS_SCOPE_GRAPH NEXUS_OBSERVE_SECONDS
+[[ $# -le 1 ]] || exit 2
+case "${1:-}" in
+  ""|--scope) ;;
+  --observe|--observe-smoke)
+    : "${NEXUS_CASDOOR_CALLBACK_IMAGE:?持续对照要求回调修复版镜像}"
+    export NEXUS_OBSERVE_SECONDS=86400
+    if [[ "$1" == --observe-smoke ]]; then export NEXUS_OBSERVE_SECONDS=5; fi
+    set -- --scope ;;
+  *) exit 2 ;;
+esac
 mkdir -p .local
 root=$(mktemp -d "$PWD/.local/iam-XXXXXXXX")
 export NEXUS_PILOT_DIR="$root"
@@ -87,5 +96,11 @@ for i in {1..45}; do
 done
 if [[ "$ready" != true ]]; then echo "隔离 PostgreSQL 未就绪" >&2; exit 1; fi
 python3 "$tools/governance-test-db.py" --directory "$root" --container "$name-pg" --port "$NEXUS_PILOT_DB_PORT"
-python3 "$tools/governance-casdoor-isolation.py" --directory "$root" --postgres-container "$name-pg" --postgres-host "$name-pg" --network "$name"
+# 不让系统代理接管隔离登录、令牌兑换和治理客户端的回环请求。
+export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+callback=()
+if [[ -n "${NEXUS_CASDOOR_CALLBACK_IMAGE:-}" ]]; then
+  callback=(--callback-image "$NEXUS_CASDOOR_CALLBACK_IMAGE")
+fi
+python3 "$tools/governance-casdoor-isolation.py" ${callback[@]+"${callback[@]}"} --directory "$root" --postgres-container "$name-pg" --postgres-host "$name-pg" --network "$name"
 JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Djava.net.preferIPv4Stack=true" python3 tests/auth_platform.py

@@ -58,13 +58,15 @@ public final class ProjectScopeProbe {
             runtime.catalog().publish(login,new Manifest("1",APP,1,
                     List.of(new Capability(CAP,TYPE,Risk.NORMAL)),List.of()),id());
             var p=new Partition(tenant,APP,ENV);
+            // 长稳窗口仅调整本次专用库中单个只读项目的有效时间。
+            boolean observe="86400".equals(System.getenv("NEXUS_OBSERVE_SECONDS"));
             runtime.access().bootstrap(p,new Delegation(owner.membershipId(),1,
-                    AccessValues.json(List.of(CAP)),3600),"scope-test",id());
+                    AccessValues.json(List.of(CAP)),observe?90000:3600),"scope-test",id());
             var role=runtime.access().createRole(login,p,id(),"monitor",1,List.of(CAP));
             runtime.access().enableStrict(login,p,id());
             var rule=new Rule(1,TYPE,List.of(new Clause(Kind.SPECIFIED_RESOURCES,List.of(key),false)));
             var grant=runtime.access().grantScoped(login,p,id(),System.getenv("PILOT_MEMBER"),1,
-                    role.id(),rule,id(),Instant.now(),Instant.now().plusSeconds(600));
+                    role.id(),rule,id(),Instant.now(),Instant.now().plusSeconds(observe?88200:600));
             project(runtime,graph,p);
             var plan=sdk.requireScope(user,check(tenant));
             if(plan.alternatives().size()!=1 || !plan.alternatives().getFirst().clauses().equals(rule.clauses())
@@ -76,7 +78,8 @@ public final class ProjectScopeProbe {
             if(System.in.read()!=1)throw new AssertionError("控制面对照未完成");
             runtime.access().revoke(login,p,id(),grant.id(),1);
             project(runtime,graph,p);
-            if(allowed(sdk,user,tenant,key))throw new AssertionError("撤权后旧令牌仍有项目权限");
+            // 长稳结束时首个令牌已经过期，由父进程持新令牌核对撤权判定。
+            if(!observe && allowed(sdk,user,tenant,key))throw new AssertionError("撤权后旧令牌仍有项目权限");
             System.out.println("PASS central project scope, tenant boundary and revocation");
         }
     }

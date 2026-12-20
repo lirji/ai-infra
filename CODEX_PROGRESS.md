@@ -1,5 +1,7 @@
 # Ai-Infra 进度
 
+2026-12-20｜[Casdoor 回调修复与 MONITOR 双重授权](docs/AUTH_PLATFORM.md)。基线 c24f0f0，feat/monitor-enforce，eb89584 强制节点与列表过滤。auth-platform feat/casdoor-callback 已合入 main e71b86a。固定源码补丁及隔离镜像完整 code-flow、真实浏览器、中央与本地撤权、Basic 拒绝、并发保护、scripts/ci、双轮观察及撤权通过。后台首次就绪超时后清理，配置回环直连后启动独立 24 小时观察，09:06 左右开始。检查 .local/casdoor-u1/window.log 和 .local/iam-T19zbgiG/monitor.jsonl，勿重复启动。已看到首轮四个入口一致，最终结果待查。未动共享或生产。后续先查窗口与迁移回退，再评估扩大权限覆盖。
+
 2026-12-20｜[MONITOR 逐请求对照](docs/AUTH_PLATFORM.md)。从 c72636b 建立 feat/monitor-shadow，6c0f4b0 接入固定版本平台 3b1151b 的 SDK。隔离脚本覆盖登录首屏、列表、概览和实时监控，允许一致、仅中央允许、仅本地允许及未发布目录四类场景通过。scripts/ci、scripts/test-monitor-shadow 和 scripts/verify-auth-platform --scope 通过。临时容器和网络已清理。对照默认关闭，授权以本地为准。下一阶段需连续观察至少 24 小时，P0 回调验收仍阻止共享切换，未部署生产。
 
 2026-12-16｜[中央会话复核与项目对照](docs/AUTH_PLATFORM.md)。基线 272eac2，feat/auth-platform-scope，310b583 增加 V34 和可选会话复核。auth-platform 的 feat/ai-infra-scope 已合入 main 3b1151b。平台治理、真实投影、公共 API、scripts/ci 和 scripts/verify-auth-platform --scope 通过。双节点轮换、中央停用、断网拒绝、跨租户隔离和单项目撤权通过。对照仅在隔离脚本执行，项目权限仍由本地控制。下一步接入 MONITOR 请求对照和长稳观察。P0 回调负例仍未通过，未切共享或生产。

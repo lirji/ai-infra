@@ -1,6 +1,6 @@
-# Ai-Infra 接入 auth-platform 详细设计与实施计划 V4
+# Ai-Infra 接入 auth-platform 详细设计与实施计划 V5
 
-2026-12-20 · 实施基线 · Ai-Infra c72636b / auth-platform 3b1151b
+2026-12-20 · 实施基线 · Ai-Infra c24f0f0 / auth-platform e71b86a
 
 ## 建议与边界
 
@@ -112,7 +112,7 @@
 | P2a 会话凭据 | 新 Flyway 版本，按 SessionMapper 现有工作区和摘要联合键关联，一对一外键级联删除。列含密文、随机 nonce 和密钥版本，复用父表过期时间。采用 AES-GCM，关联数据绑定会话与主体，密钥不落库。创建和清理进入现有会话事务 | 回档、跨工作区、旧密钥轮换、篡改、并发退出、节点切换、密钥不可用 |
 | P2b 注册和发布 | 平台侧登记服务、目录、中央组织成员、能力、项目资源和策略。映射唯一键为环境、应用、本地租户、项目。资源 ID 由服务端根据映射生成。发布版本和撤销状态可查询 | 重复发布、跨租户重名、过期成员、投影未完成、资源误删 |
 | P3 只读对照 | Control 的项目权限入口、Api 中工作区相关直接判断、租户项目列表、监控页与导出建立逐项路由清单。requestId 关联本地动作、中央决定和耗时。按原因汇总差异，不记录主体为指标标签 | 本地拒绝中央允许、相反方向、空范围、超时、列表统计泄漏 |
-| P4 强制只读 | 使用 CentralAccessClient.requireScope，按租户、动作、资源类型及策略有效期验证响应。仅支持已实现的指定项目范围，未知规则拒绝。本人可见导航由 GET /admin/v1/tenancy 的 permissions 反映。切换单位为服务端租户加动作 | 客户端伪造项目、直接深链、旧会话、Basic 旁路、两节点配置不一致、断网及恢复 |
+| P4 强制只读 | 使用 CentralAccessClient.scopePlan 保留明确拒绝和依赖故障的区别，按租户、动作、资源类型及策略有效期验证响应。仅支持已实现的指定项目范围，未知规则拒绝。本人可见导航由 GET /admin/v1/tenancy 的 permissions 反映。切换单位为服务端租户加动作 | 客户端伪造项目、直接深链、旧会话、Basic 旁路、两节点配置不一致、断网及恢复 |
 | P5 写操作 | 先 WORKSPACE，再 RELEASE，最后 KEYS。撤销事件以租户、授权版本和主体去重，重复执行不得重发密钥。对账确认网关已应用目标版本，异常期间冻结相关操作 | 并发撤权、提交后响应丢失、重复投影、网关落后、密钥越期 |
 
 每阶段完成后核对 scripts/ci、隔离数据库与真实 HTTP 结果。真实浏览器验收需覆盖桌面和手机，退出后刷新不能恢复，失败提示可重试。正式域名、证书、组织、SDK 版本、密钥托管及生产发布独立审批。
@@ -124,14 +124,19 @@
 
 ## 隔离验收操作手册
 
-需要 JDK 21、Maven、Docker、Python 3、Chrome、控制台锁定依赖和包含 initdb、postgres 和可从 PATH 调用的 psql 的本机 PostgreSQL 发行目录。两个仓库分别检出上述基线或本次实现提交。请从 Ai-Infra 根目录运行，先把 AUTH_PLATFORM_SOURCE 指向本机受信任的 auth-platform 检出目录。脚本将直接执行该检出的治理工具。
+需要 JDK 21、Maven、Docker、Go 1.25.8 或兼容版本、curl、patch、shasum、Python 3、Chrome、控制台锁定依赖和包含 initdb、postgres 和可从 PATH 调用的 psql 的本机 PostgreSQL 发行目录。两个仓库分别检出上述基线或本次实现提交。请从 Ai-Infra 根目录运行，先把 AUTH_PLATFORM_SOURCE 指向本机受信任的 auth-platform 检出目录。脚本将直接执行该检出的治理工具。
 
 ```bash
 export AUTH_PLATFORM_SOURCE=/path/to/auth-platform
 export NEXUS_TEST_PG_BIN=/path/to/postgresql/bin
 (cd "$AUTH_PLATFORM_SOURCE" && mvn -B -pl auth-platform-server,auth-platform-sdk -am -DskipTests clean package)
 scripts/ci
+NEXUS_CASDOOR_CALLBACK_IMAGE=$("$AUTH_PLATFORM_SOURCE/deploy/casdoor/build-callback-image.sh") || exit 1
+export NEXUS_CASDOOR_CALLBACK_IMAGE
 scripts/verify-auth-platform --scope
+scripts/verify-auth-platform --observe-smoke
+# 另起独立的 24 小时窗口，运行期间保留回环端口
+scripts/verify-auth-platform --observe
 ```
 
 - 治理数据库和图服务随机分配回环端口。回环端口 18090、18091、19258 和 19259 需空闲。网络默认使用 10.227.213.0/28，冲突时用 NEXUS_PILOT_SUBNET 指定本机未使用的私有网段。脚本不会启动或复用共享治理管理台。
@@ -139,7 +144,7 @@ scripts/verify-auth-platform --scope
 - 脚本成功仅代表隔离试点通过。独立登录升级验收仍按 auth-platform 的 CASDOOR_COMPATIBILITY_UPGRADE.md 执行，不能用 tokens 阶段代替完整 code-flow 结果。
 - 验收退出停止本次资源。若进程意外中断，先核对运行目录、容器及网络标签。临时目录含私密测试资料，不可上传、打包或加入 Git。
 
-## 已验证的兼容性与发布限制
+## 原始镜像的历史结果与修复候选
 
 2026-12-16 在独立 PostgreSQL 和 Casdoor v4.11.0 上执行平台的 code-flow 验收。镜像摘要为 sha256:138b5e46d49ad678ea2d53487fa74f8aae6e3ee3a670fc1b62ebe981c2a9d964。JWT-Custom 实测 aud 仅含本应用，azp 同客户端，owner 和 sub 与隔离目录一致，tokenType 区分 access-token 和 id-token。
 
@@ -149,15 +154,17 @@ scripts/verify-auth-platform --scope
 | 重复兑换已使用授权码 | 拒绝，通过 |
 | 兑换时回调地址不一致 | 未拒绝，阻止共享切换 |
 
-保持默认关闭，未升级共享实例。下一步先由身份源维护方提供已修复并可固定摘要的候选版本，复核治理验证器的版本兼容性，完整重跑平台 code-flow、控制面、浏览器、会话撤销与回退，记录全部通过后再决定是否扩展试点。不得通过关闭上述断言或放宽通用 OIDC 校验切换共享环境。
+2026-12-20 由 auth-platform e71b86a 提供固定源码、校验摘要和服务端补丁。授权码记录原始回调地址，兑换前要求完整一致。补丁生成的本地 arm64 镜像 ID 为 sha256:81d7e827515d072bf65173cca44584efb19b7dbe00781d9edf8e0b6447064601。已校验运行中 commitId 与补丁摘要一致。三个独立负例均返回 invalid_grant。真实 Chrome 登录、刷新、退出、双节点会话和中央停用通过。上游基线版本号相同，不能仅按版本号判定已修复。
+
+设置 NEXUS_CASDOOR_CALLBACK_IMAGE 时跑完整 code-flow。未设置时保留原镜像和 tokens 兼容回归，不运行 P4 验收。新建隔离库会增加 CodeRedirectURI 文本列，旧授权码须重新登录。尚未迁移共享库或验证全部既有应用。正式替换前按平台 CASDOOR_COMPATIBILITY_UPGRADE.md 继续 U2–U5，保留旧库备份和恢复路径。
 
 ## 中央试点的前置代码改动
 
-第 1 项已在 auth-platform 3b1151b 实现。第 2 项已通过临时目录和授权图验证。第 3–4 项的 MONITOR 对照已接入隔离控制面。第 5 项的强制切换仍未启用，当前控制面按本地项目授权。
+第 1 项已在 auth-platform 3b1151b 实现。第 2 项已通过临时目录和授权图验证。第 3–4 项的 MONITOR 对照已接入隔离控制面。第 5 项已在独立节点验证双重检查，默认部署仍按本地授权。
 
 1. 在 auth-platform-protocol 的 ScopeDtos 增加 AI_INFRA_PROJECT_RESOURCE_TYPE，值为 ai_infra_project。ScopeResourceBindings.supports 显式登记，allows 只接受 SPECIFIED_RESOURCES，validFacts 拒绝门店、仓库或部门归属字段。ScopeResourceBindingsTest 遍历 Kind 验证全租户和未知类型均拒绝。同步验证服务端 Owner 白名单、目录发布、授权图投影和 SDK 序列化。
 2. 固定 app 为 ai-infra、环境为目标分区，中央 tenant UUID 由服务配置选择。资源键为本地租户代码、冒号和项目数字 ID，例如 lab:3。项目租户从 project 表取值。应用、环境和中央租户参与分区。同名不同租户不可互通。资源删除后禁止旧键重用。
-3. 在 Control 增加请求级判定组件，构造 CentralAccessDtos.Check(tenantId, expectedMembershipGeneration, requestId, capability, resourceType)，对照使用 CentralAccessClient.scopePlan 区分明确拒绝和调用失败，强制阶段使用 requireScope。主体用验证后的成员代际，requestId 每次独立生成。仅接受 SDK 验证后的当前版本和有效范围。不同授权之间取并集，同条授权的条件取交集，再与本地项目集合取交集。未知条件、缺漏字段和过期决定均拒绝。
+3. 在 Control 增加请求级判定组件，构造 CentralAccessDtos.Check(tenantId, expectedMembershipGeneration, requestId, capability, resourceType)，对照使用 CentralAccessClient.scopePlan 区分明确拒绝和调用失败，强制阶段同样使用 scopePlan 并取交集。主体用验证后的成员代际，requestId 每次独立生成。仅接受 SDK 验证后的当前版本和有效范围。不同授权之间取并集，同条授权的条件取交集，再与本地项目集合取交集。未知条件、缺漏字段和过期决定均拒绝。
 4. MONITOR 首批覆盖 InsightsApi 的 GET /admin/v1/projects/{p}/overview、OpsApi 的 GET /admin/v1/projects/{p}/ops/live。本人入口同步覆盖 GET /admin/v1/tenancy 和会话 bootstrap。Workspace 的 pulse 与项目详情仍单独要求 WORKSPACE。原先隐含 MONITOR 的角色若两边动作不一致，先消除差异再切换。
 5. 每个租户和动作按 local → shadow → 双重校验 → 中央授权 切换，版本变更需记录操作者、旧值、新值、目录版本与时间。验证条件包括同一成员在项目 A 允许而 B 拒绝、跨租户同号项目拒绝、项目新增默认拒绝、全量拒绝时列表为空、撤权后旧会话下次读取即失败。灰度中任何未解释的权限扩大都停止推进。
 
@@ -174,7 +181,7 @@ scripts/verify-auth-platform --scope
 - scripts/verify-auth-platform 不带参数验证会话复核和浏览器闭环。加 --scope 后另起一次性内存 SpiceDB，加载平台 P3 schema，用 tests/ProjectScopeProbe.java 在专用库发布 ai-infra.project.monitor，创建只读角色与单项目授权，等待目录和策略投影就绪。仅测试进程使用平台治理运行时，Control 通过 SDK 访问服务，不直连授权图或治理库。
 - 两个 Control 进程共用独立 PostgreSQL。旧会话可跨节点读取，新写入使用新版本，旧节点缺少版本返回 503，另一节点仍可使用该会话。改变密文后拒绝访问。中央停用后原 Bearer 和会话均返回 401。断开治理服务后均返回 503，本地管理员仍可用。清除父会话后凭据记录为零。
 - 真实 SDK 的 requireScope 返回唯一指定项目，checkResource 对该项目允许，对异租户同号和未指定编号拒绝。中央撤权并完成投影后原令牌判定拒绝。本地 overview 仍允许，证明对照没有改写本地角色。中央成员停用与单个项目撤权是两种独立操作。
-- 验收中一次临时数据库准备失败，增加数据库可查询检查。部署前仍需进行备份恢复、并发撤销、长时间稳定性和容量验证。中央故障时需要认证的企业退出请求也可能失败，可由本地管理员撤销会话。P0 回调检查仍阻止共享切换。
+- 验收中一次临时数据库准备失败，增加数据库可查询检查。部署前仍需进行备份恢复、并发撤销、长时间稳定性和容量验证。中央故障时需要认证的企业退出请求也可能失败，可由本地管理员撤销会话。原始镜像的回调检查仅在新补丁候选上通过。
 
 ## P3 控制面逐请求对照
 
@@ -197,9 +204,9 @@ scripts/build-monitor-pilot .local/monitor-pilot.jar
 
 每个节点最多同时发起两次范围查询，连接期限 300 毫秒，请求期限 1500 毫秒。同步执行会增加响应时间，单独测量该段耗时。无排队、重试和跨请求缓存。身份复核失败仍按 P2 拒绝。范围查询失败只记录 unavailable，并发已满记录 busy。两者都不计入一致率。
 
-用日志 monitor-shadow 关联请求编号、决定编号、策略及目录代际、本地与中央集合大小、交集大小和耗时。指标 nexus.auth.monitor.shadow 的标签只有 route 和 result。match 表示集合完全相同，local_only 表示仅本地多出项目，central_only 表示仅中央多出项目，mixed 表示双方各有独有项目。排查时先按入口和决定编号核对成员代际、项目映射、授权生效区间和投影版本，保留本地授权。
+用日志 monitor-shadow 关联请求编号、决定编号、策略及目录代际、本地与中央集合大小、交集大小和耗时。指标 nexus.auth.monitor.shadow 的标签为 mode、route 和 result。match 表示集合完全相同，local_only 表示仅本地多出项目，central_only 表示仅中央多出项目，mixed 表示双方各有独有项目。排查时先按入口和决定编号核对成员代际、项目映射、授权生效区间和投影版本，保留本地授权。
 
-下一阶段在隔离环境连续观察至少 24 小时，统计各入口一致率、两种服务故障占比和额外延迟。排除演练窗口后，未解释的差异应为零。任何权限扩大、故障或延迟超出约定预算均暂停推进。共享切换还需 P0 回调验收通过。
+下一阶段在隔离环境连续观察至少 24 小时，统计各入口一致率、两种服务故障占比和额外延迟。排除演练窗口后，未解释的差异应为零。任何权限扩大、故障或延迟超出约定预算均暂停推进。共享切换还需验证目标环境运行的实际镜像和历史数据。
 
 ### 2026-12-20 隔离验收
 
@@ -212,3 +219,24 @@ scripts/build-monitor-pilot .local/monitor-pilot.jar
 | 中央停用成员或治理服务中断 | 会话和 Bearer 分别按 401、503 拒绝，本地管理员可独立登录 |
 
 scripts/test-monitor-shadow 额外使用阻塞客户端验证双并发上限、无等待跳过、异常恢复、租户过滤及双方各有差异的场景。此项加入通用 CI。真实 SDK 联调由独立验收脚本完成。短时回归不能作为持续观察的结果。
+
+## P4 单租户 MONITOR 双重授权
+
+仅隔离试点使用。为专用控制面包配置 NEXUS_AUTH_MONITOR_ENFORCE=lab，并取消 NEXUS_AUTH_MONITOR_SHADOW。两项同时配置、租户代码非法、缺少会话复核密钥或未加载 SDK 均阻止启动。两个开关都未设置时维持现状。切换前对所有目标节点核对同一镜像、密钥版本、模式与租户，禁止将不同模式节点放入同一流量池。隔离脚本使用独立端口逐个直连，未实现跨节点配置自动协调。
+
+| 场景 | 强制节点行为 |
+|---|---|
+| 本地和中央均允许同一个项目 | 允许读取，列表保留 MONITOR |
+| 中央授予而本地无权 | 不新增项目或动作，详情拒绝 |
+| 撤销中央授权，原本地授权仍有效 | 原会话详情和 Bearer 直链均返回 403，列表移除只读项目，无可用项目时登录首屏返回 403 |
+| 角色还有其他权限 | 仅移除 MONITOR，保留其余动作。项目由数据库反查租户，其他租户沿用本地规则 |
+| 本地 Basic 或由其派生的会话 | 没有中央成员证明，试点监控拒绝。管理员仍保留独立管理权限 |
+| 目录未就绪、SDK 校验失败、并发达到上限 | 需要中央判定时返回 503，无缓存或本地放行。对照模式只记异常 |
+
+回退会恢复原本地 MONITOR 授权。先检查仅本地允许的差异，按需撤销本地授权，再停流、移除强制变量、统一切到对照或本地、复核后恢复流量。不得通过自动回退解除中央撤权。BILLING 和写操作继续沿用原有规则。
+
+## 持续对照与退出
+
+--observe 只在独立回环试点执行，不给业务用户授权。持续使用同一控制面、治理服务、授权图和临时数据库。授予测试成员单个项目的短期只读权限，覆盖 24 小时窗口并预留半小时。每半小时用同一隔离身份重新登录，每分钟创建新的短会话并检查首屏、列表、概览、实时监控。预期 1441 轮共 5764 个决定。脚本在缺样超过 30 秒、决定缺失、服务失败或差异时停止。结束后撤销授权并验证仅本地允许，再清理临时资源。--observe-smoke 使用两轮短采样验证同一路径。
+
+运行目录的 monitor.jsonl 记录采样时间、入口、结果和 SDK 耗时（微秒）。不能只看行数，需核对最终 PASS MONITOR observation and revoke 86400 seconds、退出状态与资源回收。窗口内禁止重启 Docker、复用本机验收端口或同时启动另一份验收脚本。提前退出时先核对 observe.pid 与实际进程归属，向本次 Python 验收进程发送 TERM 触发回收。未经核对不要按旧 PID 停止进程。此验证使用合成身份和固定低频采样，不能替代生产容量或存量迁移验证。

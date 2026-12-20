@@ -14,6 +14,7 @@ import sys
 import tempfile
 import uuid
 import time
+import signal
 
 from check import call
 from enterprise import ready
@@ -40,15 +41,22 @@ def main():
     assert runtime["version"] == "v4.11.0" and not runtime["shared_instance_modified"]
     port = int(os.environ["NEXUS_PILOT_DB_PORT"])
     assert db.startswith(f"jdbc.url=jdbc:postgresql://127.0.0.1:{port}/auth_gov_p1_test_")
+    patched = os.getenv("NEXUS_CASDOOR_CALLBACK_IMAGE")
+    if patched:
+        assert runtime["image"] == patched and runtime["revision"].startswith("nexus-u1-")
     ops = root / "casdoor-isolated/management-client.json"
     admin = json.loads(smoke.read_private(ops))
     run = Path(tempfile.mkdtemp(dir=root, prefix="probe-"))
     # 独立新组织注册控制台实际回调。旧平台测试应用不做原地修改。
     fixture.REDIRECT = "http://127.0.0.1:19258/"
     sys.argv = ["fixture", "--directory", str(run), "--base", smoke.ISSUER,
-                "--management-config", str(ops), "--phase", "tokens"]
+                "--management-config", str(ops), "--phase", "code-flow" if patched else "tokens"]
     with (run / "fixture.log").open("x") as log, contextlib.redirect_stdout(log):
         fixture.main()
+    if patched:
+        flow = json.loads((run / "code-flow-probe.json").read_text())
+        assert {item["defect"] for item in flow if item["rejected"]} == {"wrong-redirect", "wrong-verifier", "reused-code"}
+        print("PASS Casdoor callback binding, PKCE and single-use code", flush=True)
     spec = json.loads(smoke.read_private(run / "casdoor.json"))
     tokens = json.loads(smoke.read_private(run / "tokens.json"))
     client, user = spec["clients"]["business"], spec["users"]["internal"]
@@ -62,6 +70,13 @@ def main():
               "service.1.credential-sha256": hashlib.sha256(service.encode()).hexdigest()}
     server.update({"service.1.user." + key: value for key, value in authority.items()})
     graph = os.getenv("NEXUS_SCOPE_GRAPH")
+    observe = int(os.getenv("NEXUS_OBSERVE_SECONDS", "0"))
+    if observe:
+        assert patched and graph and observe in (5, 86400)
+        def stop_observation(*_):
+            raise SystemExit("停止隔离对照")
+        signal.signal(signal.SIGTERM, stop_observation)
+        (root / "observe.pid").write_text(str(os.getpid()))
     if graph:
         graph_url = "http://" + graph
         graph_key = smoke.read_private(root / "graph.env").strip().split("=", 1)[1]
@@ -110,7 +125,8 @@ def main():
                                         "-v", "ON_ERROR_STOP=1"], input=statement, text=True,
                                        env=dict(pg, PATH=os.environ["PATH"]), timeout=10).strip()
 
-    def verify_rotation(api, local, bearer):
+    @contextlib.contextmanager
+    def peer(enforce=False):
         # 第二节点共用临时主库。旧密钥仅用于读取，新会话使用另一版本写入。
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -121,23 +137,28 @@ def main():
                    NEXUS_PROVIDER="openai")
         env["NEXUS_AUTH_SESSION_KEYS"] = "next:" + base64.b64encode(secrets.token_bytes(32)).decode() + "," + settings["NEXUS_AUTH_SESSION_KEYS"]
         url = f"http://127.0.0.1:{port}"
-        with (run / "second.log").open("x") as log:
+        if enforce:
+            env["NEXUS_AUTH_MONITOR_ENFORCE"] = env.pop("NEXUS_AUTH_MONITOR_SHADOW")
+        with (run / ("enforce.log" if enforce else "second.log")).open("x") as log:
             node = subprocess.Popen(["java", "-Xmx192m", "-jar", str(control_jar),
                                      f"--server.port={port}",
                                      f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:{pg['PGPORT']}/postgres"],
                                     env=env, stdout=log, stderr=log)
             try:
                 ready(url + "/actuator/health", node)
-                second = url + "/admin/v1"
-                call(second + "/identity", headers=local)
-                session = call(second + "/session?bootstrap=true", {}, bearer, raw=True)
-                rotated = {"Authorization": "Nexus " + json.load(session)["id"],
-                           "Cookie": session.headers["Set-Cookie"].split(";")[0]}
-                call(api + "/identity", headers=rotated, status=503)
-                call(second + "/identity", headers=rotated)
-                assert sql("select count(*) from console_session_proof where key_id='next'") == "1"
+                yield url + "/admin/v1"
             finally:
                 smoke.stop(node)
+
+    def verify_rotation(api, local, bearer):
+        with peer() as second:
+            call(second + "/identity", headers=local)
+            session = call(second + "/session?bootstrap=true", {}, bearer, raw=True)
+            rotated = {"Authorization": "Nexus " + json.load(session)["id"],
+                       "Cookie": session.headers["Set-Cookie"].split(";")[0]}
+            call(api + "/identity", headers=rotated, status=503)
+            call(second + "/identity", headers=rotated)
+            assert sql("select count(*) from console_session_proof where key_id='next'") == "1"
         print("PASS cross-node session, rotation, missing-key denial and recovery", flush=True)
 
     def verify_pilot(base):
@@ -169,58 +190,101 @@ def main():
         call(api + "/projects/1/overview", headers=local, status=403)
         call(api + f"/projects/{project}/overview", headers=local)
         call(api + f"/projects/{project}/keys", {}, local, 403)
+        if observe:
+            verify_scope(api, None, local, bearer, headers, project)
+            return
         verify_rotation(api, local, bearer)
         if graph:
-            runner = root / "runner"
-            with (run / "scope.log").open("x") as log:
-                marker = run / "granted"
-                probe = subprocess.Popen(["java", "-cp", f"{runner}:{runner}/sdk.jar:{runner}/BOOT-INF/lib/*",
-                                "ai.nexus.ProjectScopeProbe", str(run / "server.properties"), str(project), str(marker)],
-                               env=dict(PATH=os.environ["PATH"], HOME=os.environ["HOME"], JAVA_TOOL_OPTIONS=jvm,
-                                        PILOT_TENANT=tenant, PILOT_MEMBER=member, PILOT_SERVICE=service,
-                                        PILOT_OWNER=spec["users"]["external"]["id"],
-                                        PILOT_USER=tokens["business"]["access_token"]),
-                               stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.PIPE)
+            with peer(enforce=True) if patched else contextlib.nullcontext(None) as strict:
+                verify_scope(api, strict, local, bearer, headers, project)
+        verify_browser(base, api, local, bearer, headers, project)
+
+    def verify_scope(api, strict, local, bearer, headers, project):
+        if strict:
+            # 未发布目录时，对照节点仍按本地决定，强制节点不得使用历史允许结果。
+            call(strict + f"/projects/{project}/overview", headers=local, status=503)
+            call(strict + "/tenancy", headers=local, status=503)
+        runner = root / "runner"
+        with (run / "scope.log").open("x") as log:
+            marker = run / "granted"
+            probe = subprocess.Popen(["java", "-cp", f"{runner}:{runner}/sdk.jar:{runner}/BOOT-INF/lib/*",
+                            "ai.nexus.ProjectScopeProbe", str(run / "server.properties"), str(project), str(marker)],
+                           env=dict(PATH=os.environ["PATH"], HOME=os.environ["HOME"], JAVA_TOOL_OPTIONS=jvm,
+                                    NEXUS_OBSERVE_SECONDS=str(observe), PILOT_TENANT=tenant, PILOT_MEMBER=member, PILOT_SERVICE=service,
+                                    PILOT_OWNER=spec["users"]["external"]["id"],
+                                    PILOT_USER=tokens["business"]["access_token"]),
+                           stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.PIPE)
+            try:
+                for _ in range(450):
+                    if marker.exists() or probe.poll() is not None:
+                        break
+                    time.sleep(.1)
+                assert marker.exists(), "项目授权未就绪"
+                if observe:
+                    from monitor_observation import sample
+                    def renew():
+                        # 使用同一隔离组织重新登录，不延长原令牌或会话。
+                        sys.argv[-1] = "tokens"
+                        with (run / "renew.log").open("a") as output, contextlib.redirect_stdout(output):
+                            fixture.main()
+                        token = json.loads(smoke.read_private(run / "tokens.json"))["business"]["access_token"]
+                        return {"Authorization": "Bearer " + token, "X-Nexus": "console"}
+                    sample(api, project, root, observe, renew, probe)
+                    return
+                before = call(api + "/tenancy", headers=local)
+                call(api + f"/projects/{project}/overview", headers=local)
+                call(api + f"/projects/{project}/ops/live", headers=bearer)
+                call(api + "/session?bootstrap=true", {}, bearer)
+                if strict:
+                    assert call(strict + "/tenancy", headers=local) == before
+                    call(strict + f"/projects/{project}/overview", headers=local)
+                    call(strict + f"/projects/{project}/ops/live", headers=bearer)
+                    call(strict + "/session?bootstrap=true", {}, bearer)
+                    call(strict + f"/projects/{project}/overview", headers=headers, status=403)
+                    admin = call(strict + "/tenancy", headers=headers)["projects"]
+                    assert "MONITOR" not in next(p for p in admin if p["id"] == project)["permissions"]
+                    assert any(p["tenant"] != "lab" and "MONITOR" in p["permissions"] for p in admin)
+                # 专用库暂时将本地授权推迟，中央仍允许，旧会话和 Bearer 都不能越权。
+                member_row = " where tenant='lab' and login='external'"
+                assert sql("select starts is null from tenant_member" + member_row) == "t"
+                sql("update tenant_member set starts=now()+interval '1 hour'" + member_row)
                 try:
-                    for _ in range(450):
-                        if marker.exists() or probe.poll() is not None:
-                            break
-                        time.sleep(.1)
-                    assert marker.exists(), "项目授权未就绪"
-                    before = call(api + "/tenancy", headers=local)
-                    call(api + f"/projects/{project}/overview", headers=local)
-                    call(api + f"/projects/{project}/ops/live", headers=bearer)
-                    call(api + "/session?bootstrap=true", {}, bearer)
-                    # 专用库暂时将本地授权推迟，中央仍允许，旧会话和 Bearer 都不能越权。
-                    member_row = " where tenant='lab' and login='external'"
-                    assert sql("select starts is null from tenant_member" + member_row) == "t"
-                    sql("update tenant_member set starts=now()+interval '1 hour'" + member_row)
-                    try:
-                        call(api + f"/projects/{project}/overview", headers=local, status=403)
-                        call(api + f"/projects/{project}/ops/live", headers=bearer, status=403)
-                        assert not call(api + "/tenancy", headers=local)["projects"]
-                        call(api + "/session?bootstrap=true", {}, bearer, status=403)
-                    finally:
-                        sql("update tenant_member set starts=null" + member_row)
-                    probe.communicate(input=b"\x01", timeout=30)
-                    assert probe.returncode == 0
+                    call(api + f"/projects/{project}/overview", headers=local, status=403)
+                    call(api + f"/projects/{project}/ops/live", headers=bearer, status=403)
+                    if strict:
+                        call(strict + f"/projects/{project}/overview", headers=local, status=403)
+                        assert not call(strict + "/tenancy", headers=local)["projects"]
+                    assert not call(api + "/tenancy", headers=local)["projects"]
+                    call(api + "/session?bootstrap=true", {}, bearer, status=403)
                 finally:
-                    if probe.poll() is None:
-                        smoke.stop(probe)
-            # 中央撤权不应改写本地试点角色，本阶段只对照两边结果。
-            call(api + f"/projects/{project}/overview", headers=local)
-            assert call(api + "/tenancy", headers=local) == before
-            audit = Path(".local/verify_pilot.log").read_text()
-            for route in ("tenancy", "overview", "live", "bootstrap"):
-                assert f"monitor-shadow route={route} result=match" in audit, route
-                assert f"monitor-shadow route={route} result=central_only" in audit, route
-            for route in ("tenancy", "overview"):
-                assert f"monitor-shadow route={route} result=local_only" in audit, route
-            # 目录发布前的请求已在本地成功，依赖失败不得被统计为双方一致。
-            assert "monitor-shadow route=overview result=unavailable" in audit
-            assert service not in audit and tokens["business"]["access_token"] not in audit
-            print("PASS live MONITOR comparison on session and bearer, bootstrap, list and details", flush=True)
-            print("PASS SDK scope plan, cross-tenant denial, central revoke and unchanged local decision", flush=True)
+                    sql("update tenant_member set starts=null" + member_row)
+                probe.communicate(input=b"\x01", timeout=30)
+                assert probe.returncode == 0
+            finally:
+                if probe.poll() is None:
+                    smoke.stop(probe)
+        if strict:
+            call(strict + f"/projects/{project}/overview", headers=local, status=403)
+            call(strict + f"/projects/{project}/ops/live", headers=bearer, status=403)
+            call(strict + "/session?bootstrap=true", {}, bearer, status=403)
+            assert not call(strict + "/tenancy", headers=local)["projects"]
+            print("PASS enforced MONITOR intersection, stale session, Basic denial and tenant isolation", flush=True)
+        # 中央撤权不应改写本地试点角色，本阶段只对照两边结果。
+        call(api + f"/projects/{project}/overview", headers=local)
+        assert call(api + "/tenancy", headers=local) == before
+        audit = Path(".local/verify_pilot.log").read_text()
+        for route in ("tenancy", "overview", "live", "bootstrap"):
+            assert f"monitor-shadow route={route} result=match" in audit, route
+            assert f"monitor-shadow route={route} result=central_only" in audit, route
+        for route in ("tenancy", "overview"):
+            assert f"monitor-shadow route={route} result=local_only" in audit, route
+        # 目录发布前的请求已在本地成功，依赖失败不得被统计为双方一致。
+        assert "monitor-shadow route=overview result=unavailable" in audit
+        assert service not in audit and tokens["business"]["access_token"] not in audit
+        print("PASS live MONITOR comparison on session and bearer, bootstrap, list and details", flush=True)
+        print("PASS SDK scope plan, cross-tenant denial, central revoke and unchanged local decision", flush=True)
+
+    def verify_browser(base, api, local, bearer, headers, project):
         print("PASS central identity, explicit binding, token purpose, audience, project, key denial, session TTL", flush=True)
         env = dict(JAVA_TOOL_OPTIONS=jvm, PATH=os.environ["PATH"], HOME=os.environ["HOME"], NEXUS_CONTROL_PORT=base.split(":")[-1])
         with (run / "edge.log").open("x") as log:
