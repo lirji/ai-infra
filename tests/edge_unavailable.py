@@ -65,7 +65,11 @@ with socket.socket() as offline, socket.socket() as listener:
             threading.Thread(target=srv.serve_forever,daemon=True).start()
             try:
                 for token in ["Basic "+base64.b64encode(b"test:unused").decode(),"Nexus "+"0"*48]:
-                    for drops,code,expected,reads,writes in [(1,200,204,2,1),(3,200,503,2,0),(0,401,401,1,0),(0,503,503,1,0)]:
+                    cases=[(1,200,204,2,1),(3,200,503,2,0),(0,401,401,1,0),(0,503,503,1,0)]
+                    if token.startswith("Basic "):
+                        # 应急密码被锁定时保留限流状态，不重放认证或原始写入。
+                        cases.append((0,429,429,1,0))
+                    for drops,code,expected,reads,writes in cases:
                         srv.reads=srv.writes=0
                         srv.drops,srv.code=drops,code
                         req=urllib.request.Request(f"http://127.0.0.1:{port}/admin/v1/test",data=b"{}",headers={"Authorization":token})
