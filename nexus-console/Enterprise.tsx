@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Alert, Spin } from "antd";
 import axios from "axios";
+import { exitVersion, issuer, pending, type Method } from "./SignOut";
 import type { OidcClient } from "oidc-client-ts";
 
 export function Enterprise({
   accept, localForm, error, paused,
 }: {
-  accept: (token: string) => Promise<void>;
+  accept: (token: string, method: Method) => Promise<void>;
   localForm: (emergency: boolean) => ReactNode;
   error: string;
   paused: boolean;
@@ -21,10 +22,13 @@ export function Enterprise({
     lock(true);
     fail(false);
     try {
+      const version = exitVersion();
+      if (pending(version)) throw Error();
       const request = await c.createSigninRequest({
         nonce: crypto.randomUUID(),
-        state: location.hash,
+        state: {route: location.hash, version},
       });
+      if (exitVersion() !== version) throw Error();
       location.replace(request.url);
     } catch {
       fail(true);
@@ -44,6 +48,7 @@ export function Enterprise({
     axios.get("/admin/v1/sso", { timeout: 6000 }).then(async ({ data }) => {
       if (typeof data.enabled !== "boolean") throw Error();
       const primary = data.enabled && data.primary === "casdoor";
+      if (primary && (data.issuer !== issuer || data.client !== "nexus-console")) throw Error();
       setMode(primary ? "primary" : "local");
       if (!data.enabled) {
         if (callback) fail(true);
@@ -66,9 +71,11 @@ export function Enterprise({
         const result = await c.processSigninResponse(url);
         if (!result.access_token || !result.id_token) throw Error();
         // 只恢复本标签页在授权前保存的站内路由，忽略地址栏中的外部跳转参数。
-        if (typeof result.userState === "string" && result.userState.startsWith("#/"))
-          history.replaceState(null, "", "/" + result.userState);
-        await accept("Bearer " + result.access_token);
+        const state = result.userState as {route?: string; version?: string} | undefined;
+        if (primary && (pending(exitVersion()) || (state?.version ?? "") !== exitVersion())) throw Error();
+        if (typeof state?.route === "string" && state.route.startsWith("#/"))
+          history.replaceState(null, "", "/" + state.route);
+        await accept("Bearer " + result.access_token, primary ? "casdoor" : "oidc");
         lock(false);
       } else if (primary && !signedOut) {
         await begin(c);
@@ -91,7 +98,7 @@ export function Enterprise({
   return <>
     <h1>{primary ? "统一身份登录" : "登录推理控制台"}</h1>
     <p>{primary ? busy ? "正在连接 Casdoor…" : signedOut && !error
-      ? "已退出本控制台。Casdoor 登录状态仍可用于其他应用。" : "使用 Casdoor 身份访问已授权的项目。"
+      ? "已退出登录。请重新登录或切换账号。" : "使用 Casdoor 身份访问已授权的项目。"
       : "管理模型发布、访问凭证与请求用量"}</p>
     {!primary && localForm(false)}
     {primary && error && <Alert type="error" message={error}/>}

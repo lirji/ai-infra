@@ -75,6 +75,26 @@ with socket.socket() as offline, socket.socket() as listener:
                         except urllib.error.HTTPError as e:
                             status=e.code
                         assert (status,srv.reads,srv.writes)==(expected,reads,writes),(drops,code,status,srv.reads,srv.writes)
+                # 明确注销时即使中央已退出也应删除同名 Cookie。普通鉴权失败和暂时不可用不能误删。
+                sid="0"*48
+                other="1"*48
+                for method,code,explicit,clear in [("DELETE",401,True,True),("DELETE",503,True,False),
+                        ("DELETE",401,False,False),("GET",401,True,False)]:
+                    srv.drops,srv.code=0,code
+                    headers={"Authorization":"Nexus "+sid,"Cookie":f"nexus_sid_{sid}=x; nexus_sid_{other}=y"}
+                    if explicit:headers["X-Nexus"]="console"
+                    req=urllib.request.Request(f"http://127.0.0.1:{port}/admin/v1/session",headers=headers,method=method)
+                    try:
+                        urllib.request.urlopen(req,timeout=8)
+                        raise AssertionError("未授权请求不应放行")
+                    except urllib.error.HTTPError as error:
+                        assert error.code==code
+                        cookies=error.headers.get_all("Set-Cookie",[])
+                        assert len(cookies)==int(clear),(method,code,cookies)
+                        if clear:
+                            assert cookies[0].startswith(f"nexus_sid_{sid}=;")
+                            assert all(v.lower() in cookies[0].lower() for v in ("Path=/admin/v1","Max-Age=0","HttpOnly","SameSite=Strict")),cookies
+                print("退出 401 定向清理配对 Cookie，普通请求和依赖故障保留 Cookie")
             finally:
                 srv.shutdown()
         print("身份断连恢复、持续失败上限、拒绝不重试和写请求单次转发通过")

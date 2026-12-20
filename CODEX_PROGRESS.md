@@ -1,5 +1,7 @@
 # Ai-Infra 进度
 
+2026-12-20｜[双控制台统一退出](docs/AUTH_PLATFORM.md#退出与故障恢复)。基线 18668fb，fix/casdoor-signout，独立前端 ad94858。已复现退出后自动登录旧账号。原生与 Docker 站点、边缘已更新，先撤销本页会话再退出 Casdoor，同浏览器标签页联动清理，退出 401 定向过期配对 Cookie。Chromium 三标签跨入口、后退刷新、管理员和观察员互换、故障重试、旧令牌与延迟回调拒绝、应急登录、隔离网关测试和 scripts/ci 通过。原生监控并发保护曾返回 503，复验改为读取页面自身的权限响应，不重复发起查询。未修改共享或生产环境。
+
 2026-12-20｜[本机 Casdoor 全权限管理员](docs/AUTH_PLATFORM.md)。基线 0f6555e，feat/local-casdoor-admin。原生 19104 和 Docker 19204 已滚动更新，nexus-admin 显式绑定平台管理员，保留 nexus-viewer 和应急入口。项目 1、2、6 均通过 Chrome 登录刷新、八项权限与监控校验，两端临时角色创建、读回和删除成功。scripts/ci、只读隔离、退出重放和应急登录通过。中央监控授权覆盖项目 6，2027-12-20 到期。未变更共享或生产环境。
 
 2026-12-20｜[本机日常 Casdoor 统一登录](docs/AUTH_PLATFORM.md)。基线 303f995，feat/casdoor-default。原生 19104、Docker 19204 已连接独立 18190 和 18191。nexus-viewer 仅有 nexus-sso 项目 6 的监控读权限，中央与本地双重校验。两端 Chrome 登录、自动进入、跨项目拒绝、退出重放、应急管理和会话刷新通过，scripts/ci 通过。未迁移旧账号或变更共享部署。原 24 小时对照继续独立运行。

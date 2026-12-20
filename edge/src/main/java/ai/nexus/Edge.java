@@ -13,6 +13,11 @@ import reactor.netty.http.client.PrematureCloseException;
 import reactor.netty.resources.ConnectionProvider;
 import reactor.util.retry.Retry;
 import java.time.Duration;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
 
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.web.server.SecurityWebFilterChain;
@@ -56,6 +61,22 @@ public class Edge {
         return Retry.max(1).filter(e->e instanceof WebClientRequestException &&
             e.getCause() instanceof PrematureCloseException);
     }
+    /** 其他标签页可能已经注销中央身份。仅在明确退出且凭据被拒绝时过期本页 Cookie，保留 401 和所有鉴权检查。 */
+    private static void expireRejectedLogout(ServerWebExchange exchange,String id){
+        var request=exchange.getRequest();
+        if(request.getMethod()!=HttpMethod.DELETE || !"/admin/v1/session".equals(request.getPath().value())
+                || !"console".equals(request.getHeaders().getFirst("X-Nexus")) || !id.matches("[a-f0-9]{48}"))return;
+        var name="nexus_sid_"+id;
+        if(!request.getCookies().containsKey(name))return;
+        var response=exchange.getResponse();
+        response.beforeCommit(()->{
+            if(HttpStatus.UNAUTHORIZED.equals(response.getStatusCode()))
+                response.addCookie(ResponseCookie.from(name,"").path("/admin/v1").httpOnly(true)
+                    .sameSite("Strict").secure("https".equals(request.getURI().getScheme())).maxAge(Duration.ZERO).build());
+            return Mono.empty();
+        });
+    }
+
     /** 边缘层只校验身份，不缓存租户权限。转发后控制面独立鉴权并按目标资源校验。 */
     @Bean ReactiveAuthenticationManager accounts(WebClient identityClient){
         return auth->identityClient.get().uri(identity())
@@ -95,8 +116,11 @@ public class Edge {
             exchange.getRequest().getHeaders().getFirst("Authorization")).filter(v->v.startsWith("Bearer ")||v.startsWith("Nexus "))
             .map(v->{
                 var token=UsernamePasswordAuthenticationToken.unauthenticated("console",v);
-                if(v.startsWith("Nexus "))token.setDetails(exchange.getRequest().getCookies()
-                    .getFirst("nexus_sid_"+v.substring(6)));
+                if(v.startsWith("Nexus ")){
+                    String id=v.substring(6);
+                    token.setDetails(exchange.getRequest().getCookies().getFirst("nexus_sid_"+id));
+                    expireRejectedLogout(exchange,id);
+                }
                 return token;
             }));
         h.addFilterAt(bearer,org.springframework.security.config.web.server.SecurityWebFiltersOrder.AUTHENTICATION);

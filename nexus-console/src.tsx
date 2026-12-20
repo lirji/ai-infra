@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from "react";
+import React,{useEffect,useRef,useState,useSyncExternalStore} from "react";
 import {createRoot} from "react-dom/client";
 import {HashRouter} from "react-router-dom";
 import {QueryClient,QueryClientProvider,useQuery} from "@tanstack/react-query";
@@ -7,6 +7,7 @@ import {Alert,App,Button,ConfigProvider,Form,Input,Space,Spin} from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {ArrowRight} from "lucide-react";
 import {Enterprise} from "./Enterprise";
+import {beginExit,clearConsole,endCasdoor,exitVersion,pending,revoke,sharedSession,staleSession,watchExit,type Method} from "./SignOut";
 import type {Identity} from "./Tenancy";
 import {brand,http,LoadingPage} from "./Shell";
 import "./style.css";
@@ -19,12 +20,18 @@ const Operations=React.lazy(loadOperations)
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, gcTime: 0, networkMode: "always" } },
 });
-// 标签页只保存与 HttpOnly 凭据配对的标识及上次项目，身份和授权必须重新查询。
+// 标签页保存与 HttpOnly 凭据配对的标识、项目和退出联动信息，身份和授权必须重新查询。
 const sessionKey="nexus.session"
 const projectKey="nexus.project"
 function restoreSession(){
   if(new URLSearchParams(location.search).has("state"))return ""
   const id=sessionStorage.getItem(sessionKey)||""
+  if(id && staleSession(exitVersion())){
+    clearConsole()
+    history.replaceState(null,"","/?signedOut=1")
+    if(/^[a-f0-9]{48}$/.test(id))void revoke("Nexus "+id).catch(()=>{})
+    return ""
+  }
   return /^[a-f0-9]{48}$/.test(id)?"Nexus "+id:""
 }
 function Root() {
@@ -35,20 +42,58 @@ function Root() {
   const [busy, loading] = useState(false),
     [error, report] = useState("");
   const [paused,pause]=useState(false)
-  function logout(){
+  const version=useSyncExternalStore(watchExit,exitVersion)
+  const stale=!!auth && staleSession(version)
+  const exiting=useRef(false)
+  const [leaving,leave]=useState(false)
+  const [retryAuth,retry]=useState("")
+  const emergency=new URLSearchParams(location.search).get("emergency")==="1"
+
+  // 先卸载受保护的界面，等待两端都确认后才允许再次登录。故障时仅在内存中保留撤销重试所需的标识。
+  async function finish(previous:string, ticket:string){
+    if(exiting.current)return
+    exiting.current=true
     pause(true)
     history.replaceState(null,"","/?signedOut=1")
-    const previous=auth
-    sessionStorage.removeItem(sessionKey)
-    sessionStorage.removeItem(projectKey)
+    leave(true)
+    report("")
+    let localFailure=false, centralFailure=false
+    if(previous)try{await revoke(previous)}catch{localFailure=true}
+    if(ticket)try{await endCasdoor(ticket)}catch{centralFailure=true}
+    retry(localFailure?previous:"")
+    if(localFailure||centralFailure)
+      report([localFailure?"控制台会话撤销未确认":"",centralFailure?"Casdoor 退出未确认":""].filter(Boolean).join("，"))
+    exiting.current=false
+    leave(false)
+  }
+
+  function leaveSession(explicit:boolean){
+    if(exiting.current)return
+    const shared=explicit && sharedSession() && !staleSession(exitVersion())
+    clearConsole()
     client.clear()
     seed(undefined)
+    project(1)
     setAuth("")
-    if(previous)void http.delete("/admin/v1/session",{headers:{Authorization:previous}})
-      .catch(e=>{if(e.response?.status!==401)report("本页已退出，服务端会话撤销未确认")})
+    void finish(auth,shared?beginExit():"")
   }
+
+  const logout=()=>leaveSession(true)
+
+  // 从浏览器前进后退缓存恢复时，拒绝直接显示旧的 React 树。
+  useEffect(()=>{
+    if(!auth)return
+    function hide(event:PageTransitionEvent){if(event.persisted)document.body.hidden=true}
+    function restore(event:PageTransitionEvent){if(event.persisted)location.reload()}
+    window.addEventListener("pagehide",hide)
+    window.addEventListener("pageshow",restore)
+    return ()=>{
+      window.removeEventListener("pagehide",hide)
+      window.removeEventListener("pageshow",restore)
+    }
+  },[auth])
   const membership=useQuery({
-    queryKey:["identity",auth],enabled:!!auth,
+    queryKey:["identity",auth],enabled:!!auth&&!stale,
     // 首次登录刚获取过相同身份。刷新后内存种子消失，必须重新核验。
     initialData:auth?initialIdentity:undefined,staleTime:5000,refetchOnMount:false,
     retryDelay:500,
@@ -61,12 +106,15 @@ function Root() {
   const scope=available.find(x=>x.id===p)
   const denied=axios.isAxiosError(membership.error)&&[401,403].includes(membership.error.response?.status||0)
   useEffect(()=>{
-    if(auth&&(denied||(current&&!scope))){
-      logout()
+    if(stale)leaveSession(false)
+    else if(auth&&(denied||(current&&!scope))){
+      leaveSession(false)
       report("授权已失效，请重新登录")
     }
-  },[auth,denied,current,scope])
-  async function accept(token:string){
+  },[auth,denied,current,scope,stale])
+  async function accept(token:string,method:Method="local"){
+      const started=exitVersion()
+      if(method==="casdoor"&&pending(started))throw Error()
       // 主页组件下载与认证并行，不提前访问受保护的数据。
       void loadWorkspace().catch(()=>{})
       if(["","#","#/"].includes(location.hash))void loadOperations().catch(()=>{})
@@ -88,7 +136,14 @@ function Root() {
         report("当前账号没有有效项目授权")
         return
       }
+      // 退出期间迟到的登录响应不得把旧身份写回浏览器。
+      if(method==="casdoor"&&started!==exitVersion()){
+        await revoke(headers.Authorization).catch(()=>{})
+        throw Error()
+      }
       history.replaceState(null,"","/"+location.hash)
+      sessionStorage.setItem("nexus.method",method)
+      if(method==="casdoor")sessionStorage.setItem("nexus.exit",started)
       sessionStorage.setItem(sessionKey,id)
       sessionStorage.setItem(projectKey,String(first.id))
       seed(data)
@@ -111,6 +166,14 @@ function Root() {
       loading(false);
     }
   }
+  if(leaving||stale)return <main className="center" role="status"><Spin/> 正在退出登录…</main>
+  if(!auth&&!emergency&&(pending(version)||retryAuth))return <main className="login"><section>
+    {brand}
+    <h1>退出尚未完成</h1>
+    <Alert type="warning" message={error||"Casdoor 退出未确认"} description="已清除本页数据。请重试退出，确认后再切换账号。"/>
+    <Button block type="primary" size="large" onClick={()=>finish(retryAuth,pending(version)?version:"")}>重试退出</Button>
+    <small><a href="/?emergency=1">应急管理员登录</a></small>
+  </section></main>
   if (!auth)
     return (
       <main className="login">
