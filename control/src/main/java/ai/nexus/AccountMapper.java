@@ -9,6 +9,7 @@ public interface AccountMapper {
     int touch(String workspace,byte[] fp);
     int login(String workspace,byte[] fp);
     int end(String workspace,byte[] fp,String id,String owner,String actor,String event);
+    Map<String,Object> summary(String workspace,String login,byte[] fp);
     List<Map<String,Object>> devices(String workspace,String login,byte[] fp);
     List<Map<String,Object>> events(String workspace,String login);
     Map<String,Object> profile(String workspace,String login);

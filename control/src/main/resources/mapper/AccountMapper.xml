@@ -33,6 +33,19 @@
     insert into console_event(workspace,login,actor,event,client_ip,device,browser)
     select workspace,login,coalesce(#{actor},login),#{event},client_ip,device,browser from removed
   </insert>
+  <!-- 从当前有效会话出发，只读取本人资料和一天内最新提醒。无资料时也返回会话标记。 -->
+  <select id="summary" resultType="map">
+    select true active,p.nickname,p.avatar,w.event,w.occurred,w.client_ip,w.device,w.browser
+    from console_session s
+    left join console_profile p on p.workspace=s.workspace and p.login=s.login
+    left join lateral (
+      select event,occurred,client_ip,device,browser from console_event e
+      where e.workspace=s.workspace and e.login=s.login and e.warning
+        and e.occurred>now()-interval '24 hours'
+      order by occurred desc,id desc limit 1
+    ) w on true
+    where s.workspace=#{workspace} and s.login=#{login} and s.fingerprint=#{fp} and s.expires_at>now()
+  </select>
   <select id="devices" resultType="map">
     select public_id::text id,device,browser,client_ip,issued_at,last_seen,expires_at,fingerprint=#{fp} current_session
     from console_session where workspace=#{workspace} and login=#{login} and expires_at>now()

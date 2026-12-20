@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 
 def account_security(base):
     root=base+"/admin/v1/"
+    sizes={}
     def basic(name,password):
         return {"Authorization":"Basic "+base64.b64encode(f"{name}:{password}".encode()).decode()}
     admin=basic("admin",os.environ["ADMIN_PASSWORD"])
@@ -23,7 +24,10 @@ def account_security(base):
         with res:
             assert res.status==status,(path,status,res.status)
             if status>=400 or status==204:return
-            data=json.load(res)
+            raw=res.read()
+            data=json.loads(raw)
+            if path in ("account","account?view=summary"):
+                sizes[path]=len(raw)
             if path=="session?bootstrap=true":
                 assert data["expiresAt"]
                 return {"Authorization":"Nexus "+data["id"],"Cookie":res.headers["Set-Cookie"].split(";")[0]}
@@ -36,7 +40,19 @@ def account_security(base):
     user=login(team)
     call(admin,status=403)
     call(user,"account/events",status=403)
+    call(admin,"account?view=summary",status=403)
+    call(a,"account?view=unknown",status=400)
     info=call(a)
+    brief=call(a,"account?view=summary")
+    assert set(brief)=={"profile","alert"} and brief["alert"]["event"]=="LOGIN"
+    assert not {"actor","login","id","fingerprint"}.intersection(brief["alert"])
+    assert call(user,"account?view=summary&login=admin")=={"profile":{}}
+    devices=call(a,"account?view=devices")
+    assert "events" not in devices and devices["devices"]==info["devices"]
+    history=call(a,"account?view=history")
+    assert "devices" not in history and history["events"]==info["events"]
+    assert sizes["account?view=summary"]<sizes["account"]
+    print("account all/summary bytes",sizes["account"],sizes["account?view=summary"],flush=True)
     assert len(info["devices"])==2 and info["events"][0]["warning"]
     assert not {"subject","fingerprint","binding"}.intersection(info["devices"][0])
     target=info["devices"][1]["id"]
@@ -53,6 +69,9 @@ def account_security(base):
             return 0
     with ThreadPoolExecutor(2) as pool:assert sum(pool.map(terminate,range(2)))==1
     call(other,status=401)
+    for view in ("summary","devices","history"):
+        call(other,"account?view="+view,status=401)
+    assert call(a,"account?view=summary")["profile"]["nickname"]=="管理员"
     b,c=login(admin),login(admin)
     assert call(a,"account/terminate",{"others":True})=={"count":2}
     for old in (b,c):call(old,status=401)

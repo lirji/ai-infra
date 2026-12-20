@@ -105,7 +105,7 @@ public class Api {
         }
         return Map.of("live","1".equals(System.getenv("NEXUS_LIVE")),"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",tenants.scopes(user.getName()),
           "models",db.models(p),"keys",actions.stream().anyMatch(x->x.startsWith("KEY"))?db.keys(p):List.of(),"history",history,"policy",visiblePolicy(),
-          "usage",db.usage(p,page*20,trace),"totals",db.totals(p));
+          "usage",db.usage(p,page*20,trace),"totals",db.totals(p),"billingActive",billingActive());
     }
 
     record Issue(String label,int hours){}

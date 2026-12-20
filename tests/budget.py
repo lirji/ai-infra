@@ -94,13 +94,22 @@ def verify(BASE):
     assert len(winners) == 1
     event = dict(id=winners[0], project=1, revision=2, key=key["id"],
                  outcome="SUCCEEDED", input=10, cached=10, output=1, duration=15, first=10)
-    check.call(usage, event, HEADERS)
-    check.call(usage, event, HEADERS)
+    # 在隔离数据库确认第一次入账后丢弃响应，模拟网关未收到确认而并发重投。
+    import http.client,json,urllib.parse
+    conn=http.client.HTTPConnection(urllib.parse.urlsplit(BASE).netloc,timeout=5)
+    try:
+        conn.request("POST","/internal/v1/usage",json.dumps(event),{**HEADERS,"Content-Type":"application/json"})
+        check.wait(lambda:admin("/fleet")["settings"]["pending_calls"]==0)
+    finally:
+        conn.close()
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        list(pool.map(lambda _:check.call(usage,event,HEADERS),range(3)))
     check.call(usage, dict(event, cached=0), HEADERS, 409)
     after = admin("/fleet")["settings"]
     assert after["settled_usd"] == 0.0000026 and after["pending_calls"] == 0
     rows=admin(path)
     assert len(rows)==1 and rows[0]["request_id"]==event["id"] and rows[0]["estimated_usd"]==0.0000026
+    print("PASS lost receipt, three concurrent redeliveries, one charge, conflicting receipt rejected")
     unknown = hold()
     check.call(reserve, unknown, HEADERS)
     check.call(usage, dict(event, id=unknown["id"], outcome="UNKNOWN",

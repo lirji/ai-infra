@@ -14,6 +14,18 @@ def verify(base,private):
     def admin(path,p=1,status=200):
         return check.manage(path,status=status,p=p,user="admin")
 
+    # 大量同一账号事件中查找陌生环境与最近告警，验证真实规划器选择和读取行数。
+    import json
+    execute("""insert into console_event(workspace,login,actor,event,client_ip,device,browser,warning)
+        select 'bench','one','one','LOGIN','local','Linux','Firefox',i%100=0 from generate_series(1,30000)i;
+        analyze console_event""")
+    for predicate,index in [
+        ("event='LOGIN' and client_ip='local' and device='Linux' and browser='Other' and occurred>now()-interval '30 days'", "console_event_environment"),
+        ("warning and occurred>now()-interval '24 hours' order by occurred desc,id desc","console_event_warning")]:
+        query="select id from console_event where workspace='bench' and login='one' and "+predicate+" limit 1"
+        plan=json.loads(execute("explain (analyze,format json) "+query))[0]["Plan"]["Plans"][0]
+        assert plan["Index Name"]==index and plan["Actual Rows"]<=1 and not plan.get("Rows Removed by Filter"),plan
+        print("PASS",index,plan["Actual Rows"],"rows")
     # 锁住单条查询使用的表，不接触用户工作区。主池为 4，普通名额 2，单项目 1。
     with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=env) as lock:
         lock.stdin.write("begin; lock table decision_log in access exclusive mode; select 1;\n")
@@ -73,5 +85,7 @@ if __name__=="__main__":
     def start(fn,extra,private):
         def perf_check(base):fn(base,private)
         budget.run(perf_check,extra={"SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE":"4","JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2"},private=private)
+    # 回执重投实验使用单独的临时数据库，不复用归档测试夹具或本机账本。
+    private_database.isolated(budget.verify,extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"})
     private_database.run=start
     private_database.isolated(verify)

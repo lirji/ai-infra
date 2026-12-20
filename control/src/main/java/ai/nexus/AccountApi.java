@@ -36,8 +36,28 @@ public class AccountApi {
     /** 设备列表必须仍包含当前会话，已下线请求不能再读取个人数据。 */
     @GetMapping
     @Transactional(readOnly=true)
-    public Object account(Principal user,HttpServletRequest req){
+    public Object account(Principal user,HttpServletRequest req,@RequestParam(defaultValue="all") String view){
         String login=user.getName();
+        // 老客户端仍取完整响应。分视图读取与完整读取使用同一会话和工作区限制。
+        Api.require(Set.of("all","summary","devices","history").contains(view),BAD_REQUEST);
+        if(!view.equals("all")){
+            var row=accounts.summary(WORKSPACE,login,current(req));
+            Api.require(row!=null,UNAUTHORIZED);
+            var profile=row.get("nickname")==null?Map.of():Map.of("nickname",row.get("nickname"),"avatar",row.get("avatar"));
+            row.remove("active");
+            row.remove("nickname");
+            row.remove("avatar");
+            var result=new HashMap<String,Object>();
+            result.put("profile",profile);
+            if(row.get("event")!=null)result.put("alert",row);
+            if(view.equals("devices")){
+                var devices=accounts.devices(WORKSPACE,login,current(req));
+                Api.require(devices.stream().anyMatch(d->Boolean.TRUE.equals(d.get("current_session"))),UNAUTHORIZED);
+                result.put("devices",devices);
+            }
+            if(view.equals("history"))result.put("events",accounts.events(WORKSPACE,login));
+            return result;
+        }
         var devices=accounts.devices(WORKSPACE,login,current(req));
         Api.require(devices.stream().anyMatch(d->Boolean.TRUE.equals(d.get("current_session"))),UNAUTHORIZED);
         return Map.of("profile",Objects.requireNonNullElse(accounts.profile(WORKSPACE,login),Map.of()),
