@@ -2,7 +2,7 @@
 from pathlib import Path
 from datetime import datetime
 import json,os,time,sys,subprocess
-from availability import run
+from availability import credential_name,run
 from availability_report import summarize
 
 path=Path(".local/endurance-72h.jsonl")
@@ -32,7 +32,9 @@ if __name__=="__main__":
         run(72*3600,output=path)
     elif sys.argv[1:]==["--start"]:
         if path.exists():raise SystemExit("已有独立验收窗口，请保留原始记录")
-        env={"PATH":os.environ["PATH"],"TEAM_PASSWORD":os.environ["TEAM_PASSWORD"]}
+        # 子进程只接收当前部署读取心跳所需的单个凭据，不继承供应商配置。
+        key=credential_name()
+        env={"PATH":os.environ["PATH"],key:os.environ[key]}
         proc=subprocess.Popen([sys.executable,__file__,"--sample"],env=env)
         while proc.poll() is None:
             try:proc.wait(timeout=60)

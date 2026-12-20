@@ -1,0 +1,173 @@
+"""离线验证双工作区诊断与长测身份选择。仅在回环启动临时 HTTP 服务。"""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest.mock import patch
+import base64
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+import availability as av
+import doctor
+import service_logs
+
+SSO=dict(enabled=True,primary="casdoor",issuer="http://127.0.0.1:18190",client="nexus-console")
+
+
+class PulseTest(unittest.TestCase):
+    def test_identity(self):
+        with patch.dict(os.environ,{"ADMIN_PASSWORD":"a","TEAM_PASSWORD":"b"},clear=True), \
+             patch.object(Path,"is_file") as marker, patch.object(av,"read_local") as read:
+            for active,identity in [(True,b"admin:a"),(False,b"team:b")]:
+                marker.return_value=active
+                read.return_value=SSO if active else {"enabled":False}
+                header=av.pulse_header()
+                self.assertEqual(base64.b64decode(header["Authorization"].split()[1]),identity)
+                read.assert_called_with(19204,"/admin/v1/sso")
+                read.return_value={"enabled":False} if active else SSO
+                self.assertRaises(ValueError,av.pulse_header)
+            marker.return_value=True
+            read.return_value=dict(SSO,issuer="https://example.invalid")
+            self.assertRaises(ValueError,av.pulse_header)
+            self.assertRaises(ValueError,av.pulse_header,9999)
+            read.return_value=2
+            self.assertEqual(av.probe("ready",header)["status"],"ok")
+            read.assert_called_with(19220,"/ready")
+            read.return_value=dict(policy=dict(version=5,ack=5),billingActive="private")
+            self.assertEqual(av.probe("pulse",header,detail=True)["status"],"ValueError")
+
+    def test_window(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{},clear=True), \
+             patch.object(av,"pulse_header",return_value={}) as auth, patch.object(av,"probe") as probe:
+            path=Path(tmp)/"history"
+            for code in (401,403,429):
+                probe.return_value=dict(status=f"http_{code}",ms=0)
+                self.assertRaises(RuntimeError,av.run,1,output=path)
+                self.assertFalse(path.exists())
+            self.assertEqual(auth.call_count,3)
+            self.assertEqual(probe.call_count,3)
+            path.write_text("history")
+            self.assertRaises(FileExistsError,av.run,1,output=path)
+            self.assertEqual(path.read_text(),"history")
+            self.assertEqual(auth.call_count,3)
+            self.assertRaises(RuntimeError,av.sample_window,io.StringIO(),{},1)
+
+    def test_redirect_and_size(self):
+        requests=[]
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*args): pass
+            def do_GET(self):
+                requests.append(self.path)
+                if self.path=="/redirect":
+                    self.send_response(302)
+                    self.send_header("Location","/other")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'[12345]')
+        with HTTPServer(("127.0.0.1",0),Handler) as server:
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    av.read_local(server.server_port,"/redirect",{"Authorization":"fixture"})
+                error.exception.close()
+                self.assertRaises(ValueError,av.read_local,server.server_port,"/large",limit=4)
+                self.assertEqual(requests,["/redirect","/large"])
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+class LogTest(unittest.TestCase):
+    def test_restart(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(service_logs,"LIMIT",4):
+            root=Path(tmp)
+            path=root/"control.log"
+            path.with_suffix(".pid").touch()
+            for content in (b"ab",b"cd"):
+                with service_logs.open_log(path) as log:
+                    log.write(content)
+            self.assertEqual(service_logs.large_logs(root),{"control":4})
+            with patch.object(Path,"replace",side_effect=OSError):
+                self.assertRaises(OSError,service_logs.open_log,path)
+            self.assertEqual(path.read_bytes(),b"abcd")
+            for content in (b"1234",b"z"):
+                with service_logs.open_log(path) as log:
+                    log.write(content)
+            self.assertEqual(sorted(p.read_bytes() for p in root.glob("*.archive")),[b"1234",b"abcd"])
+            self.assertEqual(path.read_bytes(),b"z")
+            self.assertEqual(service_logs.large_logs(root),{})
+            self.assertEqual(path.stat().st_mode & 0o077,0)
+            link=root/"other.log"
+            link.symlink_to(path)
+            self.assertRaises(ValueError,service_logs.open_log,link)
+
+
+class DiagnosticTest(unittest.TestCase):
+    def test_budget(self):
+        checks={name+"."+kind:dict(status="ok",version=7,billing=name=="native")
+                for name in ("native","docker") for kind in ("pulse","gateways")}
+        self.assertEqual(doctor.billing("native",checks)["status"],"ok")
+        self.assertEqual(doctor.billing("unknown",checks)["status"],"unknown_owner")
+        checks["docker.gateways"]["billing"]=True
+        self.assertEqual(doctor.billing("native",checks)["status"],"owner_mismatch")
+        checks["docker.gateways"]["version"]=6
+        self.assertEqual(doctor.billing("native",checks)["status"],"policy_mismatch")
+        checks["docker.pulse"]["status"]="unsynced"
+        self.assertEqual(doctor.billing("native",checks)["status"],"unverified")
+
+    def test_samples(self):
+        values=dict(up=1,nexus_policy=123,nexus_workers_online=2,nexus_budget_owner=0)
+        rows=[dict(metric={"node":node,"__name__":key},values=[[5,"0"],[10,str(v)]])
+              for node in ("A","B") for key,v in values.items()]
+        with patch.object(doctor,"read_local",return_value={"data":{"result":rows}}):
+            self.assertEqual(doctor.gateways(False)["status"],"ok")
+            rows[-1]["values"][-1][1]="1"
+            self.assertEqual(doctor.gateways(False)["status"],"inconsistent")
+            rows[-1]["values"].pop()
+            self.assertEqual(doctor.gateways(False)["status"],"stale")
+            rows.pop()
+            self.assertEqual(doctor.gateways(False)["status"],"inconsistent")
+            rows.clear()
+            self.assertEqual(doctor.gateways(False)["status"],"down")
+
+    def test_optional_targets(self):
+        rows=[dict(health="up",labels={"instance":f"127.0.0.1:{p}"})
+              for p in (19102,19109,19120,19100,19134,19135,19435)]
+        with patch.object(doctor,"read_local",return_value={"data":{"activeTargets":rows}}), \
+             patch.object(Path,"exists",return_value=False) as marker:
+            self.assertEqual(doctor.targets(False)["status"],"ok")
+            marker.return_value=True
+            self.assertEqual(doctor.targets(False)["missing"],[8888,19283,19310,19320,19340])
+
+    def test_independent_failures(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(doctor,"OWNER",Path(tmp)/"owner"), \
+             patch.object(doctor,"VAULT",Path(tmp)), patch.object(doctor,"large_logs",return_value={}), patch.object(doctor,"probe",return_value=dict(status="ok")), \
+             patch.object(doctor,"check_pulse",return_value=dict(status="http_401")) as pulse, \
+             patch.object(doctor,"read_local",side_effect=OSError("private")), \
+             patch.object(doctor.socket,"create_connection",side_effect=TimeoutError), \
+             patch.object(doctor.subprocess,"run") as docker:
+            doctor.OWNER.write_text("native")
+            docker.return_value.returncode=2
+            docker.return_value.stdout=b'{"initialized":true,"sealed":true}'
+            report=doctor.diagnose()
+            pulse.assert_called_once_with(True)
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["checks"]["docker.pulse"]["status"],"auth_stopped")
+            self.assertEqual(report["checks"]["docker.vault"]["status"],"sealed")
+            self.assertEqual(report["checks"]["docker.ready"]["status"],"ok")
+            self.assertIn("native.targets",report["issues"])
+            self.assertEqual(report["checks"]["billing"]["status"],"unverified")
+            self.assertNotIn("private",json.dumps(report))
+
+
+if __name__=="__main__":
+    unittest.main()

@@ -2,6 +2,7 @@
 import argparse
 import base64
 import concurrent.futures
+import http.client
 import json
 import os
 import time
@@ -12,38 +13,92 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+AUTH_STOP=frozenset(("http_401","http_403","http_429"))
+
+
 class LocalOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
 
 
-def probe(kind, header):
+def read_local(port,path,headers=None,limit=8192):
+    """固定回环，禁止代理、重定向和无限响应，异常不回显正文。"""
+    if type(port) is not int or not 0<port<=65535 or not path.startswith("/"):
+        raise ValueError("非本机请求")
+    req=urllib.request.Request(f"http://127.0.0.1:{port}"+path,headers=headers or {})
+    client=urllib.request.build_opener(urllib.request.ProxyHandler({}),LocalOnly())
+    with client.open(req,timeout=1.5) as response:
+        raw=response.read(limit+1)
+    if len(raw)>limit:
+        raise ValueError("响应超限")
+    return json.loads(raw)
+
+
+def credential_name():
+    # 只相信本机部署标记。远端响应和 401 都不能触发账号升级。
+    return "ADMIN_PASSWORD" if Path(".local/nexus-sso/enabled").is_file() else "TEAM_PASSWORD"
+
+
+def pulse_header(port=19204):
+    """沿用滚动检查账号，验证部署模式后只向固定入口发送心跳读取请求。"""
+    if port not in (19104,19204):
+        raise ValueError("非本机控制台")
+    key=credential_name()
+    sso=read_local(port,"/admin/v1/sso")
+    if not isinstance(sso,dict) or type(sso.get("enabled")) is not bool:
+        raise ValueError("登录方式无效")
+    local_sso=key=="ADMIN_PASSWORD"
+    if local_sso:
+        if not (sso["enabled"] and sso.get("primary")=="casdoor" and sso.get("client")=="nexus-console"
+                and sso.get("issuer")=="http://127.0.0.1:18190"):
+            raise ValueError("本机登录配置不一致")
+    elif sso.get("primary")=="casdoor":
+        raise ValueError("本机登录配置不一致")
+    secret=os.environ.get(key)
+    if not secret:
+        raise ValueError("未加载心跳凭据")
+    pair=("admin:" if local_sso else "team:")+secret
+    return {"Authorization":"Basic "+base64.b64encode(pair.encode()).decode(),"X-Nexus":"console"}
+
+
+def probe(kind,header,*,native=False,detail=False):
     start=time.monotonic()
-    url=("http://127.0.0.1:19204/admin/v1/projects/2/pulse" if kind=="pulse"
-         else "http://127.0.0.1:19220/ready")
-    req=urllib.request.Request(url,headers=header if kind=="pulse" else {})
+    result={}
+    port=19104 if native else 19204
     try:
-        client=urllib.request.build_opener(urllib.request.ProxyHandler({}),LocalOnly())
-        with client.open(req,timeout=1.5) as response:
-            data=json.loads(response.read(8192))
         if kind=="pulse":
+            data=read_local(port,"/admin/v1/projects/2/pulse",header)
             policy=data["policy"]
-            status="ok" if policy["version"]==policy["ack"]>0 else "unsynced"
+            version,ack=policy["version"],policy["ack"]
+            if type(version) is not int or type(ack) is not int:
+                raise ValueError("策略版本无效")
+            status="ok" if version==ack>0 else "unsynced"
+            if detail:
+                if type(data.get("billingActive")) is not bool:
+                    raise ValueError("预算状态无效")
+                result.update(version=version,ack=ack,billing=data["billingActive"])
         else:
+            data=read_local(19120 if native else 19220,"/ready")
             status="ok" if type(data) is int and data>=2 else "single" if type(data) is int and data==1 else "invalid"
     except urllib.error.HTTPError as exc:
         status="http_"+str(exc.code)
         exc.close()
-    except (OSError,ValueError,KeyError,TypeError) as exc:
+    except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException) as exc:
         status=type(exc).__name__
-    return dict(status=status,ms=round((time.monotonic()-start)*1000))
+    return dict(result,status=status,ms=round((time.monotonic()-start)*1000))
 
 
 def run(seconds=86400, *, post_upgrade=False, output=None):
     os.umask(0o077)
-    header={"Authorization":"Basic "+base64.b64encode(("team:"+os.environ.pop("TEAM_PASSWORD")).encode()).decode(),
-            "X-Nexus":"console"}
     path=output or Path(".local/post-upgrade.jsonl" if post_upgrade else ".local/availability.jsonl")
+    # 凭据失效或锁定时停止，避免重复登录；已有窗口只读保留。
+    if path.exists():
+        raise FileExistsError(path)
+    header=pulse_header()
+    os.environ.pop(credential_name(),None)
+    initial=probe("pulse",header)
+    if initial["status"] in AUTH_STOP:
+        raise RuntimeError("心跳认证失败或被限流，未创建采样文件")
     with path.open("x") as out:
         sample_window(out,header,seconds)
 
@@ -56,8 +111,8 @@ def sample_window(out,header,seconds):
         stamp,jobs=pending.popleft()
         row={k:v.result() for k,v in jobs.items()}
         print(json.dumps(dict(time=stamp,**row)),file=out,flush=True)
-        if row["pulse"]["status"] in {"http_401","http_403"}:
-            raise RuntimeError("探针账号授权失效，已停止采样")
+        if row["pulse"]["status"] in AUTH_STOP:
+            raise RuntimeError("心跳认证失败或被限流，已停止采样")
 
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         end=time.monotonic()+seconds

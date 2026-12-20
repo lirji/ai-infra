@@ -1,0 +1,178 @@
+"""只读核对本机双入口和监控。仅固定回环心跳携带认证头，不发送模型请求。"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import http.client
+import json
+import os
+import socket
+import subprocess
+import urllib.error
+import urllib.parse
+
+from availability import AUTH_STOP, probe, pulse_header, read_local
+from service_logs import large_logs
+
+OWNER=Path(".local/budget/owner")
+VAULT=Path(".local/use-vault")
+HINTS={
+    "vault":"核对本机 Vault 与凭据会话。恢复需授权，不会自动解封",
+    "ready":"检查两个网关的就绪状态、策略及内存凭据",
+    "pulse":"核对登录配置、项目 2 心跳权限与策略同步。遇到限流请先等待",
+    "targets":"检查 Prometheus 采集目标是否齐全且在线",
+    "gateways":"核对网关策略、工作节点及预算指标，采集刚恢复时等待两个周期",
+    "grafana":"检查 Grafana 和面板数据库",
+    "traces":"检查 Jaeger 及本机追踪接收端",
+    "billing":"核对本机预算归属文件和两侧实际读数，禁止自动切换",
+}
+
+
+def check_pulse(native):
+    header=pulse_header(19104 if native else 19204)
+    return probe("pulse",header,native=native,detail=True)
+
+
+def targets(native):
+    port=19105 if native else 19205
+    data=read_local(port,"/api/v1/targets?state=active",limit=1024*1024)["data"]["activeTargets"]
+    expected={19102,19109,19120,19100,19101} if native else {19102,19109,19120,19100,19134,19135,19435}
+    if not native:
+        if Path(".local/event-bus").exists():
+            expected.add(19283)
+        if Path(".local/observe").exists():
+            expected.update({19310,19320,8888})
+        if Path(".local/pitr").exists():
+            expected.add(19340)
+    online=[r for r in data if r["health"]=="up"]
+    ports={int(row["labels"]["instance"].rsplit(":",1)[-1]) for row in online}
+    return dict(status="ok" if expected<=ports and len(online)==len(data) else "degraded",
+                up=len(online),total=len(data),missing=sorted(expected-ports))
+
+
+def gateways(native):
+    port=19105 if native else 19205
+    # 按节点、版本和采集时间判断，不能用单机或历史时间序列代替双机。
+    expr='{job="gateway",__name__=~"up|nexus_policy|nexus_workers_online|nexus_budget_owner"}'
+    query=expr+'[20s]'
+    rows=read_local(port,"/api/v1/query?"+urllib.parse.urlencode({"query":query}),limit=65536)["data"]["result"]
+    nodes={"A":{},"B":{}}
+    for row in rows:
+        metric=row["metric"]
+        node=nodes[metric["node"]]
+        name=metric["__name__"]
+        stamp,sample=row["values"][-1]
+        if stamp!=node.setdefault("sample_at",stamp):
+            return dict(status="stale")
+        value=float(sample)
+        if name in node or not value.is_integer() or value<0:
+            raise ValueError("指标重复或无效")
+        node[name]=int(value)
+    if any(n.get("up")!=1 for n in nodes.values()):
+        return dict(status="down")
+    versions={n.get("nexus_policy") for n in nodes.values()}
+    owners={n.get("nexus_budget_owner") for n in nodes.values()}
+    workers=min(n.get("nexus_workers_online",0) for n in nodes.values())
+    if len(versions)!=1 or not all(versions) or len(owners)!=1 or not owners<={0,1} or workers<2:
+        return dict(status="inconsistent",workers=workers)
+    return dict(status="ok",version=versions.pop(),billing=bool(owners.pop()),workers=workers)
+
+
+def grafana(native):
+    ok=read_local(19106 if native else 19206,"/api/health").get("database")=="ok"
+    return dict(status="ok" if ok else "database_error")
+
+
+def traces(native):
+    if native:
+        with socket.create_connection(("127.0.0.1",19116),timeout=1.5):
+            pass
+    services=read_local(19115 if native else 19215,"/api/services")["data"]
+    if not isinstance(services,list):
+        raise ValueError("服务列表无效")
+    return dict(status="ok" if "nexus-control" in services else "missing_control")
+
+
+def vault():
+    # 仅获取布尔状态，不能进入初始化、解封、读取密钥或同步凭据的流程。
+    env={k:os.environ[k] for k in ("PATH","HOME","DOCKER_CONFIG","TMPDIR") if k in os.environ}
+    result=subprocess.run(["docker","--context","desktop-linux","exec","nexus-vault-vault-1",
+                           "vault","status","-format=json"],env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=4)
+    if result.returncode not in (0,2):
+        return dict(status="unavailable")
+    state=json.loads(result.stdout)
+    return dict(status="ok" if state.get("initialized") is True and state.get("sealed") is False else "sealed")
+
+
+def safe(fn,*args):
+    try:
+        return fn(*args)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return dict(status="http_"+str(exc.code))
+    except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError,http.client.HTTPException,subprocess.SubprocessError) as exc:
+        return dict(status=type(exc).__name__)
+
+
+def billing(owner,checks):
+    if owner not in ("native","docker"):
+        return dict(status="unknown_owner")
+    for name in ("native","docker"):
+        pulse=checks[name+".pulse"]
+        nodes=checks[name+".gateways"]
+        if pulse["status"]!="ok" or nodes["status"]!="ok":
+            return dict(status="unverified")
+        if pulse["version"]!=nodes["version"]:
+            return dict(status="policy_mismatch")
+        expected=owner==name
+        if pulse.get("billing") is not expected or nodes.get("billing") is not expected:
+            return dict(status="owner_mismatch")
+    return dict(status="ok",owner=owner)
+
+
+def diagnose():
+    tasks={}
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        # 所有阶段独立执行。心跳串行，避免共享应急密码配置异常时连续触发锁定。
+        for name in ("native","docker"):
+            native=name=="native"
+            tasks[name+".ready"]=pool.submit(safe,lambda n:probe("ready",{},native=n),native)
+            for fn in (targets,gateways,grafana,traces):
+                tasks[name+"."+fn.__name__]=pool.submit(safe,fn,native)
+        if VAULT.exists():
+            tasks["docker.vault"]=pool.submit(safe,vault)
+        checks={"native.pulse":safe(check_pulse,True)}
+        checks["docker.pulse"]=(dict(status="auth_stopped") if checks["native.pulse"]["status"] in AUTH_STOP
+                                else safe(check_pulse,False))
+        checks.update({name:f.result() for name,f in tasks.items()})
+    checks["billing"]=safe(lambda:billing(OWNER.read_text().strip(),checks))
+    failures={key:HINTS[key.split(".")[-1]] for key,v in checks.items() if v["status"]!="ok"}
+    # 容量预警独立于在线状态，不能因为历史日志较大就判断服务中断。
+    try:
+        logs=large_logs(Path(".local"))
+    except (ValueError,OSError):
+        logs=None
+    return dict(ok=not failures,checks=checks,issues=failures,large_log_bytes=logs)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json",action="store_true")
+    args=parser.parse_args()
+    report=diagnose()
+    if args.json:
+        print(json.dumps(report,ensure_ascii=False,allow_nan=False))
+    else:
+        for key,item in report["checks"].items():
+            print(f'{key:20} {item["status"]:16}'," ".join(f"{k}={v}" for k,v in item.items() if k!="status"))
+        for key,hint in report["issues"].items():
+            print(f"  {key} · {hint}")
+        if report["large_log_bytes"] is None:
+            print("  无法读取日志大小，请核对文件类型和权限")
+        else:
+            for service,size in report["large_log_bytes"].items():
+                print(f"  容量提醒 · {service}.log 已达 {size/1024**2:.1f} MiB，检查写入频率和磁盘余量")
+    return 0 if report["ok"] else 1
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

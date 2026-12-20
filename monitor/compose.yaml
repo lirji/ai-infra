@@ -1,6 +1,7 @@
 name: nexus-metrics
 services:
   jaeger:
+    restart: unless-stopped
     image: jaegertracing/all-in-one:1.57
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
@@ -9,6 +10,7 @@ services:
       - "127.0.0.1:19115:16686"
       - "127.0.0.1:19116:4318"
   prometheus:
+    restart: unless-stopped
     image: prom/prometheus:v3.5.0
     ports: ["127.0.0.1:19105:9090"]
     volumes:
@@ -16,6 +18,7 @@ services:
       - ./${NEXUS_PROMETHEUS_CONFIG:-prometheus.yml}:/etc/prometheus/prometheus.yml:ro
     extra_hosts: ["host.docker.internal:host-gateway"]
   grafana:
+    restart: unless-stopped
     image: grafana/grafana:12.1.1
     ports: ["127.0.0.1:19106:3000"]
     environment:
