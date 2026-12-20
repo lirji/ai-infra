@@ -12,23 +12,23 @@ import static org.springframework.http.HttpStatus.*;
 @RestController
 @RequestMapping("/admin/v1/projects/{p}/suite")
 public class SuiteApi {
-    static final String ENV=System.getenv().getOrDefault("NEXUS_WORKSPACE","local");
-    private final Api api;
+    static final String ENV=PolicyService.ENV;
+    private final AuthorizationService authorization;
     private final SuiteMapper db;
     private final Store store;
     private final FleetMapper fleet;
     private final GovernanceMapper gov;
 
-    public SuiteApi(Api api,SuiteMapper db,Store store,FleetMapper fleet,GovernanceMapper gov){
-        this.api=api;this.db=db;this.store=store;this.fleet=fleet;this.gov=gov;
+    public SuiteApi(AuthorizationService authorization,SuiteMapper db,Store store,FleetMapper fleet,GovernanceMapper gov){
+        this.authorization=authorization;this.db=db;this.store=store;this.fleet=fleet;this.gov=gov;
     }
     private void admin(Principal user,int p){
-        Api.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
-        api.permit(user,p,"WORKSPACE",false);
+        AccessChecks.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
+        authorization.permit(user,p,"WORKSPACE",false);
     }
     private String access(Principal user,int p,boolean lock){
-        String role=api.permit(user,p,"RELEASE",lock);
-        if(lock)Api.require(fleet.lock(p)!=null,NOT_FOUND);
+        String role=authorization.permit(user,p,"RELEASE",lock);
+        if(lock)AccessChecks.require(fleet.lock(p)!=null,NOT_FOUND);
         return role;
     }
     private static boolean reviewer(String role){return Set.of("PLATFORM","OWNER").contains(role);}
@@ -48,25 +48,25 @@ public class SuiteApi {
     @Transactional
     public void submit(Principal user,@PathVariable int p,@RequestBody Plan r){
         access(user,p,true);
-        Api.require(r.samples>=3 && r.samples<=20 && r.failures>=1 && r.failures<=r.samples &&
+        AccessChecks.require(r.samples>=3 && r.samples<=20 && r.failures>=1 && r.failures<=r.samples &&
             r.cooldown>=0 && r.cooldown<=1440 && r.monthly!=null && r.monthly.scale()<=6 &&
             r.monthly.signum()>=0 && r.monthly.compareTo(BigDecimal.TEN.pow(10))<0,BAD_REQUEST);
-        Api.require(r.version==version(p),CONFLICT);
+        AccessChecks.require(r.version==version(p),CONFLICT);
         String id=db.submit(p,ENV,user.getName(),r);
-        Api.require(id!=null,CONFLICT);
+        AccessChecks.require(id!=null,CONFLICT);
         store.change(p,user.getName(),"RECOVERY_SUBMIT",id);
     }
     /** 禁止自审、重复审批、跨环境审批、撤权后批准和覆盖新版本。 */
     @PostMapping(value="/recovery/{id}",headers="X-Nexus=console")
     @Transactional
     public void decide(Principal user,@PathVariable int p,@PathVariable UUID id,@RequestParam String decision){
-        Api.require(reviewer(access(user,p,true)),FORBIDDEN);
-        Api.require(Set.of("APPROVED","REJECTED").contains(decision),BAD_REQUEST);
+        AccessChecks.require(reviewer(access(user,p,true)),FORBIDDEN);
+        AccessChecks.require(Set.of("APPROVED","REJECTED").contains(decision),BAD_REQUEST);
         String author=db.author(p,ENV,id.toString());
-        Api.require(author!=null,CONFLICT);
-        Api.require(!user.getName().equals(author),FORBIDDEN);
-        if("APPROVED".equals(decision))api.permit(()->author,p,"RELEASE",false);
-        Api.require(db.decide(p,ENV,id.toString(),user.getName(),decision,version(p))==1,CONFLICT);
+        AccessChecks.require(author!=null,CONFLICT);
+        AccessChecks.require(!user.getName().equals(author),FORBIDDEN);
+        if("APPROVED".equals(decision))authorization.permit(()->author,p,"RELEASE",false);
+        AccessChecks.require(db.decide(p,ENV,id.toString(),user.getName(),decision,version(p))==1,CONFLICT);
         store.change(p,user.getName(),"RECOVERY_"+decision,id.toString());
     }
     public record Note(UUID request,String remedy,String outcome){}
@@ -76,11 +76,11 @@ public class SuiteApi {
     @Transactional
     public void remember(Principal user,@PathVariable int p,@RequestBody Note entry){
         admin(user,p);
-        api.permit(user,p,"WORKSPACE",true);
-        Api.require(entry.request!=null && entry.remedy!=null && REMEDIES.contains(entry.remedy)
+        authorization.permit(user,p,"WORKSPACE",true);
+        AccessChecks.require(entry.request!=null && entry.remedy!=null && REMEDIES.contains(entry.remedy)
             && entry.outcome!=null && Set.of("RESOLVED","PERSISTING").contains(entry.outcome),BAD_REQUEST);
         String id=db.note(p,ENV,user.getName(),entry);
-        Api.require(id!=null,CONFLICT);
+        AccessChecks.require(id!=null,CONFLICT);
         store.change(p,user.getName(),"INCIDENT_NOTE",id);
     }
 
@@ -92,7 +92,7 @@ public class SuiteApi {
     }
 
     private static void duration(int days){
-        Api.require(Set.of(30,90,180,365).contains(days),BAD_REQUEST);
+        AccessChecks.require(Set.of(30,90,180,365).contains(days),BAD_REQUEST);
     }
     /** 归档以投递时间为准，不暴露凭据或原始请求内容。 */
     @GetMapping("/archive")
@@ -107,13 +107,13 @@ public class SuiteApi {
     @Transactional(timeout=5)
     public Object prune(Principal user,@PathVariable int p,@RequestBody Batch batch){
         admin(user,p);
-        api.permit(user,p,"WORKSPACE",true);
+        authorization.permit(user,p,"WORKSPACE",true);
         duration(batch.days);
-        Api.require(ENV.equals(batch.workspace)&&batch.sequences!=null&&!batch.sequences.isEmpty()&&batch.sequences.size()<=500,BAD_REQUEST);
+        AccessChecks.require(ENV.equals(batch.workspace)&&batch.sequences!=null&&!batch.sequences.isEmpty()&&batch.sequences.size()<=500,BAD_REQUEST);
         var ids=db.archive(p,batch.days,true).stream().map(r->r.get("seq").toString()).toList();
-        Api.require(ids.equals(batch.sequences),CONFLICT);
+        AccessChecks.require(ids.equals(batch.sequences),CONFLICT);
         int count=db.prune(p,batch.days,ids.stream().map(Long::valueOf).toList());
-        Api.require(count==ids.size(),CONFLICT);
+        AccessChecks.require(count==ids.size(),CONFLICT);
         store.change(p,user.getName(),"EVENT_ARCHIVE",UUID.randomUUID().toString());
         return Map.of("removed",count);
     }
@@ -148,7 +148,7 @@ public class SuiteApi {
         admin(user,p);
         YearMonth now=YearMonth.now(ZoneOffset.UTC);
         String selected=month==null?now.toString():month;
-        Api.require(selected.matches("[0-9]{4}-(0[1-9]|1[0-2])") && selected.compareTo(now.toString())<=0 &&
+        AccessChecks.require(selected.matches("[0-9]{4}-(0[1-9]|1[0-2])") && selected.compareTo(now.toString())<=0 &&
             selected.compareTo(now.minusMonths(35).toString())>=0,BAD_REQUEST);
         String first=selected+"-01";
         return Map.of("month",selected,"rows",db.expenses(p,first),"top",db.high(p,first),

@@ -71,6 +71,37 @@ func withinInputLimit(c Chat) bool {
 	}
 	return size <= 16384
 }
+
+// 供应商适配器只负责协议差异。身份、预算和冒烟上限由统一出口约束。
+type providerAdapter func(Route, Chat, map[string]any) (endpoint, key string)
+
+var cloudAdapters = map[string]providerAdapter{
+	"openai": openAIAdapter, "bailian": bailianAdapter,
+	"deepseek": compatibleAdapter, "gemini": compatibleAdapter, "anthropic": compatibleAdapter,
+}
+
+func openAIAdapter(r Route, c Chat, body map[string]any) (string, string) {
+	if !budgetOwner() || r.Model != "gpt-4.1-mini" && r.Model != "gpt-4.1" {
+		return "", ""
+	}
+	delete(body, "max_tokens")
+	body["max_completion_tokens"] = c.Max
+	return "https://api.openai.com/v1/chat/completions", openAIKey()
+}
+func compatibleAdapter(r Route, c Chat, _ map[string]any) (string, string) {
+	if !modelName.MatchString(r.Model) || os.Getenv(strings.ToUpper(r.Provider)+"_MODEL") != r.Model || c.Stream {
+		return "", ""
+	}
+	return compatible[r.Provider], account(r.Provider)
+}
+func bailianAdapter(r Route, _ Chat, _ map[string]any) (string, string) {
+	u, err := url.Parse(os.Getenv("BAILIAN_BASE_URL"))
+	if r.Model != "qwen-plus" || err != nil || u.Scheme != "https" || u.User != nil || u.Path != "/compatible-mode/v1" || u.Host != u.Hostname() || !bailianHost.MatchString(u.Host) {
+		return "", ""
+	}
+	return "https://" + u.Host + "/compatible-mode/v1/chat/completions", os.Getenv("DASHSCOPE_API_KEY")
+}
+
 func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 	body := map[string]any{"messages": c.Messages, "model": r.Model, "stream": c.Stream, "max_tokens": c.Max}
 	if c.Stream {
@@ -96,29 +127,12 @@ func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 		} else if r.Project != 1 || c.Max > 32 || (!smoke && !manual) {
 			return nil, denied
 		}
-		switch r.Provider {
-		case "openai":
-			if !budgetOwner() || r.Model != "gpt-4.1-mini" && r.Model != "gpt-4.1" {
-				return nil, denied
-			}
-			endpoint = "https://api.openai.com/v1/chat/completions"
-			key = openAIKey()
-			delete(body, "max_tokens")
-			body["max_completion_tokens"] = c.Max
-		case "deepseek", "gemini", "anthropic":
-			if !modelName.MatchString(r.Model) || os.Getenv(strings.ToUpper(r.Provider)+"_MODEL") != r.Model || c.Stream {
-				return nil, denied
-			}
-			endpoint = compatible[r.Provider]
-			key = account(r.Provider)
-		case "bailian":
-			u, err := url.Parse(os.Getenv("BAILIAN_BASE_URL"))
-			if r.Model != "qwen-plus" || err != nil || u.Scheme != "https" || u.User != nil || u.Path != "/compatible-mode/v1" || u.Host != u.Hostname() || !bailianHost.MatchString(u.Host) {
-				return nil, denied
-			}
-			endpoint = "https://" + u.Host + "/compatible-mode/v1/chat/completions"
-			key = os.Getenv("DASHSCOPE_API_KEY")
-		default:
+		adapter, ok := cloudAdapters[r.Provider]
+		if !ok {
+			return nil, denied
+		}
+		endpoint, key = adapter(r, c, body)
+		if endpoint == "" {
 			return nil, denied
 		}
 		if key == "" || (!openAIWorkspace() && paid.Add(1) > 2) {

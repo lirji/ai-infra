@@ -245,7 +245,7 @@ func (q *jobs) replay(w http.ResponseWriter, r *http.Request, id string, k Key, 
 		return v.save(id, j)
 	})
 	if err != nil {
-		fail(w, 503, "storage_unavailable")
+		fail(w, 503, errStorageUnavailable)
 		return
 	}
 	if status != 202 {

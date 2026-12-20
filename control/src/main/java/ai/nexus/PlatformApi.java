@@ -11,23 +11,23 @@ import static org.springframework.http.HttpStatus.*;
 @RestController
 @RequestMapping("/admin/v1/projects/{p}/platform")
 public class PlatformApi {
-    private final Api api;
+    private final AuthorizationService authorization;
     private final PlatformMapper data;
     private final FleetMapper fleet;
     private final Store store;
-    public PlatformApi(Api api,PlatformMapper data,FleetMapper fleet,Store store){
-        this.api=api;this.data=data;this.fleet=fleet;this.store=store;
+    public PlatformApi(AuthorizationService authorization,PlatformMapper data,FleetMapper fleet,Store store){
+        this.authorization=authorization;this.data=data;this.fleet=fleet;this.store=store;
     }
     private void admin(Principal user,int p){
-        api.access(user,p);
-        Api.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
-        Api.require(fleet.lock(p)!=null,NOT_FOUND);
+        authorization.access(user,p);
+        AccessChecks.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
+        AccessChecks.require(fleet.lock(p)!=null,NOT_FOUND);
     }
     /** 一次读取统一快照；共享节点信息和提示词正文仅管理员可见。 */
     @GetMapping
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> summary(Principal user,@PathVariable int p){
-        api.access(user,p);
+        authorization.access(user,p);
         boolean admin=Enterprise.isPlatform(user.getName());
         return Map.of("nodes",admin?data.nodes():List.of(),"policy",data.policy(p),
             "decisions",data.decisions(p),"sources",data.sources(p),"keys",admin?data.keys(p):List.of(),
@@ -37,8 +37,8 @@ public class PlatformApi {
     /** 合成题库按运行与类别分页，避免传输整个题库。 */
     @GetMapping("/cases")
     public List<Map<String,Object>> cases(Principal user,@PathVariable int p,@RequestParam UUID run,@RequestParam String category,@RequestParam int page){
-        api.access(user,p);
-        Api.require(page>=1 && page<=100 && category.length()<=20,BAD_REQUEST);
+        authorization.access(user,p);
+        AccessChecks.require(page>=1 && page<=100 && category.length()<=20,BAD_REQUEST);
         return data.cases(p,run.toString(),category,(page-1)*20);
     }
     public record Policy(int version,int gap,BigDecimal cutoff,Boolean shadow,int warning,UUID run){}
@@ -47,10 +47,10 @@ public class PlatformApi {
     @Transactional
     public void policy(Principal user,@PathVariable int p,@RequestBody Policy r){
         admin(user,p);
-        Api.require(r.shadow!=null&&r.gap>=0&&r.gap<=20&&r.warning>=1&&r.warning<=100&&r.cutoff!=null&&r.cutoff.scale()<=4
+        AccessChecks.require(r.shadow!=null&&r.gap>=0&&r.gap<=20&&r.warning>=1&&r.warning<=100&&r.cutoff!=null&&r.cutoff.scale()<=4
             &&r.cutoff.compareTo(new BigDecimal("0.75"))>=0&&r.cutoff.compareTo(BigDecimal.ONE)<=0,BAD_REQUEST);
-        Api.require(data.archive(p,r.version)==1,CONFLICT);
-        Api.require(data.configure(p,r.version,r.gap,r.cutoff,r.shadow,r.warning,r.run==null?null:r.run.toString())==1,CONFLICT);
+        AccessChecks.require(data.archive(p,r.version)==1,CONFLICT);
+        AccessChecks.require(data.configure(p,r.version,r.gap,r.cutoff,r.shadow,r.warning,r.run==null?null:r.run.toString())==1,CONFLICT);
         store.change(p,user.getName(),"ROUTING_POLICY",UUID.randomUUID().toString());
     }
     public record Archived(int version,int gap,BigDecimal cutoff,Boolean shadow,int warning,String run){}
@@ -60,7 +60,7 @@ public class PlatformApi {
     public void restore(Principal user,@PathVariable int p,@RequestParam int version,@RequestParam int target){
         admin(user,p);
         var old=data.snapshot(p,target);
-        Api.require(old!=null && target<version,CONFLICT);
+        AccessChecks.require(old!=null && target<version,CONFLICT);
         policy(user,p,new Policy(version,old.gap,old.cutoff,old.shadow,old.warning,
             old.run==null?null:UUID.fromString(old.run)));
     }
@@ -70,8 +70,8 @@ public class PlatformApi {
     @Transactional
     public void prompt(Principal user,@PathVariable int p,@RequestBody Template r){
         admin(user,p);
-        Api.require(r.body!=null&&!r.body.isBlank()&&r.body.length()<=1200&&r.percent>=1&&r.percent<=100,BAD_REQUEST);
-        Api.require(data.publish(p,r.version,r.body.strip(),r.percent,user.getName())==1,CONFLICT);
+        AccessChecks.require(r.body!=null&&!r.body.isBlank()&&r.body.length()<=1200&&r.percent>=1&&r.percent<=100,BAD_REQUEST);
+        AccessChecks.require(data.publish(p,r.version,r.body.strip(),r.percent,user.getName())==1,CONFLICT);
         store.change(p,user.getName(),"PROMPT_PUBLISH",UUID.randomUUID().toString());
     }
     public record Limit(UUID id,BigDecimal previous,BigDecimal amount){}
@@ -80,9 +80,9 @@ public class PlatformApi {
     @Transactional
     public void cap(Principal user,@PathVariable int p,@RequestBody Limit r){
         admin(user,p);
-        Api.require(r.id!=null&&r.previous!=null&&r.amount!=null&&r.amount.signum()>=0&&r.amount.scale()<=7
+        AccessChecks.require(r.id!=null&&r.previous!=null&&r.amount!=null&&r.amount.signum()>=0&&r.amount.scale()<=7
             &&r.amount.compareTo(new BigDecimal("99999.9999999"))<=0,BAD_REQUEST);
-        Api.require(data.cap(p,r.id.toString(),r.previous,r.amount)==1,CONFLICT);
+        AccessChecks.require(data.cap(p,r.id.toString(),r.previous,r.amount)==1,CONFLICT);
         store.change(p,user.getName(),"KEY_BUDGET",r.id.toString());
     }
 }

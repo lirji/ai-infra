@@ -33,5 +33,5 @@ public interface Store extends BaseMapper<Store.Project> {
     long change(int p,String actor,String action,String target);
     int ack(long version);
     int ackNode(String node,long version);
-    int ingest(Map<String,Object> event);
+    int ingest(UsageReceipt event);
 }

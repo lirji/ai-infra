@@ -29,7 +29,7 @@ public class AccountApi {
 
     private byte[] current(HttpServletRequest req){
         Object fp=req.getAttribute(ConsoleSessions.PATH);
-        Api.require(fp instanceof byte[],FORBIDDEN);
+        AccessChecks.require(fp instanceof byte[],FORBIDDEN);
         return (byte[])fp;
     }
 
@@ -39,10 +39,10 @@ public class AccountApi {
     public Object account(Principal user,HttpServletRequest req,@RequestParam(defaultValue="all") String view){
         String login=user.getName();
         // 老客户端仍取完整响应。分视图读取与完整读取使用同一会话和工作区限制。
-        Api.require(Set.of("all","summary","devices","history").contains(view),BAD_REQUEST);
+        AccessChecks.require(Set.of("all","summary","devices","history").contains(view),BAD_REQUEST);
         if(!view.equals("all")){
             var row=accounts.summary(WORKSPACE,login,current(req));
-            Api.require(row!=null,UNAUTHORIZED);
+            AccessChecks.require(row!=null,UNAUTHORIZED);
             var profile=row.get("nickname")==null?Map.of():Map.of("nickname",row.get("nickname"),"avatar",row.get("avatar"));
             row.remove("active");
             row.remove("nickname");
@@ -52,14 +52,14 @@ public class AccountApi {
             if(row.get("event")!=null)result.put("alert",row);
             if(view.equals("devices")){
                 var devices=accounts.devices(WORKSPACE,login,current(req));
-                Api.require(devices.stream().anyMatch(d->Boolean.TRUE.equals(d.get("current_session"))),UNAUTHORIZED);
+                AccessChecks.require(devices.stream().anyMatch(d->Boolean.TRUE.equals(d.get("current_session"))),UNAUTHORIZED);
                 result.put("devices",devices);
             }
             if(view.equals("history"))result.put("events",accounts.events(WORKSPACE,login));
             return result;
         }
         var devices=accounts.devices(WORKSPACE,login,current(req));
-        Api.require(devices.stream().anyMatch(d->Boolean.TRUE.equals(d.get("current_session"))),UNAUTHORIZED);
+        AccessChecks.require(devices.stream().anyMatch(d->Boolean.TRUE.equals(d.get("current_session"))),UNAUTHORIZED);
         return Map.of("profile",Objects.requireNonNullElse(accounts.profile(WORKSPACE,login),Map.of()),
                 "devices",devices,"events",accounts.events(WORKSPACE,login));
     }
@@ -68,7 +68,7 @@ public class AccountApi {
     @GetMapping("/events")
     public Object events(Principal user,HttpServletRequest req){
         current(req);
-        Api.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
+        AccessChecks.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
         return accounts.events(WORKSPACE,null);
     }
 
@@ -78,7 +78,7 @@ public class AccountApi {
     @ResponseStatus(NO_CONTENT)
     public void profile(Principal user,HttpServletRequest req,@RequestBody Profile profile){
         current(req);
-        Api.require(profile.nickname!=null && !profile.nickname.isBlank() && profile.nickname.length()<=40 &&
+        AccessChecks.require(profile.nickname!=null && !profile.nickname.isBlank() && profile.nickname.length()<=40 &&
             profile.nickname.chars().noneMatch(Character::isISOControl) && profile.avatar!=null &&
             Set.of("blue","green","purple","orange").contains(profile.avatar),BAD_REQUEST);
         accounts.save(WORKSPACE,user.getName(),profile.nickname.strip(),profile.avatar);
@@ -89,9 +89,9 @@ public class AccountApi {
     @PostMapping(value="/terminate",headers="X-Nexus=console")
     @Transactional
     public Object terminate(Principal user,HttpServletRequest req,@RequestBody Termination target){
-        Api.require((target.id==null)==target.others,BAD_REQUEST);
+        AccessChecks.require((target.id==null)==target.others,BAD_REQUEST);
         int count=accounts.end(WORKSPACE,current(req),Objects.toString(target.id,null),user.getName(),user.getName(),"TERMINATE");
-        Api.require(target.others || count==1,CONFLICT);
+        AccessChecks.require(target.others || count==1,CONFLICT);
         return Map.of("count",count);
     }
 }

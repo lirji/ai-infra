@@ -234,12 +234,12 @@ func validInput(in batchInput, r Route) bool {
 func (q *jobs) handle(w http.ResponseWriter, r *http.Request) {
 	s := current.Load()
 	if s == nil || s.Until <= time.Now().Unix() {
-		fail(w, 503, "policy_unavailable")
+		fail(w, 503, errPolicyUnavailable)
 		return
 	}
 	k, route, ok := resolve(s, r.Header.Get("Authorization"))
 	if !ok {
-		fail(w, 401, "invalid_key")
+		fail(w, 401, errInvalidKey)
 		return
 	}
 	if p := r.Header.Get("X-Expected-Project"); p != "" && p != fmt.Sprint(k.Project) {
@@ -247,7 +247,7 @@ func (q *jobs) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost && openAIWorkspace() && route.Provider != "openai" {
-		fail(w, 403, "provider_disabled")
+		fail(w, 403, errProviderDisabled)
 		return
 	}
 	id := r.PathValue("id")
@@ -268,7 +268,7 @@ func (q *jobs) handle(w http.ResponseWriter, r *http.Request) {
 		id = fmt.Sprintf("%x", sha256.Sum256([]byte(k.ID+"/"+idem)))
 	}
 	if current.Load().Version != s.Version || !k.Expires.After(time.Now()) || s.Until <= time.Now().Unix() {
-		fail(w, 503, "policy_unavailable")
+		fail(w, 503, errPolicyUnavailable)
 		return
 	}
 	var status int
@@ -278,7 +278,7 @@ func (q *jobs) handle(w http.ResponseWriter, r *http.Request) {
 		status, code, data = v.apply(r, id, in, k, route)
 		return nil
 	}); err != nil {
-		fail(w, 503, "storage_unavailable")
+		fail(w, 503, errStorageUnavailable)
 		return
 	}
 	if code != "" {
@@ -420,7 +420,7 @@ func invoke(j batch, i int) *jobResponse {
 	r, err := http.NewRequestWithContext(ctx, "POST", "/v1/chat/completions", bytes.NewReader(raw))
 	if err != nil {
 		w := &jobResponse{headers: make(http.Header)}
-		fail(w, 400, "invalid_request")
+		fail(w, 400, errInvalidRequest)
 		return w
 	}
 	if in.Auto {

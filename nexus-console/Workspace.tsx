@@ -347,11 +347,11 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                   </NavLink>
                 </h2>
                 <div className="flow">
-                  {[
+                  {([
                     ["请求入口", "nexus-chat", Terminal],
                     ["路由版本", "v" + active.revision + (active.baseline ? " · 灰度" : ""), Layers],
                     [active.provider, active.model, Boxes],
-                  ].map(([name, val, Icon]: any, i) => (
+                  ] as const).map(([name, val, Icon], i) => (
                     <React.Fragment key={i}>
                       {i > 0 && <ArrowRight size={19} />}
                       <div>

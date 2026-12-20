@@ -17,13 +17,13 @@ public class FleetApi {
     private final BillingReservationService reservations;
     private final FleetMapper fleet;
     private final Store db;
-    private final Api api;
+    private final AuthorizationService authorization;
     private final RestClient gateway;
-    public FleetApi(FleetMapper fleet,Store db,Api api,BillingReservationService reservations) {
+    public FleetApi(FleetMapper fleet,Store db,AuthorizationService authorization,BillingReservationService reservations) {
         this.reservations=reservations;
         this.fleet=fleet;
         this.db=db;
-        this.api=api;
+        this.authorization=authorization;
         var factory=new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(500);
         factory.setReadTimeout(4200);
@@ -32,12 +32,12 @@ public class FleetApi {
     }
 
     public record Rules(String strategy,int a,int b,int c,int rpm,int tpm,int parallel,boolean strict,long generation,BigDecimal daily_usd){}
-    public record Hold(UUID id,int project,int budget,long generation,int revision,int output,UUID key){}
+
 
     /** 查询可选向量库状态，向量库离线不影响其它成本报表。 */
     @GetMapping("/admin/v1/projects/{p}/vectors")
     public Map<?,?> vectorStatus(Principal user,@PathVariable int p){
-        api.access(user,p);
+        authorization.access(user,p);
         try {
             return gateway.get().uri("vectors?project="+p).retrieve().body(Map.class);
         } catch(RestClientException e){
@@ -48,7 +48,7 @@ public class FleetApi {
     /** 一次读取项目设置和真实探针结果。网关故障不影响配置查询。 */
     @GetMapping("/admin/v1/projects/{p}/fleet")
     public Map<String,Object> fleet(Principal user,@PathVariable int p){
-        api.access(user,p);
+        authorization.access(user,p);
         var result=new HashMap<String,Object>();
         result.put("settings",fleet.settings(p));
         boolean admin=Enterprise.isPlatform(user.getName());
@@ -85,18 +85,18 @@ public class FleetApi {
     @Transactional
     @PostMapping(value="/admin/v1/projects/{p}/fleet",headers="X-Nexus=console")
     public Map<String,Object> change(Principal user,@PathVariable int p,@RequestBody Rules r){
-        api.access(user,p);
-        Api.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
-        Api.require(r.strategy()!=null && Set.of("round","least","prefix","adaptive").contains(r.strategy())
+        authorization.access(user,p);
+        AccessChecks.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
+        AccessChecks.require(r.strategy()!=null && Set.of("round","least","prefix","adaptive").contains(r.strategy())
             && List.of(r.a(),r.b(),r.c()).stream().allMatch(x->x>=0&&x<=100)
             && r.a()+r.b()+r.c()>0 && r.rpm()>0 && r.rpm()<=100000 && r.tpm()>0 && r.tpm()<=100000000
             && r.parallel()>0 && r.parallel()<=16,HttpStatus.BAD_REQUEST);
         // 旧客户端未提供上限时保留已保存的值，不能隐式关闭预算。
         var cap=r.daily_usd();
-        Api.require(p<=2||cap==null||cap.signum()>0,HttpStatus.BAD_REQUEST);
-        Api.require(cap==null || (cap.signum()>=0 && cap.stripTrailingZeros().scale()<=7
+        AccessChecks.require(p<=2||cap==null||cap.signum()>0,HttpStatus.BAD_REQUEST);
+        AccessChecks.require(cap==null || (cap.signum()>=0 && cap.stripTrailingZeros().scale()<=7
             && cap.compareTo(new BigDecimal("99999.9999999"))<=0),HttpStatus.BAD_REQUEST);
-        Api.require(fleet.update(p,r.strategy(),r.a(),r.b(),r.c(),r.rpm(),r.tpm(),r.parallel(),r.strict(),r.generation(),cap)==1,HttpStatus.CONFLICT);
+        AccessChecks.require(fleet.update(p,r.strategy(),r.a(),r.b(),r.c(),r.rpm(),r.tpm(),r.parallel(),r.strict(),r.generation(),cap)==1,HttpStatus.CONFLICT);
         db.change(p,user.getName(),"FLEET",UUID.randomUUID().toString());
         return fleet.settings(p);
     }
@@ -104,36 +104,36 @@ public class FleetApi {
     /** 复用项目锁，将缓存命中与普通预留串行计入分钟窗口。 */
     @PostMapping("/internal/v1/cache-hit")
     public void cacheHit(@RequestHeader("X-Service") String token,@RequestBody Hold h){
-        Api.service(token);
+        AccessChecks.service(token);
         reservations.cacheHit(h);
     }
 
     /** 在短事务内锁定单个项目，禁止重复授予同一个请求。 */
     @PostMapping("/internal/v1/reserve")
     public void reserve(@RequestHeader("X-Service") String token,@RequestBody Hold h){
-        Api.service(token);
+        AccessChecks.service(token);
         reservations.reserve(h);
     }
 
     /** 仅释放未调用生成模型的预留，保留一分钟请求计数。 */
     @PostMapping("/internal/v1/release-unused")
     public void releaseUnused(@RequestHeader("X-Service") String token,@RequestBody Hold h){
-        Api.service(token);
+        AccessChecks.service(token);
         reservations.releaseUnused(h);
     }
 
     /** 未发出的请求使用独立的幂等取消协议。 */
     @PostMapping("/internal/v1/cancel-reservation")
     public void cancel(@RequestHeader("X-Service") String token,@RequestBody Hold h){
-        Api.service(token);
+        AccessChecks.service(token);
         reservations.cancel(h);
     }
 
     /** 仅运行固定规模的本地模拟实验，不接受外部地址和任意提示词。 */
     @PostMapping(value="/admin/v1/projects/{p}/lab",headers="X-Nexus=console")
     public Map<String,String> run(Principal user,@PathVariable int p){
-        Api.require(!"1".equals(System.getenv("NEXUS_LIVE")),HttpStatus.FORBIDDEN);
-        api.access(user,p);
+        AccessChecks.require(!"1".equals(System.getenv("NEXUS_LIVE")),HttpStatus.FORBIDDEN);
+        authorization.access(user,p);
         String id=UUID.randomUUID().toString();
         try {
             String payload=gateway.post().uri("experiment").retrieve().body(String.class);

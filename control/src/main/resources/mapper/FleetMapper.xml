@@ -64,6 +64,9 @@
     on conflict do nothing
   </insert>
   <!-- 与预留共用项目锁。先写取消凭据，即使迟到的预留尚未进入事务也不会再次授权。 -->
+  <select id="lockRequest" resultType="int">
+    select 1 from pg_advisory_xact_lock(hashtextextended(#{id},9037))
+  </select>
   <insert id="cancel">
     insert into reservation_cancel(id,project)
     select #{id}::uuid,#{p}

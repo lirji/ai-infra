@@ -11,23 +11,23 @@ import static org.springframework.http.HttpStatus.*;
 @RequestMapping("/admin/v1/projects/{p}/ops")
 public class OpsApi {
     private final ReportingService reports;
-    private final Api api;
+    private final AuthorizationService authorization;
     private final OpsMapper data;
     private final Store store;
     private final PlatformMapper platform;
-    private final InsightsApi insights;
-    public OpsApi(ReportingService reports,Api api,OpsMapper data,Store store,PlatformMapper platform,InsightsApi insights) {
-        this.api=api;
+    private final AlertService insights;
+    public OpsApi(ReportingService reports,AuthorizationService authorization,OpsMapper data,Store store,PlatformMapper platform,AlertService insights) {
+        this.authorization=authorization;
         this.reports=reports;this.data=data;this.store=store;this.platform=platform;this.insights=insights;
     }
     private void admin(Principal user,int p){
-        api.access(user,p);
-        Api.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
+        authorization.access(user,p);
+        AccessChecks.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
     }
     /** 分钟聚合不包含正文、令牌或凭证。 */
     @GetMapping("/live")
     public Map<String,Object> live(Principal user,@PathVariable int p) {
-        api.monitor(user,p,"live");
+        authorization.monitor(user,p,"live");
         return Map.of("points",data.points(p),"lanes",data.lanes(p),"patterns",data.patterns(p),
           "clusters",data.clusters(p),"matches",data.matches(p),"savings",data.savings(p),"nodes",Enterprise.isPlatform(user.getName())?platform.nodes():List.of());
     }
@@ -35,7 +35,7 @@ public class OpsApi {
     @GetMapping("/{area}")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> report(Principal user,@PathVariable int p,@PathVariable String area){
-        if("billing".equals(area))api.permit(user,p,"BILLING",false);else api.access(user,p);
+        if("billing".equals(area))authorization.permit(user,p,"BILLING",false);else authorization.access(user,p);
         if("quality".equals(area))return Map.of("experiments",data.experiments(p),"review",Enterprise.isPlatform(user.getName())?data.review(p):List.of(),"result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
         if (!"billing".equals(area))admin(user,p);
         return switch(area){
@@ -50,16 +50,16 @@ public class OpsApi {
     public Map<String,Object> lines(Principal user,@PathVariable int p,
         @RequestParam String span,@RequestParam java.time.LocalDate start,
         @RequestParam(defaultValue="ALL") String filter,@RequestParam(defaultValue="1") int page){
-        api.permit(user,p,"BILLING",false);
-        Api.require(page>=1 && page<=1000000 && Set.of("ALL","EXCEPTION","INCOMPLETE","DIFFERENCE").contains(filter),BAD_REQUEST);
+        authorization.permit(user,p,"BILLING",false);
+        AccessChecks.require(page>=1 && page<=1000000 && Set.of("ALL","EXCEPTION","INCOMPLETE","DIFFERENCE").contains(filter),BAD_REQUEST);
         java.time.LocalDate end=switch(span){
             case "day" -> start.plusDays(1);
             case "week" -> {
-                Api.require(start.getDayOfWeek()==java.time.DayOfWeek.MONDAY,BAD_REQUEST);
+                AccessChecks.require(start.getDayOfWeek()==java.time.DayOfWeek.MONDAY,BAD_REQUEST);
                 yield start.plusWeeks(1);
             }
             case "month" -> {
-                Api.require(start.getDayOfMonth()==1,BAD_REQUEST);
+                AccessChecks.require(start.getDayOfMonth()==1,BAD_REQUEST);
                 yield start.plusMonths(1);
             }
             default -> throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);
@@ -72,7 +72,7 @@ public class OpsApi {
     @Transactional
     public void reject(Principal user,@PathVariable int p,@PathVariable UUID id){
         admin(user,p);
-        Api.require(data.reject(p,id.toString(),user.getName())==1 && data.invalidate(p)==1,CONFLICT);
+        AccessChecks.require(data.reject(p,id.toString(),user.getName())==1 && data.invalidate(p)==1,CONFLICT);
         store.change(p,user.getName(),"CACHE_REJECT",id.toString());
     }
     public record Entry(UUID id,java.math.BigDecimal usd){}
@@ -82,11 +82,11 @@ public class OpsApi {
     @PostMapping(value="/allocate",headers="X-Nexus=console")
     public void allocate(Principal user,@PathVariable int p,@RequestBody Group g) throws Exception{
         admin(user,p);
-        Api.require(valid(g.note,300)&&valid(g.digest,64)&&g.items!=null&&g.items.size()>=2&&g.items.size()<=200,BAD_REQUEST);
+        AccessChecks.require(valid(g.note,300)&&valid(g.digest,64)&&g.items!=null&&g.items.size()>=2&&g.items.size()<=200,BAD_REQUEST);
         var seen=new HashSet<UUID>();
-        for(var x:g.items)Api.require(x!=null&&x.id!=null&&seen.add(x.id)&&x.usd!=null&&x.usd.signum()>=0&&x.usd.scale()<=9&&x.usd.precision()<=20,BAD_REQUEST);
+        for(var x:g.items)AccessChecks.require(x!=null&&x.id!=null&&seen.add(x.id)&&x.usd!=null&&x.usd.signum()>=0&&x.usd.scale()<=9&&x.usd.precision()<=20,BAD_REQUEST);
         var json=new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(g.items);
-        Api.require(data.allocate(p,g.digest,g.note,user.getName(),json)==g.items.size(),CONFLICT);
+        AccessChecks.require(data.allocate(p,g.digest,g.note,user.getName(),json)==g.items.size(),CONFLICT);
         store.change(p,user.getName(),"GROUP_APPROVE",g.items.getFirst().id.toString());
     }
     public record Exam(String action,String question,String expected,long id){}
@@ -100,18 +100,18 @@ public class OpsApi {
     @PostMapping(value="/exam",headers="X-Nexus=console")
     public void exam(Principal user,@PathVariable int p,@RequestBody Exam x){
         admin(user,p);
-        Api.require(p==1&&x.action!=null,BAD_REQUEST);
+        AccessChecks.require(p==1&&x.action!=null,BAD_REQUEST);
         switch(x.action){
             case "save" -> {
-                Api.require(valid(x.question,512)&&valid(x.expected,256),BAD_REQUEST);
+                AccessChecks.require(valid(x.question,512)&&valid(x.expected,256),BAD_REQUEST);
                 try{new com.fasterxml.jackson.databind.ObjectMapper().enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(x.expected);}
                 catch(java.io.IOException e){throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);}
                 data.addCase(p,x.question.strip(),x.expected);
             }
-            case "retire" -> Api.require(data.retire(p,x.id)==1,CONFLICT);
+            case "retire" -> AccessChecks.require(data.retire(p,x.id)==1,CONFLICT);
             case "run" -> {
-                Api.require(Api.billingActive(),CONFLICT);
-                Api.require(data.enqueue(p)==1,CONFLICT);
+                AccessChecks.require(PolicyService.billingActive(),CONFLICT);
+                AccessChecks.require(data.enqueue(p)==1,CONFLICT);
             }
             default -> throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);
         }
@@ -123,15 +123,15 @@ public class OpsApi {
     @Transactional
     public void review(Principal user,@PathVariable int p,@PathVariable String kind,@PathVariable UUID id,@RequestBody Review r){
         admin(user,p);
-        Api.require(valid(r.note,300),BAD_REQUEST);
+        AccessChecks.require(valid(r.note,300),BAD_REQUEST);
         String actor=user.getName();
         if("answer".equals(kind)){
-            Api.require(r.score!=null&&r.score>=0&&r.score<=2,BAD_REQUEST);
-            Api.require(data.grade(p,id.toString(),actor,r.score,r.note)==1,CONFLICT);
+            AccessChecks.require(r.score!=null&&r.score>=0&&r.score<=2,BAD_REQUEST);
+            AccessChecks.require(data.grade(p,id.toString(),actor,r.score,r.note)==1,CONFLICT);
             store.change(p,actor,"ANSWER_REVIEW",id.toString());
         }else{
-            Api.require("charge".equals(kind)&&r.usd!=null&&r.usd.signum()>=0&&r.usd.scale()<=9&&valid(r.digest,64),BAD_REQUEST);
-            Api.require(data.approve(p,id.toString(),actor,r.digest,r.usd,r.note)==1,CONFLICT);
+            AccessChecks.require("charge".equals(kind)&&r.usd!=null&&r.usd.signum()>=0&&r.usd.scale()<=9&&valid(r.digest,64),BAD_REQUEST);
+            AccessChecks.require(data.approve(p,id.toString(),actor,r.digest,r.usd,r.note)==1,CONFLICT);
             store.change(p,actor,"CHARGE_APPROVE",id.toString());
         }
     }
@@ -141,8 +141,8 @@ public class OpsApi {
     @Transactional
     public void owner(Principal user,@PathVariable int p,@PathVariable UUID id,@RequestBody Change c){
         admin(user,p);
-        Api.require(valid(c.team,60)&&valid(c.person,60)&&c.version>=0,BAD_REQUEST);
-        Api.require(data.assign(p,id.toString(),c.team.strip(),c.person.strip(),c.version)==1,CONFLICT);
+        AccessChecks.require(valid(c.team,60)&&valid(c.person,60)&&c.version>=0,BAD_REQUEST);
+        AccessChecks.require(data.assign(p,id.toString(),c.team.strip(),c.person.strip(),c.version)==1,CONFLICT);
         store.change(p,user.getName(),"COST_OWNER",id.toString());
     }
     private boolean valid(String s,int n){return s!=null&&!s.isBlank()&&s.length()<=n&&s.chars().noneMatch(Character::isISOControl);}
@@ -152,15 +152,15 @@ public class OpsApi {
     @Transactional
     public void incident(Principal user,@PathVariable int p,@RequestBody Event event){
         admin(user,p);
-        Api.require(event.id!=null,BAD_REQUEST);
+        AccessChecks.require(event.id!=null,BAD_REQUEST);
         String id=event.id.toString();
         if(event.resolution==null){
-            Api.require(valid(event.rule,100)&&insights.alerts(user,p,true).stream().anyMatch(r->event.rule.equals(r.get("name"))&&!"inactive".equals(r.get("state"))),CONFLICT);
-            Api.require(data.accept(p,id,event.rule,user.getName())==1,CONFLICT);
+            AccessChecks.require(valid(event.rule,100)&&insights.alerts(user,p,true).stream().anyMatch(r->event.rule.equals(r.get("name"))&&!"inactive".equals(r.get("state"))),CONFLICT);
+            AccessChecks.require(data.accept(p,id,event.rule,user.getName())==1,CONFLICT);
             store.change(p,user.getName(),"INCIDENT_ACK",id);
         }else{
-            Api.require(valid(event.resolution,300),BAD_REQUEST);
-            Api.require(data.close(p,id,event.resolution.strip())==1,CONFLICT);
+            AccessChecks.require(valid(event.resolution,300),BAD_REQUEST);
+            AccessChecks.require(data.close(p,id,event.resolution.strip())==1,CONFLICT);
             store.change(p,user.getName(),"INCIDENT_CLOSE",id);
         }
     }

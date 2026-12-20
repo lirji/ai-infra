@@ -140,3 +140,60 @@ func TestMissedWake(t *testing.T) {
 		t.Fatal("丢通知未回源")
 	}
 }
+
+// 从 HTTP 入口到模拟供应商验证两种断线，调用次数直接由对端统计。
+func TestDispatchBoundary(t *testing.T) {
+	for _, lost := range []bool{true, false} {
+		t.Run(map[bool]string{true: "预留断线", false: "模型断线"}[lost], func(t *testing.T) {
+			resetDelivery(t)
+			oldPool, oldURL, oldSnapshot := pool, urls[0], current.Load()
+			defer func() { pool = oldPool; urls[0] = oldURL; current.Store(oldSnapshot) }()
+			fixture(t, "mock", "mock-chat")
+			s := current.Load()
+			s.Rules = []Rules{{Project: 1, Generation: 1, Strict: true, Parallel: 4, RPM: 60, TPM: 2000, A: 1, Strategy: "round"}}
+			s.buildIndexes()
+			pool = newPool()
+			pool.health(0, true)
+			var grants, cancels, calls, receipts atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
+				switch r.URL.Path {
+				case "/reserve":
+					grants.Add(1)
+					if !lost {
+						return
+					}
+				case "/model":
+					calls.Add(1)
+				case "/cancel-reservation":
+					cancels.Add(1)
+					return
+				case "/usage":
+					receipts.Add(1)
+					return
+				default:
+					t.Errorf("非预期调用 %s", r.URL.Path)
+					return
+				}
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				conn.Close()
+			}))
+			defer srv.Close()
+			control = srv.URL + "/"
+			urls[0] = srv.URL + "/model"
+			response := simulate(false)
+			replay()
+			replay()
+			if grants.Load() != 1 || backlog.Load() != 0 {
+				t.Fatal(response.Code, response.Body.String())
+			}
+			if lost {
+				if response.Code != 503 || calls.Load() != 0 || cancels.Load() != 1 || receipts.Load() != 0 {
+					t.Fatal("未正确取消")
+				}
+			} else if response.Code != 502 || calls.Load() != 1 || cancels.Load() != 0 || receipts.Load() != 1 {
+				t.Fatal("已出站请求错误重放或退款")
+			}
+		})
+	}
+}

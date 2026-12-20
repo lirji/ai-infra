@@ -75,7 +75,7 @@ final class MonitorShadow {
     List<Map<String,Object>> list(Principal user,List<Map<String,Object>> scopes,String route){
         if(sdk==null)return scopes;
         Set<String> local=new HashSet<>();
-        for(var scope:scopes)if(tenant.equals(scope.get("tenant")) && TenantApi.permissions(scope).contains("MONITOR"))
+        for(var scope:scopes)if(tenant.equals(scope.get("tenant")) && AuthorizationService.permissions(scope).contains("MONITOR"))
             local.add(tenant+":"+scope.get("id"));
         if(enforce && local.isEmpty())return scopes;
         Set<String> central=compare(user,route,local,null);
@@ -84,7 +84,7 @@ final class MonitorShadow {
         var visible=new ArrayList<Map<String,Object>>();
         for(var scope:scopes){
             if(tenant.equals(scope.get("tenant")) && !central.contains(tenant+":"+scope.get("id"))){
-                var actions=new HashSet<>(TenantApi.permissions(scope));
+                var actions=new HashSet<>(AuthorizationService.permissions(scope));
                 if(actions.remove("MONITOR")){
                     if(actions.isEmpty())continue;
                     scope=new HashMap<>(scope);

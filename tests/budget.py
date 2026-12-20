@@ -116,6 +116,10 @@ def verify(BASE):
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         list(pool.map(lambda _:check.call(usage,event,HEADERS),range(3)))
     check.call(usage, dict(event, cached=0), HEADERS, 409)
+    check.call(usage,dict(event,id=lost["id"]),HEADERS,409)
+    for cached in [-1,11,0.5,"1"]:
+        check.call(usage,dict(event,cached=cached),HEADERS,400)
+    check.call(usage,dict(event,outcome=1),HEADERS,400)
     check.call(cancel,event,HEADERS,409)
     after = admin("/fleet")["settings"]
     assert after["settled_usd"] == 0.0000026 and after["pending_calls"] == 0

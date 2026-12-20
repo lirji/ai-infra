@@ -251,11 +251,11 @@ func serveHit(w http.ResponseWriter, a answer, rules Rules, rid, parent string) 
 		b, _ := json.Marshal(map[string]any{"id": rid, "project": rules.Project, "generation": rules.Generation})
 		status := internal("cache-hit", b, nil, parent)
 		if status == 429 {
-			fail(w, 429, "quota_exhausted")
+			fail(w, 429, errQuotaExhausted)
 			return
 		}
 		if status != 200 {
-			fail(w, 503, "quota_unavailable")
+			fail(w, 503, errQuotaUnavailable)
 			return
 		}
 	}

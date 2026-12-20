@@ -17,7 +17,7 @@ func (l *requestLife) admit(w http.ResponseWriter, rules Rules, c Chat, route Ro
 		return true
 	}
 	if backlog.Load() > 10000 {
-		fail(w, 503, "storage_unavailable")
+		fail(w, 503, errStorageUnavailable)
 		return false
 	}
 	if !rules.Strict && route.Provider != "openai" {
@@ -26,7 +26,7 @@ func (l *requestLife) admit(w http.ResponseWriter, rules Rules, c Chat, route Ro
 	e := l.event
 	if save(*e, ".reserving") != nil {
 		storeErrors.Add(1)
-		fail(w, 503, "storage_unavailable")
+		fail(w, 503, errStorageUnavailable)
 		return false
 	}
 	l.pending = true
@@ -41,9 +41,9 @@ func (l *requestLife) admit(w http.ResponseWriter, rules Rules, c Chat, route Ro
 			storeErrors.Add(1)
 		}
 		quotaDenied.Add(1)
-		fail(w, 429, "quota_exhausted")
+		fail(w, 429, errQuotaExhausted)
 	default:
-		fail(w, 503, "quota_unavailable")
+		fail(w, 503, errQuotaUnavailable)
 	}
 	return false
 }

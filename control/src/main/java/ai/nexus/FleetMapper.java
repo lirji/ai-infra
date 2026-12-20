@@ -11,6 +11,8 @@ public interface FleetMapper {
     Integer lock(int p);
     /** 已取消的编号不能再次预留。 */
     int cancel(String id,int p);
+    /** 同号取消和结算互斥，不扩大到整个项目。 */
+    int lockRequest(String id);
     int closeUnused(String id,int p);
     boolean cancelled(String id,int p);
     int releaseUnused(String id,int p);

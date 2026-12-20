@@ -14,21 +14,21 @@ public class GovernanceApi {
     private final GovernanceMapper db;
     private final Store store;
     private final FleetMapper fleet;
-    private final Api api;
+    private final AuthorizationService authorization;
     private final TrendSnapshot trends;
     private final SessionStore sessions;
     private final PlatformMapper platform;
     private final ObjectMapper json=new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    public GovernanceApi(GovernanceMapper db,Store store,FleetMapper fleet,Api api,TrendSnapshot trends,PlatformMapper platform,SessionStore sessions){
+    public GovernanceApi(GovernanceMapper db,Store store,FleetMapper fleet,AuthorizationService authorization,TrendSnapshot trends,PlatformMapper platform,SessionStore sessions){
         this.sessions=sessions;
         this.platform=platform;
         this.trends=trends;
-        this.db=db;this.store=store;this.fleet=fleet;this.api=api;
+        this.db=db;this.store=store;this.fleet=fleet;this.authorization=authorization;
     }
     private void admin(Principal user,int p,boolean write){
-        Api.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
-        api.permit(user,p,"WORKSPACE",write);
-        if(write)Api.require(fleet.lock(p)!=null,NOT_FOUND);
+        AccessChecks.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
+        authorization.permit(user,p,"WORKSPACE",write);
+        if(write)AccessChecks.require(fleet.lock(p)!=null,NOT_FOUND);
     }
 
     /** Basic 管理请求没有浏览器会话，使用不会匹配 32 字节摘要的空值。 */
@@ -46,7 +46,7 @@ public class GovernanceApi {
     @Transactional
     public void terminate(Principal user,@PathVariable int p,@PathVariable UUID id,jakarta.servlet.http.HttpServletRequest req){
         admin(user,p,true);
-        Api.require(sessions.terminate(id.toString(),current(req),user.getName()),CONFLICT);
+        AccessChecks.require(sessions.terminate(id.toString(),current(req),user.getName()),CONFLICT);
         store.change(p,user.getName(),"SESSION_TERMINATE",id.toString());
     }
 
@@ -54,7 +54,7 @@ public class GovernanceApi {
     @GetMapping(BASE+"/trends")
     public Object trends(Principal user,@PathVariable int p,@RequestParam(defaultValue="1440") int minutes){
         admin(user,p,false);
-        Api.require(Set.of(15,60,1440,10080,43200).contains(minutes),BAD_REQUEST);
+        AccessChecks.require(Set.of(15,60,1440,10080,43200).contains(minutes),BAD_REQUEST);
         return trends.load(minutes);
     }
     /** 管理页面分开读取，避免高频轮询查询历史账单。 */
@@ -90,9 +90,9 @@ public class GovernanceApi {
     /** 策略聚合独立于授权续期，版本不符时由网关重新获取快照。 */
     @GetMapping(value="/internal/v1/strategies",produces="application/json")
     public String strategies(@RequestHeader("X-Service") String token,@RequestParam long version){
-        Api.service(token);
+        AccessChecks.service(token);
         String value=db.strategies(version);
-        Api.require(value!=null,CONFLICT);
+        AccessChecks.require(value!=null,CONFLICT);
         return value;
     }
 
@@ -100,7 +100,7 @@ public class GovernanceApi {
     @GetMapping(BASE+"/trace/search")
     public Object trace(Principal user,@PathVariable int p,@RequestParam(defaultValue="") String search){
         admin(user,p,false);
-        Api.require(search.isEmpty()||search.matches("(?i)[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"),BAD_REQUEST);
+        AccessChecks.require(search.isEmpty()||search.matches("(?i)[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"),BAD_REQUEST);
         return db.traces(p,search.toLowerCase(Locale.ROOT));
     }
 
@@ -110,8 +110,8 @@ public class GovernanceApi {
     @Transactional
     public Map<String,Object> profile(Principal user,@PathVariable int p,@RequestBody Profile d){
         admin(user,p,true);
-        Api.require(d.deployment!=null&&d.limit>0&&d.limit<=10000000&&d.version>=0&&d.streaming!=null&&d.enabled!=null,BAD_REQUEST);
-        Api.require(db.profile(p,d)==1,CONFLICT);
+        AccessChecks.require(d.deployment!=null&&d.limit>0&&d.limit<=10000000&&d.version>=0&&d.streaming!=null&&d.enabled!=null,BAD_REQUEST);
+        AccessChecks.require(db.profile(p,d)==1,CONFLICT);
         return Map.of("version",store.change(p,user.getName(),"MODEL_PROFILE",d.deployment.toString()));
     }
 
@@ -122,18 +122,18 @@ public class GovernanceApi {
     @Transactional
     public Map<String,Object> save(Principal user,@PathVariable int p,@RequestBody Guard g){
         admin(user,p,true);
-        Api.require(g.mode!=null&&Set.of("OBSERVE","MASK","BLOCK").contains(g.mode)
+        AccessChecks.require(g.mode!=null&&Set.of("OBSERVE","MASK","BLOCK").contains(g.mode)
             &&g.preference!=null&&Set.of("BALANCED","QUALITY","LATENCY","COST").contains(g.preference)
             &&g.outbound!=null&&g.injection!=null&&g.inspect!=null&&g.allow!=null&&g.allow.length()<=512
             &&g.keyRpm>=0&&g.keyRpm<=100000&&g.modelRpm>=0&&g.modelRpm<=100000,BAD_REQUEST);
         if(!g.allow.isEmpty()){
             var models=store.models(p).stream().map(x->x.get("model")).toList();
-            Api.require(Arrays.stream(g.allow.split(",",-1)).allMatch(models::contains),BAD_REQUEST);
+            AccessChecks.require(Arrays.stream(g.allow.split(",",-1)).allMatch(models::contains),BAD_REQUEST);
         }
         db.guardLock(p,true);
         var old=db.guard(p);
-        Api.require((old==null?0:((Number)old.get("version")).intValue())==g.version,CONFLICT);
-        Api.require(db.save(p,g)==1,CONFLICT);
+        AccessChecks.require((old==null?0:((Number)old.get("version")).intValue())==g.version,CONFLICT);
+        AccessChecks.require(db.save(p,g)==1,CONFLICT);
         return Map.of("version",store.change(p,user.getName(),"GATEWAY_GUARD",UUID.randomUUID().toString()));
     }
 
@@ -142,11 +142,11 @@ public class GovernanceApi {
     private void validateData(String body){
         try{
             var rows=json.readTree(body);
-            Api.require(rows.isArray()&&!rows.isEmpty()&&rows.size()<=200,BAD_REQUEST);
+            AccessChecks.require(rows.isArray()&&!rows.isEmpty()&&rows.size()<=200,BAD_REQUEST);
             var seen=new HashSet<String>();
             for(var row:rows){
                 String q=row.path("question").asText("").strip();
-                Api.require(row.path("question").isTextual()&&!q.isBlank()&&q.length()<=2000&&row.hasNonNull("expected")
+                AccessChecks.require(row.path("question").isTextual()&&!q.isBlank()&&q.length()<=2000&&row.hasNonNull("expected")
                     &&Set.of("DEV","HOLDOUT").contains(row.path("split").asText())
                     &&seen.add(java.text.Normalizer.normalize(q,java.text.Normalizer.Form.NFKC)
                         .replaceAll("\\s+","").toLowerCase(Locale.ROOT)),BAD_REQUEST);
@@ -158,11 +158,11 @@ public class GovernanceApi {
     @Transactional
     public void append(Principal user,@PathVariable int p,@RequestBody Document d){
         admin(user,p,true);
-        Api.require(d.name!=null&&d.name.matches("[\\p{L}0-9_-]{1,48}")&&d.body!=null&&!d.body.isBlank()
+        AccessChecks.require(d.name!=null&&d.name.matches("[\\p{L}0-9_-]{1,48}")&&d.body!=null&&!d.body.isBlank()
             &&d.kind!=null&&Set.of("PROMPT","DATASET").contains(d.kind)&&d.version>=0,BAD_REQUEST);
-        Api.require(d.body.length()<=("PROMPT".equals(d.kind)?1200:64000),BAD_REQUEST);
+        AccessChecks.require(d.body.length()<=("PROMPT".equals(d.kind)?1200:64000),BAD_REQUEST);
         if("DATASET".equals(d.kind))validateData(d.body);
-        Api.require(db.append(p,d,user.getName())==1,CONFLICT);
+        AccessChecks.require(db.append(p,d,user.getName())==1,CONFLICT);
         store.change(p,user.getName(),"STUDIO_"+d.kind,UUID.randomUUID().toString());
     }
 
@@ -171,14 +171,14 @@ public class GovernanceApi {
     @PostMapping("/internal/v1/gateway-ticket")
     @Transactional
     public Map<String,String> claim(@RequestHeader("X-Service") String token,@RequestBody Ticket t){
-        Api.service(token);
-        Api.require(t.owner!=null&&t.request!=null&&t.digest!=null&&t.digest.matches("[0-9a-f]{64}")
+        AccessChecks.service(token);
+        AccessChecks.require(t.owner!=null&&t.request!=null&&t.digest!=null&&t.digest.matches("[0-9a-f]{64}")
             &&t.model!=null&&!t.model.isBlank()&&t.model.length()<=128,BAD_REQUEST);
-        Api.require(t.fingerprint==null||t.fingerprint.matches("[0-9a-f]{64}"),BAD_REQUEST);
+        AccessChecks.require(t.fingerprint==null||t.fingerprint.matches("[0-9a-f]{64}"),BAD_REQUEST);
         // 读锁仅与策略写入互斥。各维度固定顺序取锁，避免无关凭证与预算事务排队。
         db.guardLock(t.project,false);
         var g=db.guard(t.project);
-        Api.require((g==null?0:((Number)g.get("version")).intValue())==t.version,CONFLICT);
+        AccessChecks.require((g==null?0:((Number)g.get("version")).intValue())==t.version,CONFLICT);
         String owner=t.owner.toString();
         if(g!=null&&((Number)g.get("keyRpm")).intValue()>0)db.scopeLock(t.project,"key:"+owner);
         else db.scopeLock(t.project,"idem:"+owner+":"+t.digest);
@@ -189,7 +189,7 @@ public class GovernanceApi {
             return Map.of("state",mismatch?"MISMATCH":"DUPLICATE","original",prior.get("original").toString());
         }
         if(!db.available(t.project,owner,t.model))return Map.of("state","LIMIT");
-        Api.require(db.claim(t.project,owner,t.digest,t.request.toString(),t.model,t.fingerprint)==1,FORBIDDEN);
+        AccessChecks.require(db.claim(t.project,owner,t.digest,t.request.toString(),t.model,t.fingerprint)==1,FORBIDDEN);
         return Map.of("state","OK");
     }
 
@@ -197,19 +197,19 @@ public class GovernanceApi {
     /** 请求状态按原始凭证隔离。没有用量不推断为失败，不触发补发。 */
     @PostMapping("/internal/v1/gateway-receipt")
     public Map<String,Object> receipt(@RequestHeader("X-Service") String token,@RequestBody Lookup q){
-        Api.service(token);
-        Api.require(q.owner!=null&&(q.request!=null ^ q.digest!=null)
+        AccessChecks.service(token);
+        AccessChecks.require(q.owner!=null&&(q.request!=null ^ q.digest!=null)
             &&(q.digest==null||q.digest.matches("[a-f0-9]{64}")),BAD_REQUEST);
         String owner=q.owner.toString();
         String request;
         if(q.request!=null)request=q.request.toString();
         else{
             var ticket=db.previous(q.project,owner,q.digest);
-            Api.require(ticket!=null,NOT_FOUND);
+            AccessChecks.require(ticket!=null,NOT_FOUND);
             request=ticket.get("original").toString();
         }
         var result=db.receipt(q.project,owner,request);
-        Api.require(result!=null,NOT_FOUND);
+        AccessChecks.require(result!=null,NOT_FOUND);
         return result;
     }
 
@@ -217,8 +217,8 @@ public class GovernanceApi {
     /** 只允许预定义规则编码，不接收原文或凭据。 */
     @PostMapping("/internal/v1/gateway-risk")
     public void risk(@RequestHeader("X-Service") String token,@RequestBody Risk r){
-        Api.service(token);
-        Api.require(r.request!=null&&r.kind!=null&&Set.of("PII","INJECTION","OUTPUT","OUTBOUND","MODEL","LIMIT","DUPLICATE").contains(r.kind)
+        AccessChecks.service(token);
+        AccessChecks.require(r.request!=null&&r.kind!=null&&Set.of("PII","INJECTION","OUTPUT","OUTBOUND","MODEL","LIMIT","DUPLICATE").contains(r.kind)
             &&r.action!=null&&Set.of("MASK","BLOCK","OBSERVE").contains(r.action),BAD_REQUEST);
         db.event(r.project,r.request.toString(),r.kind,r.action);
     }

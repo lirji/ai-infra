@@ -152,12 +152,12 @@ func requestReceipt(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	s := current.Load()
 	if s == nil || s.Until <= time.Now().Unix() {
-		fail(w, 503, "policy_unavailable")
+		fail(w, 503, errPolicyUnavailable)
 		return
 	}
 	k, _, ok := resolve(s, r.Header.Get("Authorization"))
 	if !ok {
-		fail(w, 401, "invalid_key")
+		fail(w, 401, errInvalidKey)
 		return
 	}
 	if hint := r.Header.Get("X-Expected-Project"); hint != "" && hint != strconv.Itoa(k.Project) {
@@ -176,7 +176,7 @@ func requestReceipt(w http.ResponseWriter, r *http.Request) {
 	} else if receiptID.MatchString(id) {
 		lookup["request"] = id
 	} else {
-		fail(w, 400, "invalid_request")
+		fail(w, 400, errInvalidRequest)
 		return
 	}
 	b, _ := json.Marshal(lookup)

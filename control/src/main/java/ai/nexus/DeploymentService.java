@@ -1,0 +1,70 @@
+package ai.nexus;
+
+import java.util.*;
+import java.security.Principal;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import static ai.nexus.AccessChecks.require;
+
+/** 受控模型登记、幂等发布和版本比较交换。 */
+@Service
+public class DeploymentService {
+    private final Store db;
+    private final AuditService audit;
+    private final AuthorizationService authorization;
+    DeploymentService(Store db,AuditService audit,AuthorizationService authorization){
+        this.db=db;
+        this.audit=audit;
+        this.authorization=authorization;
+    }
+
+    private static final Set<String> OPENAI_MODELS=Set.of("gpt-4.1-mini","gpt-4.1");
+
+    record Model(String provider,String model){}
+    /** 登记受控模型，不能通过管理端修改上游地址。 */
+    @Transactional
+    public Map<String,Object> register(Principal user,int p,Model body){
+        authorization.permit(user,p,"MODEL_CREATE",true);
+        require(!"1".equals(System.getenv("NEXUS_LIVE")) || "openai".equals(body.provider()),HttpStatus.FORBIDDEN);
+        boolean mock="mock".equals(body.provider());
+        boolean compatible=body.provider()!=null&&Set.of("deepseek","gemini","anthropic").contains(body.provider());
+        require(mock || p==1 || (p>2 && "openai".equals(body.provider())),HttpStatus.FORBIDDEN);
+        require(body.model()!=null && (mock?body.model().matches("mock-[a-z0-9-]{1,40}"):
+            "openai".equals(body.provider())?OPENAI_MODELS.contains(body.model()):
+            compatible?body.model().matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,95}")&&body.model().equals(System.getenv(body.provider().toUpperCase(Locale.ROOT)+"_MODEL")):
+            body.provider()!=null && body.model().equals(Map.of("bailian","qwen-plus","ollama","qwen3:8b","vllm","nexus-chat","sglang","nexus-chat").get(body.provider()))),HttpStatus.BAD_REQUEST);
+        String target=UUID.randomUUID().toString();
+        db.register(p,body.provider(),body.model(),target);
+        return Map.of("id",target,"version",audit.record(p,user,"REGISTER",target));
+    }
+
+    record Publish(UUID deployment,long expected,UUID idem,Integer percent){}
+    /** 比较并交换。若部署不属于本项目，整个事务回滚。 */
+    @Transactional
+    public Map<String,Object> publish(Principal user,int p,Publish body){
+        authorization.permit(user,p,"MODEL_PUBLISH",true);
+        require(body.idem()!=null&&body.deployment()!=null,HttpStatus.BAD_REQUEST);
+        int percent=body.percent()==null?100:body.percent();
+        require(percent>=1 && percent<=100,HttpStatus.BAD_REQUEST);
+        String idem=body.idem().toString(),target=body.deployment().toString();
+        var prior=db.previous(p,idem);
+        if(prior!=null){
+            require(((Number)prior.get("percent")).intValue()==percent && target.equals(prior.get("deployment"))&&((Number)prior.get("revision")).longValue()==body.expected()+1,HttpStatus.CONFLICT);
+            return prior;
+        }
+        // 未开启的外部渠道不能覆盖已有的可用路由。
+        var selected=db.models(p).stream().filter(v->target.equals(v.get("id").toString())).findFirst()
+            .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+        require(!"1".equals(System.getenv("NEXUS_LIVE")) || "openai".equals(selected.get("provider")),HttpStatus.FORBIDDEN);
+        require("mock".equals(selected.get("provider")) || selected.get("provider").equals(System.getenv("NEXUS_PROVIDER")),HttpStatus.FORBIDDEN);
+        // 历史记录可追溯，但当前账号不可用的模型不能再发布。
+        require(!"openai".equals(selected.get("provider")) || OPENAI_MODELS.contains(selected.get("model")),HttpStatus.FORBIDDEN);
+        require(db.cas(p,body.expected())==1,HttpStatus.CONFLICT);
+        if(percent<100)require(db.canaryReady(p,PolicyService.ENV),HttpStatus.CONFLICT);
+        require(db.publish(p,body.expected()+1,target,idem,percent,false)==1,HttpStatus.CONFLICT);
+        audit.record(p,user,percent==100?"PUBLISH":"CANARY",target);
+        return db.previous(p,idem);
+    }
+}
