@@ -672,6 +672,8 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"cancelled_total":                cancelled.Load(),
 		"failed_total":                   failed.Load(),
 		"unknown_total":                  unknown.Load(),
+		"policy_notifications_total":     wakes.Load(),
+		"policy_listener_errors_total":   listenFailures.Load(),
 		"release_errors_total":           releaseErrors.Load(),
 		"usage_started":                  inProgress.Load(),
 		"usage_isolated":                 isolated.Load(),
@@ -757,16 +759,7 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	go func() {
-		for {
-			refresh()
-			delay := 2 * time.Second
-			if s := current.Load(); s == nil || s.Until-time.Now().Unix() < 6 {
-				delay = 750 * time.Millisecond
-			}
-			time.Sleep(delay)
-		}
-	}()
+	go syncSnapshots(context.Background())
 	mux.HandleFunc("GET /ready", ready)
 	mux.HandleFunc("GET /internal/nodes", nodes)
 	mux.HandleFunc("GET /internal/vectors", vectorStatus)

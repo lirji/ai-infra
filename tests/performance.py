@@ -14,6 +14,26 @@ def verify(base,private):
     def admin(path,p=1,status=200):
         return check.manage(path,status=status,p=p,user="admin")
 
+    subprocess.run(["go","test","-count=1","-run","^TestPolicyListener$","."],cwd="gateway",
+        env=dict(os.environ,PGPASSWORD=password,NEXUS_TEST_LISTENER_PORT=str(port)),check=True)
+    # 控制面按节点确认，旧版共享回执不能覆盖已切换节点。用真实事务测试乱序和过期。
+    execute("""update policy set version=version+3;
+        insert into gateway_node select n,version,0,0,0,now() from policy cross join (values('A'),('B')) t(n)""")
+    version=int(execute("select version from policy"))
+    def ack(node,n,status=200):
+        check.call(base+f"/internal/v1/snapshots/acks?node={node}&version={n}",{},budget.HEADERS,status)
+    ack("A",version)
+    ack("B",version-1)
+    ack("A",version-1,409)
+    ack("B",version+1,409)
+    assert int(execute("select ack from cluster_policy_state"))==version-1
+    ack("B",version)
+    assert int(execute("select ack from cluster_policy_state"))==version
+    execute("update policy_receipt set seen=now()-interval '20 seconds' where node='B'")
+    assert int(execute("select ack from cluster_policy_state"))==0
+    ack("B",version)
+    assert int(execute("select ack from cluster_policy_state"))==version
+    print("PASS independent receipts, stale, out of order and recovered")
     # 大量同一账号事件中查找陌生环境与最近告警，验证真实规划器选择和读取行数。
     import json
     execute("""insert into console_event(workspace,login,actor,event,client_ip,device,browser,warning)

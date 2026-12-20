@@ -84,6 +84,14 @@ async def trial(name):
                 late, = await consumer.fetch(1, timeout=3)
                 await b.receive(db,late,prefix)
                 assert (await stats())[3] == 3
+                # 独立发布连接阻塞时，消费侧仍可确认之前已进入流的消息。
+                await client.publish(prefix+".2", b'{"project":2,"seq":9,"topic":"CHARGE"}')
+                async with await b.database(name) as producer:
+                    slow = asyncio.create_task(producer.execute("select pg_sleep(2)"))
+                    await asyncio.wait_for(b.consume_once(db, consumer, prefix),1.5)
+                    assert not slow.done() and (await consumer.consumer_info()).num_ack_pending==0
+                    await slow
+            print("PASS concurrent consumption during slow producer")
             print("PASS rollback, backfill, grants, retry, dedup, durable redelivery, tenant check")
         finally:
             async with await b.connect() as cleanup:

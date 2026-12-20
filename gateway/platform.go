@@ -76,7 +76,7 @@ func pulse(db *pgxpool.Pool) {
 				continue
 			}
 			_, e := db.Exec(ctx, `insert into gateway_node values($1,$2,$3,$4,$5,now())
- on conflict(node) do update set version=excluded.version,workers=excluded.workers,queued=excluded.queued,backlog=excluded.backlog,seen=now()`,
+ on conflict(node) do update set version=excluded.version,workers=excluded.workers,queued=excluded.queued,backlog=excluded.backlog,seen=now() where gateway_node.version<=excluded.version`,
 				nodeName(), s.Version, onlineWorkers(), batchQueued.Load(), backlog.Load())
 			if e != nil {
 				storeErrors.Add(1)

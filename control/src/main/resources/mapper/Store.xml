@@ -92,14 +92,13 @@
      sum((m).estimated_usd) estimated_usd,sum((m).cached_tokens) cached_tokens,sum((m).priced_input) priced_input
     from days
   </select>
-  <sql id="clusterState">
-    select p.version,case when n.online=2 then least(p.ack,n.applied) else 0 end ack,
-           case when n.online=2 then least(p.seen,n.oldest) end seen
-    from policy p cross join (
-      select count(*) as online,min(version) applied,min(seen) oldest from gateway_node
-      where node in ('A','B') and seen>now()-interval '7 seconds'
-    ) n
-  </sql>
+  <sql id="clusterState">select version,ack,seen from cluster_policy_state</sql>
+  <insert id="ackNode">
+    insert into policy_receipt(node,version,seen)
+    select #{node},#{version},statement_timestamp() from policy where version>=#{version}
+    on conflict(node) do update set version=excluded.version,seen=greatest(policy_receipt.seen,excluded.seen)
+    where policy_receipt.version &lt;= excluded.version
+  </insert>
   <select id="clusterPolicy" resultType="map"><include refid="clusterState"/></select>
   <select id="policy" resultType="map">select version,ack,seen from policy</select>
   <insert id="register">insert into deployment(id,project,provider,model) values(#{id}::uuid,#{p},#{provider},#{model})</insert>

@@ -17,6 +17,7 @@ import billing_alerts
 OWNER=Path(".local/budget/owner")
 VAULT=Path(".local/use-vault")
 HINTS={
+    "replicas":"核对主备策略、账本与日汇总差异，禁止直接覆盖和自动切换",
     "vault":"核对本机 Vault 与凭据会话。恢复需授权，不会自动解封",
     "ready":"检查两个网关的就绪状态、策略及内存凭据",
     "pulse":"核对登录配置、项目 2 心跳权限与策略同步。遇到限流请先等待",
@@ -130,6 +131,38 @@ def billing(owner,checks):
     return dict(status="ok",owner=owner)
 
 
+def fingerprint(container):
+    """固定回环容器内只读计算摘要，不导出明细、口令、提示词或身份记录。"""
+    sources={
+        "policy":"select version from policy",
+        "routing":"select project,revision,deployment,percent,baseline from route_revision",
+        "limits":"select * from fleet",
+        "rates":"select * from openai_text_rate",
+        "usage":"select id,project,revision,outcome,input_tokens,output_tokens,cached_tokens,estimated_usd from effective_usage",
+        "holds":"select id,project,held_usd,closed,used,budget from reservation",
+        "reviews":"select id,project,usd from charge_review",
+        "invoices":"select project,billed,model,kind,usd from invoice_line",
+    }
+    # 无序摘要保留行数与合计，避免拼接整个账本。仅用于变更诊断。
+    fields=[f"'{name}',(select array[count(*),coalesce(sum(hashtextextended(row_to_json(t)::text,0)),0)] from ({sql}) t)"
+            for name,sql in sources.items()]
+    sql="begin read only;set local statement_timeout='4s';set local time zone 'UTC';select json_build_object("+",".join(fields)+",'drift',(select count(*) from usage_drift));rollback;"
+    result=subprocess.run(["docker","--context","desktop-linux","exec","-i",container,
+        "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","nexus","-d","nexus"],input=sql.encode(),
+        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=6,check=True)
+    data=json.loads(result.stdout)
+    if set(data)!=set(sources)|{"drift"}:raise ValueError("核对结果不完整")
+    return data
+
+
+def replicas():
+    left,right=map(fingerprint,("nexusai-db-1","nexus-openai-db-1"))
+    changed=sorted(k for k in left if left[k]!=right[k])
+    if (left["drift"] or right["drift"]) and "drift" not in changed:
+        changed.append("drift")
+    return dict(status="different" if changed else "ok",differences=changed)
+
+
 def diagnose():
     tasks={}
     with ThreadPoolExecutor(max_workers=5) as pool:
@@ -139,6 +172,7 @@ def diagnose():
             tasks[name+".ready"]=pool.submit(safe,lambda n:probe("ready",{},native=n),native)
             for fn in (targets,gateways,grafana,traces):
                 tasks[name+"."+fn.__name__]=pool.submit(safe,fn,native)
+        tasks["replicas"]=pool.submit(safe,replicas)
         if VAULT.exists():
             tasks["docker.vault"]=pool.submit(safe,vault)
         checks={"native.pulse":safe(check_pulse,True)}

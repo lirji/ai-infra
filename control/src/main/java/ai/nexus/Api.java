@@ -201,9 +201,11 @@ public class Api {
     }
     /** 单网关版本回执。 */
     @PostMapping("/internal/v1/snapshots/acks")
-    public void ack(@RequestHeader("X-Service") String token,@RequestParam long version){
+    public void ack(@RequestHeader("X-Service") String token,@RequestParam long version,
+                    @RequestParam(required=false) String node){
         service(token);
-        require(db.ack(version)==1,HttpStatus.CONFLICT);
+        require(version>0 && (node==null||Set.of("A","B").contains(node)),HttpStatus.BAD_REQUEST);
+        require((node==null?db.ack(version):db.ackNode(node,version))==1,HttpStatus.CONFLICT);
     }
     /** 联合外键校验凭证及发布版本归属，重复事件须内容一致。 */
     @PostMapping("/internal/v1/usage")

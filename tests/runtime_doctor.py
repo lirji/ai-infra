@@ -131,6 +131,12 @@ class DiagnosticTest(unittest.TestCase):
         checks["docker.pulse"]["status"]="unsynced"
         self.assertEqual(doctor.billing("native",checks)["status"],"unverified")
 
+    def test_replica_difference(self):
+        with patch.object(doctor,"fingerprint",side_effect=[dict(usage=[1,4],drift=0),dict(usage=[1,6],drift=0)]):
+            self.assertEqual(doctor.replicas(),dict(status="different",differences=["usage"]))
+        with patch.object(doctor,"fingerprint",return_value=dict(usage=[1,6],drift=1)):
+            self.assertEqual(doctor.replicas()["differences"],["drift"])
+
     def test_samples(self):
         values=dict(up=1,nexus_policy=123,nexus_workers_online=2,nexus_budget_owner=0)
         rows=[dict(metric={"node":node,"__name__":key},values=[[5,"0"],[10,str(v)]])

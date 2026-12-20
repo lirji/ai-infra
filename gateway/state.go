@@ -218,7 +218,13 @@ func refresh() {
 	if rollingSpare() {
 		return
 	}
-	internal(fmt.Sprintf("snapshots/acks?version=%d", s.Version), []byte{}, nil)
+	ack := fmt.Sprintf("snapshots/acks?version=%d", s.Version)
+	if platform != nil && openAIWorkspace() {
+		ack += "&node=" + nodeName()
+	}
+	if internal(ack, []byte{}, nil) != 200 {
+		snapshotErrors.Add(1)
+	}
 }
 
 type Event struct {

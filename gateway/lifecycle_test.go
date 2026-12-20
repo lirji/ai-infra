@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -115,5 +116,27 @@ func TestWhereBoundary(t *testing.T) {
 		if got := classify(Chat{Messages: []Message{{Content: q}}}); got != want {
 			t.Error(got)
 		}
+	}
+}
+
+func TestMissedWake(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	wake := make(chan struct{}, 1)
+	var loads atomic.Int64
+	go func() {
+		defer close(done)
+		refreshLoop(ctx, wake, func() {
+			if loads.Add(1) == 3 {
+				cancel()
+			}
+		}, 80*time.Millisecond)
+	}()
+	wake <- struct{}{}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("丢通知未回源")
 	}
 }

@@ -16,7 +16,7 @@ REPLICAS = 3 if CLUSTER else 1
 SERVERS = [f"nats://127.0.0.1:{p}" for p in (range(19243,19246) if CLUSTER else [19242])]
 STATS = dict(cluster_enabled=int(CLUSTER), current_replicas=0, errors_total=0, published_total=0, received_total=0, rejected_total=0,
              pending=0, oldest_seconds=0, dead_letters=0)
-last_ok = 0
+last_ok = {"producer": 0, "consumer": 0, "metrics": 0}
 MAX_ATTEMPTS = 8
 
 
@@ -99,38 +99,56 @@ async def receive(db, msg, prefix):
     await msg.ack_sync(timeout=2)
 
 
-async def worker():
-    global last_ok
+async def consume_once(db, sub, prefix):
+    """服务端超时表示本轮无消息，消费连接继续复用。"""
+    try:
+        messages = await sub.fetch(32, timeout=1)
+    except nats.errors.TimeoutError:
+        return
+    for msg in messages:
+        await receive(db, msg, prefix)
+
+
+async def metrics(db, js):
+    row = await db.execute("""select count(*),coalesce(extract(epoch from
+        now()-min(queued)),0),count(*) filter(where attempts>=%s and retry_after<=now())
+        from nexus_bus.delivery where consumed is null""", (MAX_ATTEMPTS,))
+    STATS["pending"], STATS["oldest_seconds"], STATS["dead_letters"] = await row.fetchone()
+    group = (await js.stream_info("NEXUS_OPS")).cluster
+    STATS["current_replicas"] = (int(bool(group.leader)) + sum(
+        peer.current and not peer.offline for peer in group.replicas or []
+    )) if group else 1
+
+
+async def worker(role, ready):
+    """各角色独立连接与退避。只有消费者创建和校验流，发布者等待首次就绪。"""
     delay = 1
+    if role != "consumer":
+        await ready.wait()
     while True:
         try:
             async with await database() as db, await connect() as nc:
                 js = nc.jetstream(timeout=3)
-                sub = await subscribe(js, "NEXUS_OPS", "nexus.ops")
+                if role == "consumer":
+                    sub = await subscribe(js, "NEXUS_OPS", "nexus.ops")
+                    ready.set()
                 while nc.is_connected:
-                    await publish(db, js, "NEXUS_OPS", "nexus.ops")
-                    try:
-                        messages = await sub.fetch(32, timeout=1)
-                    except nats.errors.TimeoutError:
-                        messages = []
-                    for msg in messages:
-                        await receive(db, msg, "nexus.ops")
-                    row = await db.execute("""select count(*),coalesce(extract(epoch from
-                        now()-min(queued)),0),count(*) filter(where attempts>=%s and retry_after<=now())
-                        from nexus_bus.delivery where consumed is null""", (MAX_ATTEMPTS,))
-                    STATS["pending"], STATS["oldest_seconds"], STATS["dead_letters"] = await row.fetchone()
-                    # 只统计已追平且在线的副本，配置数量不能证明多数派仍然可用。
-                    group = (await js.stream_info("NEXUS_OPS")).cluster
-                    STATS["current_replicas"] = (int(bool(group.leader)) + sum(
-                        peer.current and not peer.offline for peer in group.replicas or []
-                    )) if group else 1
+                    if role == "producer":
+                        await publish(db, js, "NEXUS_OPS", "nexus.ops")
+                    elif role == "consumer":
+                        await consume_once(db, sub, "nexus.ops")
+                    else:
+                        await metrics(db, js)
                     await nc.flush(timeout=2)
-                    last_ok = time.monotonic()
+                    last_ok[role] = time.monotonic()
                     delay = 1
+                    if role != "consumer":
+                        await asyncio.sleep(1)
         except Exception as error:
             await report(error)
-        last_ok = 0
-        STATS["current_replicas"] = 0
+        last_ok[role] = 0
+        if role == "metrics":
+            STATS["current_replicas"] = 0
         await asyncio.sleep(delay)
         delay = min(delay*2, 10)
 
@@ -139,7 +157,7 @@ async def health(reader, writer):
     """只在共享网络命名空间内暴露状态，连接失效时仍可查询错误计数。"""
     try:
         request = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 2)
-        ok = int(last_ok > 0 and time.monotonic()-last_ok < 15)
+        ok = int(all(t > 0 and time.monotonic()-t < 15 for t in last_ok.values()))
         code, body = "404 Not Found", ""
         if request.startswith(b"GET /ready "):
             code = "200 OK" if ok else "503 Unavailable"
@@ -154,7 +172,10 @@ async def health(reader, writer):
 
 async def main():
     async with await asyncio.start_server(health, "127.0.0.1", 19283):
-        await worker()
+        ready = asyncio.Event()
+        async with asyncio.TaskGroup() as workers:
+            for role in last_ok:
+                workers.create_task(worker(role, ready))
 
 
 if __name__ == "__main__":
