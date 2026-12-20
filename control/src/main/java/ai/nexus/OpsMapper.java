@@ -22,12 +22,8 @@ public interface OpsMapper {
     List<Map<String,Object>> dead(int p);
     List<Map<String,Object>> incidents(int p);
     List<Map<String,Object>> history(int p);
-    List<Map<String,Object>> costs(int p);
+    String billing(int p);
     List<Map<String,Object>> owners(int p);
-    List<Map<String,Object>> daily(int p);
-    List<Map<String,Object>> unknown(int p);
-    List<Map<String,Object>> invoices(int p);
-    List<Map<String,Object>> periods(int p);
     List<Map<String,Object>> lines(int p,java.time.LocalDate start,java.time.LocalDate end,String filter,int offset);
     List<Map<String,Object>> patterns(int p);
     List<Map<String,Object>> routes(int p);
@@ -40,7 +36,6 @@ public interface OpsMapper {
     List<Map<String,Object>> review(int p);
     List<Map<String,Object>> accepted(int p);
     List<Map<String,Object>> anomalies(int p);
-    Map<String,Object> forecast(int p);
     int grade(int p,String id,String actor,int score,String note);
     int approve(int p,String id,String actor,String digest,java.math.BigDecimal usd,String note);
     String report(int p);

@@ -54,26 +54,43 @@
     from route_revision r join deployment d on r.deployment=d.id
     left join route_revision old on old.project=r.project and old.revision=r.baseline
     left join deployment b on b.id=old.deployment
-    where r.project=#{p} order by r.revision desc limit 50
+    where r.project=#{p} order by r.revision desc limit #{limit}
   </select>
   <select id="usage" resultType="map">
-    select u.*,<if test="trace!=null">count(*) over() matches,</if>t.trace_id,t.queue_ms,t.admission_ms,t.header_ms,t.upstream_status,t.replica,t.strategy
-    from effective_usage u join usage_record t on t.id=u.id where u.project=#{p}
+    <!-- 分两段索引定位，避免同一微秒大量并列时扫描整段前缀。 -->
+    <if test="micros!=null">
+      with cursor_page as materialized (
+        (select id,created from usage_record where project=#{p}
+         and created=to_timestamp(#{micros}::numeric/1000000) and id>#{after}::uuid order by id limit #{limit})
+        union all
+        (select id,created from usage_record where project=#{p}
+         and created &lt; to_timestamp(#{micros}::numeric/1000000) order by created desc,id limit #{limit})
+        order by created desc,id limit #{limit}
+      )
+    </if>
+    select u.*,extract(epoch from u.created)*1000000 as cursor_us,<if test="trace!=null">count(*) over() matches,</if>t.trace_id,t.queue_ms,t.admission_ms,t.header_ms,t.upstream_status,t.replica,t.strategy
+    from effective_usage u join usage_record t on t.id=u.id
+    <if test="micros!=null">join cursor_page cp on cp.id=u.id</if>
+    where u.project=#{p}
     <if test="trace!=null"><choose>
       <when test="trace.length()==32">and t.trace_id=#{trace}</when>
       <otherwise>and t.id=#{trace}::uuid</otherwise>
     </choose></if>
-    order by u.created desc,u.id limit 20 offset #{offset}
+    order by u.created desc,u.id limit #{limit} offset #{offset}
+  </select>
+  <select id="refreshDays" resultType="long" affectData="true" flushCache="true">
+    select refresh_usage_days()
   </select>
   <select id="totals" resultType="map">
-    select count(*) requests,count(*) filter(where outcome='SUCCEEDED') success,
-    count(*) filter(where input_tokens is null) unknown,coalesce(sum(input_tokens+output_tokens),0) tokens,
-    round(avg(first_ms)) ttft,
-    count(*) filter(where provider='openai') openai_requests,
-    count(estimated_usd) priced_requests, sum(estimated_usd) estimated_usd,
-    sum(cached_tokens) filter(where estimated_usd is not null) cached_tokens,
-    sum(input_tokens) filter(where estimated_usd is not null) priced_input
-    from effective_usage where project=#{p}
+    with days as materialized (
+      select coalesce(measures,measure_usage(project,billed)) as m from usage_day where project=#{p}
+    )
+    select coalesce(sum((m).requests),0) requests,coalesce(sum((m).success),0) success,
+     coalesce(sum((m).unknown),0) unknown,coalesce(sum((m).tokens),0) tokens,
+     round(sum((m).first_total)/nullif(sum((m).first_count),0)) ttft,
+     coalesce(sum((m).openai_requests),0) openai_requests,coalesce(sum((m).priced_requests),0) priced_requests,
+     sum((m).estimated_usd) estimated_usd,sum((m).cached_tokens) cached_tokens,sum((m).priced_input) priced_input
+    from days
   </select>
   <sql id="clusterState">
     select p.version,case when n.online=2 then least(p.ack,n.applied) else 0 end ack,

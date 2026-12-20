@@ -13,8 +13,9 @@ public interface Store extends BaseMapper<Store.Project> {
     String gatewaySnapshot(boolean rollouts,boolean compact,String authEpoch,String routeEpoch);
     List<Map<String,Object>> keys(int p);
     List<Map<String,Object>> models(int p);
-    List<Map<String,Object>> history(int p);
-    List<Map<String,Object>> usage(int p,int offset,String trace);
+    List<Map<String,Object>> history(int p,int limit);
+    long refreshDays();
+    List<Map<String,Object>> usage(int p,int offset,String trace,Long micros,String after,int limit);
     Map<String,Object> totals(int p);
     Map<String,Object> policy();
     Map<String,Object> clusterPolicy();

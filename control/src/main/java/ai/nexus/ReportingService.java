@@ -1,0 +1,71 @@
+package ai.nexus;
+
+import java.util.*;
+import java.security.Principal;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.scheduling.annotation.Scheduled;
+import static ai.nexus.Api.require;
+
+/** 按页面组装同一快照内的工作区数据。旧客户端继续使用全量响应。 */
+@Service
+public class ReportingService {
+    enum View { ALL,HOME,MODELS,KEYS,USAGE,SHELL }
+    private final Store db;
+    private final TenantMapper tenants;
+    private final OpsMapper ops;
+    private static final com.fasterxml.jackson.databind.ObjectReader BILLING=
+        new com.fasterxml.jackson.databind.ObjectMapper().readerFor(
+          new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {})
+          .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+
+    ReportingService(Store db,TenantMapper tenants,OpsMapper ops){
+        this.db=db;
+        this.tenants=tenants;
+        this.ops=ops;
+    }
+
+    /** 从同一个聚合结果提取全部账务区块，金额按十进制传递。 */
+    Map<String,Object> billing(int p){
+        try{
+            Map<String,Object> result=BILLING.readValue(ops.billing(p));
+            result.put("accepted",ops.accepted(p));
+            result.put("anomalies",ops.anomalies(p));
+            return result;
+        }catch(java.io.IOException invalid){
+            throw new IllegalStateException("账务汇总无法解析",invalid);
+        }
+    }
+
+    /** 每轮只刷新有变化的日期，失败时查询仍可读取明细。 */
+    @Scheduled(fixedDelay=5000)
+    public void refresh(){db.refreshDays();}
+
+    Map<String,Object> workspace(Principal user,int p,int page,String trace,View view,Long micros,UUID after){
+        var scope=tenants.role(user.getName(),p);
+        var actions=scope==null?Set.<String>of():TenantApi.permissions(scope);
+        require(actions.contains("WORKSPACE"),HttpStatus.FORBIDDEN);
+        require(trace==null || trace.matches("[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"),HttpStatus.BAD_REQUEST);
+        require(page>=0 && page<=1000000,HttpStatus.BAD_REQUEST);
+        boolean full=view==View.ALL;
+        boolean usage=full||view==View.USAGE||view==View.HOME;
+        boolean models=full||view==View.MODELS;
+        require((micros==null)==(after==null) && (micros==null ||
+              (trace==null && usage && micros>=0 && micros<=9007199254740991L)),HttpStatus.BAD_REQUEST);
+        var history=db.history(p,models?50:1);
+        var live=history.getFirst();
+        if((models||view==View.HOME)&&live.get("baseline")!=null){
+            var window=db.window(p,((Number)live.get("revision")).longValue(),SuiteApi.ENV);
+            live.put("window",Map.of("samples",window.get("samples"),"failures",window.get("failures")));
+            live.put("recovery",Map.of("required",window.get("required"),"threshold",window.get("threshold")));
+        }
+        boolean real="1".equals(System.getenv("NEXUS_LIVE"));
+        return Map.of("live",real,"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),
+          "projects",full?tenants.scopes(user.getName()):List.of(),
+          "models",models?db.models(p):List.of(),
+          "keys",(full||view==View.KEYS)&&actions.stream().anyMatch(x->x.startsWith("KEY"))?db.keys(p):List.of(),
+          "history",history,"policy",real?db.clusterPolicy():db.policy(),
+          "usage",usage?db.usage(p,micros==null?page*20:0,trace,micros,Objects.toString(after,null),view==View.HOME?5:20):List.of(),
+          "totals",usage?db.totals(p):Map.of(),"billingActive",Api.billingActive());
+    }
+}

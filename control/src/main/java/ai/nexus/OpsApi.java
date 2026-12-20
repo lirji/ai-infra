@@ -10,13 +10,15 @@ import static org.springframework.http.HttpStatus.*;
 @RestController
 @RequestMapping("/admin/v1/projects/{p}/ops")
 public class OpsApi {
+    private final ReportingService reports;
     private final Api api;
     private final OpsMapper data;
     private final Store store;
     private final PlatformMapper platform;
     private final InsightsApi insights;
-    public OpsApi(Api api,OpsMapper data,Store store,PlatformMapper platform,InsightsApi insights) {
-        this.api=api;this.data=data;this.store=store;this.platform=platform;this.insights=insights;
+    public OpsApi(ReportingService reports,Api api,OpsMapper data,Store store,PlatformMapper platform,InsightsApi insights) {
+        this.api=api;
+        this.reports=reports;this.data=data;this.store=store;this.platform=platform;this.insights=insights;
     }
     private void admin(Principal user,int p){
         api.access(user,p);
@@ -37,7 +39,7 @@ public class OpsApi {
         if("quality".equals(area))return Map.of("experiments",data.experiments(p),"review",Enterprise.isPlatform(user.getName())?data.review(p):List.of(),"result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
         if (!"billing".equals(area))admin(user,p);
         return switch(area){
-          case "billing" -> Map.of("anomalies",data.anomalies(p),"forecast",data.forecast(p),"accepted",data.accepted(p),"costs",data.costs(p),"daily",data.daily(p),"pending",data.unknown(p),"invoices",data.invoices(p),"periods",data.periods(p));
+          case "billing" -> reports.billing(p);
           case "access" -> Map.of("owners",data.owners(p),"history",data.history(p));
           case "incidents" -> Map.of("diagnostics",data.diagnostics(p),"incidents",data.incidents(p),"dead",data.dead(p));
           default -> throw new org.springframework.web.server.ResponseStatusException(NOT_FOUND);

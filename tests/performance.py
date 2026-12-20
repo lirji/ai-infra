@@ -69,6 +69,33 @@ def verify(base,private):
         select r.id,1,k.id,1,'FAILED',r.started from reservation r join api_key k on k.project=r.project where r.held_usd is not null;
         insert into charge_review(project,id,usd,digest,actor,note)
         select project,id,0.007,repeat('a',64),'admin','test' from reservation where held_usd is not null""")
+    # 时间戳完全相同，跨页必须按 ID 有序且无遗漏。真实 Mapper 与明细基准逐项比对。
+    import urllib.parse
+    execute("""insert into usage_record(id,project,key_id,revision,outcome,created,first_ms)
+       select gen_random_uuid(),1,k.id,1,'FAILED','2025-01-07 12:13:14.123456Z',n
+       from api_key k cross join generate_series(1,3200)n where k.project=1;
+       analyze usage_record; select refresh_usage_days()""")
+    assert execute("select count(*) from usage_drift")=="0"
+    first=admin("?view=USAGE&page=149")
+    assert not first["models"] and not first["keys"] and first["totals"]["requests"]==3201
+    previous=first["usage"][-1]
+    params=urllib.parse.urlencode(dict(view="USAGE",micros=int(previous["cursor_us"]),after=previous["id"]))
+    # 验证并列时间戳可直接定位后继编号，不能用顺序扫描代替。
+    query="""select id from usage_record where project=1 and created='2025-01-07 12:13:14.123456Z'
+      and id>'%s'::uuid order by id limit 20"""%previous["id"]
+    plan=json.loads(execute("explain (analyze,format json) "+query))[0]["Plan"]["Plans"][0]
+    assert plan["Index Name"]=="usage_seek" and plan.get("Rows Removed by Filter",0)==0,plan
+    seek=admin("?"+params)
+    assert seek["usage"]==admin("?page=150")["usage"] and len(seek["usage"])==20
+    assert not admin("?view=KEYS")["usage"] and len(admin("?view=HOME")["usage"])==5
+    admin("?view=USAGE&micros=12",status=400)
+    # 审核旧单、删除和重新汇总必须立刻可见。
+    assert seek["totals"]["estimated_usd"]==0.007
+    execute("update charge_review set usd=0.008")
+    assert admin("?view=HOME")["totals"]["estimated_usd"]==0.008
+    execute("update charge_review set usd=0.007;delete from usage_record where first_ms is not null;select refresh_usage_days()")
+    assert execute("select count(*) from usage_drift")=="0" and admin("")["totals"]["requests"]==1
+    print("PASS project views, 3200 timestamp ties, cursor page 151, review, deletion and rollup")
     for _ in range(2):
         assert "2|2|0|0" in archive("2025-01")
     assert "1|1|0|0" in archive("2025-02")

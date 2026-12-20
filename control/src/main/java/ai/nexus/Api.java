@@ -15,13 +15,15 @@ import org.springframework.dao.DataIntegrityViolationException;
 @RestController
 public class Api {
     private final Store db;
+    private final ReportingService reports;
     private final MonitorShadow shadow;
     private final FleetMapper fleet;
     private final TenantMapper tenants;
     private final PulseReader heartbeat;
     private final Timer pulseQuery,pulseOwner,snapshotQuery;
     /** 按固定阶段记录最近峰值，不使用项目、账号等高基数标签。 */
-    public Api(Store db,FleetMapper fleet,TenantMapper tenants,MeterRegistry meters,PulseReader heartbeat,MonitorShadow shadow) {
+    public Api(Store db,FleetMapper fleet,TenantMapper tenants,MeterRegistry meters,PulseReader heartbeat,MonitorShadow shadow,ReportingService reports) {
+        this.reports=reports;
         this.shadow=shadow;
         this.heartbeat=heartbeat;
         this.db=db; this.fleet=fleet;this.tenants=tenants;
@@ -90,22 +92,10 @@ public class Api {
     /** 工作区数据在同一快照内读取，不下发验证摘要。 */
     @GetMapping("/admin/v1/projects/{p}")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public Map<String,Object> workspace(Principal user,@PathVariable int p,@RequestParam(defaultValue="0") int page,@RequestParam(required=false) String trace){
-        var scope=tenants.role(user.getName(),p);
-        var actions=scope==null?Set.<String>of():TenantApi.permissions(scope);
-        require(actions.contains("WORKSPACE"),HttpStatus.FORBIDDEN);
-        require(trace==null || trace.matches("[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"),HttpStatus.BAD_REQUEST);
-        require(page>=0 && page<=1000000,HttpStatus.BAD_REQUEST);
-        var history=db.history(p);
-        var live=history.getFirst();
-        if(live.get("baseline")!=null){
-            var window=db.window(p,((Number)live.get("revision")).longValue(),SuiteApi.ENV);
-            live.put("window",Map.of("samples",window.get("samples"),"failures",window.get("failures")));
-            live.put("recovery",Map.of("required",window.get("required"),"threshold",window.get("threshold")));
-        }
-        return Map.of("live","1".equals(System.getenv("NEXUS_LIVE")),"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),"projects",tenants.scopes(user.getName()),
-          "models",db.models(p),"keys",actions.stream().anyMatch(x->x.startsWith("KEY"))?db.keys(p):List.of(),"history",history,"policy",visiblePolicy(),
-          "usage",db.usage(p,page*20,trace),"totals",db.totals(p),"billingActive",billingActive());
+    public Map<String,Object> workspace(Principal user,@PathVariable int p,@RequestParam(defaultValue="0") int page,@RequestParam(required=false) String trace,
+            @RequestParam(defaultValue="ALL") ReportingService.View view,
+            @RequestParam(required=false) Long micros,@RequestParam(required=false) UUID after){
+        return reports.workspace(user,p,page,trace,view,micros,after);
     }
 
     record Issue(String label,int hours){}
