@@ -40,6 +40,68 @@ func TestTransitionContract(t *testing.T) {
 	}
 }
 
+// 出站阶段损坏时不能猜测成取消或成功。停止恢复并保留文件，由账本核对后再处理。
+func TestBrokenDispatchIsNeverReclassified(t *testing.T) {
+	resetDelivery(t)
+	path := filepath.Join(dir, "out.started")
+	for _, body := range []string{`{"id":"other","project":1}`, `{"id":"out","project":0}`, `{"id":`} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := recoverEvents(); err != errInvalidReceipt {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != body {
+			t.Fatal("应保留未知结果")
+		}
+	}
+}
+
+func TestMismatchedReceiptIsolation(t *testing.T) {
+	resetDelivery(t)
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got Event
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil || got.ID != "ok" || got.Project != 1 || r.URL.Path != "/usage" {
+			t.Error("坏文件进入控制面", r.URL.Path, got.ID)
+		}
+		calls.Add(1)
+	}))
+	defer srv.Close()
+	control = srv.URL + "/"
+	bad := map[string]string{
+		"other.ready":      `{"id":"ok","project":1}`,
+		"wrong.cancel":     `{"id":"ok","project":1}`,
+		"zero.ready":       `{"id":"zero","project":0}`,
+		"empty.ready":      `{}`,
+		"unfinished.ready": `{"id":"unfinished",`,
+		"oversized.ready":  `{"id":"oversized","project":1}` + fmt.Sprintf("%70000s", ""),
+	}
+	for file, body := range bad {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := finish(Event{ID: "ok", Project: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverEvents(); err != nil {
+		t.Fatal(err)
+	}
+	replay()
+	replay()
+	if calls.Load() != 1 || backlog.Load() != 0 || isolated.Load() != int64(len(bad)) {
+		t.Fatal(calls.Load(), backlog.Load(), isolated.Load())
+	}
+	for file, body := range bad {
+		data, err := os.ReadFile(filepath.Join(dir, file+".invalid"))
+		if err != nil || string(data) != body {
+			t.Fatal("原始文件未保留", file, err)
+		}
+	}
+}
+
 func TestBoundedRetry(t *testing.T) {
 	q := newDeliveryQueue()
 	defer retryDepth.Store(0)

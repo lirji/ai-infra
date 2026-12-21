@@ -42,7 +42,7 @@ func TestExpiry(t *testing.T) {
 }
 func TestRecovery(t *testing.T) {
 	fixture(t, "mock", "mock-chat")
-	e := Event{ID: "one", Outcome: "UNKNOWN"}
+	e := Event{ID: "one", Project: 1, Outcome: "UNKNOWN"}
 	if save(e, ".started") != nil {
 		t.Fatal("write")
 	}

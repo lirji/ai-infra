@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,8 +91,11 @@ func TestTimeoutReplay(t *testing.T) {
 		defer active.Add(-1)
 		for p := peak.Load(); p < n && !peak.CompareAndSwap(p, n); p = peak.Load() {
 		}
-		b, _ := io.ReadAll(r.Body)
-		if string(b) == "first" {
+		var e Event
+		if err := json.NewDecoder(r.Body).Decode(&e); err != nil {
+			t.Error(err)
+		}
+		if e.ID == "a" {
 			time.Sleep(250 * time.Millisecond)
 			return
 		}
@@ -101,9 +104,10 @@ func TestTimeoutReplay(t *testing.T) {
 	defer srv.Close()
 	control = srv.URL + "/"
 	client.Timeout = 120 * time.Millisecond
-	os.WriteFile(dir+"/a.ready", []byte("first"), 0600)
-	for i := 0; i < 10; i++ {
-		os.WriteFile(dir+"/"+string(rune('b'+i))+".ready", []byte("next"), 0600)
+	for i := 0; i < 11; i++ {
+		if err := save(Event{ID: string(rune('a' + i)), Project: 1}, ".ready"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	replay()
 	replay()

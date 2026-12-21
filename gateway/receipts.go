@@ -3,7 +3,6 @@ package main
 import (
 	"container/heap"
 	"context"
-	"encoding/json"
 	"errors"
 	"hash/maphash"
 	"io"
@@ -98,13 +97,8 @@ func recoverEvents() error {
 				changed = true
 				return queueEvent(id, ext, ".cancel")
 			case ".started":
-				b, e := os.ReadFile(filepath.Join(dir, name))
-				if e != nil {
-					return e
-				}
-				var event Event
-				if json.Unmarshal(b, &event) != nil || event.ID != id {
-					return errors.New("损坏的请求记录")
+				if _, _, err := readReceipt(filepath.Join(dir, name)); err != nil {
+					return err
 				}
 				// 已开始文件在出站前就有 UNKNOWN，若终态已原子覆盖则沿用终态。
 				changed = true

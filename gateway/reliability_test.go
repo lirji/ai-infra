@@ -1,7 +1,7 @@
 package main
 
 import (
-	"io"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,8 +26,11 @@ func TestIndependentDelivery(t *testing.T) {
 	var mu sync.Mutex
 	calls := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		id := string(b)
+		var event Event
+		if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
+			t.Error(err)
+		}
+		id := event.ID
 		mu.Lock()
 		defer mu.Unlock()
 		calls[id]++
@@ -40,7 +43,7 @@ func TestIndependentDelivery(t *testing.T) {
 	defer srv.Close()
 	control = srv.URL + "/"
 	for _, id := range []string{"a", "b", "c"} {
-		if err := os.WriteFile(dir+"/"+id+".ready", []byte(id), 0600); err != nil {
+		if err := save(Event{ID: id, Project: 1}, ".ready"); err != nil {
 			t.Fatal(err)
 		}
 	}

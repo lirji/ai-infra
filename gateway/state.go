@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -247,11 +246,19 @@ type Event struct {
 	First     *int64 `json:"first"`
 }
 
+// 回执只含固定计量字段和短标识，不存模型正文。异常大文件不能挤占四个投递协程的内存。
+const maxReceiptBytes = 64 << 10
+
+var errInvalidReceipt = errors.New("损坏的请求记录")
+
 // 每次替换先同步文件再同步目录，避免读到半条记录。
 func save(e Event, ext string) error {
 	b, err := json.Marshal(e)
 	if err != nil {
 		return err
+	}
+	if len(b) > maxReceiptBytes {
+		return errInvalidReceipt
 	}
 	dst := filepath.Join(dir, e.ID+ext)
 	f, err := os.OpenFile(dst+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
@@ -291,22 +298,44 @@ func finish(e Event) error {
 	return queueEvent(e.ID, ".started", ".ready")
 }
 
+// 启动恢复、费用与取消回执共同核对编号，不能以正文覆盖文件身份。保留原始字节供重投。
+func readReceipt(path string) (Event, []byte, error) {
+	var event Event
+	file, err := os.Open(path)
+	if err != nil {
+		return event, nil, err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxReceiptBytes+1))
+	if err != nil {
+		return event, nil, err
+	}
+	if len(raw) > maxReceiptBytes || json.Unmarshal(raw, &event) != nil || event.Project <= 0 ||
+		event.ID == "" || event.ID+filepath.Ext(path) != filepath.Base(path) {
+		return Event{}, nil, errInvalidReceipt
+	}
+	return event, raw, nil
+}
+
 // 控制面响应丢失时保留文件。扫描和即时唤醒可能指向同一文件，已完成时静默跳过。
 func deliver(path string) int {
-	b, err := os.ReadFile(path)
+	ext := filepath.Ext(path)
+	if ext != ".ready" && ext != ".cancel" {
+		return 400
+	}
+	e, b, err := readReceipt(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return deliveryMissing
+	}
+	if errors.Is(err, errInvalidReceipt) {
+		// 本地坏记录与明确拒绝走相同隔离流程，保留原件，绝不请求控制面。
+		return 400
 	}
 	if err != nil {
 		storeErrors.Add(1)
 		return 0
 	}
-	var e Event
-	err = json.Unmarshal(b, &e)
-	if strings.HasSuffix(path, ".cancel") {
-		if err != nil || e.Project <= 0 || e.ID+".cancel" != filepath.Base(path) {
-			return 400
-		}
+	if ext == ".cancel" {
 		payload, _ := json.Marshal(map[string]any{"id": e.ID, "project": e.Project})
 		status := internal("cancel-reservation", payload, nil, e.Parent)
 		if status != 200 {
