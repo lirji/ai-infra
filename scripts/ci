@@ -10,6 +10,8 @@ javac -cp control/target/classes -d control/target/test-classes tests/RecoveryWi
 java -ea -cp control/target/classes:control/target/test-classes ai.nexus.RecoveryWindowTest
 javac -cp control/target/classes -d control/target/test-classes tests/SessionVaultTest.java
 java -ea -cp control/target/classes:control/target/test-classes ai.nexus.SessionVaultTest
+javac -cp control/target/classes -d control/target/test-classes tests/ConcurrentRequestsTest.java
+java -ea -cp control/target/classes:control/target/test-classes ai.nexus.ConcurrentRequestsTest
 scripts/test-monitor-shadow
 (cd gateway && go vet ./... && go test -race ./...)
 # 使用独立临时实例验证快照、权限与并发配额。GitHub 执行器缺少 PostgreSQL 时明确失败。
@@ -27,6 +29,7 @@ if [[ -x "$pg_bin/initdb" && -x "$pg_bin/postgres" ]]; then
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/rollup.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/reports.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/ledger.py
+    PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/capacity.py
   elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     echo "缺少 psql，无法验证隔离与归档" >&2
     exit 1
@@ -53,5 +56,5 @@ python3 tests/runtime_doctor.py
 python3 tests/observation_report.py
 python3 tests/edge_unavailable.py
 scripts/web-build
-(cd nexus-console && node account-test.mjs)
+(cd nexus-console && node account-test.mjs && node tab-poll-test.mjs)
 docker run --rm --network none -v "$PWD/monitor:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules-test.yml

@@ -138,7 +138,7 @@ def verify(BASE):
     print("8 contenders, one grant; cached settlement, replay, unknown and isolation OK")
 
 
-def run(experiment=None,extra=None,private=None,*,control_jar="control/target/control-1.0-SNAPSHOT.jar",audit_log=None):
+def run(experiment=None,extra=None,private=None,*,control_jar="control/target/control-1.0-SNAPSHOT.jar",audit_log=None,heap_mib=192):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         PORT=sock.getsockname()[1]
@@ -162,7 +162,8 @@ def run(experiment=None,extra=None,private=None,*,control_jar="control/target/co
         jar=shutil.copyfile(control_jar,snapshot.name+"/control.jar")
         # 仅授权对照需要在运行中读取控制面输出，普通测试随临时包一起清理。
         with open(audit_log or os.path.join(snapshot.name,"control.log"),"x") as log:
-            service = subprocess.Popen(["java","-Xmx192m","-jar",jar,
+            assert heap_mib in (192,256)
+            service = subprocess.Popen(["java",f"-Xmx{heap_mib}m","-jar",jar,
                 f"--server.port={PORT}",f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:{port}/{db}"],
                 env=env, stdout=log, stderr=log)
         try:

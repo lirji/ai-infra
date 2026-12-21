@@ -107,6 +107,8 @@ def verify(base,private):
         plan=json.loads(execute("explain (analyze,format json) "+query))[0]["Plan"]["Plans"][0]
         assert plan["Index Name"]==index and plan["Actual Rows"]<=1 and not plan.get("Rows Removed by Filter"),plan
         print("PASS",index,plan["Actual Rows"],"rows")
+    from capacity import login
+    session=login(base)
     # 锁住单条查询使用的表，不接触用户工作区。主池为 4，普通名额 2，单项目 1。
     with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=env) as lock:
         lock.stdin.write("begin; lock table decision_log in access exclusive mode; select 1;\n")
@@ -117,13 +119,15 @@ def verify(base,private):
             try:
                 check.wait(lambda:execute("select count(*) from pg_stat_activity where wait_event_type='Lock' and query like '%decision_log%'")=="1")
                 admin("/governance/flow",status=429)
-                admin("/ops/billing",2,status=429)
+                with check.call(base+"/admin/v1/projects/2/ops/billing",headers=session,status=429,raw=True) as rejected:
+                    assert rejected.headers.get("Retry-After")=="1"
                 assert "policy" in admin("/pulse") and "settings" in admin("/fleet",2)
             finally:
                 lock.stdin.write("rollback;\n")
                 lock.stdin.close()
             assert first.result()==[]
     assert admin("/governance/flow")==[]
+    assert check.call(base+"/admin/v1/projects/2/ops/billing",headers=session)["invoices"]==[]
     metrics=check.call(base+"/actuator/prometheus",raw=True).read()
     assert b"nexus_admin_read_rejected_total" in metrics and b"nexus_mapper_slow_seconds_count" in metrics and b"GovernanceMapper.flow" in metrics
     print("PASS project overload, heartbeat, slow mapper, recovery")
