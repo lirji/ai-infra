@@ -57,5 +57,6 @@ python3 tests/availability.py
 python3 tests/runtime_doctor.py
 python3 tests/observation_report.py
 python3 tests/edge_unavailable.py
+python3 tests/site_release.py
 python3 tests/console_build.py
 docker run --rm --network none --log-driver=none -v "$PWD/monitor:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules-test.yml

@@ -3,8 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/../nexus-console"
 export GOMAXPROCS=2 UV_THREADPOOL_SIZE=2
+nice -n 10 npm test
 if (($#));then
-  nice -n 10 npm test
   exec nice -n 10 node_modules/.bin/vite build "$@"
 fi
-exec nice -n 10 npm run build
+# 不让 Vite 清空当前预览目录。控制面就绪后再从候选包发布。
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+nice -n 10 node_modules/.bin/vite build --outDir "$stage/site" --emptyOutDir --manifest
+python3 ../scripts/site_release.py stage native --site "$stage/site"

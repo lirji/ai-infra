@@ -19,11 +19,13 @@ case ${1:-status} in
  verify) . scripts/env.sh; python3 tests/state_runtime.py; python3 tests/runtime_ha.py; python3 tests/docker_runtime.py; python3 tests/ops_evidence.py; python3 tests/observe_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
  roll-control|roll-identity)
   # 仅适用于已切换到双控制面的空闲备用环境。先核对另一实例，再逐个更新。
-  [[ $(cat .local/budget/owner) == native ]]
+  exec 9>>.local/budget/switch.lock
+  python3 -c 'import fcntl;fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)'
+  [[ $(docker context show) == desktop-linux && $(cat .local/budget/owner) == native ]]
   nodes=(control-peer control)
   if [[ $1 == roll-identity ]];then
-    [[ -f .local/nexus-sso/enabled && -s .local/nexus-sso/control.jar && -s .local/nexus-sso/site/index.html ]]
-    nodes=(web control-peer control)
+    [[ -f .local/nexus-sso/enabled ]]
+    nodes=(control-peer control web)
   fi
   for node in "${nodes[@]}"; do
     [[ $(compose exec -T db psql -U nexus -XAtq -c "select (select count(*) from api_key where not revoked and expires>now())+(select count(*) from quality_job where state in ('queued','running'))+(select count(*) from batch_cipher where waiting>0 or worker is not null)") == 0 ]]
@@ -31,17 +33,27 @@ case ${1:-status} in
       compose exec -T pod wget -q -T 3 -O /dev/null "http://127.0.0.1:$port/actuator/health"
     done
     if [[ $1 == roll-identity ]];then
+      if [[ $node == control-peer ]];then
+        candidate=$(python3 scripts/site_release.py install docker)
+        python3 scripts/site_release.py prepare docker
+      fi
       # 身份包使用只读文件挂载，原子换包后必须重新挂载。单独验证两个控制面和签发方。
-      compose up -d --force-recreate --no-deps --wait --wait-timeout 120 "$node"
+      compose up -d --force-recreate --no-deps --pull never --wait --wait-timeout 120 "$node"
       if [[ $node == web ]]; then
         compose exec -T control curl -fsS --max-time 5 http://127.0.0.1:18190/.well-known/openid-configuration -o /dev/null
+        # 发布入口前再次核对两个已启动 JVM 的挂载，不能仅凭共享代理的健康检查放行。
+        for backend in control-peer control;do
+          [[ $(compose exec -T "$backend" sha256sum /app/control.jar | cut -d' ' -f1) == "$(shasum -a 256 .local/nexus-sso/control.jar | cut -d' ' -f1)" ]]
+        done
+        python3 scripts/site_release.py publish docker --expected "$candidate" --verify
+        continue
       else
         compose exec -T "$node" sh -ec 'curl -fsS --max-time 5 "http://127.0.0.1:$SERVER_PORT/admin/v1/sso"' |
           python3 -c 'import json,sys;sys.exit(json.load(sys.stdin).get("primary")!="casdoor")'
       fi
-      continue
+    else
+      compose up -d --no-deps --pull never --wait --wait-timeout 120 "$node"
     fi
-    compose up -d --no-deps --wait --wait-timeout 120 "$node"
     # 直接校验刚更新的实例，避免共享入口一直选中另一台。凭据只在容器内经标准输入传递。
     # 预热查询、序列化和预算目录读取，连续三轮策略同步且入口双机就绪后再更新下一台。
     good=0
@@ -116,4 +128,5 @@ if [[ $1 == seed ]];then
 fi
 [[ $(sql db nexus "select d.provider from project p join route_revision r on r.project=p.id and r.revision=p.revision join deployment d on d.id=r.deployment where p.id=1") == openai ]] || exit 1
 python3 deploy/docker/key_session.py start "$(compose ps -q pod)"
+if [[ -e .local/nexus-sso/enabled ]];then python3 scripts/site_release.py prepare docker;fi
 compose up -d --wait --wait-timeout 240

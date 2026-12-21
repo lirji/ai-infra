@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 . scripts/env.sh
 [[ -e .local/openai-profile && $(cat .local/budget/owner) == native && ! -e .local/standby.active ]]
 export NEXUS_LIVE=1 NEXUS_PROVIDER=openai NEXUS_EMBEDDINGS=1
+python3 scripts/process.py check control edge gateway peer
 for name in edge gateway peer;do
   kill -0 "$(cat ".local/$name.pid")"
   cmp ".local/$name.pid" ".local/$name.rolling"
@@ -15,6 +16,8 @@ python3 - <<'PY'
 import socket
 with socket.socket() as sock:sock.bind(("127.0.0.1",19141))
 PY
+if [[ -e .local/nexus-sso/enabled ]];then python3 scripts/site_release.py install docker >/dev/null;fi
+candidate=$(python3 scripts/site_release.py install native)
 python3 scripts/process.py start standby-control
 ready(){
   local count=0
@@ -47,4 +50,5 @@ ready 19101 control
 rm .local/standby.active
 ready 19100 edge
 python3 scripts/process.py stop standby-control
+python3 scripts/site_release.py publish native --expected "$candidate" --verify
 echo '原生控制面切换并回切完成'

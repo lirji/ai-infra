@@ -86,8 +86,15 @@ case "${1:-help}" in
      touch .local/openai-profile
      python3 scripts/process.py stop mock mock2 mock3
    fi
+   switching=0
+   if [[ $action == restart || ! -f .local/control.pid ]];then
+     switching=1
+     if [[ -f .local/nexus-sso/enabled ]];then python3 scripts/site_release.py install docker >/dev/null;fi
+   fi
+   python3 scripts/site_release.py prepare native
    python3 scripts/process.py "$action"
    wait_for_stack
+   if ((switching));then python3 scripts/site_release.py publish native --verify;fi
    if [[ ${NEXUS_LIVE:-} = 1 ]]; then python3 scripts/live.py; fi
    ;;
  soak) wait_for_stack; NEXUS_PROVIDER=openai python3 scripts/process.py start soak;;
