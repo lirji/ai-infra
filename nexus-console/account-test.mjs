@@ -38,7 +38,7 @@ try{
   console.log("PASS primary redirect, explicit maintenance, callback isolation")
   await entry.close()
   const errors=[],views=[],sampleReads=[],lineReads=[]
-  let workspace=false,platform=false,platformReads=0,heartbeats=0,legacy=false
+  let legacyLogin=false,workspace=false,platform=false,platformReads=0,heartbeats=0,legacy=false
   page.on("pageerror",e=>errors.push(e.message))
   page.setDefaultTimeout(17000)
   const project=id=>({id,enabled:true,name:"项目"+id,title:"测试",role:"VIEWER",tenant:"lab",permissions:workspace?["MONITOR","WORKSPACE"]:["MONITOR"]})
@@ -53,9 +53,10 @@ try{
     if(path==="sso")return route.fulfill({json:{enabled:false}})
     if(path==="session"&&req.method()==="POST"){
       bootstraps++
-      return route.fulfill({json:{id:String(bootstraps).repeat(48),identity:identity(),expiresAt:expiresAt()}})
+      return route.fulfill({json:{id:String(bootstraps).repeat(48),identity:legacyLogin?undefined:identity(),expiresAt:expiresAt()}})
     }
     if(path==="session"&&req.method()==="DELETE"){
+      assert.equal(req.headers().authorization,"Nexus "+String(bootstraps).repeat(48))
       revocations++
       return route.fulfill({status:failure?503:204})
     }
@@ -246,6 +247,30 @@ try{
   await clean()
   assert.equal(rejected,1)
   console.log("PASS delayed identity superseded on broadcast and 403, simultaneous hints coalesced")
+  // 即使还没进入工作区，已签发的会话也必须完成清理。覆盖无有效项目和旧版身份查询失败。
+  for(const legacy of [false,true]){
+    legacyLogin=legacy
+    failure=true
+    const before=revocations,issued=bootstraps
+    await page.locator("#user").fill("tester")
+    await page.locator("#password").fill("fixture")
+    await page.locator("button[type=submit]").click()
+    await page.getByRole("button",{name:"重试退出"}).waitFor({timeout:4000})
+    assert.equal(revocations,before+1)
+    const prior=checks
+    await page.reload()
+    await page.getByRole("button",{name:"重试退出"}).waitFor()
+    await clean()
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem("nexus.revoking")),String(issued+1).repeat(48))
+    failure=false
+    await page.getByRole("button",{name:"重试退出"}).click()
+    await page.locator("#password").waitFor()
+    assert.equal(bootstraps,issued+1)
+    assert.equal(checks,prior)
+    assert.equal(revocations,before+2)
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem("nexus.revoking")),null)
+  }
+  console.log("PASS unaccepted session cleanup survives failure and reload without another login")
   assert.deepEqual(errors,[])
   console.log("PASS permissions broadcast, role downgrade, closed billing days, immediate recheck on 403")
   console.log("PASS summary, devices, history, heartbeat compatibility, direct links and shared platform snapshot")

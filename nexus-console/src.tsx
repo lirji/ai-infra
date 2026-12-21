@@ -75,6 +75,17 @@ function Root() {
   }
   const emergency=new URLSearchParams(location.search).get("emergency")==="1"
 
+  // 仅在服务端确认撤销或已失效时清除重试依据。刷新后也只能恢复这次清理。
+  async function revokeLocal(previous:string){
+    sessionStorage.setItem(revokeKey,previous.slice(6))
+    try{
+      await revoke(previous)
+      sessionStorage.removeItem(revokeKey)
+      return true
+    }catch{
+      return false
+    }
+  }
   // 先卸载受保护的界面，等待两端都确认后才允许再次登录。刷新时仅恢复撤销任务，绝不把待撤销标识恢复为登录态。
   async function finish(previous:string, ticket:string){
     if(exiting.current)return
@@ -83,11 +94,8 @@ function Root() {
     history.replaceState(null,"","/?signedOut=1")
     leave(true)
     report("")
-    let localFailure=false, centralFailure=false
-    if(previous){
-      sessionStorage.setItem(revokeKey,previous.slice(6))
-      try{await revoke(previous);sessionStorage.removeItem(revokeKey)}catch{localFailure=true}
-    }
+    let centralFailure=false
+    const localFailure=!!previous && !await revokeLocal(previous)
     if(ticket)try{await endCasdoor(ticket)}catch{centralFailure=true}
     retry(localFailure?previous:"")
     if(localFailure||centralFailure)
@@ -230,43 +238,48 @@ function Root() {
       const {data:{id,identity,expiresAt}}=await http.post<{id:string;identity?:Identity;expiresAt?:string}>(
         "/admin/v1/session?bootstrap=true",null,{headers:{Authorization:token}})
       if(!/^[a-f0-9]{48}$/.test(id))throw Error("会话创建失败")
+      // 签发与进入工作区之间可能断网或刷新。此时只能接续撤销，不能把未核实的会话恢复为登录态。
+      sessionStorage.setItem(revokeKey,id)
       const headers={Authorization:"Nexus "+id}
-      // 旧控制面忽略 bootstrap 时只用新会话查询权限，不重复发送密码或企业令牌。
-      let data:Identity
-      try{
-        data=identity??(await http.get<Identity>("/admin/v1/tenancy",{headers})).data
-      }catch(error){
-        await http.delete("/admin/v1/session",{headers}).catch(()=>{})
-        throw error
+      let accepted=false
+      try {
+        // 旧控制面忽略 bootstrap 时只用新会话查询权限，不重复发送密码或企业令牌。
+        const data=identity??(await http.get<Identity>("/admin/v1/tenancy",{headers})).data
+        let back
+        try{back=JSON.parse(sessionStorage.getItem(returnKey)||"null")}catch{}
+        const previous=back?.method===method&&data.projects.find(x=>x.enabled&&x.id===back.p)
+        const first=previous||data.projects.find(x=>x.enabled)
+        if(!first){
+          report("当前账号没有有效项目授权")
+          return
+        }
+        // 退出期间迟到的登录响应不得把旧身份写回浏览器。
+        if(method==="casdoor"&&started!==exitVersion()){
+          throw Error()
+        }
+        const route=previous&&/^#\/[a-z0-9-]*$/i.test(back.route)?back.route:location.hash
+        history.replaceState(null,"",(dockerEntry?"/?standby=1":"/")+route)
+        // replaceState 不会主动通知 HashRouter，重新认证后同步路由和地址栏。
+        window.dispatchEvent(new PopStateEvent("popstate"))
+        sessionStorage.removeItem(returnKey)
+        expiration(expiresAt)
+        sessionStorage.setItem("nexus.method",method)
+        if(method==="casdoor")sessionStorage.setItem("nexus.exit",started)
+        newPollScope()
+        sessionStorage.setItem(sessionKey,id)
+        sessionStorage.setItem(projectKey,String(first.id))
+        seed(data)
+        project(first.id)
+        setAuth("Nexus "+id)
+        sessionStorage.removeItem(revokeKey)
+        accepted=true
+      } finally {
+        if(!accepted){
+          clearConsole()
+          client.clear()
+          if(!await revokeLocal(headers.Authorization))retry(headers.Authorization)
+        }
       }
-      let back
-      try{back=JSON.parse(sessionStorage.getItem(returnKey)||"null")}catch{}
-      const previous=back?.method===method&&data.projects.find(x=>x.enabled&&x.id===back.p)
-      const first=previous||data.projects.find(x=>x.enabled)
-      if(!first){
-        await http.delete("/admin/v1/session",{headers}).catch(()=>{})
-        report("当前账号没有有效项目授权")
-        return
-      }
-      // 退出期间迟到的登录响应不得把旧身份写回浏览器。
-      if(method==="casdoor"&&started!==exitVersion()){
-        await revoke(headers.Authorization).catch(()=>{})
-        throw Error()
-      }
-      const route=previous&&/^#\/[a-z0-9-]*$/i.test(back.route)?back.route:location.hash
-      history.replaceState(null,"",(dockerEntry?"/?standby=1":"/")+route)
-      // replaceState 不会主动通知 HashRouter，重新认证后同步路由和地址栏。
-      window.dispatchEvent(new PopStateEvent("popstate"))
-      sessionStorage.removeItem(returnKey)
-      expiration(expiresAt)
-      sessionStorage.setItem("nexus.method",method)
-      if(method==="casdoor")sessionStorage.setItem("nexus.exit",started)
-      newPollScope()
-      sessionStorage.setItem(sessionKey,id)
-      sessionStorage.setItem(projectKey,String(first.id))
-      seed(data)
-      project(first.id)
-      setAuth("Nexus "+id)
   }
   async function login(v: { user: string; password: string }) {
     loading(true);
