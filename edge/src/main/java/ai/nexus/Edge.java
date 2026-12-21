@@ -46,7 +46,7 @@ public class Edge {
     @Bean(destroyMethod="dispose")
     ConnectionProvider identityPool(){
         return ConnectionProvider.builder("identity").maxConnections(32).pendingAcquireMaxCount(IdentityProbe.CAPACITY)
-            .pendingAcquireTimeout(Duration.ofSeconds(3))
+            .pendingAcquireTimeout(Duration.ofSeconds(3)).metrics(true)
             .maxIdleTime(Duration.ofSeconds(2)).build();
     }
     /** Basic 和会话共用连接，不共享认证头或认证结果。 */

@@ -32,12 +32,18 @@ http_server_requests_seconds_count{uri="/admin/v1/projects/{p}",label="private"}
 http_server_requests_seconds_sum{uri="/actuator/prometheus"} 60
 nexus_identity_verification_seconds_sum 0.416
 nexus_identity_verification_seconds_count 4
+reactor_netty_connection_provider_pending_connections_time_seconds_count{name="other"} 10
+reactor_netty_connection_provider_pending_connections_time_seconds_count{name="identity",status="SUCCESS"} 3
+reactor_netty_connection_provider_pending_connections_time_seconds_sum{name="identity",status="SUCCESS"} 0.3
+nexus_identity_queue_timeouts_total 0
 unknown{label="private"} 10
 """)
         report=metrics.delta(start,after)
         self.assertEqual(report["identity_avg_ms"],15)
         self.assertEqual(report["reports_avg_ms"],100)
         self.assertEqual(report["verification_avg_ms"],104)
+        self.assertEqual(report["identity_queue_avg_ms"],100)
+        self.assertEqual(report["queue_timeouts"],0)
         self.assertNotIn("private",str(report))
         self.assertNotIn("jvm_start",report)
 

@@ -16,6 +16,7 @@ SCALARS={
     "nexus_admin_read_rejected_total":("read_rejected",1),
     "nexus_dashboard_coalesced_total":("merged_reports",1),
     "nexus_session_coalesced_total":("merged_sessions",1),
+    "nexus_identity_queue_timeouts_total":("queue_timeouts",1),
     "nexus_identity_rejected_total":("identity_rejected",1),
     "hikaricp_connections_timeout_total":("pool_timeouts",1)
 }
@@ -23,6 +24,7 @@ TIMERS={
     "hikaricp_connections_acquire_seconds":"pool_wait",
     "hikaricp_connections_usage_seconds":"pool_hold",
     "nexus_admin_read_wait_seconds":"read_wait",
+    "reactor_netty_connection_provider_pending_connections_time_seconds":"identity_queue",
     "nexus_identity_verification_seconds":"verification",
     "spring_cloud_gateway_requests_seconds":"forward"
 }
@@ -41,6 +43,7 @@ def parse(raw):
             prefix,_,kind=name.rpartition("_")
             if kind not in ("sum","count"):continue
             group=TIMERS.get(prefix)
+            if group=="identity_queue" and 'name="identity"' not in labels:continue
             if prefix=="http_server_requests_seconds":
                 if 'uri="/admin/v1/identity"' in labels:group="identity"
                 elif 'uri="/admin/v1/projects/' in labels:group="reports"

@@ -27,7 +27,7 @@ import reactor.util.retry.Retry;
 final class IdentityProbe {
     static final int CAPACITY=544;
     private final Semaphore slots;
-    private final Counter saturated,upstream,unavailable;
+    private final Counter saturated,upstream,unavailable,queueTimeouts;
     private final Timer verification;
 
     IdentityProbe(@Value("${nexus.identity.capacity:544}") int capacity,MeterRegistry meters){
@@ -36,6 +36,7 @@ final class IdentityProbe {
         meters.gauge("nexus.identity.available",slots,Semaphore::availablePermits);
         verification=meters.timer("nexus.identity.verification");
         saturated=meters.counter("nexus.identity.rejected","reason","capacity");
+        queueTimeouts=meters.counter("nexus.identity.queue.timeouts");
         upstream=meters.counter("nexus.identity.rejected","reason","upstream");
         unavailable=meters.counter("nexus.identity.rejected","reason","unavailable");
     }
@@ -69,8 +70,11 @@ final class IdentityProbe {
 
     /** 连接池的获取超时归入入口排队。建立连接、等待上游和总预算失败仍返回依赖不可用。 */
     private Throwable classify(Throwable error){
-        if(error instanceof WebClientRequestException && error.getCause() instanceof TimeoutException)
+        if(error instanceof WebClientRequestException && error.getCause() instanceof TimeoutException){
+            // 沿用原准入拒绝总量，同时能单独核对已入队的连接等待超时。
+            queueTimeouts.increment();
             return limit(saturated,null);
+        }
         if(error instanceof Limited || error instanceof ResponseStatusException || error instanceof BadCredentialsException)return error;
         return offline();
     }
