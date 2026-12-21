@@ -15,6 +15,8 @@ public interface Store extends BaseMapper<Store.Project> {
     List<Map<String,Object>> models(int p);
     List<Map<String,Object>> history(int p,int limit);
     long refreshDays();
+    /** 多实例跳过其他控制面已领取的账期。 */
+    long refreshLedger();
     List<Map<String,Object>> usage(int p,int offset,String trace,Long micros,String after,int limit);
     Map<String,Object> totals(int p);
     Map<String,Object> policy();

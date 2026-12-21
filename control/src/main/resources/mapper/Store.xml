@@ -81,6 +81,9 @@
   <select id="refreshDays" resultType="long" affectData="true" flushCache="true">
     select refresh_usage_days()
   </select>
+  <select id="refreshLedger" resultType="long" affectData="true" flushCache="true">
+    select refresh_ledger_days()
+  </select>
   <select id="totals" resultType="map">
     with days as materialized (
       select coalesce(measures,measure_usage(project,billed)) as m from usage_day where project=#{p}

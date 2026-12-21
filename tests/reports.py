@@ -111,10 +111,56 @@ def verify_cursors(sql):
     print("PASS 44 invoice keys, 601 samples, inserted predecessor, legacy offsets, cursor scope and projection refresh")
 
 
+def verify_billing(db):
+    import ledger
+    db.sql("""insert into api_key(id,project,digest,label,expires)
+        values('00000000000000000000000000000001',1,repeat('f',64),'fixture',now()+interval '1 day')""")
+    ledger.seed(db)
+    db.sql("""insert into usage_record(id,project,key_id,revision,outcome,input_tokens,output_tokens,cached_tokens,created)
+        select gen_random_uuid(),1,'00000000000000000000000000000001',1,'SUCCEEDED',100,12,0,now()-interval '30 days'+gap
+        from (values(interval '-1 hour'),(interval '1 hour'),(interval '4 days'))g(gap)""")
+    def aggregate(query):
+        return json.loads(db.sql("select json_agg(x) from ("+query+") x"))
+    def verify_snapshot():
+        data=check.manage("/ops/billing",p=1,user="admin")
+        assert data["invoices"]==aggregate("""select * from billing_compare where project=1
+            order by billed desc,model,kind limit 200""")
+        assert data["periods"]==aggregate("""select span,period::text billed,lines,estimate,invoice usd,
+            exceptions,incomplete,differences,missing_invoice,missing_estimate,unresolved,delta
+            from billing_period where project=1 order by period desc,span""")
+        assert data["costs"]==aggregate("""select s.model,d.client_tag,s.key_id,k.label,'未分配' department,'未分配' principal,
+            count(*) calls,sum(estimated_usd) amount,
+            case when count(*)=count(estimated_usd) then sum(estimated_usd)/nullif(count(*) filter(where outcome='SUCCEEDED'),0) end unit_cost,
+            sum(pending) pending,count(*) filter(where estimated_usd is null) unresolved
+            from spend_line s left join decision_log d using(project,id) left join api_key k on k.project=s.project and k.id=s.key_id
+            where s.project=1 and s.started>=now()-interval '30 days' group by s.model,d.client_tag,s.key_id,k.label""")
+        assert data["costs"][0]["calls"]==2
+        expected_pending=aggregate("""select s.id,started,model,pending,s.outcome,c.digest,c.proposed,u.upstream_status,
+            count(*) over(partition by s.project,s.billed,s.model) open_count,
+            case when c.proposed is not null then '可复核差额'
+             when not exists(select from invoice_line l where l.project=s.project and l.model=s.model and l.billed=s.billed and l.kind='chat')
+              then '缺供应商账单' else '需核实请求明细' end check_reason
+            from spend_line s left join charge_candidate c using(project,id) left join usage_record u using(project,id)
+            where s.project=1 and s.estimated_usd is null order by started desc,s.id limit 200""")
+        def instants(rows):
+            return [dict(r,started=datetime.fromisoformat(r["started"]) if r["started"] else None) for r in rows]
+        assert instants(data["pending"])==instants(expected_pending)
+        return data
+    expected=verify_snapshot()
+    assert any(x["proposed"] is not None for x in expected["pending"])
+    ledger.refresh(db)
+    assert expected==verify_snapshot()
+    db.sql("""insert into charge_review(project,id,usd,digest,actor,note)
+        select project,id,proposed,digest,'user','fixture' from charge_candidate where project=1""")
+    assert len(verify_snapshot()["pending"])==len(expected["pending"])-1
+    print("PASS invoice, daily/weekly/monthly, pending, candidate, rolling 30 days and charge review match source views")
+
+
 def verify(base,db):
     check.admin=base+"/admin/v1/projects/"
     verify_live(db.sql)
     verify_cursors(db.sql)
+    verify_billing(db)
 
 
 if __name__=="__main__":

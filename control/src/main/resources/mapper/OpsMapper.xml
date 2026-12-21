@@ -100,27 +100,47 @@
  select k.id,k.label,o.department,o.principal,coalesce(o.version,0) version,k.revoked,k.expires
  from api_key k left join cost_owner o on o.key_id=k.id and o.project=k.project where k.project=#{p} order by k.revoked,k.expires desc
  </select>
- <!-- 同一快照只展开一次费用明细和对账结果。口径随 V14、V16、V18 的等价测试维护。 -->
+ <!-- 账单对账、汇总和按账期翻页共用口径。发票、向量费用和发票摘要均取当前快照。 -->
+ <sql id="compareLedger">
+   with costs as (
+     select project,billed,model,'chat' kind,sum(amount) estimate,sum(unresolved)::bigint unresolved
+     from spending where id is null group by project,billed,model
+     union all select project,billed,model,'embedding',tokens*0.00000002,unresolved from vectors
+   )
+   select project,billed,model,kind,estimate,usd,unresolved,
+     case when usd is null or estimate is null or unresolved>0 then 'INCOMPLETE'
+          when usd=estimate then 'MATCH' else 'DIFFERENCE' end status,
+     case when unresolved=0 then usd-estimate end delta
+   from costs full join bills using(project,billed,model,kind)
+ </sql>
  <select id="billing" resultType="string">
- with spending as materialized (select * from spend_line where project=#{p}),
- bills as materialized (select * from invoice_line where project=#{p}),
- compared as materialized (
-with costs as (
- select project,billed,model,'chat' kind,sum(estimated_usd) estimate,count(*) filter(where estimated_usd is null) unresolved
- from spending group by project,billed,model
- union all select project,billed,model,'embedding',tokens*0.00000002,unresolved from embedding_day where project=#{p}
-)
-select project,billed,model,kind,estimate,usd,unresolved,
- case when usd is null or estimate is null or unresolved>0 then 'INCOMPLETE'
-      when usd=estimate then 'MATCH' else 'DIFFERENCE' end status,
- case when unresolved=0 then usd-estimate end delta
- from costs full join bills using(project,billed,model,kind)),
+ with spending as materialized (
+   select project,nullif(billed,'-infinity'::date) billed,model,key_id,client_tag,calls,succeeded,amount,pending,
+          unresolved,id,started,outcome from ledger_rows(#{p})
+ ),
+ bills as materialized (select project,billed,model,kind,usd,digest from invoice_line where project=#{p}),
+ vectors as (select project,billed,model,tokens,unresolved from embedding_day where project=#{p}),
+ compared as materialized (<include refid="compareLedger"/>),
+ waiting as materialized (
+   select project,billed,model,id,started,pending,outcome,
+     count(*) over(partition by project,billed,model) open_count
+   from spending where id is not null order by started desc,id limit 200
+ ),
  candidate as (
-select s.project,s.id,i.digest,i.usd-coalesce(b.estimate,0) proposed
-from spending s join bills i using(project,model,billed)
-join compared b using(project,model,billed,kind)
-where i.kind='chat' and b.unresolved=1 and s.outcome='FAILED' and s.estimated_usd is null
- and s.billed&lt;(now() at time zone 'UTC')::date and i.usd-coalesce(b.estimate,0) between 0 and s.pending),
+   select s.project,s.id,i.digest,i.usd-coalesce(b.estimate,0) proposed
+   from waiting s join bills i using(project,model,billed)
+   join compared b using(project,model,billed,kind)
+   where i.kind='chat' and b.unresolved=1 and s.outcome='FAILED'
+    and s.billed&lt;(now() at time zone 'UTC')::date and i.usd-coalesce(b.estimate,0) between 0 and s.pending
+ ),
+ recent as (
+   select project,model,key_id,client_tag,calls,succeeded,amount,pending,unresolved
+   from spending where id is null and billed>utc_billing_day(now()-interval '30 days')
+   union all
+   <!-- 30 天窗口的第一个 UTC 日可能只覆盖一部分，按原始时刻重新过滤。 -->
+   select project,model,key_id,client_tag,calls,succeeded,amount,pending,unresolved
+   from calculate_ledger(#{p},utc_billing_day(now()-interval '30 days'),now()-interval '30 days') where id is null
+ ),
  period_rows as (
 select project,span,date_trunc(span,billed::timestamp)::date period,
  count(*) lines,sum(estimate) estimate,sum(usd) invoice,
@@ -135,16 +155,19 @@ from compared cross join (values('day'),('week'),('month')) as windows(span)
 group by 1,2,3)
  select json_build_object(
  'costs',coalesce((select json_agg(a) from (
- select s.model,tag.client_tag,key_id,k.label,coalesce(o.department,'未分配') department,coalesce(o.principal,'未分配') principal,
- count(*) calls,sum(estimated_usd) amount,
- case when count(*)=count(estimated_usd) then sum(estimated_usd)/nullif(count(*) filter(where outcome='SUCCEEDED'),0) end unit_cost,
- sum(pending) pending,count(*) filter(where estimated_usd is null) unresolved
- from spending s left join (select id,project,client_tag from decision_log)tag using(project,id) left join cost_owner o using(project,key_id) left join api_key k on k.project=s.project and k.id=s.key_id
- where s.project=#{p} and s.started>=now()-interval '30 days' group by s.model,tag.client_tag,key_id,k.label,o.department,o.principal order by amount desc nulls last
+ select s.model,s.client_tag,s.key_id,k.label,coalesce(o.department,'未分配') department,coalesce(o.principal,'未分配') principal,
+ sum(s.calls) calls,sum(s.amount) amount,
+ case when sum(s.unresolved)=0 then sum(s.amount)/nullif(sum(s.succeeded),0) end unit_cost,
+ sum(s.pending) pending,sum(s.unresolved) unresolved
+ from recent s left join cost_owner o using(project,key_id)
+ left join api_key k on k.project=s.project and k.id=s.key_id
+ group by s.model,s.client_tag,s.key_id,k.label,o.department,o.principal
+ order by amount desc nulls last,s.model,s.client_tag,s.key_id
  ) a),'[]'::json),
  'daily',coalesce((select json_agg(a) from (
  with dates as (select (now() at time zone 'UTC')::date-i billed from generate_series(0,30)i),
- costs as(select billed,sum(estimated_usd) amount,count(*) filter(where estimated_usd is null) unresolved from spending where project=#{p} group by billed)
+ costs as(select billed,sum(amount) amount,sum(unresolved) unresolved from spending
+           where id is null and billed>=utc_billing_day(now())-30 group by billed)
  select billed,coalesce(amount,0) amount,coalesce(unresolved,0) unresolved,
  avg(coalesce(amount,0)) over(order by billed rows between 7 preceding and 1 preceding) baseline,
  count(amount) over(order by billed rows between 7 preceding and 1 preceding) days
@@ -165,20 +188,29 @@ group by 1,2,3)
  ) a),'[]'::json),
  'pending',coalesce((select json_agg(a) from (
  select s.id,started,model,pending,s.outcome,digest,proposed,u.upstream_status,
- count(*) over(partition by s.project,s.billed,s.model) open_count,
+ s.open_count,
  case when proposed is not null then '可复核差额'
  when not exists(select 1 from invoice_line l where l.project=s.project and l.model=s.model and l.billed=s.billed and l.kind='chat') then '缺供应商账单'
  else '需核实请求明细' end check_reason
- from spending s left join candidate using(project,id) left join usage_record u using(project,id)
- where s.project=#{p} and s.estimated_usd is null order by started desc limit 200
+ from waiting s left join candidate using(project,id) left join usage_record u using(project,id)
+ order by started desc,s.id
  ) a),'[]'::json),
  'invoices',coalesce((select json_agg(a) from (
- select * from compared where project=#{p} order by billed desc,model,kind limit 200
+ select project,billed,model,kind,estimate,usd,unresolved,status,delta from compared order by billed desc,model,kind limit 200
  ) a),'[]'::json)
  )::text
  </select>
  <select id="lines" resultType="map">
- select billed::text billed,model,kind,estimate,usd,unresolved,status,delta from billing_compare
+ with spending as (
+   select project,billed,model,id,amount,unresolved from ledger_rows(#{p},#{start},#{end}) where id is null
+ ), bills as (
+   select project,billed,model,kind,usd from invoice_line
+   where project=#{p} and billed>=#{start} and billed&lt;#{end}
+ ), vectors as (
+   select project,billed,model,tokens,unresolved from embedding_day
+   where project=#{p} and billed>=#{start} and billed&lt;#{end}
+ ), compared as (<include refid="compareLedger"/>)
+ select billed::text billed,model,kind,estimate,usd,unresolved,status,delta from compared
  where project=#{p} and billed>=#{start} and billed &lt; #{end}
  and (#{filter}='ALL' or (#{filter}='EXCEPTION' and status!='MATCH') or status=#{filter})
  <if test="after!=null">
@@ -223,11 +255,14 @@ group by 1,2,3)
  </insert>
  <select id="accepted" resultType="map">select id,usd,note,actor,approved from charge_review where project=#{p} order by approved desc limit 100</select>
  <select id="anomalies" resultType="map">
- with history as (select id,model,created,input_tokens+output_tokens tokens from effective_usage
- where project=#{p} and created>now()-interval '30 days' and input_tokens is not null and output_tokens is not null),
- samples as (select *,avg(tokens) over w baseline,stddev_samp(tokens) over w deviation,count(*) over w n
+ with history as (
+   select u.id,d.model,u.created,u.input_tokens::bigint+u.output_tokens tokens
+   from usage_record u join route_revision r using(project,revision) join deployment d on d.id=r.deployment
+   where u.project=#{p} and u.created>now()-interval '30 days' and u.input_tokens is not null and u.output_tokens is not null
+ ),
+ samples as (select id,model,created,tokens,avg(tokens) over w baseline,stddev_samp(tokens) over w deviation,count(*) over w n
  from history window w as (partition by model order by created,id rows between 100 preceding and 1 preceding))
- select id,model,created,tokens,round(baseline) usual from samples where n>=20 and tokens>greatest(2*baseline,baseline+3*deviation) order by created desc limit 50
+ select id,model,created,tokens,round(baseline) usual from samples where n>=20 and tokens>greatest(2*baseline,baseline+3*deviation) order by created desc,id limit 50
  </select>
 
  <select id="groups" resultType="map">select * from charge_group where project=#{p} order by billed,model</select>

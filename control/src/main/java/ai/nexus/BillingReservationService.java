@@ -15,14 +15,16 @@ public class BillingReservationService {
     @Transactional(timeout=2)
     public void cacheHit(Hold h) {
         AccessChecks.require(h.id()!=null && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
+        fleet.lockRequest(h.id().toString());
         AccessChecks.require(fleet.cacheHit(h.id().toString(),h.project(),h.generation())==1,HttpStatus.TOO_MANY_REQUESTS);
     }
 
-    /** 在短事务内锁定单个项目，禁止重复授予同一个请求。 */
+    /** 项目额度先锁定，写入预留前再与同号结算和取消串行，避免持有行锁时反向等待。 */
     @Transactional(timeout=2)
     public void reserve(Hold h) {
         AccessChecks.require(h.id()!=null && h.budget()>0 && h.output()>=0 && h.output()<=h.budget() && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
         AccessChecks.require(!"1".equals(System.getenv("NEXUS_LIVE"))||h.key()!=null,HttpStatus.BAD_REQUEST);
+        fleet.lockRequest(h.id().toString());
         AccessChecks.require(fleet.acquire(h.id().toString(),h.project(),h.budget(),h.generation(),h.revision(),h.output(),h.key()==null?null:h.key().toString())==1,HttpStatus.TOO_MANY_REQUESTS);
     }
 
@@ -30,6 +32,7 @@ public class BillingReservationService {
     @Transactional(timeout=2)
     public void releaseUnused(Hold h){
         AccessChecks.require(h.id()!=null && fleet.lock(h.project())!=null,HttpStatus.BAD_REQUEST);
+        fleet.lockRequest(h.id().toString());
         AccessChecks.require(fleet.releaseUnused(h.id().toString(),h.project())==1,HttpStatus.CONFLICT);
     }
 
