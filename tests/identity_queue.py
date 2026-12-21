@@ -1,11 +1,13 @@
 """隔离真实入口。占满身份池，分别验证连接等待和已发出的请求耗尽总预算。"""
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Event, Lock, Thread
+from threading import Barrier, Event, Lock, Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from edge_capacity import edge
+from edge_metrics import parse
 
 
 class Server(ThreadingHTTPServer):
@@ -32,7 +34,8 @@ class Control(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def write():
+def write(barrier=None):
+    if barrier:barrier.wait(timeout=5)
     req=Request(portal+"/admin/v1/test",data=b"",headers={"Authorization":"Bearer test"})
     try:
         with urlopen(req,timeout=10) as response:return response.status,None
@@ -47,12 +50,18 @@ if __name__=="__main__":
         server.reads=server.writes=0
         Thread(target=server.serve_forever,daemon=True).start()
         try:
-            with edge(f"http://127.0.0.1:{server.server_port}") as portal, ThreadPoolExecutor(32) as pool:
-                calls=[pool.submit(write) for _ in range(32)]
+            with edge(f"http://127.0.0.1:{server.server_port}") as portal, ThreadPoolExecutor(33) as pool:
+                # 首次加载认证过滤器和连接池不计入注入故障的时差。同步发出 33 次，不能预设排队的是哪条。
+                release.set()
+                assert write()==(204,None)
+                assert (server.reads,server.writes)==(1,1)
+                release.clear()
+                server.reads=server.writes=0
+                barrier=Barrier(33)
+                calls=[pool.submit(write,barrier) for _ in range(33)]
                 assert full.wait(5)
-                extra=write()
-                assert extra==(429,"1"),extra
-                assert all(call.result()==(503,None) for call in calls)
+                results=Counter(call.result() for call in calls)
+                assert results=={(429,"1"):1,(503,None):32},results
                 assert (server.reads,server.writes)==(32,0)
                 release.set()
                 assert write()==(204,None)
@@ -60,12 +69,11 @@ if __name__=="__main__":
                 with urlopen(portal+"/actuator/prometheus",timeout=5) as response:
                     rows=response.read().decode().splitlines()
                     counts={k:float(v) for row in rows if row.startswith("nexus_identity_") for k,v in [row.split()]}
-                    from edge_metrics import parse
                     queue=parse("\n".join(rows))
                     assert queue["identity_queue_count"]==1 and queue["identity_queue_ms"]>0
                     assert queue["queue_timeouts"]==1
                     assert counts["nexus_identity_available"]==544
-                    assert counts["nexus_identity_verification_seconds_count"]==34
+                    assert counts["nexus_identity_verification_seconds_count"]==35
                     assert counts["nexus_identity_queue_timeouts_total"]==1
                     assert counts['nexus_identity_rejected_total{reason="capacity"}']==1
                     assert counts['nexus_identity_rejected_total{reason="unavailable"}']==32
