@@ -1,5 +1,16 @@
 # Ai-Infra 进度
 
+### 2026-12-22 企业 AI 联动
+
+[改造方案与详细设计](docs/AI_APPLICATION_INTEGRATION.md)。三个原目录均使用 feat/nexus-business，默认关闭新出口。独立 WMS 工作树及历史观察不动。
+
+| 仓库 / 基线 | 契约依赖与验收 | 当前状态 |
+|---|---|---|
+| Ai-Infra 4e1634d | v1 生产者，scripts/ci、隔离沙箱 | 先修沙箱并扩展协议 |
+| langchain4j-platform acaaff6 | Java 对话、评测、应用计量，Maven 与跨仓 HTTP | 待接入 |
+| agentscope-platform cf315f9 | Python 任务与工具，ruff、mypy、pytest、双跑 | 待接入 |
+
+
 ### 2026-12-21 23:40 台北时间，本机发布完成，独立观察未通过
 
 - 代码 635c082、独立前端 59150c4 已合并并部署到原生主站与 Docker。[代码 CI](https://github.com/lirji/ai-infra/actions/runs/50823387263) 全通过。F02、复查 G01 至 G03、详细性能对照、两轮采样和双端发布见[统一审查](docs/POST_RELEASE_REVIEW.md)。原有未提交改动已全部纳入交付。无额外工作树。预算 native、策略 833，两库 V49，保留五组缺票六笔待核。未发起付费模型调用或部署生产。
