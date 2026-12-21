@@ -17,22 +17,18 @@ public interface OpsMapper {
     int addCase(int p,String question,String expected);
     int retire(int p,long id);
     int enqueue(int p);
-    List<Map<String,Object>> points(int p);
-    List<Map<String,Object>> lanes(int p);
+    /** 非平台身份的 SQL 不读取网关节点。 */
+    String live(int p,boolean admin);
     List<Map<String,Object>> dead(int p);
     List<Map<String,Object>> incidents(int p);
     List<Map<String,Object>> history(int p);
     String billing(int p);
     List<Map<String,Object>> owners(int p);
     List<Map<String,Object>> lines(int p,java.time.LocalDate start,java.time.LocalDate end,String filter,int offset);
-    List<Map<String,Object>> patterns(int p);
     List<Map<String,Object>> routes(int p);
     List<Map<String,Object>> feedback(int p);
-    List<Map<String,Object>> matches(int p);
-    Map<String,Object> savings(int p);
     int reject(int p,String id,String actor);
     int invalidate(int p);
-    List<Map<String,Object>> clusters(int p);
     List<Map<String,Object>> review(int p);
     List<Map<String,Object>> accepted(int p);
     List<Map<String,Object>> anomalies(int p);

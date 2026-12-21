@@ -25,36 +25,69 @@
  (report->>'total')::int total,(report->>'full')::int full_hits,(report->>'mini')::int mini_hits,
  (report->>'auto')::int auto_hits from quality_job where project=#{p} order by id desc limit 30
  </select>
- <select id="matches" resultType="map">
- select id,created,model,topic_hash,round(similarity::numeric,4) similarity,threshold,rejected_by
- from decision_log where project=#{p} and similarity is not null order by created desc limit 50
- </select>
- <select id="savings" resultType="map">
- select coalesce(sum(saved),0)/1000000000.0 gross,
- coalesce(sum(saved) filter(where quarantined is not null),0)/1000000000.0 tracked,
- coalesce(sum(embedding_tokens) filter(where embedding_tokens>0),0)*0.00000002 cache_cost,
- count(*) filter(where embedding_tokens &lt; 0) unknown_embeddings,
- count(*) filter(where quarantined) blocked,
- (select tokens*0.00000002 from embedding_day where project=#{p} and billed=(now() at time zone 'UTC')::date) embedding,
- (select unresolved from embedding_day where project=#{p} and billed=(now() at time zone 'UTC')::date) unresolved
- from decision_log where project=#{p} and created>=date_trunc('day',now(),'UTC')
- </select>
  <update id="reject">update decision_log set rejected_by=#{actor} where id=#{id}::uuid and project=#{p} and similarity is not null and rejected_by is null</update>
  <update id="invalidate">update routing_policy set version=version+1 where project=#{p}</update>
- <select id="points" resultType="map">
- with series as (select generate_series(date_trunc('minute',now())-interval '59 minutes',date_trunc('minute',now()),interval '1 minute') bucket),
- usage as (
- select date_trunc('minute',created) bucket,sum(duration_ms) service_ms,count(*) calls,sum(input_tokens+output_tokens) tokens,
- count(*) filter(where outcome!='SUCCEEDED') errors,percentile_disc(.95) within group(order by duration_ms) p95,
- percentile_disc(.5) within group(order by first_ms) ttft
- from usage_record where project=#{p} and created>=now()-interval '1 hour' group by 1)
- select s.bucket,coalesce(service_ms,0) service_ms,coalesce(calls,0) calls,coalesce(tokens,0) tokens,coalesce(errors,0) errors,p95,ttft
- from series s left join usage using(bucket) order by 1
- </select>
- <select id="lanes" resultType="map">
- select priority,count(*) batches,sum(work_units) units,sum(waiting) waiting,count(worker) running,sum(failed) failed,sum(uncertain) uncertain,
- greatest(0,extract(epoch from now())::bigint-min(birth) filter(where waiting>0)) age
- from batch_cipher where project=#{p} group by priority order by priority desc
+ <!-- 同一语句快照。复用近一天的分流和节省数据，其他窗口使用各自索引。 -->
+ <select id="live" resultType="string">
+ with recent as materialized (
+   select created,node,source,status,duration,saved,embedding_tokens,quarantined
+   from decision_log where project=#{p} and created>=now()-interval '24 hours'
+ ),
+ points as (
+   with series as (select generate_series(date_trunc('minute',now())-interval '59 minutes',date_trunc('minute',now()),interval '1 minute') bucket),
+   usage as (
+   select date_trunc('minute',created) bucket,sum(duration_ms) service_ms,count(*) calls,sum(input_tokens::bigint+output_tokens) tokens,
+   count(*) filter(where outcome!='SUCCEEDED') errors,percentile_disc(.95) within group(order by duration_ms) p95,
+   percentile_disc(.5) within group(order by first_ms) ttft
+   from usage_record where project=#{p} and created>=now()-interval '1 hour' group by 1)
+   select floor(extract(epoch from s.bucket)*1000)::bigint bucket,coalesce(service_ms,0) service_ms,coalesce(calls,0) calls,coalesce(tokens,0) tokens,coalesce(errors,0) errors,p95,ttft
+   from series s left join usage using(bucket) order by 1
+ ),
+ lanes as (
+   select priority,count(*) batches,sum(work_units) units,sum(waiting) waiting,count(worker) running,sum(failed) failed,sum(uncertain) uncertain,
+   greatest(0,extract(epoch from now())::bigint-min(birth) filter(where waiting>0)) age
+   from batch_cipher where project=#{p} group by priority order by priority desc
+ ),
+ patterns as (
+   select node,source,count(*) calls,count(*) filter(where status>=400) errors,round(avg(duration)) ms,
+   sum(saved)/1000000000.0 saved from recent where created>now()-interval '24 hours' group by node,source order by node,calls desc,source
+ ),
+ clusters as (
+   select cluster_id,cache_task,count(distinct phrase_id) variants,count(*) calls,count(*) filter(where source in ('memory','redis','pgvector','merged')) hits,
+   round(avg(similarity)::numeric,4) similarity,max(threshold) threshold,count(*) filter(where quarantined or rejected_by is not null) blocked
+   from decision_log where project=#{p} and cluster_id is not null and created>now()-interval '7 days'
+   group by cluster_id,cache_task order by variants desc,calls desc,cluster_id,cache_task limit 100
+ ),
+ matches as (
+   select id,floor(extract(epoch from created)*1000)::bigint created,model,topic_hash,round(similarity::numeric,4) similarity,threshold,rejected_by
+   from decision_log where project=#{p} and similarity is not null order by decision_log.created desc,id limit 50
+ ),
+ savings as (
+   select coalesce(sum(saved),0)/1000000000.0 gross,
+   coalesce(sum(saved) filter(where quarantined is not null),0)/1000000000.0 tracked,
+   coalesce(sum(embedding_tokens) filter(where embedding_tokens>0),0)*0.00000002 cache_cost,
+   count(*) filter(where embedding_tokens &lt; 0) unknown_embeddings,
+   count(*) filter(where quarantined) blocked,
+   (select sum(tokens)*0.00000002 from embedding_day where project=#{p} and billed=(now() at time zone 'UTC')::date) embedding,
+   (select sum(unresolved) from embedding_day where project=#{p} and billed=(now() at time zone 'UTC')::date) unresolved
+   from recent where created>=date_trunc('day',now(),'UTC')
+ )
+ select json_build_object(
+   'points',coalesce((select json_agg(t) from points t),'[]'::json),
+   'lanes',coalesce((select json_agg(t) from lanes t),'[]'::json),
+   'patterns',coalesce((select json_agg(t) from patterns t),'[]'::json),
+   'clusters',coalesce((select json_agg(t) from clusters t),'[]'::json),
+   'matches',coalesce((select json_agg(t) from matches t),'[]'::json),
+   'savings',(select row_to_json(t) from savings t),
+   'nodes',<choose>
+     <when test="admin">
+       coalesce((select json_agg(t) from (
+         select node,version,workers,queued,backlog,floor(extract(epoch from seen)*1000)::bigint seen,
+         seen>now()-interval '7 seconds' online from gateway_node order by node) t),'[]'::json)
+     </when>
+     <otherwise>'[]'::json</otherwise>
+   </choose>
+ )::text
  </select>
  <select id="dead" resultType="map">
  select id,birth,failed,uncertain,expires from batch_cipher where project=#{p} and failed+uncertain>0 order by birth desc limit 50
@@ -150,10 +183,6 @@ group by 1,2,3)
  and (#{filter}='ALL' or (#{filter}='EXCEPTION' and status!='MATCH') or status=#{filter})
  order by billed desc,model,kind limit 9 offset #{offset}
  </select>
- <select id="patterns" resultType="map">
- select node,source,count(*) calls,count(*) filter(where status>=400) errors,round(avg(duration)) ms,
- sum(saved)/1000000000.0 saved from decision_log where project=#{p} and created>now()-interval '24 hours' group by node,source order by node,calls desc
- </select>
  <select id="routes" resultType="map">
  select category,model,proposed,reason,count(*) calls,round(avg(duration)) ms,round(avg(estimated_usd),9) usd,
  count(*) filter(where d.status>=400) errors
@@ -175,12 +204,6 @@ group by 1,2,3)
  on conflict(project,key_id) do update set department=excluded.department,principal=excluded.principal,version=cost_owner.version+1
  where cost_owner.version=#{version}
  </insert>
- <select id="clusters" resultType="map">
- select cluster_id,cache_task,count(distinct phrase_id) variants,count(*) calls,count(*) filter(where source in ('memory','redis','pgvector','merged')) hits,
- round(avg(similarity)::numeric,4) similarity,max(threshold) threshold,count(*) filter(where quarantined or rejected_by is not null) blocked
- from decision_log where project=#{p} and cluster_id is not null and created>now()-interval '7 days'
- group by cluster_id,cache_task order by variants desc,calls desc limit 100
- </select>
  <select id="review" resultType="map">
  select id,question,rubric,answer,score,note,reviewed,
  case when score is not null then judge_a end judge_a,case when score is not null then judge_b end judge_b,

@@ -16,8 +16,8 @@ public class ReportingService {
     private final Store db;
     private final TenantMapper tenants;
     private final OpsMapper ops;
-    private static final com.fasterxml.jackson.databind.ObjectReader BILLING=
-        new com.fasterxml.jackson.databind.ObjectMapper().readerFor(
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON=new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final com.fasterxml.jackson.databind.ObjectReader BILLING=JSON.readerFor(
           new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {})
           .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
@@ -25,6 +25,15 @@ public class ReportingService {
         this.db=db;
         this.tenants=tenants;
         this.ops=ops;
+    }
+
+    /** 查询前已完成中央授权判断，数据库只需一次往返。 */
+    LiveReport live(int p,boolean admin){
+        try{
+            return JSON.readValue(ops.live(p,admin),LiveReport.class);
+        }catch(java.io.IOException invalid){
+            throw new IllegalStateException("监控汇总无法解析",invalid);
+        }
     }
 
     /** 从同一个聚合结果提取全部账务区块，金额按十进制传递。 */

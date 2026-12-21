@@ -12,13 +12,11 @@ public class ReportFacade {
     private final ReportingService reports;
     private final AuthorizationService authorization;
     private final OpsMapper data;
-    private final PlatformMapper platform;
 
-    ReportFacade(ReportingService reports,AuthorizationService authorization,OpsMapper data,PlatformMapper platform){
+    ReportFacade(ReportingService reports,AuthorizationService authorization,OpsMapper data){
         this.reports=reports;
         this.authorization=authorization;
         this.data=data;
-        this.platform=platform;
     }
 
     /** 兼容入口也要做中央裁剪。网络调用和预算文件读取都在本地读事务之外。 */
@@ -33,10 +31,9 @@ public class ReportFacade {
     }
 
     /** 仅在项目监控授权通过后读取，节点状态限平台管理员。 */
-    public Map<String,Object> live(Principal user,int p){
+    public LiveReport live(Principal user,int p){
         authorization.monitor(user,p,"live");
-        return Map.of("points",data.points(p),"lanes",data.lanes(p),"patterns",data.patterns(p),
-          "clusters",data.clusters(p),"matches",data.matches(p),"savings",data.savings(p),"nodes",Enterprise.isPlatform(user.getName())?platform.nodes():List.of());
+        return reports.live(p,Enterprise.isPlatform(user.getName()));
     }
     /** 各明细共用当前事务快照，账务只要求独立的财务权限。 */
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)

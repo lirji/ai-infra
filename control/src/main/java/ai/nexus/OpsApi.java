@@ -25,7 +25,7 @@ public class OpsApi {
     }
     /** 分钟聚合不包含正文、令牌或凭证。 */
     @GetMapping("/live")
-    public Map<String,Object> live(Principal user,@PathVariable int p) {
+    public LiveReport live(Principal user,@PathVariable int p) {
         return reports.live(user,p);
     }
     /** 仅管理账号能读取责任人、审计、异常费用与批次明细。 */
