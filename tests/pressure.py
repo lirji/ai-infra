@@ -50,15 +50,32 @@ async def burst(clients,items):
     return time.monotonic()-t,responses
 
 
+def slo_issues(n,first,rejected,values):
+    """首轮单列。按完整样本判断最近秩，避免四舍五入把轻微超标报为达标。"""
+    issues=[]
+    if rejected:
+        issues.append(f"{n} 并发{'首轮' if first else '后续轮次'}拒绝 {rejected} 次")
+    if not first:
+        for name,limit in (("workspace",100),("billing",300)):
+            samples=values[name]
+            if not samples:
+                issues.append(f"{n} 并发 {name} 缺少成功样本")
+            elif 100*sum(t<=limit for t in samples)<95*len(samples):
+                issues.append(f"{n} 并发 {name} 后续轮次 P95 超过 {limit} 毫秒")
+    return issues
+
+
 def summary(n,label,elapsed,codes,values,metric):
     good=sum(map(len,values.values()))
     sent=sum(codes.values())
     print("burst",n,label,"requests/s",round(sent/elapsed,1),"success/s",round(good/elapsed,1),
           "429",sent-good,"success",{k:metric(v) for k,v in values.items() if v},flush=True)
+    return sent-good
 
 
 async def stage(host,n,rounds,db,size,key,preset,metric):
     clients=[]
+    issues=[]
     try:
         # 每档只建立一次连接，计时覆盖同步发出到完整响应，验证和释放连接在计时外。
         for i in range(0,n,40):
@@ -90,7 +107,8 @@ async def stage(host,n,rounds,db,size,key,preset,metric):
                 values[label].append(ms)
             if i==0 or i==rounds-1:
                 assert all(values.values())
-                summary(n,"first" if not i else f"next-{i}",total,codes,values,metric)
+                rejected=summary(n,"first" if not i else f"next-{i}",total,codes,values,metric)
+                issues.extend(slo_issues(n,i==0,rejected,values))
             version=db.sql(f"select xmin from usage_record where id='{rid}'")
             url=host.geturl()+"/internal/v1/usage"
             check.call(url,receipt,budget.HEADERS)
@@ -98,6 +116,7 @@ async def stage(host,n,rounds,db,size,key,preset,metric):
             assert version and version==db.sql(f"select xmin from usage_record where id='{rid}'")
             assert db.sql(f"""select count(*),sum(r.used),bool_and(r.closed),sum(u.input_tokens+u.output_tokens)
                 from usage_record u join reservation r using(project,id) where u.project=2 and u.id='{rid}'""")=="1|20|t|20"
+        return issues
     finally:
         for _,writer in clients:writer.close()
         await asyncio.gather(*(writer.wait_closed() for _,writer in clients),return_exceptions=True)
@@ -111,11 +130,13 @@ def verify_pressure(base,db,size,headers,home,billing,metric,levels,rounds):
     preset={"workspace":request(authority,home,headers),"billing":request(authority,billing,headers),"receipt":b""}
     host=urlsplit(base)
     assert host.hostname=="127.0.0.1" and host.scheme=="http"
+    issues=[]
     for n in levels:
-        asyncio.run(stage(host,n,rounds,db,size,key,preset,metric))
+        issues.extend(asyncio.run(stage(host,n,rounds,db,size,key,preset,metric)))
         # 放行后的首个请求应恢复，无需重启进程或提升数据库连接池。
         assert check.call(base+home,headers=headers)["totals"]["requests"]==size
         assert check.call(base+billing,headers=headers)["invoices"]
     metrics=check.call(base+"/actuator/prometheus",raw=True).read().decode()
     print("coalesced",[v for v in metrics.splitlines() if v.startswith(("nexus_receipt_coalesced_total ","nexus_dashboard_coalesced_total ","nexus_session_coalesced_total "))])
     print("PASS post-burst recovery, matching receipts settled once and conflicting replays rejected")
+    return issues

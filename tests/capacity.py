@@ -161,9 +161,10 @@ def verify_http(base,db,size,trials,levels,rounds=1):
         print("HTTP",label,len(samples),metric(samples),flush=True)
         assert metric(samples)["p95"]<(100 if label=="home" else 300)
 
+    issues=[]
     if levels:
         from pressure import verify_pressure
-        verify_pressure(base,db,size,headers,WORKSPACE,BILLING,metric,levels,rounds)
+        issues=verify_pressure(base,db,size,headers,WORKSPACE,BILLING,metric,levels,rounds)
         # 同时进入的同一项目、不同身份不可共用权限。第二个管理员也必须单独验证 Cookie。
         from concurrent.futures import ThreadPoolExecutor
         viewer=login(base,"viewer")
@@ -175,6 +176,7 @@ def verify_http(base,db,size,trials,levels,rounds=1):
             pending=[pool.submit(check.call,base+path,headers=who,status=status) for path,who,status in cases]
             for result in pending:result.result()
         print("PASS simultaneous multi-session, role and cookie isolation")
+    return issues
 
 
 def run_stage(size,levels,rounds):
@@ -184,16 +186,30 @@ def run_stage(size,levels,rounds):
         seed(db,size,days)
         refresh(db)
         verify_plans(db,size,days)
-        budget.run(lambda base:verify_http(base,db,size,24 if size<100000 else 40,levels,rounds),
-                   private=private,heap_mib=256,extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2",
-                      "MANAGEMENT_TRACING_ENABLED":"false","NEXUS_WORKSPACE":"capacity"})
+        return budget.run(lambda base:verify_http(base,db,size,24 if size<100000 else 40,levels,rounds),
+                          private=private,heap_mib=256,extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2",
+                             "MANAGEMENT_TRACING_ENABLED":"false","NEXUS_WORKSPACE":"capacity"})
 
 
-if __name__=="__main__":
+def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--size",type=int,choices=[20000,100000,1000000],default=20000)
     parser.add_argument("--burst",action="store_true",help="预连接后分级发送 50、100、200、500 个请求")
     parser.add_argument("--rounds",type=int,choices=range(1,21),help="每档轮数，分别统计首轮和之后各轮")
-    args=parser.parse_args()
+    parser.add_argument("--check-slo",action="store_true",help="启用全部并发阶梯，默认 16 轮，检查拒绝数及首轮后的首页、费用 P95")
+    args=parser.parse_args(argv)
+    if not __debug__:
+        parser.error("验收需要启用 Python 断言")
+    if args.check_slo and args.rounds==1:
+        parser.error("--check-slo 至少需要两轮才能区分首轮和后续轮次")
     os.environ.setdefault("NEXUS_TEST_PG_BIN",str(Path(".local/private-pg/package/native/bin").resolve()))
-    run_stage(args.size,[50,100,200,500] if args.burst else [50],args.rounds or (6 if args.burst else 1))
+    levels=[50,100,200,500] if args.burst or args.check_slo else [50]
+    rounds=args.rounds or (16 if args.check_slo else 6 if args.burst else 1)
+    issues=run_stage(args.size,levels,rounds)
+    if args.check_slo:
+        if issues:raise SystemExit("\n".join(issues))
+        print("PASS burst SLO, no rejections, warm P95 workspace <= 100 ms and billing <= 300 ms")
+
+
+if __name__=="__main__":
+    main()
