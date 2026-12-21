@@ -1,6 +1,10 @@
 package ai.nexus;
 
 import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.time.Duration;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.security.Principal;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -13,10 +17,19 @@ import static ai.nexus.AccessChecks.require;
 public class PolicyService {
     static final String ENV=System.getenv().getOrDefault("NEXUS_WORKSPACE","local");
     private final Store db;
-    private final io.micrometer.core.instrument.Timer snapshotQuery;
-    PolicyService(Store db,io.micrometer.core.instrument.MeterRegistry meters){
+    private final Timer snapshotQuery;
+    private final Map<String,Timer> applied;
+    PolicyService(Store db,MeterRegistry meters){
         this.db=db;
         snapshotQuery=meters.timer("nexus.snapshot.query");
+        applied=Map.of("A",applicationTimer(meters,"A"),"B",applicationTimer(meters,"B"));
+    }
+
+    private static Timer applicationTimer(MeterRegistry meters,String node){
+        return Timer.builder("nexus.policy.apply").tag("node",node)
+                .serviceLevelObjectives(Duration.ofMillis(50),Duration.ofMillis(100),Duration.ofMillis(250),
+                        Duration.ofMillis(500),Duration.ofSeconds(1),Duration.ofSeconds(2),Duration.ofSeconds(5))
+                .register(meters);
     }
 
     /** 归属文件不可读时与网关一致，禁止在快照副本上发起评测。 */
@@ -40,8 +53,15 @@ public class PolicyService {
         require(snapshot!=null,HttpStatus.SERVICE_UNAVAILABLE);
         return snapshot;
     }
+    /** 兼容单网关。正式节点只统计每个新版本的首次确认，重复租约心跳不进入延迟分布。 */
     void ack(String node,long version){
-        require(version>0 && (node==null||Set.of("A","B").contains(node)),HttpStatus.BAD_REQUEST);
-        require((node==null?db.ack(version):db.ackNode(node,version))==1,HttpStatus.CONFLICT);
+        require(version>0 && (node==null||applied.containsKey(node)),HttpStatus.BAD_REQUEST);
+        if(node==null){
+            require(db.ack(version)==1,HttpStatus.CONFLICT);
+            return;
+        }
+        Long micros=db.ackNode(node,version);
+        require(micros!=null,HttpStatus.CONFLICT);
+        if(micros>=0)applied.get(node).record(micros,TimeUnit.MICROSECONDS);
     }
 }

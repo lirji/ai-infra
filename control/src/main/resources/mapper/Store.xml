@@ -93,12 +93,17 @@
     from days
   </select>
   <sql id="clusterState">select version,ack,seen from cluster_policy_state</sql>
-  <insert id="ackNode">
-    insert into policy_receipt(node,version,seen)
-    select #{node},#{version},statement_timestamp() from policy where version>=#{version}
-    on conflict(node) do update set version=excluded.version,seen=greatest(policy_receipt.seen,excluded.seen)
+  <select id="ackNode" resultType="java.lang.Long" affectData="true" flushCache="true">
+    insert into policy_receipt(node,version,seen,apply_us)
+    select #{node},#{version},statement_timestamp(),
+      case when version=#{version} and version_at&lt;=statement_timestamp()
+        then (extract(epoch from statement_timestamp()-version_at)*1000000)::bigint end
+    from policy where version>=#{version}
+    on conflict(node) do update set version=excluded.version,seen=greatest(policy_receipt.seen,excluded.seen),
+      apply_us=case when policy_receipt.version&lt;excluded.version then excluded.apply_us end
     where policy_receipt.version &lt;= excluded.version
-  </insert>
+    returning coalesce(apply_us,-1)
+  </select>
   <select id="clusterPolicy" resultType="map"><include refid="clusterState"/></select>
   <select id="policy" resultType="map">select version,ack,seen from policy</select>
   <insert id="register">insert into deployment(id,project,provider,model) values(#{id}::uuid,#{p},#{provider},#{model})</insert>

@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,4 +58,27 @@ func TestPolicyListener(t *testing.T) {
 	next()
 	cancel()
 	<-done
+}
+
+// 仅由隔离库实验在两个独立进程运行。没有外部供应商凭据、模型请求或推理入口。
+func TestPolicyReplica(t *testing.T) {
+	base, port := os.Getenv("NEXUS_TEST_POLICY_BASE"), os.Getenv("NEXUS_TEST_LISTENER_PORT")
+	if base == "" || port == "" {
+		t.Skip("独立数据库")
+	}
+	if !strings.HasPrefix(base, "http://127.0.0.1:") {
+		t.Fatal("仅允许回环")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	conn, err := pgxpool.New(ctx, "host=127.0.0.1 user=nexus database=postgres sslmode=disable port="+port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	platform = conn
+	control = base + "/internal/v1/"
+	t.Setenv("NEXUS_PROVIDER", "openai")
+	t.Setenv("NEXUS_LIVE", "1")
+	syncSnapshots(ctx)
 }

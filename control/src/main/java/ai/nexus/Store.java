@@ -32,6 +32,7 @@ public interface Store extends BaseMapper<Store.Project> {
     Map<String,Object> previous(int p,String idem);
     long change(int p,String actor,String action,String target);
     int ack(long version);
-    int ackNode(String node,long version);
+    /** 首次确认返回微秒，重复或滞后确认返回 -1，冲突无返回行。 */
+    Long ackNode(String node,long version);
     int ingest(UsageReceipt event);
 }

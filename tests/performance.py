@@ -3,6 +3,52 @@ import os,secrets,subprocess,shutil
 from concurrent.futures import ThreadPoolExecutor
 import check,private_database,budget
 
+def verify_replicas(base,private,execute):
+    import tempfile,time
+    from pathlib import Path
+    port,password=private
+    def observed():
+        data=check.call(base+"/actuator/prometheus",raw=True).read().decode()
+        return sorted(int(float(line.split()[-1])) for line in data.splitlines()
+                      if line.startswith("nexus_policy_apply_seconds_count{"))
+    # 手工确认的两个节点都只产生一个新版本样本，过时回执和重复心跳不计入。
+    assert observed()==[1,1],observed()
+    with tempfile.TemporaryDirectory() as directory:
+        executable=Path(directory)/"policy"
+        subprocess.run(["go","test","-c","-o",str(executable),"."],cwd="gateway",check=True)
+        env=dict(PATH=os.environ["PATH"],PGPASSWORD=password,CONTROL_SERVICE_TOKEN=budget.TOKEN,
+                 NEXUS_TEST_POLICY_BASE=base,NEXUS_TEST_LISTENER_PORT=str(port))
+        nodes=[]
+        try:
+            execute("delete from policy_receipt")
+            for secondary in ("0","1"):
+                nodes.append(subprocess.Popen([str(executable),"-test.run","^TestPolicyReplica$"],
+                    env=dict(env,NEXUS_SECONDARY=secondary)))
+            def confirmed():
+                assert all(node.poll() is None for node in nodes)
+                return execute("select count(*) from policy_receipt r join policy p using(version)")=="2"
+            check.wait(confirmed)
+            # 预热签发与订阅连接。以数据库内时间测从最新版本写入到两个网关均确认的较慢值。
+            check.wait(lambda:execute("select count(*) from pg_stat_activity where application_name in ('nexus-policy-A','nexus-policy-B')")=="2")
+            values=[]
+            for _ in range(24):
+                execute("update policy set version=version+1")
+                until=time.monotonic()+5
+                while not confirmed():
+                    assert time.monotonic()<until
+                    time.sleep(.01)
+                values.append(float(execute("""select extract(epoch from max(policy_receipt.seen-version_at))*1000
+                     from policy_receipt join policy using(version)""")))
+            assert observed()==[26,26],observed()
+            p95=sorted(values)[22]
+            print(f"PASS independent gateways samples={len(values)} p95={p95:.1f}ms max={max(values):.1f}ms")
+            assert 0<p95<500,values
+        finally:
+            for node in nodes:
+                if node.poll() is None:node.terminate()
+            for node in nodes:node.wait(timeout=10)
+
+
 def verify(base,private):
     port,password=private
     check.admin=base+"/admin/v1/projects/"
@@ -34,6 +80,7 @@ def verify(base,private):
     ack("B",version)
     assert int(execute("select ack from cluster_policy_state"))==version
     print("PASS independent receipts, stale, out of order and recovered")
+    verify_replicas(base,private,execute)
     # 汇总用独立调度线程。按实际阻塞和投递水位断言，不假定定时任务启动先后。
     from rollup import Database
     def relay_time():
