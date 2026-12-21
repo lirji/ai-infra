@@ -47,6 +47,7 @@ python3 cluster/test_plan.py
 python3 runtime/test_compare_gpu.py
 python3 tests/test_identity_plan.py
 python3 tests/reconcile.py
+python3 tests/bus_contract.py
 python3 tests/scale_contract.py
 python3 tests/loop_contract.py
 python3 tests/soak_diagnostics.py

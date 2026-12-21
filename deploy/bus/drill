@@ -18,7 +18,9 @@ trap 'admin "drop database $trial"' EXIT
 # 在独立进程内验证工作区版本，不覆盖正在运行的桥接器。
 python3 - <<'PYCODE' | docker exec -i nexus-openai-event-bridge-1 python3 - "$trial"
 from pathlib import Path
-print("import sys,types; b=types.ModuleType('bridge');sys.modules['bridge']=b")
-print("exec("+repr(Path("deploy/bus/bridge.py").read_text())+",b.__dict__)")
+print("import sys,types")
+for module in ("bus_receipts","bridge"):
+    print(f"b=types.ModuleType('{module}');sys.modules['{module}']=b")
+    print("exec("+repr(Path(f"deploy/bus/{module}.py").read_text())+",b.__dict__)")
 print(Path("tests/bus_drill.py").read_text())
 PYCODE

@@ -92,6 +92,37 @@ async def failed_commit(name,client,consumer,db,stream,prefix):
     print("PASS database failure before commit, no early ACK and durable redelivery")
 
 
+async def unmatched(name, client, consumer, db, prefix):
+    """主题错配终止，无记录时延迟重投，补齐后才能确认。两类均不能成为伪重复。"""
+    async def send(payload):
+        await client.publish(prefix+".2",payload)
+        msg,=await consumer.fetch(1,timeout=3)
+        await b.receive(db,msg,prefix)
+
+    received=b.STATS["received_total"]
+    rejected=b.STATS["rejected_total"]
+    acks=b.STAGES["ack"].count
+    await send(b'{"project":2,"seq":9,"topic":"WRONG"}')
+    assert b.STATS["rejected_total"]==rejected+1 and b.STAGES["ack"].count==acks
+    await send(b'{"project":2,"seq":777,"topic":"USAGE"}')
+    assert b.STATS["received_total"]==received and b.STAGES["ack"].count==acks
+    assert b.STATS["deferred_total"]==1
+    async with await psycopg.AsyncConnection.connect(
+            host="127.0.0.1",port=19432,user="nexus",dbname=name,autocommit=True) as owner:
+        await owner.execute("insert into event_history values(2,777,'USAGE')")
+    msg,=await consumer.fetch(1,timeout=4)
+    assert msg.metadata.num_delivered>=2
+    await b.receive(db,msg,prefix)
+    assert b.STATS["received_total"]==received+1 and b.STAGES["ack"].count==acks+1
+    assert (await consumer.consumer_info()).num_ack_pending==0
+    assert (await (await db.execute("select consumed is not null from nexus_bus.delivery where project=2 and seq=777")).fetchone())==(True,)
+    duplicates=b.STATS["duplicates_total"]
+    await send(b'{"project":2,"seq":777,"topic":"USAGE"}')
+    assert b.STATS["received_total"]==received+1 and b.STATS["duplicates_total"]==duplicates+1
+    assert b.STAGES["ack"].count==acks+2
+    print("PASS wrong topic terminated, missing row redelivered, actual duplicate acknowledged once")
+
+
 async def verify_metrics():
     """实际读取脱敏的 Prometheus 格式，避免只测进程变量。"""
     async with await asyncio.start_server(b.health,"127.0.0.1",0) as server:
@@ -196,6 +227,7 @@ async def trial(name):
                     await slow
                 await slow_project(name,client,consumer,db,stream,prefix)
                 await failed_commit(name,client,consumer,db,stream,prefix)
+                await unmatched(name,client,consumer,db,prefix)
                 await verify_metrics()
             print("PASS concurrent consumption during slow producer")
             print("PASS rollback, backfill, grants, retry, dedup, durable redelivery, tenant check")

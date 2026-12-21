@@ -32,6 +32,8 @@ scripts/docker-openai verify
 |commit|本地消费条件更新至收到数据库提交结果，仅计首次收件|
 |ack|发出消费确认至收到服务端回应，包括已收件消息重投|
 
+条件更新零行时再次读取同一项目和序号。仅主题匹配且已有收件时间的消息按重复确认，计入 `nexus_bus_duplicates_total`。无记录或还未提交时延迟重投，退避上限 60 秒，计入 `nexus_bus_deferred_total`。主题冲突、跨项目和格式错误会终止该条消息并计入 `nexus_bus_rejected_total`，不会写入成功确认直方图。数据库读取异常保留未确认状态。
+
 各阶段有重叠，分位数不能相加。策略的实际生效另看控制面 `nexus_policy_apply_seconds`，其起点为写入策略版本，终点为网关首次确认该版本。查看有样本的阶段 P95 可使用以下查询。
 
 ```promql

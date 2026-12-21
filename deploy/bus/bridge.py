@@ -10,6 +10,7 @@ from pathlib import Path
 
 import nats
 import psycopg
+from bus_receipts import Result, record
 from nats.js.api import AckPolicy, ConsumerConfig, StorageType, StreamConfig
 from nats.js.errors import NotFoundError
 
@@ -18,7 +19,7 @@ CLUSTER = os.getenv("NEXUS_BUS_CLUSTER") == "1"
 REPLICAS = 3 if CLUSTER else 1
 SERVERS = [f"nats://127.0.0.1:{p}" for p in (range(19243,19246) if CLUSTER else [19242])]
 STATS = dict(cluster_enabled=int(CLUSTER), current_replicas=0, errors_total=0, published_total=0, received_total=0, rejected_total=0,
-             pending=0, oldest_seconds=0, dead_letters=0, inflight=0, high_water=0, clock_skew_total=0, redelivered_total=0)
+             duplicates_total=0, deferred_total=0, pending=0, oldest_seconds=0, dead_letters=0, inflight=0, high_water=0, clock_skew_total=0, redelivered_total=0)
 last_ok = {"producer": 0, "consumer": 0, "metrics": 0}
 MAX_ATTEMPTS = 8
 CONSUMERS = 4
@@ -135,29 +136,28 @@ async def publish(db, js, stream, prefix, limit=32):
 
 async def receive(db, msg, prefix):
     """先提交条件更新再确认消息。回执丢失后的重投不会覆盖首次收件时间。"""
-    try:
-        obj = json.loads(msg.data)
-        project, seq, topic = obj["project"], obj["seq"], obj["topic"]
-        if (type(project) is not int or type(seq) is not int or not isinstance(topic, str)
-                or msg.subject != f"{prefix}.{project}" or len(obj) != 3
-                or not -2**31 <= project < 2**31 or not -2**63 <= seq < 2**63
-                or "\x00" in topic):
-            raise ValueError()
-        topic.encode()
-    except (KeyError, TypeError, ValueError, RecursionError):
+    started = time.monotonic()
+    # 每条数据库语句最多四秒。额外复核也计入同一总时限，异常时不发送任何终态确认。
+    async with asyncio.timeout(6):
+        outcome = await record(db, msg.subject, msg.data, prefix)
+    if outcome is Result.REJECTED:
         STATS["rejected_total"] += 1
         await msg.term()
         return
-    started = time.monotonic()
-    # 数据库内部已有四秒语句上限。外层限制网络等待，连接故障不能卡住整个窗口。
-    async with asyncio.timeout(6):
-        result = await db.execute("""update nexus_bus.delivery set consumed=clock_timestamp()
-            where project=%s and seq=%s and topic=%s and consumed is null""", (project, seq, topic))
-    # autocommit 模式的语句返回时已经提交。只在首次成功收件时计入跨进程交付耗时。
-    if result.rowcount:
-        STATS["received_total"] += result.rowcount
+    if outcome is Result.DEFERRED:
+        # 恢复阶段可能先看到消息，随后才看到投递记录。逐步退避，保留持久订阅的重投机会。
+        STATS["deferred_total"] += 1
+        exponent = min(6, max(0, msg.metadata.num_delivered-1))
+        await msg.nak(delay=jitter(min(60, 2**exponent)))
+        return
+    if outcome is Result.FIRST:
+        STATS["received_total"] += 1
         STAGES["commit"].observe(time.monotonic()-started)
         STAGES["delivery"].observe(time.time()-msg.metadata.timestamp.timestamp())
+    elif outcome is Result.DUPLICATE:
+        STATS["duplicates_total"] += 1
+    else:
+        raise RuntimeError("未识别的运营事件收件结果")
     started = time.monotonic()
     await msg.ack_sync(timeout=2)
     STAGES["ack"].observe(time.monotonic()-started)
