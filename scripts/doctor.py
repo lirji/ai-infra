@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from datetime import date
 import http.client
 import json
 import os
@@ -158,7 +159,7 @@ def fingerprint(container,deep=False):
         "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","nexus","-d","nexus"],input=sql.encode(),
         stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=timeout+2,check=True)
     data=json.loads(result.stdout)
-    required=set(sources)|{"usage","holds","reviews","invoices","embedding"}
+    required=set(sources)|set(BILLING_SOURCES)
     if not isinstance(data,dict) or set(data)!=required|{"drift","watermark"}:
         raise ValueError("核对结果不完整")
     for name in required:
@@ -169,17 +170,27 @@ def fingerprint(container,deep=False):
     return data
 
 
+# 与 ledger_fingerprint 的固定 C 排序一致。水位不暴露任何单笔身份或金额。
+BILLING_SOURCES=("embedding","holds","invoices","reviews","usage")
+
+
 def validate_progress(data):
     """水位由策略版本和五类账务数据的数量、最后 UTC 日组成。"""
     point=data.get("watermark")
     if (not isinstance(point,list) or len(point)!=2 or type(point[0]) is not int or point[0]<=0
-            or not isinstance(point[1],list) or len(point[1])!=5 or type(data.get("drift")) is not int or data["drift"]<0):
+            or not isinstance(point[1],list) or len(point[1])!=len(BILLING_SOURCES) or type(data.get("drift")) is not int or data["drift"]<0):
         raise ValueError("缺少核对水位")
-    for item in point[1]:
+    for name,item in zip(BILLING_SOURCES,point[1]):
         if (not isinstance(item,list) or len(item)!=2 or type(item[0]) is not int or item[0]<0
                 or (item[0]==0 and item[1] is not None)
                 or (item[0]>0 and not (isinstance(item[1],str) and item[1]))):
             raise ValueError("无效账期水位")
+        if name in data and data[name][0]!=item[0]:
+            raise ValueError("水位与来源数量不一致")
+        # 只有历史用量允许缺少接收时间，PostgreSQL 为此保留负无穷日。
+        if item[1] is not None and not (name=="usage" and item[1]=="-infinity"):
+            if date.fromisoformat(item[1]).isoformat()!=item[1]:
+                raise ValueError("无效账期日期")
 
 
 def compare_replicas(left,right):

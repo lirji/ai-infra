@@ -62,6 +62,48 @@ def seed(db):
         select refresh_usage_days()""")
 
 
+def verify_projection_coverage(db):
+    """逐项制造损坏后回滚。就绪日期必须能独立核验，仍待刷新的投影要从事实重新计算。"""
+    query="select ledger_fingerprint(true)"
+    first=json.loads(db.sql(query))
+    assert first["drift"]==0
+    for name,mutation in (
+        ("sample content","update ledger_sample set tokens=tokens+7000"),
+        ("sample gap","delete from ledger_sample where billed='2025-02-01'"),
+        ("extra sample","insert into ledger_sample select project,billed,gen_random_uuid(),model,created,tokens,needs_history,usual from ledger_sample limit 1"),
+        ("absent total","delete from usage_day_store where project=1 and billed='2025-02-01'"),
+        ("absent null date","delete from usage_day_store where project=1 and billed='-infinity'"),
+        ("incorrect reference","update ledger_day set usage_reference.requests=999 where project=1 and billed='2025-02-01'"),
+        ("missing reference","update ledger_day set usage_reference=null where project=1 and billed='2025-02-01'"),
+    ):
+        changed=json.loads(db.sql("begin;"+mutation+";"+query+"; rollback;"))
+        assert changed["drift"]>0,name
+    stale=json.loads(db.sql("begin;update ledger_day set refreshed=null; delete from ledger_sample;"+query+"; rollback;"))
+    assert stale==first
+    # 同一 UTC 日期的平移不改变数量和末日。客户端归属一律跟随实际计费日。
+    for field,mutation in (
+        ("usage","update usage_record set created=created+interval '30 seconds' where created is not null"),
+        ("usage","update usage_record set duration_ms=11, first_ms=10"),
+        ("usage","update usage_record set key_id='00000000000000000000000000000002'"),
+        ("holds","update reservation set started=started+interval '1 second'"),
+        ("holds","update reservation set owner_key=null"),
+        ("holds","update decision_log set client_tag='zeta' where client_tag='alpha'"),
+        ("usage","insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,client_tag) select lpad('6',32,'0')::uuid,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,'null-day' from decision_log limit 1"),
+        ("invoices","update invoice_line set digest=repeat('a',64)"),
+    ):
+        changed,rebuilt=db.sql("""begin;set local timezone='Asia/Taipei';
+            insert into api_key(id,project,digest,label,expires) values
+            ('00000000000000000000000000000002',1,repeat('f',64),'other',now()+interval '1 day');"""
+            +mutation+""";select ledger_fingerprint(false);
+            do $$ begin while refresh_ledger_days()>0 loop null; end loop; end $$;
+            set local timezone='America/Los_Angeles';select ledger_fingerprint(true);rollback;""").splitlines()
+        result=json.loads(changed)
+        assert result[field]!=first[field] and result["watermark"]==first["watermark"],mutation
+        assert result==json.loads(rebuilt) and not result["drift"],mutation
+    assert json.loads(db.sql(query))==first
+    print("PASS sample, day and reference integrity, request times, attribution, null date, UTC and rebuilt signatures")
+
+
 def verify_digests(db):
     def digest(deep=False):
         return json.loads(db.sql(f"select ledger_fingerprint({str(deep).lower()})"))
@@ -124,6 +166,7 @@ def verify(db):
     compare(db)
     refresh(db)
     print("PASS concurrent midnight pairing, independent ordinal and late writes")
+    verify_projection_coverage(db)
     verify_digests(db)
     changes=[
         "update decision_log set client_tag='beta'",
@@ -147,7 +190,9 @@ def verify(db):
     for query in changes:
         db.sql(query)
         compare(db)
+        current=json.loads(db.sql("select ledger_fingerprint(false)"))
         refresh(db)
+        assert current["drift"]==0 and current==json.loads(db.sql("select ledger_fingerprint(true)")),query
     print("PASS ledger two-way equality across edits, UTC crossings, null dates, price, tags, reviews, rollback and reset")
 
 

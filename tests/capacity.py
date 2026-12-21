@@ -131,7 +131,11 @@ def verify_plans(db,size,days):
     assert report["scanned"]<size//2 and recent["scanned"]<size*3//4
     assert baseline["scanned"]>=size and fast["ms"]<baseline["ms"]
     assert workspace["ms"]<100 and report["ms"]<300
-    assert db.sql("select ledger_fingerprint(false)->>'drift'")=="0"
+    ordinary=json.loads(db.sql("select ledger_fingerprint(false)"))
+    before=time.monotonic()
+    rebuilt=json.loads(db.sql("set statement_timeout='60s'; select ledger_fingerprint(true)"))
+    assert ordinary["drift"]==0 and ordinary==rebuilt
+    print("PASS incremental and deep agree, deep seconds",round(time.monotonic()-before,3),flush=True)
 
 
 def login(base,user="admin"):

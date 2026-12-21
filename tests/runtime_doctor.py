@@ -180,6 +180,23 @@ class DiagnosticTest(unittest.TestCase):
         self.assertRaises(ValueError,self.compare,(dict(a,watermark=None),b))
         self.assertRaises(ValueError,self.compare,(dict(a,watermark=[2,[]]),b))
 
+    def test_watermark_date_and_source_counts(self):
+        data={name:[0,0] for name in doctor.BILLING_SOURCES}
+        days=[[0,None] for _ in doctor.BILLING_SOURCES]
+        data.update(watermark=[1,days],drift=0)
+        doctor.validate_progress(data)
+        days[-1]=[1,"-infinity"]
+        self.assertRaises(ValueError,doctor.validate_progress,data)
+        data["usage"]=[1,12]
+        doctor.validate_progress(data)
+        for value in ("2026-02-30","yesterday","20260102","",None):
+            days[-1]=[1,value]
+            self.assertRaises(ValueError,doctor.validate_progress,data)
+        days[-1]=[1,"2026-02-28"]
+        days[0]=[1,"-infinity"]
+        data["embedding"]=[1,0]
+        self.assertRaises(ValueError,doctor.validate_progress,data)
+
     def test_replica_identifiers(self):
         a=dict(routing=[1,4],deployment_ids=[1,7])
         self.assertEqual(self.compare((a,dict(a,deployment_ids=[1,9]))),
