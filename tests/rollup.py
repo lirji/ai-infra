@@ -90,7 +90,42 @@ def verify_usage(db):
     print("PASS independent write buckets, skip locked, rollback, null dates and live fallback")
 
 
+def verify_refresh(db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from unittest.mock import patch
+    from capacity import PENDING, refresh
+
+    refresh(db)
+    for number,commit in ((21,True),(22,False)):
+        db.sql(usage(number))
+        waiting=Event()
+        sql=db.sql
+        def observe(query):
+            result=sql(query)
+            if query==PENDING and result=="1|1":waiting.set()
+            return result
+
+        with ThreadPoolExecutor(1) as pool, patch.object(db,"sql",observe):
+            with db.unfinished("select refresh_usage_days(),refresh_ledger_days()",commit) as rows:
+                assert rows==["1|1"],rows
+                task=pool.submit(refresh,db)
+                assert waiting.wait(3) and not task.done()
+            task.result(timeout=6)
+        assert sql(PENDING)=="0|0"
+    db.sql(usage(23))
+    with db.unfinished("select refresh_usage_days(),refresh_ledger_days()",commit=False):
+        try:refresh(db,idle_timeout=.1)
+        except TimeoutError as error:assert "1|1" in str(error)
+        else:raise AssertionError("持锁时错误报告汇总完成")
+    refresh(db)
+    assert db.sql("select count(*) from usage_drift")=="0"
+    print("PASS final rollup batch commit, rollback, bounded wait and recovery")
+
+
 if __name__=="__main__":
     os.environ.setdefault("NEXUS_TEST_PG_BIN",str(Path(".local/private-pg/package/native/bin").resolve()))
     with temporary_database() as private:
-        verify_usage(setup(private))
+        db=setup(private)
+        verify_usage(db)
+        verify_refresh(db)

@@ -52,17 +52,33 @@ def seed(db,size,days):
     print("seed",size,days,"UTC days",round(time.monotonic()-started,2),"s",flush=True)
 
 
-def refresh(db):
+PENDING = """select (select count(*) from usage_dirty),
+                    (select count(*) from ledger_state where not ready)"""
+
+
+def refresh(db, *, idle_timeout=5):
     before=time.monotonic()
     batches=0
+    deadline=None
     for _ in range(500):
         counts=db.sql("select refresh_usage_days(),refresh_ledger_days()")
-        if counts=="0|0":break
+        if counts=="0|0":
+            # 两个控制面都可能正在领取末批。用同一快照确认已提交的进度，不把跳锁当成完成。
+            pending=db.sql(PENDING)
+            if pending=="0|0":break
+            now=time.monotonic()
+            if deadline is None:deadline=now+idle_timeout
+            if now>=deadline:
+                raise TimeoutError(f"汇总领取持续为空，用量和账期待处理 {pending}")
+            time.sleep(min(.1,deadline-now))
+            continue
+        deadline=None
         batches+=1
         if batches==1 or batches%10==0:
             print("refresh",batches,counts,round(time.monotonic()-before,2),"s",flush=True)
-    assert db.sql("select count(*) from ledger_state where not ready")=="0"
-    assert db.sql("select count(*) from usage_dirty")=="0"
+    else:
+        raise TimeoutError(f"汇总超过批次上限，用量和账期待处理 {db.sql(PENDING)}")
+    assert db.sql(PENDING)=="0|0"
     db.sql("analyze ledger_projection;analyze ledger_day;analyze usage_day_store")
     print("refresh complete",batches,round(time.monotonic()-before,2),"s",flush=True)
 
