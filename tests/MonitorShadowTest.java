@@ -58,9 +58,13 @@ public final class MonitorShadowTest implements MonitorScope {
 
     public static void main(String[] args) throws Exception {
         var registry=new SimpleMeterRegistry();
+        assert AuthFailure.classify(new ExecutionException(new java.net.ConnectException()))==AuthFailure.CONNECTION;
+        assert AuthFailure.classify(new java.net.http.HttpTimeoutException("private"))==AuthFailure.TIMEOUT;
+        assert AuthFailure.classify(AuthFailure.RESPONSE.mark(new IllegalStateException()))==AuthFailure.RESPONSE;
+        assert AuthFailure.classify(new RuntimeException())==AuthFailure.DEPENDENCY;
         if(AuthPlatform.local()){
             // 默认登录只公开公共客户端数据，后端禁止旧密码与租户账号绕过 Casdoor。
-            var enterprise=new Enterprise();
+            var enterprise=new Enterprise(registry);
             assert enterprise.config().equals(Map.of("enabled",true,"primary","casdoor","client","nexus-console",
                     "scope","openid","issuer","http://127.0.0.1:18190"));
             // 同名账号、错误代际、冲突绑定和未配置管理员时都不能进入平台管理。
@@ -98,7 +102,7 @@ public final class MonitorShadowTest implements MonitorScope {
             System.out.println("PASS local Casdoor, emergency admin and required scope");
             return;
         }
-        var shadow=new MonitorShadow(new Enterprise(),registry);
+        var shadow=new MonitorShadow(new Enterprise(registry),registry);
         var auth=UsernamePasswordAuthenticationToken.authenticated("user",null,List.of());
         Map<String,Object> lab=Map.of("tenant","lab","id",3,"role","VIEWER");
         Runnable check=()->shadow.detail(auth,3,lab,true,"overview");

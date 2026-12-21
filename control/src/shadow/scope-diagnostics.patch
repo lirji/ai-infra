@@ -1,0 +1,16 @@
+--- CentralAccessClient.java
++++ CentralAccessClient.java
+@@ -567,5 +567,6 @@
+             Thread.currentThread().interrupt();
+-            throw unavailable();
++            throw ai.nexus.AuthFailure.INTERRUPTED.mark(new CentralAccessException(503));
+         } catch (Exception failure) {
+-            throw unavailable();
++            // 只在原始异常仍可用时记录类别，禁止保留原始异常。
++            throw ai.nexus.AuthFailure.classify(failure).mark(new CentralAccessException(503));
+         } finally {
+@@ -617,3 +618,3 @@
+     private static CentralAccessException unavailable() {
+-        return new CentralAccessException(503);
++        return ai.nexus.AuthFailure.RESPONSE.mark(new CentralAccessException(503));
+     }

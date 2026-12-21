@@ -53,7 +53,10 @@ def summarize(root,now,smoke=False):
                     return result("invalid")
                 if item["result"]!="match":
                     # 仅复制白名单中的字段，不回显上下文或异常原文。
-                    failures.append(dict(route=item["route"],result=item["result"],micros=int(micros)))
+                    failed=dict(route=item["route"],result=item["result"],micros=int(micros))
+                    if item.get("reason") in {"connection","timeout","response","dependency","capacity","interrupted"}:
+                        failed["reason"]=item["reason"]
+                    failures.append(failed)
             if failures:
                 reasons={item["result"] for item in failures}
                 status="unavailable" if "unavailable" in reasons else "busy"

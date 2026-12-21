@@ -16,7 +16,15 @@ mkdir -p "$work/BOOT-INF/classes/META-INF/services"
 for name in protocol sdk; do
   (cd "$work/BOOT-INF/classes" && jar xf "$source_dir/auth-platform-$name/target/auth-platform-$name-0.1.0-SNAPSHOT.jar" "com/lrj/authz/$name")
 done
-javac -proc:none -cp "control/target/classes:$work/BOOT-INF/classes" -d "$work/BOOT-INF/classes" control/src/shadow/PlatformMonitorScope.java
+# 固定 SDK 原先把连接、超时、协议错误全部转换成无原因的 503。
+# 只对临时副本标记错误类别，不改变判权、超时、请求次数、异常类型或认证状态。
+client=auth-platform-sdk/src/main/java/com/lrj/authz/sdk/CentralAccessClient.java
+git -C "$source_dir" show "$version:$client" > "$work/CentralAccessClient.java"
+patch -s -F 0 -o "$work/diagnostics.java" "$work/CentralAccessClient.java" < control/src/shadow/scope-diagnostics.patch
+mv "$work/diagnostics.java" "$work/CentralAccessClient.java"
+(cd "$work" && jar xf "$OLDPWD/control/target/control-1.0-SNAPSHOT.jar" BOOT-INF/lib)
+javac -proc:none -cp "control/target/classes:$work/BOOT-INF/classes:$work/BOOT-INF/lib/*" -d "$work/BOOT-INF/classes" \
+    "$work/CentralAccessClient.java" control/src/shadow/PlatformMonitorScope.java
 echo ai.nexus.PlatformMonitorScope > "$work/BOOT-INF/classes/META-INF/services/ai.nexus.MonitorScope"
 cp control/target/control-1.0-SNAPSHOT.jar "$work/pilot.jar"
 jar uf "$work/pilot.jar" -C "$work" BOOT-INF/classes

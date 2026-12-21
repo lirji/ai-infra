@@ -65,5 +65,8 @@ def decisions(log):
         if "monitor-shadow route=" not in line:
             continue
         pairs = dict(item.split("=", 1) for item in line.split("monitor-shadow ", 1)[1].split() if "=" in item)
-        rows.append({key: pairs[key] for key in ("route", "result", "micros")})
+        item = {key: pairs[key] for key in ("route", "result", "micros")}
+        if pairs.get("reason") in {"connection","timeout","response","dependency","capacity","interrupted"}:
+            item["reason"] = pairs["reason"]
+        rows.append(item)
     return rows

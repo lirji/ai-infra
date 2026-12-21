@@ -109,6 +109,7 @@ final class MonitorShadow {
         Set<String> decision=null;
         long start=System.nanoTime();
         String id=UUID.randomUUID().toString(),result="busy";
+        AuthFailure reason=AuthFailure.CAPACITY;
         if(acquire()){
             try{
                 var plan=sdk.read(proof.token,proof.member,id);
@@ -126,11 +127,14 @@ final class MonitorShadow {
                 // 计划查询异常与身份复核失败分开处理，禁止记录 SDK 异常正文。
                 decision=null;
                 result="unavailable";
+                reason=AuthFailure.classify(unavailable);
             }finally{slots.release();}
         }
-        if(result.equals("busy") || result.equals("unavailable"))
-            LOG.warn("monitor-shadow route={} result={} request={} tenant={} micros={}",
-                route,result,id,tenant,(System.nanoTime()-start)/1000);
+        if(decision==null){
+            reason.record(meters,"scope");
+            LOG.warn("monitor-shadow route={} result={} request={} tenant={} micros={} reason={}",
+                route,result,id,tenant,(System.nanoTime()-start)/1000,reason.code);
+        }
         meters.timer("nexus.auth.monitor.shadow","route",route,"result",result,"mode",enforce?"enforce":"shadow")
             .record(System.nanoTime()-start,TimeUnit.NANOSECONDS);
         if(enforce && decision==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);

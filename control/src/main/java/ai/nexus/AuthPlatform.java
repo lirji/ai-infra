@@ -55,14 +55,18 @@ final class AuthPlatform {
         return value;
     }
 
-    AuthPlatform(String client, String audience) {
+    private final io.micrometer.core.instrument.MeterRegistry meters;
+
+    AuthPlatform(String client,String audience,io.micrometer.core.instrument.MeterRegistry meters){
+        this.meters=meters;
         if (!ISSUER.equals(Enterprise.issuer()) || !BASE.equals(setting("URL"))
                 || (local() && (!"nexus-console".equals(client) || !"nexus".equals(organization)))
                 || !client.equals(audience) || !credential.matches("[A-Za-z0-9_-]{32,512}"))
             throw new IllegalStateException("中央认证签发方、服务地址、受众或服务凭据不符合隔离契约");
     }
 
-    private static OAuth2AuthenticationException unavailable() {
+    private OAuth2AuthenticationException unavailable(AuthFailure reason) {
+        reason.record(meters,"context");
         return new OAuth2AuthenticationException(new OAuth2Error(UNAVAILABLE));
     }
 
@@ -91,7 +95,7 @@ final class AuthPlatform {
 
     /** 每次重新解析主体与成员代际，停用后重新加入不能复用旧会话。 */
     String resolve(String token) {
-        if (!acquire()) throw unavailable();
+        if (!acquire()) throw unavailable(AuthFailure.CAPACITY);
         try {
             var request = HttpRequest.newBuilder(URI.create(BASE + "/internal/governance/v1/context/resolve"))
                     .timeout(Duration.ofSeconds(3))
@@ -103,7 +107,8 @@ final class AuthPlatform {
             var response = context(http,request);
             if (response.statusCode() == 401 || response.statusCode() == 403)
                 throw new InvalidBearerTokenException("中央身份或成员资格无效");
-            if (response.statusCode() != 200 || response.body().length > 16384) throw unavailable();
+            if(response.statusCode()!=200)throw unavailable(AuthFailure.DEPENDENCY);
+            if(response.body().length>16384)throw unavailable(AuthFailure.RESPONSE);
             JsonNode context = JSON.readTree(response.body());
             if (context == null || !tenant.equals(context.path("tenant_id").textValue())
                     || !"ai-infra".equals(context.path("application_id").textValue())
@@ -111,15 +116,15 @@ final class AuthPlatform {
                     || !"ai-infra-control".equals(context.path("caller_service_id").textValue())
                     || !"HUMAN".equals(context.path("actor_type").textValue())
                     || !context.path("membership_generation").isIntegralNumber()
-                    || context.path("membership_generation").asLong() < 1) throw unavailable();
+                    || context.path("membership_generation").asLong() < 1) throw unavailable(AuthFailure.RESPONSE);
             return UUID.fromString(context.path("principal_id").asText("")) + ":"
                     + UUID.fromString(context.path("membership_id").asText("")) + ":"
                     + context.path("membership_generation").asLong();
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw unavailable();
+            throw unavailable(AuthFailure.INTERRUPTED);
         } catch (IOException | IllegalArgumentException failure) {
-            throw unavailable();
+            throw unavailable(AuthFailure.classify(failure));
         } finally {
             permits.release();
         }

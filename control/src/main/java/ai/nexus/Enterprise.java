@@ -12,9 +12,14 @@ import org.springframework.stereotype.Component;
 /** 只信任部署方设置的签发方与资源受众，外部声明不能直接授予本地角色。 */
 @Component
 public class Enterprise {
-    final AuthPlatform platform = AuthPlatform.enabled() ? new AuthPlatform(setting("CLIENT"),setting("AUDIENCE")) : null;
-    final SessionVault vault = platform != null && System.getenv("NEXUS_AUTH_SESSION_KEYS") != null
-            ? new SessionVault(System.getenv("NEXUS_AUTH_SESSION_KEYS")) : null;
+    final AuthPlatform platform;
+    final SessionVault vault;
+
+    Enterprise(io.micrometer.core.instrument.MeterRegistry meters){
+        platform=AuthPlatform.enabled()?new AuthPlatform(setting("CLIENT"),setting("AUDIENCE"),meters):null;
+        vault=platform!=null && System.getenv("NEXUS_AUTH_SESSION_KEYS")!=null
+            ?new SessionVault(System.getenv("NEXUS_AUTH_SESSION_KEYS")):null;
+    }
 
     private static final Map<String,String> ADMINS=administrators();
 

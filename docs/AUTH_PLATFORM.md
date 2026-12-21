@@ -323,3 +323,9 @@ scripts/test-monitor-shadow 额外使用阻塞客户端验证双并发上限、�
 --observe 只在独立回环试点执行，不给业务用户授权。持续使用同一控制面、治理服务、授权图和临时数据库。授予测试成员单个项目的短期只读权限，覆盖 24 小时窗口并预留半小时。每半小时用同一隔离身份重新登录，每分钟创建新的短会话并检查首屏、列表、概览、实时监控。预期 1441 轮共 5764 个决定。脚本在缺样超过 30 秒、决定缺失、服务失败或差异时停止。结束后撤销授权并验证仅本地允许，再清理临时资源。--observe-smoke 使用两轮短采样验证同一路径。
 
 运行目录的 monitor.jsonl 记录采样时间、入口、结果和 SDK 耗时（微秒）。不能只看行数，需核对最终 PASS MONITOR observation and revoke 86400 seconds、退出状态与资源回收。窗口内禁止重启 Docker、复用本机验收端口或同时启动另一份验收脚本。提前退出时先核对 observe.pid 与实际进程归属，向本次 Python 验收进程发送 TERM 触发回收。未经核对不要按旧 PID 停止进程。此验证使用合成身份和固定低频采样，不能替代生产容量或存量迁移验证。
+
+### 故障定位与兼容
+
+身份上下文与项目范围共用指标 `nexus_auth_failures_total`。stage 区分 context、scope，reason 仅允许 connection、timeout、response、dependency、capacity 和 interrupted。未获得明确原因时记为 dependency。故障仍拒绝访问，撤权仍依照原身份与权限处理。旧观察没有原因字段，不能凭时间回填故障类型。
+
+固定版本的 SDK 在脱敏时丢弃了底层异常。scripts/build-monitor-pilot 只在临时目录对固定 Git 提交的客户端源码应用 control/src/shadow/scope-diagnostics.patch。补丁给原有 503 异常附加不可回溯到请求的类别码，不保留原因对象，不更改认证、校验、响应预算、重试和取消规则。原始平台仓库和产物保持不变。升级上游时优先移除本地补丁并使用上游提供的原因码。构建后执行 `python3 tests/scope_diagnostics.py`，使用随机回环端口测试实际 SDK 客户端，无需访问正在运行的验收窗口。

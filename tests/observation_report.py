@@ -65,6 +65,17 @@ class ObservationTest(unittest.TestCase):
         self.write([changed | dict(index=0)])
         self.assertEqual(observation.summarize(self.root,1061)["status"],"invalid")
 
+    def test_sanitized_reason(self):
+        sample=row(0)
+        for reason in ("timeout","private"):
+            parts=sampler.decisions(io.StringIO(
+                f"monitor-shadow route=bootstrap result=unavailable request=private micros=100 reason={reason}\n"))
+            sample["checks"][0]=parts[0]
+            self.write([sample])
+            report=observation.summarize(self.root,1001)
+            self.assertEqual(report["failures"][0].get("reason"),"timeout" if reason=="timeout" else None)
+            self.assertNotIn("private",json.dumps(report))
+
     def test_request_failure(self):
         (self.root/"control.log").touch()
         probe=Mock()
