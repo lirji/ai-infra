@@ -13,6 +13,7 @@ assert not summarize(19102,rows,60)["complete"]
 assert not summarize(19134,rows,4321)["complete"]
 rows[33]["up"]=0
 assert summarize(19134,rows,1440)["down"]==1
+assert summarize(19134,rows,1440)["continuous"]==1406
 rows[33]["up"]=1
 rows[40]["scrapes"]=9
 assert summarize(19134,rows,1440)["gaps"]==1
@@ -25,6 +26,12 @@ for i in range(720,1440):
     rows[i].update(started=2)
 result=summarize(19134,rows,1440)
 assert result["segments"]==2 and not result["alerts"] and not result["stable"]
+assert result["continuous"]==720 and result["restarts"]==1 and result["observed"]==1440
+del rows[721]
+result=summarize(19134,rows,1440)
+assert result["continuous"]==718 and result["restarts"]==1 and result["segments"]==3
+del rows[1439]
+assert summarize(19134,rows,1440)["continuous"]==0
 gateway={i:dict(up=1,scrapes=12,heap=100,fds=23,connections=1,started=1,receipts=i*5,
                  jobs=0,receipt_age=0,job_age=0) for i in range(60)}
 gateway[2]["job_age"]=125

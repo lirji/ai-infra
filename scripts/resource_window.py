@@ -11,7 +11,7 @@ from availability import read_local
 
 # 每分钟独立取样，范围选择器排除默认五分钟回看导致的伪连续。
 FIELDS = {
-    "started": 'last_over_time(process_start_time_seconds{job="java"}[1m]) or last_over_time(nexus_process_start_millis{job="gateway"}[1m])',
+    "started": 'last_over_time(process_start_time_seconds{job="java"}[1m]) or (last_over_time(nexus_process_start_millis{job="gateway"}[1m]) / 1000)',
     "heap": 'sum by(instance)(last_over_time(jvm_memory_used_bytes{job="java",area="heap"}[1m])) or last_over_time(nexus_heap_bytes{job="gateway"}[1m])',
     "fds": 'last_over_time(process_files_open_files{job="java"}[1m]) or last_over_time(nexus_open_fds{job="gateway"}[1m])',
     "connections": 'sum by(instance)(max_over_time(hikaricp_connections_active{job="java"}[1m])) or max_over_time(nexus_pool_acquired{job="gateway"}[1m])',
@@ -86,22 +86,31 @@ def summarize(target, samples, minutes):
     elif target!=19100:
         required.update(("connections","waiting","timeouts"))
     segments,group = [],[]
-    gaps = down = 0
+    gaps = down = restarts = 0
+    previous = None
+    continuous = 0
     for i in range(minutes):
         item = samples.get(i,{})
-        valid = required.issubset(item) and item["scrapes"]>=10 and item["started"]>0
+        valid = required.issubset(item) and item["up"] in (0,1) and item["scrapes"]>=10 and item["started"]>0
         if group and (not valid or item["started"]!=group[-1]["started"]):
             segments.append(segment(group))
             group = []
         if item.get("up")==0:
             down += 1
         if not valid:
+            continuous = 0
             gaps += 1
             continue
+        if previous is not None and previous!=item["started"]:
+            restarts+=1
+        previous=item["started"]
+        continuous = (continuous+1 if group else 1) if item["up"] else 0
         group.append({k:item[k] for k in required})
     if group:
         segments.append(segment(group))
-    return dict(gaps=gaps,down=down,segments=len(segments),latest=segments[-1] if segments else None,
+    # 区分采集中断和已知的进程重启。缺失的尾部不能算进本次部署的连续时间。
+    return dict(gaps=gaps,down=down,observed=minutes-gaps,segments=len(segments),restarts=restarts,
+                continuous=continuous,latest=segments[-1] if segments else None,
                 alerts=sorted({a for s in segments for a in s["alerts"]}),
                 complete=not gaps,stable=not gaps and not down and len(segments)==1 and not segments[0]["alerts"])
 
@@ -117,7 +126,8 @@ def main():
     windows=read_window(args.native,end,args.minutes)
     nodes={p:summarize(p,data,args.minutes) for p,data in windows.items()}
     stable=all(r["stable"] for r in nodes.values())
-    print(json.dumps(dict(end=end,minutes=args.minutes,nodes=nodes,stable=stable,
+    continuous=min(r["continuous"] for r in nodes.values())
+    print(json.dumps(dict(end=end,minutes=args.minutes,nodes=nodes,stable=stable,continuous=continuous,
                           full_day=stable and args.minutes>=1440)))
     return 0 if stable else 1
 
