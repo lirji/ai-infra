@@ -1,5 +1,6 @@
 """在无外部网络、无宿主端口的专属命名空间运行双代理、双控制面与压测客户端。"""
 from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
 import secrets
@@ -59,9 +60,16 @@ class Fixture:
         return docker("exec","-i",self.pg,"psql","-U","nexus","-p","19432","-XqAt",
                       "-v","ON_ERROR_STOP=1",stdin=query)
 
-    def java(self,name,port):
+    def java(self,name,port,*,trace=False,http_virtual=None):
         path=Path(f"{name}/target/{name}-1.0-SNAPSHOT.jar").resolve(strict=True)
-        env=dict(MANAGEMENT_TRACING_ENABLED="false",SERVER_PORT=str(port))
+        env=dict(MANAGEMENT_TRACING_ENABLED=str(trace).lower(),SERVER_PORT=str(port))
+        if trace:
+            # 额外端点只对无网络的临时命名空间开放。验证平台工作线程是否随模式切换。
+            env["MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE"]="health,prometheus,threaddump"
+            env["MANAGEMENT_OTLP_TRACING_ENDPOINT"]="http://127.0.0.1:4318/v1/traces"
+        if http_virtual is not None:
+            assert name=="control" and type(http_virtual) is bool
+            env["SPRING_APPLICATION_JSON"]=json.dumps({"nexus.http.virtual-threads":http_virtual})
         heap=192
         if name=="control":
             heap=256

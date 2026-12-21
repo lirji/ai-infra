@@ -14,8 +14,8 @@ import org.springframework.web.server.ResponseStatusException;
 final class DashboardReads {
     enum View { HOME, BILLING, INDIVIDUAL }
     private record Key(String login,int project,View view) {}
-    // 短时合并同一用户的并发首页读取，减少重复占用项目名额。窗口在授权和查询之前关闭。
-    private static final Duration HOME_WINDOW=Duration.ofMillis(4);
+    // 只合并鉴权和查询启动前的等待者。重报表预留稍长的到达窗口。
+    private static final Duration HOME_WINDOW=Duration.ofMillis(2);
     private static final Duration BILLING_WINDOW=Duration.ofMillis(6);
     private final ConcurrentRequests<Key,byte[]> requests;
     private final com.fasterxml.jackson.databind.ObjectWriter writer;
