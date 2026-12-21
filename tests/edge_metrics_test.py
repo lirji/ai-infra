@@ -1,0 +1,63 @@
+"""合成 Prometheus 文本。确保慢段统计只报告白名单总数，不包含标签及重启前的横跨数据。"""
+import io
+import json
+from contextlib import redirect_stdout
+import unittest
+from unittest.mock import patch
+
+import edge_metrics as metrics
+
+
+HEADER="""# HELP test arbitrary
+process_start_time_seconds 42
+process_cpu_time_ns_total 1e9
+jvm_compilation_time_ms_total 120.0
+jvm_gc_pause_seconds_sum{cause="test with spaces"} 0.04
+jvm_gc_pause_seconds_sum{cause="other"} 0.02
+"""
+
+
+class EdgeMetrics(unittest.TestCase):
+    def test_units_aggregation_and_allowlist(self):
+        start=metrics.parse(HEADER)
+        self.assertEqual(start["cpu_ms"],1000)
+        self.assertEqual(start["gc_ms"],60)
+        after=metrics.parse(HEADER+"""
+http_server_requests_seconds_sum{uri="/admin/v1/identity",status="403"} 0.02
+http_server_requests_seconds_count{uri="/admin/v1/identity",status="403"} 1
+http_server_requests_seconds_sum{uri="/admin/v1/identity",status="200"} 0.04
+http_server_requests_seconds_count{uri="/admin/v1/identity",status="200"} 3
+http_server_requests_seconds_sum{uri="/admin/v1/projects/{p}",label="private"} 0.2
+http_server_requests_seconds_count{uri="/admin/v1/projects/{p}",label="private"} 2
+http_server_requests_seconds_sum{uri="/actuator/prometheus"} 60
+unknown{label="private"} 10
+""")
+        report=metrics.delta(start,after)
+        self.assertEqual(report["identity_avg_ms"],15)
+        self.assertEqual(report["reports_avg_ms"],100)
+        self.assertNotIn("private",str(report))
+        self.assertNotIn("jvm_start",report)
+
+    def test_missing_counter_restart_and_invalid_data(self):
+        for raw in ("",HEADER.replace("120.0","NaN"),HEADER.replace("1e9","-2")):
+            self.assertRaises(ValueError,metrics.parse,raw)
+        before=metrics.parse(HEADER)
+        for after in (dict(before,jvm_start=43),dict(before,jit_ms=119),dict(before,pool_hold_count=1),
+                      dict(before,forward_ms=60),{k:v for k,v in before.items() if k!="gc_ms"}):
+            self.assertRaises(RuntimeError,metrics.delta,before,after)
+
+    def test_end_of_level_and_four_round_segments(self):
+        frames=[{port:dict(metrics.parse(HEADER),cpu_ms=i*12) for port in metrics.PORTS} for i in range(5)]
+        with patch.object(metrics,"snapshot",side_effect=frames) as read,redirect_stdout(io.StringIO()) as lines:
+            observe=metrics.PhaseMetrics()
+            for n in (50,500):
+                for i in range(1,10):observe(n,i,9)
+            self.assertEqual(read.call_count,5)
+        rows=[line.split(" ",3) for line in lines.getvalue().splitlines()]
+        self.assertEqual([(int(n),int(i)) for _,n,i,_ in rows],[(50,9),(500,4),(500,8),(500,9)])
+        for *_,raw in rows:
+            self.assertEqual(json.loads(raw)["19134"]["cpu_ms"],12)
+
+
+if __name__=="__main__":
+    unittest.main()

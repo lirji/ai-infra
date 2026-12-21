@@ -45,6 +45,7 @@ else
   echo "跳过隔离数据库测试，可设置 NEXUS_TEST_PG_BIN 启用"
 fi
 python3 tests/pressure_budget.py
+python3 tests/edge_metrics_test.py
 python3 tests/test_holdout.py
 python3 cluster/test_plan.py
 python3 runtime/test_compare_gpu.py

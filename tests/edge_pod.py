@@ -82,7 +82,7 @@ class Fixture:
                     opts=("--entrypoint","/bin/sh","-v",f"{path}:/candidate.jar:ro","--memory","640m"),env=env)
 
 
-def run(size,levels,rounds):
+def run(size,levels,rounds,*,diagnose=False):
     with ExitStack() as stack:
         db=Fixture(stack)
         db.wait(db.pg,"pg_isready","-h","127.0.0.1","-p","19432","-U","nexus")
@@ -106,13 +106,13 @@ def run(size,levels,rounds):
             assert available(cid,port)=="2"
         edge=db.java("edge",19100)
         db.wait(edge,"curl","-fsS","--max-time","4","http://127.0.0.1:19100/actuator/health")
-        def benchmark(levels,rounds):
-            code=f"from edge_capacity import trial; trial('http://127.0.0.1:19100',{size},{levels},{rounds})"
+        def benchmark(levels,rounds,sample=False):
+            code=f"from edge_capacity import trial; trial('http://127.0.0.1:19100',{size},{levels},{rounds},diagnose={sample})"
             db.launch("nexus-local/jobs:current","-B","-c",code,
                       opts=("--entrypoint","python3","-v",f"{Path('tests').resolve()}:/tests:ro","-w","/tests"),
                       env={k:db.auth[k] for k in ("ADMIN_PASSWORD","VIEWER_PASSWORD")})
         try:
-            benchmark(levels,rounds)
+            benchmark(levels,rounds,diagnose)
         finally:
             total=0
             for port,cid in controls.items():

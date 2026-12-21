@@ -50,7 +50,7 @@ def verify(label,body,size):
         assert body["invoices"] and all(row["status"]=="MATCH" for row in body["invoices"])
 
 
-async def measure(host,n,headers,rounds,size):
+async def measure(host,n,headers,rounds,size,observe=None):
     clients=[]
     h=urlsplit(host)
     assert h.hostname=="127.0.0.1" and h.scheme=="http"
@@ -61,7 +61,7 @@ async def measure(host,n,headers,rounds,size):
                                                    for _ in range(min(25,n-i)))))
         items=[(label,request(h.netloc,path,headers)) for label,path in (("home",WORKSPACE),("billing",BILLING))]
         packets=[items[int(i%5==0)] for i in range(n)]
-        for _ in range(rounds):
+        for index in range(1,rounds+1):
             elapsed,batch=await asyncio.wait_for(burst(clients,packets),20)
             codes=Counter()
             values=[]
@@ -75,21 +75,26 @@ async def measure(host,n,headers,rounds,size):
             counts.update(codes)
             print("edge",n,dict(codes),"ok/s",round(len(values)/elapsed,1),
                   "ms",metric(values) if values else "-",flush=True)
+            if observe is not None:await asyncio.to_thread(observe,n,index,rounds)
     finally:
         for _,writer in clients:writer.close()
         await asyncio.gather(*(writer.wait_closed() for _,writer in clients),return_exceptions=True)
     return counts
 
 
-def trial(portal,size,levels,rounds):
+def trial(portal,size,levels,rounds,*,diagnose=False):
     headers=login(portal)
     def read_both():
         for label,path in (("home",WORKSPACE),("billing",BILLING)):
             verify(label,check.call(portal+path,headers=headers),size)
     for _ in range(5):read_both()
+    observe=None
+    if diagnose:
+        from edge_metrics import PhaseMetrics
+        observe=PhaseMetrics()
     counts=Counter()
     for n in levels:
-        observed=asyncio.run(asyncio.wait_for(measure(portal,n,headers,rounds,size),30*rounds+20))
+        observed=asyncio.run(asyncio.wait_for(measure(portal,n,headers,rounds,size,observe),30*rounds+20))
         counts.update(observed)
         read_both()
         assert observed[200]>0,observed
@@ -112,13 +117,16 @@ def main():
     parser.add_argument("--burst",action="store_true",help="运行 50、100、200 和 500 并发")
     parser.add_argument("--proxy",action="store_true",help="使用本机临时离线 Docker 双代理和双控制面")
     parser.add_argument("--rounds",type=int,choices=range(1,31))
+    parser.add_argument("--diagnose",action="store_true",help="仅在隔离双代理中分段采集 JVM、身份和报表计数")
     args=parser.parse_args()
+    if args.diagnose and not args.proxy:
+        parser.error("--diagnose 只能和 --proxy 一起使用")
     size=20000 if args.burst else 2000
     levels=(50,100,200,500) if args.burst else (20,50)
     rounds=args.rounds or (3 if args.burst else 1)
     if args.proxy:
         from edge_pod import run
-        return run(size,levels,rounds)
+        return run(size,levels,rounds,diagnose=args.diagnose)
     def experiment(base):
         with edge(base) as portal:
             trial(portal,size,levels,rounds)
