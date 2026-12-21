@@ -1,8 +1,10 @@
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import assert from "node:assert/strict";
 import {chromium} from "playwright";
 // 登录走真实入口。只在本浏览器延迟请求和注入故障，不改变工作区权限。
 const base=process.argv[2]==="native"?"http://127.0.0.1:19104":"http://127.0.0.1:19204";
 const browser=await chromium.launch({channel:"chrome",headless:true});
+const closeBrowser=localSessionCleanup(browser);
 try {
   const page=await browser.newPage();
   const identity="**/admin/v1/tenancy", pulse="**/admin/v1/projects/*/pulse";
@@ -34,4 +36,4 @@ try {
   await page.getByRole("button",{name:"退出登录"}).first().click();
   await page.locator('input[type=password]').or(page.getByText("使用 Casdoor 登录",{exact:true})).waitFor();
   console.log(base,"PASS one login request, denied pulse, slow refresh, workspace retry");
-} finally {await browser.close()}
+} finally {await closeBrowser()}

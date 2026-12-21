@@ -1,7 +1,9 @@
 // 真实控制台只读回归。检查跨页请求定位、题库分页、移动端溢出与表单初始状态。
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
+const closeBrowser=localSessionCleanup(browser);
 try {
   for (const width of [1360, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 930 } });
@@ -72,5 +74,5 @@ try {
     await page.close();
   }
 } finally {
-  await browser.close();
+  await closeBrowser();
 }

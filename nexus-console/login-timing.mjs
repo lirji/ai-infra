@@ -1,7 +1,9 @@
 // 仅访问本机真实控制台，独立浏览器上下文逐次测量并撤销会话。
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import {chromium} from "playwright";
 import assert from "node:assert/strict";
 const browser=await chromium.launch({channel:"chrome",headless:true});
+const closeBrowser=localSessionCleanup(browser);
 try{
   for(const port of [19104,19204]){
     const samples=[];
@@ -35,4 +37,4 @@ try{
     const median=key=>samples.map(s=>s[key]).sort((a,b)=>a-b)[2];
     console.log(port,JSON.stringify(samples),"median ms",median("session"),median("home"));
   }
-}finally{await browser.close()}
+}finally{await closeBrowser()}

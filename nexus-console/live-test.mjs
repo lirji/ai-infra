@@ -1,4 +1,5 @@
 // 通过界面发送公开固定短句，临时项目密钥仅存内存，结束后撤销。
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import {chromium} from "playwright";
 import assert from "node:assert/strict";
 const root="http://127.0.0.1:19100/admin/v1/projects/1";
@@ -11,6 +12,7 @@ async function api(path="",body){
 const state=await api();
 assert.ok(state.live && state.history[0].provider==="openai" && !state.history[0].baseline);
 const browser=await chromium.launch({channel:"chrome",headless:true});
+const closeBrowser=localSessionCleanup(browser);
 let item;
 try{
   item=await api("/keys",{label:"真实控制台回归",hours:1});
@@ -72,5 +74,5 @@ try{
     await page.close();
   }
 }finally{
-  try{if(item)await api("/keys/"+item.id+"/revoke",{});}finally{await browser.close();}
+  try{if(item)await api("/keys/"+item.id+"/revoke",{});}finally{await closeBrowser();}
 }

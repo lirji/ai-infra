@@ -1,8 +1,10 @@
 // 真实管理入口登录，验证刷新、短暂故障、跨标签隔离和服务端撤销。
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import assert from "node:assert/strict";
 import {chromium} from "playwright";
 const base=process.argv[2]==="native"?"http://127.0.0.1:19104":"http://127.0.0.1:19204";
 const browser=await chromium.launch({channel:"chrome",headless:true});
+const closeBrowser=localSessionCleanup(browser);
 try {
   const context=await browser.newContext();
   const page=await context.newPage();
@@ -46,4 +48,4 @@ try {
   await page.locator('input[type=password]').or(page.getByText("使用 Casdoor 登录",{exact:true})).waitFor();
   assert(!await live.count());
   console.log("logout, revoked session and missing cookie OK");
-} finally {await browser.close();}
+} finally {await closeBrowser();}

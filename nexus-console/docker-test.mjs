@@ -1,7 +1,9 @@
-// 仅访问本机 Docker 实例，不发起模型调用或写操作。
+// 仅访问本机 Docker 实例。除登录和撤销本轮会话外，不做业务写入或模型调用。
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
+const closeBrowser=localSessionCleanup(browser);
 try {
   for (const width of [1360, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 940 } });
@@ -246,5 +248,5 @@ try {
     await page.close();
   }
 } finally {
-  await browser.close();
+  await closeBrowser();
 }

@@ -1,6 +1,8 @@
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
+const closeBrowser=localSessionCleanup(browser);
 const page = await browser.newPage({ viewport: { width: 1360, height: 960 } });
 page.setDefaultTimeout(10000);
 const errors = [];
@@ -132,5 +134,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("T11 browser OK");
 } finally {
-  await browser.close();
+  await closeBrowser();
 }

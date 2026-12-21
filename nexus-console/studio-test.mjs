@@ -1,7 +1,9 @@
 // 使用真实页面和只读接口。模板与策略编辑只操作草稿，不改变用户项目。
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
+const closeBrowser=localSessionCleanup(browser);
 try {
   for (const width of [390, 1360]) {
     const page = await browser.newPage({ viewport: { width, height: 920 } });
@@ -80,5 +82,5 @@ try {
     await page.close();
   }
 } finally {
-  await browser.close();
+  await closeBrowser();
 }

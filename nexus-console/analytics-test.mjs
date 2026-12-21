@@ -1,8 +1,10 @@
 // 仅查询真实管理数据。验证告警筛选、项目快照和重新加载后的会话。
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import {chromium} from "playwright";
 import assert from "node:assert/strict";
 const native=process.argv.includes("native");
 const browser=await chromium.launch({channel:"chrome",headless:true});
+const closeBrowser=localSessionCleanup(browser);
 try {
  const page=await browser.newPage({viewport:{width:1360,height:940}});
  const url=native?"http://127.0.0.1:19104":"http://127.0.0.1:19204";
@@ -33,4 +35,4 @@ try {
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
    console.log(url,"cost snapshot after refresh OK");
  }
-} finally {await browser.close();}
+} finally {await closeBrowser();}

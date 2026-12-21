@@ -1,6 +1,8 @@
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
+const closeBrowser=localSessionCleanup(browser);
 const page = await browser.newPage({ viewport: { width: 1400, height: 980 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
@@ -65,5 +67,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("Fleet, lab, inventory and mobile OK");
 } finally {
-  await browser.close();
+  await closeBrowser();
 }

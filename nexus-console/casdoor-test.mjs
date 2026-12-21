@@ -1,8 +1,10 @@
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import { chromium } from "playwright";
 import { existsSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const browser = await chromium.launch({channel:process.env.NEXUS_TEST_BROWSER==="bundled"?undefined:"chrome",headless:true});
+const closeBrowser=localSessionCleanup(browser);
 const ctx = await browser.newContext({locale:"en-US"});
 const page = await ctx.newPage();
 const roots = [19104,19204].map(p => "http://127.0.0.1:"+p+"/");
@@ -202,4 +204,4 @@ try {
   console.log(new URL(page.url()).origin, new URL(page.url()).pathname, e.name);
   console.log(e.stack?.split("\n").filter(line=>line.includes("casdoor-test.mjs")).join("\n"));
   process.exitCode = 1;
-} finally { await browser.close(); }
+} finally { await closeBrowser(); }

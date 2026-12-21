@@ -1,6 +1,8 @@
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import {chromium} from "playwright";
 import assert from "node:assert/strict";
 const browser=await chromium.launch({channel:"chrome",headless:true});
+const closeBrowser=localSessionCleanup(browser);
 try {
  for(const width of [390,1360]){
   const page=await browser.newPage({viewport:{width,height:900}});
@@ -23,4 +25,4 @@ try {
   await page.screenshot({path:"../.local/paper-"+width+".png",fullPage:true});
   await page.close();
  }
-}finally{await browser.close()}
+}finally{await closeBrowser()}

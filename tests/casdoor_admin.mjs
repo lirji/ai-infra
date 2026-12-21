@@ -1,4 +1,5 @@
 // 仅在本机双控制面运行。--write 在受控租户创建和删除一个无成员的随机角色。
+import { localSessionCleanup } from "../nexus-console/local-session-cleanup.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -8,6 +9,7 @@ const { chromium } = createRequire(new URL("../nexus-console/package.json", impo
 const password = readFileSync(new URL("../.local/nexus-sso/platform.password", import.meta.url), "utf8").trim();
 const permissions = ["BILLING", "KEYS", "MEMBERS", "MONITOR", "RELEASE", "SYSTEM", "TENANT", "WORKSPACE"];
 const browser = await chromium.launch({channel:"chrome", headless:true});
+const closeBrowser=localSessionCleanup(browser);
 const ctx = await browser.newContext({locale:"en-US"});
 const page = await ctx.newPage();
 page.setDefaultTimeout(18000);
@@ -87,5 +89,5 @@ try {
     console.log(port,"PASS old admin session denied");
   }
 } finally {
-  await browser.close();
+  await closeBrowser();
 }

@@ -1,4 +1,5 @@
 // 手动真实验收。创建独立低预算租户，结束后停用并保留审计。
+import { localSessionCleanup } from "./local-session-cleanup.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
@@ -23,6 +24,7 @@ async function api(path, body, user = admin, status = 200) {
   if (status === 200) return res.json();
 }
 const browser = await chromium.launch({ channel: "chrome", headless: true });
+const closeBrowser=localSessionCleanup(browser);
 let id, key;
 async function synced() {
   for (let i = 0; i < 60; i++) {
@@ -133,16 +135,19 @@ try {
   await mobile.locator("input[type=password]").waitFor({ timeout: 20000 });
   console.log("Tenant browser, scoped OpenAI and revocation OK", id);
 } finally {
-  await browser.close();
-  const result = await fetch(root + tenant, {
-    headers: {
-      Authorization: "Basic " + Buffer.from(admin).toString("base64"),
-    },
-  });
-  if (result.ok) {
-    const { scope } = await result.json();
-    if (scope.enabled)
-      await api(tenant, { version: scope.version, action: "SUSPEND" });
-    await synced();
-  } else assert.equal(result.status, 403);
+  try {
+    await closeBrowser();
+  } finally {
+    const result = await fetch(root + tenant, {
+      headers: {
+        Authorization: "Basic " + Buffer.from(admin).toString("base64"),
+      },
+    });
+    if (result.ok) {
+      const { scope } = await result.json();
+      if (scope.enabled)
+        await api(tenant, { version: scope.version, action: "SUSPEND" });
+      await synced();
+    } else assert.equal(result.status, 403);
+  }
 }
