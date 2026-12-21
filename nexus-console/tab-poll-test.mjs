@@ -1,5 +1,6 @@
 // 仅访问随机端口的真实构建产物，身份与权限均来自本测试的模拟接口。
 import {preview} from "vite"
+import {pendingIdentity} from "./pending-identity.mjs"
 import {chromium} from "playwright"
 import assert from "node:assert/strict"
 import {setTimeout as delay} from "node:timers/promises"
@@ -117,12 +118,18 @@ try{
   await until(()=>count(tokens[0])>0)
   await remaining.evaluate(()=>window.releaseCheck())
   const sibling=await duplicate(remaining,1)
+  const outdated=await pendingIdentity(sibling,root,identity(tokens[0]))
   onlySecond=true
-  await remaining.evaluate(()=>window.dispatchEvent(new Event("focus")))
-  await Promise.all([shown(remaining,2),shown(sibling,2),shown(other,3)])
-  await remaining.getByText("退出登录",{exact:true}).first().click()
+  try{
+    await remaining.evaluate(()=>window.dispatchEvent(new Event("focus")))
+    await Promise.all([shown(remaining,2),shown(sibling,2),shown(other,3)])
+  }finally{await outdated()}
+  const late=await pendingIdentity(sibling,root,identity(tokens[0]))
+  try{
+    await remaining.getByText("退出登录",{exact:true}).first().click()
+    await Promise.all([remaining,sibling].map(tab=>tab.locator("#password").waitFor({timeout:4000})))
+  }finally{await late()}
   await Promise.all([remaining,sibling].map(async tab=>{
-    await tab.locator("#password").waitFor({timeout:4000})
     assert(await tab.evaluate(()=>!Object.keys(sessionStorage).some(k=>k.startsWith("nexus."))))
   }))
   assert(revoked)

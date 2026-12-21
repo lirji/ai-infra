@@ -168,21 +168,22 @@ function Root() {
       return state?.status==="success"?state.dataUpdatedAt:0
     }
     // 统一处理窗口聚焦和标签页恢复，避免与查询库的可见性回调重复请求。
-    const watch=pollPermissions(refresh,verifiedAt,()=>leaveSession(false))
+    const cancel=()=>{void client.cancelQueries({queryKey,exact:true},{silent:true})}
+    const watch=pollPermissions(refresh,cancel,verifiedAt,()=>leaveSession(false))
     poller.current=watch
     let channel:BroadcastChannel|undefined
     try{
       channel=new BroadcastChannel("nexus.permissions")
-      channel.onmessage=e=>{if(e.data==="refresh")refresh()}
+      channel.onmessage=e=>{if(e.data==="refresh")watch.recheck()}
     }catch{ /* 旧浏览器由聚焦和定时复核覆盖 */ }
     // 业务接口拒绝时提前复核身份，不自动重试原操作。排除身份接口自身，合并并发拒绝。
     let last=-Infinity
     function denied(error:unknown){
       if(axios.isAxiosError(error)&&[401,403].includes(error.response?.status||0)
         &&error.config?.headers.Authorization===auth&&error.config.url!=="/admin/v1/tenancy"
-        &&performance.now()-last>1000){
+        &&(performance.now()-last>1000||client.isFetching({queryKey,exact:true})>0)){
         last=performance.now()
-        refresh()
+        watch.recheck()
       }
       return Promise.reject(error)
     }

@@ -1,5 +1,6 @@
 // 在随机回环端口使用构建产物，只模拟后端响应，禁止连接真实身份服务。
 import {preview} from "vite"
+import {pendingIdentity} from "./pending-identity.mjs"
 import {chromium} from "playwright"
 import assert from "node:assert/strict"
 
@@ -178,9 +179,9 @@ try{
   await page.getByText("当前账号没有此页面的项目权限").waitFor()
   assert.equal(platformReads,0)
   platform=true
-  const refresh=async()=>{
+  const refresh=async(count=1)=>{
     const checked=page.waitForResponse(r=>r.url()===root+"admin/v1/tenancy",{timeout:3000})
-    await page.evaluate(()=>{const c=new BroadcastChannel("nexus.permissions");c.postMessage("refresh");c.close()})
+    await page.evaluate(n=>{const c=new BroadcastChannel("nexus.permissions");for(let i=0;i<n;i++)c.postMessage("refresh");c.close()},count)
     await checked
   }
   await refresh()
@@ -203,10 +204,16 @@ try{
   await page.getByText("模板编辑与预览",{exact:true}).waitFor()
   await page.reload()
   await page.getByLabel("版本正文").waitFor()
+  const delayed=await pendingIdentity(page,root,identity())
+  const beforeRefresh=checks
   platform=false
   projects=[{...project(2),permissions:["WORKSPACE","BILLING"]}]
-  await refresh()
-  await page.getByText("当前账号没有此页面的项目权限").waitFor()
+  try{
+    await refresh(5)
+    await page.getByText("当前账号没有此页面的项目权限").waitFor({timeout:2500})
+    assert.equal(checks,beforeRefresh+1)
+  }finally{await delayed()}
+  assert.notEqual(await page.evaluate(()=>sessionStorage.getItem("nexus.expires")),String(Date.parse("2099-01-01T00:00:00Z")))
   assert.equal(await page.getByLabel("版本正文").count(),0)
   await page.evaluate(()=>location.hash="#/billing")
   await page.getByText(/已结束账期有 3 个异常分组/).waitFor()
@@ -227,6 +234,7 @@ try{
   await dialog.waitFor({state:"hidden"})
   console.log("PASS invoice cursor next, back, status reset")
   // 服务端拒绝业务读时立即复核身份，不能重复提交原操作，也不能沿用已撤销的权限。
+  const previous=await pendingIdentity(page,root,identity())
   projects=[]
   let rejected=0
   await page.route("**/admin/v1/projects/2/ops/live",route=>{
@@ -234,9 +242,10 @@ try{
     return route.fulfill({status:403})
   })
   await page.evaluate(()=>location.hash="#/")
-  await page.locator("#password").waitFor({timeout:4500})
+  try{await page.locator("#password").waitFor({timeout:4500})}finally{await previous()}
   await clean()
   assert.equal(rejected,1)
+  console.log("PASS delayed identity superseded on broadcast and 403, simultaneous hints coalesced")
   assert.deepEqual(errors,[])
   console.log("PASS permissions broadcast, role downgrade, closed billing days, immediate recheck on 403")
   console.log("PASS summary, devices, history, heartbeat compatibility, direct links and shared platform snapshot")

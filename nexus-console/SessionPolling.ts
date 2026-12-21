@@ -10,18 +10,22 @@ export function newPollScope(){
 
 export type SessionPoller = {
   changed: () => void
+  recheck: () => void
   exit: () => void
   stop: () => void
 }
 
 /** 提示只用于安排下一次请求。任何页面需要新权限时都必须重新访问服务器。 */
-export function pollPermissions(refresh:()=>Promise<void>, verifiedAt:()=>number, logout:()=>void):SessionPoller {
+export function pollPermissions(refresh:()=>Promise<void>, cancel:()=>void,
+                                verifiedAt:()=>number, logout:()=>void):SessionPoller {
   const scope = sessionStorage.getItem(scopeKey)
   const name = "nexus.poll."+scope
   let channel:BroadcastChannel|undefined
   let timer:number|undefined
   let active = true
   let receiving = false
+  let generation=0
+  let recheckTimer:number|undefined
   const schedule = (ms=interval()) => {
     window.clearTimeout(timer)
     if (active && !document.hidden) timer=window.setTimeout(tick,ms)
@@ -30,10 +34,30 @@ export function pollPermissions(refresh:()=>Promise<void>, verifiedAt:()=>number
     if (active) channel?.postMessage(value)
   }
   const check = async (share:boolean) => {
-    if (!active) return
+    if (!active || recheckTimer!==undefined) return
+    const current=generation
     await refresh()
+    // 已作废的请求不能再发出“刚刚验证过”的提示，也不能重置新一轮计时器。
+    if (!active || current!==generation) return
     if (share) send(verifiedAt()?"checked":"refresh")
     schedule()
+  }
+  // 降权信号可能抵达正在等待旧快照的页面。先取消此前的查询，再合并同批信号。
+  // 新查询发出后若再次变更，仍须作废它，不能沿用上一轮授权或到期时间。
+  function recheck(fromPeer=false){
+    if (!active) return
+    if (recheckTimer!==undefined) {
+      receiving=receiving && fromPeer
+      return
+    }
+    const current=++generation
+    receiving=fromPeer
+    window.clearTimeout(timer)
+    cancel()
+    recheckTimer=window.setTimeout(async()=>{
+      recheckTimer=undefined
+      try { await check(false) } finally { if (current===generation) receiving=false }
+    },25)
   }
   async function tick(){
     if (!active || document.hidden) return
@@ -58,9 +82,8 @@ export function pollPermissions(refresh:()=>Promise<void>, verifiedAt:()=>number
   async function onMessage(event:MessageEvent<unknown>){
     if (!active) return
     if (event.data==="exit") return logout()
-    if (event.data==="refresh" && !receiving) {
-      receiving=true
-      try { await check(false) } finally { receiving=false }
+    if (event.data==="refresh") {
+      recheck(true)
     } else if (event.data==="checked" && navigator.locks && !document.hidden) {
       const at=verifiedAt()
       const remaining=maxAge-(Date.now()-at)
@@ -82,10 +105,12 @@ export function pollPermissions(refresh:()=>Promise<void>, verifiedAt:()=>number
   schedule()
   return {
     changed:()=>{ if (!receiving) send("refresh") },
+    recheck:()=>recheck(),
     exit:()=>send("exit"),
     stop:()=>{
       active=false
       window.clearTimeout(timer)
+      window.clearTimeout(recheckTimer)
       channel?.close()
       window.removeEventListener("focus",focus)
       document.removeEventListener("visibilitychange",visibility)
