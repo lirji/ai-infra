@@ -28,16 +28,17 @@ class PressureBudget(unittest.TestCase):
     def test_optional_gate(self):
         with patch.object(capacity,"run_stage",return_value=["超标样本"]) as execute:
             capacity.main([])
-            execute.assert_called_once_with(20000,[50],1)
+            execute.assert_called_once_with(20000,[50],1,False)
             with self.assertRaisesRegex(SystemExit,"超标样本"):
                 capacity.main(["--size","1000000","--check-slo"])
-            execute.assert_called_with(1000000,[50,100,200,500],16)
+            execute.assert_called_with(1000000,[50,100,200,500],16,False)
             with redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
                 capacity.main(["--check-slo","--rounds","1"])
             self.assertEqual(execute.call_count,2)
             execute.return_value=[]
             with redirect_stdout(io.StringIO()) as output:
-                capacity.main(["--burst","--check-slo","--rounds","4"])
+                capacity.main(["--burst","--check-slo","--rounds","4","--mixed-users"])
+            execute.assert_called_with(20000,[50,100,200,500],4,True)
             self.assertIn("PASS burst SLO",output.getvalue())
 
     def test_missing_measurement(self):

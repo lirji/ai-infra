@@ -30,6 +30,7 @@ if [[ -x "$pg_bin/initdb" && -x "$pg_bin/postgres" ]]; then
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/reports.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/ledger.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/capacity.py
+    PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/capacity.py --mixed-users --rounds 2
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/edge_capacity.py
   elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     echo "缺少 psql，无法验证隔离与归档" >&2

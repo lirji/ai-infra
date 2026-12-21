@@ -155,7 +155,7 @@ def login(base,user="admin"):
         return {"Authorization":"Nexus "+json.load(resp)["id"],"Cookie":resp.headers["Set-Cookie"].split(";")[0],"X-Nexus":"console"}
 
 
-def verify_http(base,db,size,trials,levels,rounds=1):
+def verify_http(base,db,size,trials,levels,rounds=1,mixed_users=False):
     headers=login(base)
     original=check.call(base+PROJECT,headers=headers)
     assert check.call(base+WORKSPACE,headers=headers)==dict(original,projects=[],models=[],keys=[],
@@ -175,7 +175,21 @@ def verify_http(base,db,size,trials,levels,rounds=1):
     issues=[]
     if levels:
         from pressure import verify_pressure
-        issues=verify_pressure(base,db,size,headers,WORKSPACE,BILLING,metric,levels,rounds)
+        readers={"workspace":[headers],"billing":[headers]}
+        if mixed_users:
+            team,finance=login(base,"team"),login(base,"finance")
+            readers["workspace"].append(team)
+            readers["billing"].append(finance)
+            check.call(base+WORKSPACE,headers=finance,status=403)
+            check.call(base+BILLING,headers=team,status=403)
+        issues=verify_pressure(base,db,size,readers,WORKSPACE,BILLING,metric,levels,rounds)
+        if mixed_users:
+            # 仅撤销合成库中为本轮添加的授权，原会话应立即失去项目访问权。
+            db.sql("delete from tenant_member where tenant='alpha' and login in ('team','finance')")
+            for path in (WORKSPACE,BILLING):
+                for identity in (team,finance):
+                    check.call(base+path,headers=identity,status=403)
+            print("PASS mixed readers, cross-role denials, revocation with existing sessions")
         # 同时进入的同一项目、不同身份不可共用权限。第二个管理员也必须单独验证 Cookie。
         from concurrent.futures import ThreadPoolExecutor
         viewer=login(base,"viewer")
@@ -190,14 +204,17 @@ def verify_http(base,db,size,trials,levels,rounds=1):
     return issues
 
 
-def run_stage(size,levels,rounds):
+def run_stage(size,levels,rounds,mixed_users=False):
     days=90 if size<100000 else 365
     with temporary_database() as private:
         db=setup(private)
         seed(db,size,days)
         refresh(db)
         verify_plans(db,size,days)
-        return budget.run(lambda base:verify_http(base,db,size,24 if size<100000 else 40,levels,rounds),
+        if mixed_users:
+            db.sql("""insert into tenant_member(tenant,login,role) values
+                ('alpha','team','MAINTAINER'),('alpha','finance','FINANCE')""")
+        return budget.run(lambda base:verify_http(base,db,size,24 if size<100000 else 40,levels,rounds,mixed_users),
                           private=private,heap_mib=256,extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2",
                              "MANAGEMENT_TRACING_ENABLED":"false","NEXUS_WORKSPACE":"capacity"})
 
@@ -208,6 +225,7 @@ def main(argv=None):
     parser.add_argument("--burst",action="store_true",help="预连接后分级发送 50、100、200、500 个请求")
     parser.add_argument("--rounds",type=int,choices=range(1,21),help="每档轮数，分别统计首轮和之后各轮")
     parser.add_argument("--check-slo",action="store_true",help="启用全部并发阶梯，默认 16 轮，检查拒绝数及首轮后的首页、费用 P95")
+    parser.add_argument("--mixed-users",action="store_true",help="管理员、维护和财务账号按各自权限读取，负载结束后验证撤权")
     args=parser.parse_args(argv)
     if not __debug__:
         parser.error("验收需要启用 Python 断言")
@@ -216,7 +234,7 @@ def main(argv=None):
     os.environ.setdefault("NEXUS_TEST_PG_BIN",str(Path(".local/private-pg/package/native/bin").resolve()))
     levels=[50,100,200,500] if args.burst or args.check_slo else [50]
     rounds=args.rounds or (16 if args.check_slo else 6 if args.burst else 1)
-    issues=run_stage(args.size,levels,rounds)
+    issues=run_stage(args.size,levels,rounds,args.mixed_users)
     if args.check_slo:
         if issues:raise SystemExit("\n".join(issues))
         print("PASS burst SLO, no rejections, warm P95 workspace <= 100 ms and billing <= 300 ms")

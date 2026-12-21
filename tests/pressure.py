@@ -1,6 +1,7 @@
 """回环控制面并发阶梯。先建立连接，同步放行，分别统计成功、背压和重复回执。"""
 import asyncio
 from collections import Counter
+from itertools import cycle
 import json
 import time
 from urllib.parse import urlsplit
@@ -86,13 +87,15 @@ async def stage(host,n,rounds,db,size,key,preset,metric):
             if i<2:
                 total=0
                 codes=Counter()
-                values={k:[] for k in preset}
+                values={"workspace":[],"billing":[],"receipt":[]}
             rid=uuid4()
             db.sql(f"""insert into reservation(id,project,started,budget,held_usd,owner_key)
                  values('{rid}',2,now(),64,.00001,'{key}')""")
             receipt=dict(id=str(rid),revision=1,project=2,key=str(key),input=14,output=6,cached=0,outcome="SUCCEEDED")
-            preset["receipt"]=request(host.netloc,"/internal/v1/usage",budget.HEADERS,receipt)
-            elapsed,responses=await asyncio.wait_for(burst(clients,[(label,preset[label]) for label in labels]),30)
+            packet=request(host.netloc,"/internal/v1/usage",budget.HEADERS,receipt)
+            # 每个视图独立轮换有权访问的会话，回执始终使用服务凭据，保持同一请求号。
+            items=[(label,packet if label=="receipt" else next(preset[label])) for label in labels]
+            elapsed,responses=await asyncio.wait_for(burst(clients,items),30)
             total+=elapsed
             for label,ms,(status,response_headers,data) in responses:
                 codes[label,status]+=1
@@ -122,20 +125,23 @@ async def stage(host,n,rounds,db,size,key,preset,metric):
         await asyncio.gather(*(writer.wait_closed() for _,writer in clients),return_exceptions=True)
 
 
-def verify_pressure(base,db,size,headers,home,billing,metric,levels,rounds):
+def verify_pressure(base,db,size,readers,home,billing,metric,levels,rounds):
     key=uuid4()
     db.sql(f"""insert into api_key(id,project,digest,label,expires)
          values('{key}',2,repeat('b',64),'fixture',now()+interval '1 day')""")
     authority=urlsplit(base).netloc
-    preset={"workspace":request(authority,home,headers),"billing":request(authority,billing,headers),"receipt":b""}
+    preset={name:cycle([request(authority,path,identity) for identity in readers[name]])
+            for name,path in (("workspace",home),("billing",billing))}
     host=urlsplit(base)
     assert host.hostname=="127.0.0.1" and host.scheme=="http"
     issues=[]
     for n in levels:
         issues.extend(asyncio.run(stage(host,n,rounds,db,size,key,preset,metric)))
         # 放行后的首个请求应恢复，无需重启进程或提升数据库连接池。
-        assert check.call(base+home,headers=headers)["totals"]["requests"]==size
-        assert check.call(base+billing,headers=headers)["invoices"]
+        for identity in readers["workspace"]:
+            assert check.call(base+home,headers=identity)["totals"]["requests"]==size
+        for identity in readers["billing"]:
+            assert check.call(base+billing,headers=identity)["invoices"]
     metrics=check.call(base+"/actuator/prometheus",raw=True).read().decode()
     print("coalesced",[v for v in metrics.splitlines() if v.startswith(("nexus_receipt_coalesced_total ","nexus_dashboard_coalesced_total ","nexus_session_coalesced_total "))])
     print("PASS post-burst recovery, matching receipts settled once and conflicting replays rejected")
