@@ -131,18 +131,32 @@ class DiagnosticTest(unittest.TestCase):
         checks["docker.pulse"]["status"]="unsynced"
         self.assertEqual(doctor.billing("native",checks)["status"],"unverified")
 
+    def compare(self,*pairs):
+        # 按库分派响应，禁止依赖并发线程的调度顺序。
+        snapshots={name:iter(sides) for name,sides in zip(("nexusai-db-1","nexus-openai-db-1"),zip(*pairs))}
+        def read(name,deep):
+            return dict(watermark=[1,[[1,"2026-01-02"]]*5],drift=0)|next(snapshots[name])
+        with patch.object(doctor,"fingerprint",side_effect=read),patch.object(doctor.time,"sleep"):
+            return doctor.replicas()
+
     def test_replica_difference(self):
-        with patch.object(doctor,"fingerprint",side_effect=[dict(usage=[1,4],drift=0),dict(usage=[1,6],drift=0)]):
-            self.assertEqual(doctor.replicas(),dict(status="different",differences=["usage"]))
-        with patch.object(doctor,"fingerprint",return_value=dict(usage=[1,6],drift=1)):
-            self.assertEqual(doctor.replicas()["differences"],["drift"])
+        a,b=dict(usage=[1,4]),dict(usage=[1,6])
+        self.assertEqual(self.compare((a,b),(a,b)),dict(status="different",differences=["usage"],rechecked=True))
+        self.assertEqual(self.compare((a,b),(b,b)),dict(status="ok",differences=[],rechecked=True))
+        c=dict(usage=[1,7],watermark=[2,[[1,"2026-01-02"]]*5])
+        result=self.compare((a,b),(b,c))
+        self.assertEqual((result["status"],result["pending"]),("moving",["usage","watermark"]))
+        drift=dict(usage=[1,6],drift=1)
+        self.assertEqual(self.compare((drift,drift),(drift,drift))["differences"],["drift"])
+        self.assertRaises(ValueError,self.compare,(dict(a,watermark=None),b))
+        self.assertRaises(ValueError,self.compare,(dict(a,watermark=[2,[]]),b))
 
     def test_replica_identifiers(self):
-        a=dict(routing=[1,4],deployment_ids=[1,7],drift=0)
-        with patch.object(doctor,"fingerprint",side_effect=[a,dict(a,deployment_ids=[1,9])]):
-            self.assertEqual(doctor.replicas(),dict(status="ok",differences=[],local_deployment_ids_differ=True))
-        with patch.object(doctor,"fingerprint",side_effect=[a,dict(a,routing=[1,5])]):
-            self.assertEqual(doctor.replicas()["differences"],["routing"])
+        a=dict(routing=[1,4],deployment_ids=[1,7])
+        self.assertEqual(self.compare((a,dict(a,deployment_ids=[1,9]))),
+                         dict(status="ok",differences=[],local_deployment_ids_differ=True))
+        pair=a,dict(a,routing=[1,5])
+        self.assertEqual(self.compare(pair,pair)["differences"],["routing"])
 
     def test_samples(self):
         values=dict(up=1,nexus_policy=123,nexus_workers_online=2,nexus_budget_owner=0)

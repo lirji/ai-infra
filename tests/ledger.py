@@ -1,5 +1,6 @@
 """以原始计费视图为独立裁判，临时库同时核对回源、汇总、并发和摘要。"""
 import os
+import json
 from pathlib import Path
 from private_database import temporary_database
 from rollup import setup,usage
@@ -61,6 +62,39 @@ def seed(db):
         select refresh_usage_days()""")
 
 
+def verify_digests(db):
+    def digest(deep=False):
+        return json.loads(db.sql(f"select ledger_fingerprint({str(deep).lower()})"))
+    db.sql("select refresh_usage_days()")
+    first=digest()
+    assert first["drift"]==0 and first==digest(True)
+    db.sql("update usage_record set input_tokens=input_tokens+1 where id='00000000000000000000000000000004'")
+    changed=digest()
+    assert changed["usage"]!=first["usage"] and first["watermark"]==changed["watermark"]
+    assert changed==digest(True)
+    refresh(db)
+    assert digest()==changed
+    db.sql("select refresh_usage_days()")
+    original=db.sql("select generation from usage_day_store where project=1 and billed='2025-02-01'")
+    db.sql("""update usage_day_store set measures.requests=42 where project=1 and billed='2025-02-01'""")
+    assert digest()["drift"]==1 and digest(True)["drift"]==1
+    db.sql(f"""update usage_day_store set measures=null,generation=gen_random_uuid() where generation='{original}';
+        select refresh_usage_days()""")
+    assert digest()["drift"]==0
+    db.sql("update ledger_projection set amount=999 where project=1 and billed='2025-02-01' and id is null")
+    assert digest(True)["drift"]>=2
+    db.sql("update ledger_day set refreshed=null where billed='2025-02-01'")
+    refresh(db)
+    assert digest(True)==changed
+    db.sql("update invoice_line set usd=.0029; update embedding_day set tokens=251")
+    edits=digest()
+    assert edits["invoices"]!=changed["invoices"] and edits["embedding"]!=changed["embedding"]
+    assert edits==digest(True)
+    refresh(db)
+    assert edits==digest() and edits["drift"]==0
+    print("PASS incremental and deep digests, historical edits, cached totals and projection corruption")
+
+
 def verify(db):
     seed(db)
     compare(db)
@@ -90,6 +124,7 @@ def verify(db):
     compare(db)
     refresh(db)
     print("PASS concurrent midnight pairing, independent ordinal and late writes")
+    verify_digests(db)
     changes=[
         "update decision_log set client_tag='beta'",
         "delete from decision_log",

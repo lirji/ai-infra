@@ -7,6 +7,7 @@ import json
 import os
 import socket
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 
@@ -131,7 +132,7 @@ def billing(owner,checks):
     return dict(status="ok",owner=owner)
 
 
-def fingerprint(container):
+def fingerprint(container,deep=False):
     """固定回环容器内只读计算摘要，不导出明细、口令、提示词或身份记录。"""
     sources={
         "policy":"select version from policy",
@@ -144,39 +145,81 @@ def fingerprint(container):
         "guards":"select project,version,mode,outbound,injection,inspect,key_rpm,model_rpm,model_allow,preference from gateway_guard",
         "strategy":"select project,version,gap,cutoff,shadow,warning,approved_run from routing_policy",
         "prompts":"select project,version,body,percent,baseline from prompt_revision",
-        "embedding":"select * from embedding_day",
         "limits":"select * from fleet",
         "rates":"select * from openai_text_rate",
-        "usage":"select id,project,revision,outcome,input_tokens,output_tokens,cached_tokens,estimated_usd from effective_usage",
-        "holds":"select id,project,held_usd,closed,used,budget from reservation",
-        "reviews":"select id,project,usd from charge_review",
-        "invoices":"select project,billed,model,kind,usd from invoice_line",
     }
     # 无序摘要保留行数与合计，避免拼接整个账本。仅用于变更诊断。
     fields=[f"'{name}',(select array[count(*),coalesce(sum(hashtextextended(row_to_json(t)::text,0)),0)] from ({sql}) t)"
             for name,sql in sources.items()]
-    sql="begin read only;set local statement_timeout='4s';set local time zone 'UTC';select json_build_object("+",".join(fields)+",'drift',(select count(*) from usage_drift));rollback;"
+    timeout=60 if deep else 4
+    sql=(f"begin read only;set local statement_timeout='{timeout}s';set local time zone 'UTC';"
+         +"select jsonb_build_object("+",".join(fields)+") || ledger_fingerprint("+str(deep).lower()+");rollback;")
     result=subprocess.run(["docker","--context","desktop-linux","exec","-i",container,
         "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","nexus","-d","nexus"],input=sql.encode(),
-        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=6,check=True)
+        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=timeout+2,check=True)
     data=json.loads(result.stdout)
-    if set(data)!=set(sources)|{"drift"}:raise ValueError("核对结果不完整")
+    required=set(sources)|{"usage","holds","reviews","invoices","embedding"}
+    if not isinstance(data,dict) or set(data)!=required|{"drift","watermark"}:
+        raise ValueError("核对结果不完整")
+    for name in required:
+        item=data[name]
+        if not isinstance(item,list) or len(item)!=2 or not all(type(x) is int for x in item) or item[0]<0:
+            raise ValueError("摘要数据无效")
+    validate_progress(data)
     return data
 
 
-def replicas():
-    left,right=map(fingerprint,("nexusai-db-1","nexus-openai-db-1"))
-    # 独立登记的部署可使用不同本地编号。仍逐版本比较实际出口、流量和配置。
-    changed=sorted(k for k in left if k!="deployment_ids" and left[k]!=right[k])
-    if (left["drift"] or right["drift"]) and "drift" not in changed:
-        changed.append("drift")
+def validate_progress(data):
+    """水位由策略版本和五类账务数据的数量、最后 UTC 日组成。"""
+    point=data.get("watermark")
+    if (not isinstance(point,list) or len(point)!=2 or type(point[0]) is not int or point[0]<=0
+            or not isinstance(point[1],list) or len(point[1])!=5 or type(data.get("drift")) is not int or data["drift"]<0):
+        raise ValueError("缺少核对水位")
+    for item in point[1]:
+        if (not isinstance(item,list) or len(item)!=2 or type(item[0]) is not int or item[0]<0
+                or (item[0]==0 and item[1] is not None)
+                or (item[0]>0 and not (isinstance(item[1],str) and item[1]))):
+            raise ValueError("无效账期水位")
+
+
+def compare_replicas(left,right):
+    validate_progress(left)
+    validate_progress(right)
+    if set(left)!=set(right):raise ValueError("两端诊断范围不一致")
+    # 独立登记的部署允许使用不同本地编号，仍逐版本比较实际出口、流量和配置。
+    changed=sorted(k for k in left if k not in ("deployment_ids","watermark","drift") and left[k]!=right[k])
+    if left["drift"] or right["drift"]:changed.append("drift")
+    if left["watermark"]!=right["watermark"]:changed.append("watermark")
     result=dict(status="different" if changed else "ok",differences=changed)
     if left.get("deployment_ids")!=right.get("deployment_ids"):
         result["local_deployment_ids_differ"]=True
     return result
 
 
-def diagnose():
+def replicas(deep=False):
+    """同时发起只读查询。差异须在第二次快照中仍保持相同，持续写入时显式标为待核。"""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        def sample():
+            jobs=[pool.submit(fingerprint,db,deep) for db in ("nexusai-db-1","nexus-openai-db-1")]
+            return tuple(job.result() for job in jobs)
+        before=sample()
+        result=compare_replicas(*before)
+        if result["status"]=="ok":return result
+        time.sleep(.25)
+        after=sample()
+        result=compare_replicas(*after)
+        result["rechecked"]=True
+        if result["status"]=="ok":return result
+        stable=[k for k in result["differences"] if all(a[k]==b[k] for a,b in zip(before,after))]
+        moving=sorted(set(result["differences"])-set(stable))
+        if moving:
+            result["pending"]=moving
+            result["differences"]=stable
+            if not stable:result["status"]="moving"
+        return result
+
+
+def diagnose(deep=False):
     tasks={}
     with ThreadPoolExecutor(max_workers=5) as pool:
         # 所有阶段独立执行。心跳串行，避免共享应急密码配置异常时连续触发锁定。
@@ -185,7 +228,7 @@ def diagnose():
             tasks[name+".ready"]=pool.submit(safe,lambda n:probe("ready",{},native=n),native)
             for fn in (targets,gateways,grafana,traces):
                 tasks[name+"."+fn.__name__]=pool.submit(safe,fn,native)
-        tasks["replicas"]=pool.submit(safe,replicas)
+        tasks["replicas"]=pool.submit(safe,replicas,deep)
         if VAULT.exists():
             tasks["docker.vault"]=pool.submit(safe,vault)
         checks={"native.pulse":safe(check_pulse,True)}
@@ -207,8 +250,9 @@ def diagnose():
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json",action="store_true")
+    parser.add_argument("--deep",action="store_true",help="从原始账本完整核对日汇总、摘要和费用投影")
     args=parser.parse_args()
-    report=diagnose()
+    report=diagnose(args.deep)
     if args.json:
         print(json.dumps(report,ensure_ascii=False,allow_nan=False))
     else:
