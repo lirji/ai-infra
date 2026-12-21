@@ -24,7 +24,7 @@ public interface OpsMapper {
     List<Map<String,Object>> history(int p);
     String billing(int p);
     List<Map<String,Object>> owners(int p);
-    List<Map<String,Object>> lines(int p,java.time.LocalDate start,java.time.LocalDate end,String filter,int offset);
+    List<Map<String,Object>> lines(int p,java.time.LocalDate start,java.time.LocalDate end,String filter,int offset,PageCursor.BillingKey after);
     List<Map<String,Object>> routes(int p);
     List<Map<String,Object>> feedback(int p);
     int reject(int p,String id,String actor);

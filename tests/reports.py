@@ -1,5 +1,8 @@
 """验证公开报表接口的筛选、分页和权限。所有样本只进入短期数据库。"""
+import base64
+import json
 import os
+import uuid
 import secrets
 from datetime import datetime
 from pathlib import Path
@@ -54,9 +57,64 @@ def verify_live(sql):
     print("PASS live report seven sections, empty windows, minute series, multiple models and admin-only nodes")
 
 
+def verify_cursors(sql):
+    run=str(uuid.uuid4())
+    sql(f"""insert into invoice_line(project,billed,model,kind,usd,digest)
+        select 1,'2025-03-01'::date+d,'样本-'||lpad(i::text,3,'0'),kind,1,repeat('e',64)
+        from generate_series(0,1)d,generate_series(1,11)i,unnest(array['chat','embedding'])kind;
+        insert into suite_run(id,project,digest,dataset,reports,pairs)
+        select '{run}',1,'example',jsonb_agg(jsonb_build_object('group',case when i%2=1 then 'Go' else 'Java' end,
+            'prompt','题目'||i,'answer','答案') order by i),
+            '[{{"model":"a","ids":[0,2],"scores":[0,1]}}]'::jsonb,'[{{"valid":true}}]'::jsonb
+        from generate_series(0,1200)i""")
+    def get(url,status=200,p=1):
+        return check.manage(url,status=status,user="admin",p=p)
+    path="/ops/billing/lines?span=month&start=2025-03-01"
+    initial=get(path)
+    second=get(path+"&page=2")
+    cursor=initial["next"]
+    assert get(path+"&cursor="+cursor)==second
+    get(path+"&cursor=unknown",400)
+    get(path+"&cursor="+cursor+"&filter=EXCEPTION",400)
+    get(path+"&cursor="+cursor,400,2)
+    get(path.replace("03-01","04-01")+"&cursor="+cursor,400)
+    sql("""insert into invoice_line(project,billed,model,kind,usd,digest)
+         values(1,'2025-03-03','排序提前','chat',1,repeat('e',64))""")
+    assert get(path+"&page=2")!=second and get(path+"&cursor="+cursor)==second
+    rows=initial["rows"]
+    page=initial
+    while page["more"]:
+        page=get(path+"&cursor="+page["next"])
+        rows.extend(page["rows"])
+    assert len(rows)==len({(x["billed"],x["model"],x["kind"]) for x in rows})==44
+    path=f"/platform/cases?run={run}&category=Java"
+    auth={"Authorization":"Basic "+base64.b64encode(("admin:"+os.environ["ADMIN_PASSWORD"]).encode()).decode()}
+    def read(url):
+        with check.call(check.admin+"1"+url,headers=auth,raw=True) as response:
+            return json.load(response),response.headers.get("X-Nexus-Next")
+    first,key=read(path)
+    assert json.loads(first[1]["scores"])==dict(a=1) and first[1]["question"]=="题目2"
+    assert get(path+"&page=2")==get(path+"&cursor="+key)
+    get(path.replace("Java","Go")+"&cursor="+key,400)
+    get(path.replace(run,str(uuid.uuid4()))+"&cursor="+key,400)
+    get(path+"&cursor="+cursor,400)
+    get(path+"&cursor="+key,400,2)
+    get(path+"&cursor=*",400)
+    samples=first
+    while key:
+        chunk,key=read(path+"&cursor="+key)
+        samples.extend(chunk)
+    assert [r["sample"] for r in samples]==list(range(0,1201,2))
+    assert json.loads(samples[-1]["pair"])=={"valid":True}
+    sql(f"update suite_run set dataset='[]' where id='{run}'")
+    assert get(path)==[] and sql(f"select count(*) from suite_sample where run='{run}'")=="0"
+    print("PASS 44 invoice keys, 601 samples, inserted predecessor, legacy offsets, cursor scope and projection refresh")
+
+
 def verify(base,db):
     check.admin=base+"/admin/v1/projects/"
     verify_live(db.sql)
+    verify_cursors(db.sql)
 
 
 if __name__=="__main__":

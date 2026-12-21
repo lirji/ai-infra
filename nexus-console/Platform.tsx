@@ -1,6 +1,7 @@
 import axios from "axios";
 import { Quality } from "./Quality";
 import { Review } from "./Review";
+import { usePageCursor } from "./usePageCursor";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -27,8 +28,7 @@ export function Platform({ base, auth, path, version }: Props) {
   const [busy, setBusy] = useState(false);
   const [form] = Form.useForm();
   const [run, setRun] = useState(""),
-    [category, setCategory] = useState("Java"),
-    [page, setPage] = useState(1);
+    [category, setCategory] = useState("Java");
   const q = useQuery({
     queryKey: ["platform", base],
     queryFn: async ({ signal }) =>
@@ -36,17 +36,19 @@ export function Platform({ base, auth, path, version }: Props) {
     refetchInterval: 5000,
   });
   const id = run || q.data?.datasets[0]?.id;
+  const {page, cursor, go} = usePageCursor(JSON.stringify([base, id, category]));
   const cases = useQuery({
-    queryKey: ["samples", base, id, category, page],
+    queryKey: ["samples", base, id, category, page, cursor],
     enabled: path === "/benchmark" && !!id,
-    queryFn: async ({ signal }) =>
-      (
-        await axios.get<Row[]>(url + "/cases", {
-          headers,
-          signal,
-          params: { run: id, category, page },
-        })
-      ).data,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get<Row[]>(url + "/cases", {
+        headers,
+        signal,
+        timeout: 6000,
+        params: { run: id, category, page, cursor },
+      });
+      return { rows: response.data, next: response.headers["x-nexus-next"] as string | undefined };
+    },
   });
   async function save(action: string, body: Row) {
     setBusy(true);
@@ -122,7 +124,6 @@ export function Platform({ base, auth, path, version }: Props) {
               }))}
               onChange={(v) => {
                 setRun(v);
-                setPage(1);
               }}
             />
             <p>
@@ -157,7 +158,6 @@ export function Platform({ base, auth, path, version }: Props) {
                 ...new Set([...rows.map((x) => x.category), "语义缓存"]),
               ].map((value) => ({ value }))}
               onChange={(v) => {
-                setPage(1);
                 setCategory(v);
               }}
             />
@@ -168,7 +168,7 @@ export function Platform({ base, auth, path, version }: Props) {
                 size="small"
                 rowKey="sample"
                 loading={cases.isFetching}
-                dataSource={cases.data}
+                dataSource={cases.data?.rows}
                 scroll={{ x: 720 }}
                 pagination={{
                   current: page,
@@ -177,7 +177,7 @@ export function Platform({ base, auth, path, version }: Props) {
                     category === "语义缓存"
                       ? 500
                       : rows.find((x) => x.category === category)?.total,
-                  onChange: setPage,
+                  onChange: (n) => go(n, cases.data?.next),
                   showSizeChanger: false,
                 }}
                 columns={[
@@ -202,7 +202,7 @@ export function Platform({ base, auth, path, version }: Props) {
                         ? (JSON.parse(r.pair).accepted ? "命中" : "拒绝") +
                           " · " +
                           JSON.parse(r.pair).sim.toFixed(4)
-                        : Object.entries(JSON.parse(r.scores)).map(
+                        : Object.entries(JSON.parse(r.scores || '{}')).map(
                             ([m, ok]) => (
                               <Tag key={m} color={ok ? "green" : "red"}>
                                 {m} {ok ? "对" : "错"}

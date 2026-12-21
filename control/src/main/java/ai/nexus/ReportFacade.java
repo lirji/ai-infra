@@ -52,7 +52,7 @@ public class ReportFacade {
 
     public Map<String,Object> lines(Principal user,int p,
         String span,java.time.LocalDate start,
-        String filter,int page){
+        String filter,int page,String cursor){
         authorization.permit(user,p,AuthorizationService.Action.BILLING,false);
         AccessChecks.require(page>=1 && page<=1000000 && Set.of("ALL","EXCEPTION","INCOMPLETE","DIFFERENCE").contains(filter),BAD_REQUEST);
         java.time.LocalDate end=switch(span){
@@ -67,7 +67,16 @@ public class ReportFacade {
             }
             default -> throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);
         };
-        var rows=data.lines(p,start,end,filter,(page-1)*8);
-        return Map.of("rows",rows.subList(0,Math.min(rows.size(),8)),"more",rows.size()>8);
+        String scope="billing/"+p+"/"+span+"/"+start+"/"+filter;
+        var after=PageCursor.billing(cursor,scope,start,end);
+        var rows=data.lines(p,start,end,filter,after==null?(page-1)*8:0,after);
+        var result=new LinkedHashMap<String,Object>();
+        result.put("rows",rows.subList(0,Math.min(rows.size(),8)));
+        result.put("more",rows.size()>8);
+        if(rows.size()>8){
+            var last=rows.get(7);
+            result.put("next",PageCursor.next(scope,last.get("billed"),last.get("model"),last.get("kind")));
+        }
+        return result;
     }
 }

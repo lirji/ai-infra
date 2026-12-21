@@ -36,7 +36,7 @@ try{
   assert.equal(requests.length,2)
   console.log("PASS primary redirect, explicit maintenance, callback isolation")
   await entry.close()
-  const errors=[],views=[]
+  const errors=[],views=[],sampleReads=[],lineReads=[]
   let workspace=false,platform=false,platformReads=0,heartbeats=0,legacy=false
   page.on("pageerror",e=>errors.push(e.message))
   page.setDefaultTimeout(17000)
@@ -79,8 +79,24 @@ try{
     }
     if(path==="projects/2/platform"){
       platformReads++
-      return route.fulfill({json:{admin:true,nodes:[],policy:{},budget:{},datasets:[],scores:[],decisions:[],sources:[],keys:[],
+      return route.fulfill({json:{admin:true,nodes:[],policy:{},budget:{},
+        datasets:[{id:"run",total:43,created:"2025-01-01"}],
+        scores:[{id:"run",category:"Java",model:"mock",total:43,correct:42}],decisions:[],sources:[],keys:[],
         prompts:[{version:1,body:"提示词示例",percent:100}]}})
+    }
+    if(path==="projects/2/platform/cases"){
+      const params=Object.fromEntries(new URL(url).searchParams)
+      sampleReads.push(params)
+      const n=Number(params.page)
+      return route.fulfill({headers:{"X-Nexus-Next":"s-"+n},json:Array.from({length:n<3?20:3},(_,i)=>({
+        sample:(n-1)*20+i,question:params.category+" 题目 "+n+"-"+i,expected:"1",scores:i?'{"mock":true}':null,
+      }))})
+    }
+    if(path==="projects/2/ops/billing/lines"){
+      const params=Object.fromEntries(new URL(url).searchParams)
+      lineReads.push(params)
+      return route.fulfill({json:{rows:[{billed:"2025-01-01",model:params.filter+"-"+params.page,kind:"chat",
+        status:"MATCH",estimate:1,usd:1}],more:params.page!=="3",next:"l-"+params.page}})
     }
     if(path==="projects/2/ops/billing"){
       const period={billed:"2025-01-01",exceptions:3,missing_invoice:2,differences:1,unresolved:6}
@@ -171,6 +187,17 @@ try{
   await page.getByText("提示词对照",{exact:true}).waitFor()
   assert.equal(platformReads,1)
   await page.setViewportSize({width:1440,height:900})
+  await page.evaluate(()=>location.hash="#/benchmark")
+  await page.getByText("Java 题目 1-0",{exact:true}).waitFor()
+  const samples=page.locator(".platform .ant-table-wrapper").filter({hasText:"题目 1-0"})
+  await samples.locator(".ant-pagination-next").click()
+  await page.getByText("Java 题目 2-0",{exact:true}).waitFor()
+  assert.equal(sampleReads.at(-1).cursor,"s-1")
+  await page.locator('.ant-select[aria-label="题目类别"] .ant-select-selector').click()
+  await page.locator(".ant-select-item-option-content").filter({hasText:"语义缓存"}).first().click()
+  await page.getByText("语义缓存 题目 1-0",{exact:true}).waitFor()
+  assert.equal(sampleReads.at(-1).cursor,undefined)
+  console.log("PASS evaluation seek and category reset")
   await page.evaluate(()=>location.hash="#/templates")
   await page.getByLabel("版本正文").fill("你好 {{topic}}")
   await page.getByText("模板编辑与预览",{exact:true}).waitFor()
@@ -184,6 +211,21 @@ try{
   await page.evaluate(()=>location.hash="#/billing")
   await page.getByText(/已结束账期有 3 个异常分组/).waitFor()
   await page.getByText(/缺供应商账单 2 组，金额不一致 1 组，待核请求 6 笔/).waitFor()
+  await page.getByRole("button",{name:"查看明细"}).first().click()
+  const dialog=page.getByRole("dialog")
+  await dialog.getByText("ALL-1",{exact:true}).waitFor()
+  for(const n of [2,3,2]){
+    await dialog.getByRole("button",{name:lineReads.at(-1).page==="3"?"上一页":"下一页"}).click()
+    await dialog.getByText("ALL-"+n,{exact:true}).waitFor()
+    assert.equal(lineReads.at(-1).cursor,"l-"+(n-1))
+  }
+  await dialog.locator('.ant-select[aria-label="对账状态"] .ant-select-selector').click()
+  await page.locator(".ant-select-item-option-content").filter({hasText:"仅异常"}).first().click()
+  await dialog.getByText("EXCEPTION-1",{exact:true}).waitFor()
+  assert.equal(lineReads.at(-1).cursor,undefined)
+  await page.keyboard.press("Escape")
+  await dialog.waitFor({state:"hidden"})
+  console.log("PASS invoice cursor next, back, status reset")
   // 服务端拒绝业务读时立即复核身份，不能重复提交原操作，也不能沿用已撤销的权限。
   projects=[]
   let rejected=0

@@ -15,7 +15,7 @@ public interface PlatformMapper {
     List<Map<String,Object>> prompts(int p);
     List<Map<String,Object>> scores(int p);
     List<Map<String,Object>> datasets(int p);
-    List<Map<String,Object>> cases(int p,String run,String category,int start);
+    List<Map<String,Object>> cases(int p,String run,String category,int start,int after);
     int archive(int p,int version);
     List<Map<String,Object>> history(int p);
     ArchivedPolicy snapshot(int p,int version);

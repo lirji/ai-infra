@@ -181,7 +181,10 @@ group by 1,2,3)
  select billed::text billed,model,kind,estimate,usd,unresolved,status,delta from billing_compare
  where project=#{p} and billed>=#{start} and billed &lt; #{end}
  and (#{filter}='ALL' or (#{filter}='EXCEPTION' and status!='MATCH') or status=#{filter})
- order by billed desc,model,kind limit 9 offset #{offset}
+ <if test="after!=null">
+   and (billed&lt;#{after.billed} or (billed=#{after.billed} and (model,kind)>(#{after.model},#{after.kind})))
+ </if>
+ order by billed desc,model,kind limit 9 <if test="after==null">offset #{offset}</if>
  </select>
  <select id="routes" resultType="map">
  select category,model,proposed,reason,count(*) calls,round(avg(duration)) ms,round(avg(estimated_usd),9) usd,

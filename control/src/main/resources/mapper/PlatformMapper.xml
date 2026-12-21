@@ -39,14 +39,16 @@
     from suite_run where project=#{p} order by created desc limit 5
   </select>
   <select id="cases" resultType="map">
-    select (n-1) sample, x->>'group' category,x->>'prompt' question,x->>'answer' expected,
-      (select jsonb_object_agg(y->>'model',y->'scores'->(idx::int-1))::text
-       from jsonb_array_elements(reports)y cross join lateral jsonb_array_elements_text(y->'ids') with ordinality k(num,idx)
-       where num::int=n-1) scores,
-      case when n>1200 then (pairs->(n::int-1201))::text end pair
-    from suite_run cross join lateral jsonb_array_elements(dataset) with ordinality data(x,n)
-    where project=#{p} and id=#{run}::uuid and x->>'group'=#{category}
-    order by n limit 20 offset #{start}
+    with page as materialized (
+      select s.run,s.sample,s.category,s.scores
+      from suite_sample s join suite_run r on r.id=s.run
+      where r.project=#{p} and s.run=#{run}::uuid and s.category=#{category}
+        and s.sample>#{after}
+      order by s.sample limit 21 <if test="after==-1">offset #{start}</if>
+    )
+    select s.sample,s.category,r.dataset->s.sample->>'prompt' question,r.dataset->s.sample->>'answer' expected,
+      s.scores::text scores,case when s.sample>=1200 then (r.pairs->(s.sample-1200))::text end pair
+    from page s join suite_run r on r.id=s.run and r.project=#{p} order by s.sample
   </select>
   <insert id="archive">
     insert into routing_archive(project,version,gap,cutoff,shadow,warning,approved_run)

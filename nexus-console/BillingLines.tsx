@@ -1,3 +1,4 @@
+import {usePageCursor} from "./usePageCursor";
 import {useState} from "react";
 import {Alert,Button,Modal,Select,Space,Spin} from "antd";
 import {useQuery} from "@tanstack/react-query";
@@ -18,15 +19,15 @@ export default function BillingLines({
   close: () => void;
 }) {
   const [filter, change] = useState("ALL");
-  const [page, go] = useState(1);
-  const q = useQuery<{ rows: Row[]; more: boolean }>({
-    queryKey: ["billing-lines", base, span, start, filter, page],
+  const {page, cursor, go} = usePageCursor(JSON.stringify([base, span, start, filter]));
+  const q = useQuery<{ rows: Row[]; more: boolean; next?: string }>({
+    queryKey: ["billing-lines", base, span, start, filter, page, cursor],
     queryFn: async ({ signal }) =>
       (
         await axios.get(base + "/ops/billing/lines", {
           signal,
           headers: { Authorization: auth, "X-Nexus": "console" },
-          params: { span, start, filter, page },
+          params: { span, start, filter, page, cursor },
           timeout: 6000,
         })
       ).data,
@@ -52,7 +53,6 @@ export default function BillingLines({
           value={filter}
           onChange={(v) => {
             change(v);
-            go(1);
           }}
           options={[
             { value: "ALL", label: "全部明细" },
@@ -70,7 +70,7 @@ export default function BillingLines({
         第 {page} 页
         <Button
           disabled={!q.data?.more || q.isFetching}
-          onClick={() => go(page + 1)}
+          onClick={() => go(page + 1, q.data?.next)}
         >
           下一页
         </Button>

@@ -15,7 +15,9 @@ public class PlatformApi {
     private final PlatformMapper data;
     private final FleetMapper fleet;
     private final Store store;
-    public PlatformApi(AuthorizationService authorization,PlatformMapper data,FleetMapper fleet,Store store){
+    private final SampleCatalog samples;
+    public PlatformApi(AuthorizationService authorization,PlatformMapper data,FleetMapper fleet,Store store,SampleCatalog samples){
+        this.samples=samples;
         this.authorization=authorization;this.data=data;this.fleet=fleet;this.store=store;
     }
     private void admin(Principal user,int p){
@@ -36,10 +38,13 @@ public class PlatformApi {
     }
     /** 合成题库按运行与类别分页，避免传输整个题库。 */
     @GetMapping("/cases")
-    public List<Map<String,Object>> cases(Principal user,@PathVariable int p,@RequestParam UUID run,@RequestParam String category,@RequestParam int page){
-        authorization.access(user,p);
-        AccessChecks.require(page>=1 && page<=100 && category.length()<=20,BAD_REQUEST);
-        return data.cases(p,run.toString(),category,(page-1)*20);
+    public org.springframework.http.ResponseEntity<List<Map<String,Object>>> cases(Principal user,@PathVariable int p,
+            @RequestParam UUID run,@RequestParam String category,@RequestParam(defaultValue="1") int page,
+            @RequestParam(required=false) String cursor){
+        var result=samples.page(user,p,run,category,page,cursor);
+        var response=org.springframework.http.ResponseEntity.ok();
+        if(result.next()!=null)response.header("X-Nexus-Next",result.next());
+        return response.body(result.rows());
     }
     public record Policy(int version,int gap,BigDecimal cutoff,Boolean shadow,int warning,UUID run){}
     /** 比较版本，拒绝覆盖其他管理员的修改。 */

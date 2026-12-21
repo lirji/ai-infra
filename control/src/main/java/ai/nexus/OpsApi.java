@@ -38,8 +38,9 @@ public class OpsApi {
     @GetMapping("/billing/lines")
     public Map<String,Object> lines(Principal user,@PathVariable int p,
         @RequestParam String span,@RequestParam java.time.LocalDate start,
-        @RequestParam(defaultValue="ALL") String filter,@RequestParam(defaultValue="1") int page){
-        return reports.lines(user,p,span,start,filter,page);
+        @RequestParam(defaultValue="ALL") String filter,@RequestParam(defaultValue="1") int page,
+        @RequestParam(required=false) String cursor){
+        return reports.lines(user,p,span,start,filter,page,cursor);
     }
 
     /** 确认误命中后递增项目缓存版本，旧记录自然过期，拒绝重复提交。 */
