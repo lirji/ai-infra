@@ -82,8 +82,8 @@ def statements(mapper,name):
     return render(root.find("select[@id='"+name+"']")).replace("#{p}","1")
 
 
-def plan(db,name,query):
-    result=json.loads(db.sql("explain (analyze,buffers,format json) "+query))[0]
+def plan(db,name,query,*,setup_sql=""):
+    result=json.loads(db.sql(setup_sql+"explain (analyze,buffers,format json) "+query))[0]
     out=dict(ms=round(result["Execution Time"],2),rows=0,scanned=0,seq=0,buffers=0)
     indices=set()
     def visit(node):
@@ -99,6 +99,16 @@ def plan(db,name,query):
     out.update(rows=top["Actual Rows"],buffers=top["Shared Hit Blocks"]+top["Shared Read Blocks"])
     print(name,out,"indexes",sorted(indices),flush=True)
     return out,indices
+
+
+def verify_cutoff_scan(db):
+    # 取样日所有合成记录在同一时刻。传入稍晚的参数，空窗口不应先读完整日的明细再过滤。
+    day,cutoff=db.sql("""select utc_billing_day(started),started+interval '1 microsecond'
+        from reservation where project=1 order by started desc limit 1""").split("|")
+    setup=f"""set plan_cache_mode=force_generic_plan;
+        prepare boundary(timestamptz) as select * from calculate_ledger(1,'{day}',$1);"""
+    empty,_=plan(db,"cutoff",f"execute boundary('{cutoff}')",setup_sql=setup)
+    assert empty["rows"]==0 and empty["scanned"]==0,empty
 
 
 def verify_plans(db,size,days):
@@ -117,6 +127,7 @@ def verify_plans(db,size,days):
     first,used=plan(db,"home",statements("Store","home").replace("#{limit}","1"))
     assert "usage_seek" in used and first["scanned"]<=20 and first["seq"]==0,(first,used)
     report,_=plan(db,"billing",statements("OpsMapper","billing"))
+    verify_cutoff_scan(db)
     recent,_=plan(db,"anomalies",statements("OpsMapper","anomalies"))
     plan(db,"digest","select ledger_fingerprint(false)")
     # 游标用同一时间戳下的一条深位记录，排除首屏与空页碰巧很快的情况。

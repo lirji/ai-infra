@@ -62,6 +62,34 @@ def seed(db):
         select refresh_usage_days()""")
 
 
+def verify_cutoffs(db):
+    """独立以原始账本过滤，核对预留优先、无预留回执和无时间记录的汇总与待核明细。"""
+    assert db.sql("""set timezone='America/Los_Angeles';
+        with cases as (
+            select * from (values ('2025-01-31'::date),('2025-02-01'),('-infinity')) days(d)
+            cross join (values (null::timestamptz),('-infinity'),('infinity'),
+                ('2025-01-31 23:58:59.999999Z'),('2025-01-31 23:59Z'),('2025-01-31 23:59:00.000001Z'),
+                ('2025-02-01 00:00Z'),('2025-02-01 00:01Z'),('2025-02-01 00:01:00.000001Z')) times(cutoff)
+        ), lines as (
+            select c.*,s.*,t.client_tag from cases c join spend_line s on coalesce(s.billed,'-infinity')=c.d
+            left join decision_log t on t.project=s.project and t.id=s.id
+            where s.project=1 and (c.cutoff is null or s.started>=c.cutoff)
+        ), expected as (
+            select cutoff,project,d,model,key_id,client_tag,count(*),count(*) filter(where outcome='SUCCEEDED'),
+                sum(estimated_usd),sum(pending),count(*) filter(where estimated_usd is null),
+                null::uuid,null::timestamptz,null::text
+            from lines group by 1,2,3,4,5,6
+            union all
+            select cutoff,project,d,model,null,null,null,null,null,pending,null,id,started,outcome
+            from lines where estimated_usd is null
+        ), actual as (
+            select c.cutoff,e.* from cases c cross join lateral calculate_ledger(1,c.d,c.cutoff) e
+        )
+        select count(*) from ((table expected except all table actual)
+            union all (table actual except all table expected)) diff""")=="0"
+    print("PASS 27 day and cutoff combinations, exact boundary, pending rows and null timestamps")
+
+
 def verify_projection_coverage(db):
     """逐项制造损坏后回滚。就绪日期必须能独立核验，仍待刷新的投影要从事实重新计算。"""
     query="select ledger_fingerprint(true)"
@@ -140,6 +168,7 @@ def verify_digests(db):
 def verify(db):
     seed(db)
     compare(db)
+    verify_cutoffs(db)
     with db.unfinished("select refresh_ledger_days()",commit=False) as result:
         assert int(result[0])>=3
         assert db.sql("select refresh_ledger_days()")=="0"
