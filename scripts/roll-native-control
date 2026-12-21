@@ -23,35 +23,15 @@ if [[ -e .local/nexus-sso/enabled ]];then python3 scripts/site_release.py instal
 candidate=$(python3 scripts/site_release.py install native)
 python3 scripts/process.py start standby-control
 ready(){
-  local count=0
-  for attempt in {1..90}; do
-    if kill -0 "$(cat ".local/$2.pid")" && python3 - "$1" <<'PY'
-import os,json,urllib.request,sys,base64
-# 统一登录模式已禁止普通密码账号，回环探针使用应急管理员检查策略同步。
-login="admin" if os.path.isfile(".local/nexus-sso/enabled") else "team"
-h={"Authorization":"Basic "+base64.b64encode((login+":"+os.environ[login.upper()+"_PASSWORD"]).encode()).decode()}
-http=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-try:
-    with http.open(urllib.request.Request("http://127.0.0.1:"+sys.argv[1]+"/admin/v1/projects/2/pulse",headers=h),timeout=1.5) as r:
-        p=json.load(r)["policy"]
-        assert p["version"]==p["ack"]>0
-except (OSError,AssertionError):sys.exit(1)
-PY
-    then
-      count=$((count+1))
-      if ((count==3));then return 0;fi
-    else count=0;fi
-    sleep 1
-  done
-  return 1
+  python3 scripts/process.py check "$1" && python3 scripts/control_health.py native "$1"
 }
-if ! ready 19141 standby-control;then python3 scripts/process.py stop standby-control; exit 1;fi
+if ! ready standby-control;then python3 scripts/process.py stop standby-control; exit 1;fi
 cp .local/standby-control.pid .local/standby.active
-ready 19100 edge
+ready edge
 python3 scripts/process.py restart control
-ready 19101 control
+ready control
 rm .local/standby.active
-ready 19100 edge
+ready edge
 python3 scripts/process.py stop standby-control
 python3 scripts/site_release.py publish native --expected "$candidate" --verify
 echo '原生控制面切换并回切完成'

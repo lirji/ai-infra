@@ -60,10 +60,13 @@ def pulse_header(port=19204,*,expected_edge=None):
     """沿用滚动检查账号，验证部署模式后只向固定入口发送心跳读取请求。"""
     if port not in (19104,19204):
         raise ValueError("非本机控制台")
-    key=credential_name()
-    sso=read_local(port,"/admin/v1/sso",expected_edge=expected_edge)
+    return login_header(read_local(port,"/admin/v1/sso",expected_edge=expected_edge))
+
+
+def login_header(sso):
+    """只使用本机指定的登录方式，服务端响应不能切换到其他凭据。"""
     local_sso=check_sso(sso)
-    secret=os.environ.get(key)
+    secret=os.environ.get("ADMIN_PASSWORD" if local_sso else "TEAM_PASSWORD")
     if not secret:
         raise ValueError("未加载心跳凭据")
     pair=("admin:" if local_sso else "team:")+secret
