@@ -6,7 +6,9 @@ from pathlib import Path
 import time
 
 ROUTES={"bootstrap","tenancy","overview","live"}
+RESULTS={"match","central_only","local_only","mixed","busy","unavailable"}
 MESSAGES={
+    "unavailable":"中央授权调用不可用","busy":"中央授权并发已满","request_failed":"请求或响应校验失败",
     "running":"采样中","finishing":"等待撤权及资源回收","passed":"完整窗口、撤权和回收均已确认",
     "missing":"没有找到采样文件","invalid":"采样文件不完整或格式错误","gap":"序号或采样时间不连续",
     "stale":"下一轮已超时","mismatch":"入口缺失、重复或授权决定不一致",
@@ -35,14 +37,28 @@ def summarize(root,now,smoke=False):
             if (type(row["index"]) is not int or row["index"]!=count or count>=expected or
                 (last is not None and stamp<=last) or abs(stamp-first-count*period)>grace):
                 return result("gap")
+            if "failed_request" in row:
+                route=row["failed_request"]
+                if route not in ROUTES|{"renew"} or "checks" in row:return result("invalid")
+                return dict(result("request_failed"),failed_round=count+1,route=route)
             checks=row["checks"]
             if (not isinstance(checks,list) or len(checks)!=len(ROUTES)
-                or {item["route"] for item in checks if item["result"]=="match"}!=ROUTES):
+                or {item["route"] for item in checks}!=ROUTES):
                 return result("mismatch")
+            failures=[]
             for item in checks:
+                if item["result"] not in RESULTS:return result("invalid")
                 micros=str(item["micros"])
                 if not micros.isascii() or not micros.isdigit() or len(micros)>15:
                     return result("invalid")
+                if item["result"]!="match":
+                    # 仅复制白名单中的字段，不回显上下文或异常原文。
+                    failures.append(dict(route=item["route"],result=item["result"],micros=int(micros)))
+            if failures:
+                reasons={item["result"] for item in failures}
+                status="unavailable" if "unavailable" in reasons else "busy"
+                if reasons-{"busy","unavailable"}:status="mismatch"
+                return dict(result(status),failed_round=count+1,failures=failures)
             for item in checks:times[item["route"]].append(int(item["micros"]))
             last=stamp
             count+=1
@@ -60,6 +76,34 @@ def summarize(root,now,smoke=False):
     return result("passed" if json.loads(data)==verified else "unverified")
 
 
+def window_duration(root):
+    """新版按运行标记区分窗口，旧版优先读取撤权证明。缺少信息时交给逐轮校验。"""
+    marker=root/"monitor-duration"
+    if marker.exists():
+        with marker.open("rb") as f:
+            return {b"5":5,b"86400":86400}.get(f.read(6))
+    proof=root/"monitor-result.json"
+    if not proof.exists():return None
+    with proof.open("rb") as f:
+        data=f.read(2049)
+    if len(data)>2048:return None
+    try:
+        record=json.loads(data)
+    except ValueError:
+        return None
+    if isinstance(record,dict) and record.get("duration") in (5,86400):
+        return record["duration"]
+    return None
+
+
+def latest(directory,smoke):
+    duration=5 if smoke else 86400
+    windows=sorted(directory.glob("iam-*/monitor.jsonl"),key=lambda p:p.stat().st_mtime_ns,reverse=True)
+    for path in windows:
+        if window_duration(path.parent) in (None,duration):return path.parent
+    raise FileNotFoundError
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory",type=Path,nargs="?",help="指定 .local/iam-* 目录，默认取最近写入的窗口")
@@ -67,11 +111,7 @@ def main():
     parser.add_argument("--json",action="store_true")
     args=parser.parse_args()
     try:
-        root=args.directory
-        if root is None:
-            recent=max(Path(".local").glob("iam-*/monitor.jsonl"),key=lambda p:p.stat().st_mtime_ns,default=None)
-            if recent is None:raise FileNotFoundError
-            root=recent.parent
+        root=args.directory or latest(Path(".local"),args.smoke)
         report=summarize(root,time.time(),args.smoke)
     except FileNotFoundError:
         report=dict(status="missing")
@@ -84,6 +124,8 @@ def main():
         if "rounds" in report:
             print(f'{report["run"]} · {report["duration"]} 秒窗口 · {report["rounds"]}/{report["expected"]} 轮 · {report["matches"]} 次一致')
             print("各入口 P95（微秒）",report["p95_us"])
+            if "failed_round" in report:
+                print(f'第 {report["failed_round"]} 轮',report.get("route") or report["failures"])
     return 0 if status=="passed" else 2 if status in ("running","finishing") else 1
 
 

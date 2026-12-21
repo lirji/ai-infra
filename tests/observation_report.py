@@ -46,6 +46,40 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(observation.summarize(self.root,1091)["status"],"stale")
         self.assertEqual(observation.summarize(self.root,1061)["status"],"running")
 
+    def test_failed_checks(self):
+        for reason in ("busy","unavailable","central_only","local_only","mixed"):
+            changed=row(1)
+            changed["checks"][0].update(result=reason,micros="1518121",request="private")
+            self.write([row(0),changed])
+            report=observation.summarize(self.root,1061)
+            self.assertEqual(report["status"],reason if reason in {"busy","unavailable"} else "mismatch")
+            self.assertEqual((report["rounds"],report["matches"],report["failed_round"]),(1,4,2))
+            self.assertEqual(report["p95_us"]["bootstrap"],10)
+            self.assertEqual(report["failures"],[dict(route="bootstrap",result=reason,micros=1518121)])
+        changed["checks"][1]["result"]="busy"
+        self.write([changed | dict(index=0)])
+        report=observation.summarize(self.root,1061)
+        self.assertEqual(report["status"],"mismatch")
+        self.assertEqual(len(report["failures"]),2)
+        changed["checks"][1]["result"]="private"
+        self.write([changed | dict(index=0)])
+        self.assertEqual(observation.summarize(self.root,1061)["status"],"invalid")
+
+    def test_request_failure(self):
+        (self.root/"control.log").touch()
+        probe=Mock()
+        probe.poll.return_value=None
+        with patch.object(sampler,"call",side_effect=AssertionError("private")) as request, \
+             patch.object(sampler.time,"time",return_value=2000),self.assertRaisesRegex(RuntimeError,"bootstrap"):
+            sampler.sample("fixture",1,self.root,86400,lambda:{},probe)
+        request.assert_called_once()
+        report=observation.summarize(self.root,2001)
+        self.assertEqual((report["status"],report["route"],report["failed_round"]),("request_failed","bootstrap",1))
+        self.assertNotIn("private",self.history.read_text())
+        self.assertFalse((self.root/"monitor-revoked.tmp").exists())
+        self.write([dict(index=0,timestamp=2000,failed_request="private")])
+        self.assertEqual(observation.summarize(self.root,2001)["status"],"invalid")
+
     def test_full_window(self):
         self.write(map(row,range(1441)))
         last=row(1440)["timestamp"]
@@ -91,6 +125,19 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(observation.summarize(self.root,2010,True)["status"],"passed")
         self.assertNotEqual(observation.summarize(self.root,2010)["status"],"passed")
         self.assertNotIn("fixture",self.history.read_text())
+
+    def test_select_window(self):
+        for name,duration in (("iam-day","86400"),("iam-short","5")):
+            path=self.root/name
+            path.mkdir()
+            (path/"monitor-duration").write_text(duration)
+            (path/"monitor.jsonl").touch()
+        self.assertEqual(observation.latest(self.root,False).name,"iam-day")
+        self.assertEqual(observation.latest(self.root,True).name,"iam-short")
+        old=self.root/"iam-short"
+        (old/"monitor-duration").unlink()
+        (old/"monitor-result.json").write_text(json.dumps(dict(duration=5)))
+        self.assertEqual(observation.latest(self.root,False).name,"iam-day")
 
     def test_cli(self):
         self.write([row(0)])

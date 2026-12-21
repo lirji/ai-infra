@@ -8,26 +8,37 @@ def sample(api, project, root, duration, renew, probe):
     period = 60 if duration == 86400 else 5
     expected = {"bootstrap", "tenancy", "overview", "live"}
     started = time.time()
-    refreshed = 0
+    refreshed = None
     audit = root / "control.log"
+    (root / "monitor-duration").write_text(str(duration))
     with (root / "monitor.jsonl").open("x", buffering=1) as report, audit.open() as log:
         for index in range(duration // period + 1):
             due = started + index * period
             time.sleep(max(0, due - time.time()))
             now = time.time()
-            if abs(now - due) > 30 or probe.poll() is not None:
+            if abs(now - due) > (30 if duration == 86400 else 2) or probe.poll() is not None:
                 raise RuntimeError("持续对照缺样或授权进程中断")
-            if now - refreshed >= 1800:
-                bearer = renew()
-                refreshed = now
-            log.seek(0, 2)
-            response = call(api + "/session?bootstrap=true", {}, bearer, raw=True)
-            auth = {"Authorization": "Nexus " + json.load(response)["id"],
-                    "Cookie": response.headers["Set-Cookie"].split(";")[0], "X-Nexus": "console"}
-            projects = call(api + "/tenancy", headers=auth)["projects"]
-            assert [p["id"] for p in projects if "MONITOR" in p["permissions"]] == [project]
-            call(api + f"/projects/{project}/overview", headers=auth)
-            call(api + f"/projects/{project}/ops/live", headers=auth)
+            # 业务接口调用失败时也要留下本轮入口，避免下一分钟只看到缺样。
+            route = "renew"
+            try:
+                if refreshed is None or now - refreshed >= 1800:
+                    bearer = renew()
+                    refreshed = now
+                log.seek(0, 2)
+                route = "bootstrap"
+                response = call(api + "/session?bootstrap=true", {}, bearer, raw=True)
+                auth = {"Authorization": "Nexus " + json.load(response)["id"],
+                        "Cookie": response.headers["Set-Cookie"].split(";")[0], "X-Nexus": "console"}
+                route = "tenancy"
+                projects = call(api + "/tenancy", headers=auth)["projects"]
+                assert [p["id"] for p in projects if "MONITOR" in p["permissions"]] == [project]
+                route = "overview"
+                call(api + f"/projects/{project}/overview", headers=auth)
+                route = "live"
+                call(api + f"/projects/{project}/ops/live", headers=auth)
+            except (AssertionError, OSError, ValueError, KeyError, TypeError, RuntimeError):
+                report.write(json.dumps({"timestamp": now, "index": index, "failed_request": route}) + "\n")
+                raise RuntimeError(f"对照请求未通过 {route}") from None
             rows = decisions(log)
             report.write(json.dumps({"timestamp": now, "index": index, "checks": rows}) + "\n")
             if len(rows) != 4 or {r["route"] for r in rows if r["result"] == "match"} != expected:

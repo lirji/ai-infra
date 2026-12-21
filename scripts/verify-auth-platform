@@ -8,7 +8,7 @@ export AUTH_PLATFORM_SOURCE="$(cd "$AUTH_PLATFORM_SOURCE" && pwd)"
 export NEXUS_TEST_PG_BIN=${NEXUS_TEST_PG_BIN:-"$PWD/.local/private-pg/package/native/bin"}
 test -x "$NEXUS_TEST_PG_BIN/initdb"
 test -f "$AUTH_PLATFORM_SOURCE/deploy/governance-context-smoke.py"
-unset NEXUS_SCOPE_GRAPH NEXUS_OBSERVE_SECONDS
+unset NEXUS_SCOPE_GRAPH NEXUS_OBSERVE_SECONDS PYTHONOPTIMIZE
 [[ $# -le 1 ]] || exit 2
 case "${1:-}" in
   ""|--scope) ;;
@@ -57,8 +57,9 @@ for file in root.rglob("*"):
     if file.is_file() and (file.name in {"password","app.conf","casdoor.json","tokens.json","token-probe.json","database.json",
                                          "management-client.json","graph.env"} or file.suffix in {".properties",".log"}):
         file.unlink()
-if (root/"runner").is_dir():
-    shutil.rmtree(root/"runner")
+for directory in (root/"runner", root/"bin"):
+    if directory.is_dir():
+        shutil.rmtree(directory)
 PY
   # 只有验收进程正常退出，且上述专属资源及配置已清理，才发布撤权结果。
   if [[ "$rc" == 0 && -n "${NEXUS_OBSERVE_SECONDS:-}" ]]; then
@@ -77,14 +78,14 @@ if [[ "${1:-}" == --scope ]]; then
   cp "$AUTH_PLATFORM_SOURCE"/auth-platform-sdk/target/auth-platform-sdk-*.jar "$root/runner/sdk.jar"
   javac -proc:none -cp "$root/runner/sdk.jar:$root/runner/BOOT-INF/lib/*" -d "$root/runner" tests/ProjectScopeProbe.java
   printf 'SPICEDB_GRPC_PRESHARED_KEY=%s\n' "$(openssl rand -hex 32)" > "$root/graph.env"
-  scope_graph=$(docker run -d --network "$name" --label "nexus.pilot=$name" --env-file "$root/graph.env" \
+  scope_graph=$(docker run --log-driver=none -d --network "$name" --label "nexus.pilot=$name" --env-file "$root/graph.env" \
     -p 127.0.0.1::8443 authzed/spicedb@sha256:aa96009a0477f8a759149823407d47ad16d1a74390bae3102b3b0b7143502764 \
     serve --datastore-engine=memory --http-enabled --http-addr=:8443)
   export NEXUS_SCOPE_GRAPH="$(docker port "$scope_graph" 8443/tcp)"
   [[ "$NEXUS_SCOPE_GRAPH" =~ ^127\.0\.0\.1:[0-9]+$ ]]
 fi
 openssl rand -hex 28 > "$root/password"
-pg=$(docker run -d --name "$name-pg" --network "$name" --label "nexus.pilot=$name" \
+pg=$(docker run --log-driver=none -d --name "$name-pg" --network "$name" --label "nexus.pilot=$name" \
   --mount "type=bind,src=$root/password,dst=/run/pg-password,readonly" \
   -e POSTGRES_PASSWORD_FILE=/run/pg-password -e POSTGRES_USER=postgres -p 127.0.0.1::5432 postgres:16)
 endpoint=$(docker port "$pg" 5432/tcp)
@@ -108,5 +109,18 @@ callback=()
 if [[ -n "${NEXUS_CASDOOR_CALLBACK_IMAGE:-}" ]]; then
   callback=(--callback-image "$NEXUS_CASDOOR_CALLBACK_IMAGE")
 fi
-python3 "$tools/governance-casdoor-isolation.py" ${callback[@]+"${callback[@]}"} --directory "$root" --postgres-container "$name-pg" --postgres-host "$name-pg" --network "$name"
+# 上游启动器未提供日志选项。只为本次子进程的 docker run 设置驱动，不改共享 Docker 配置。
+mkdir "$root/bin"
+cat > "$root/bin/docker" <<'SH'
+#!/bin/bash
+set -eu
+if [[ "$1" == run ]]; then
+  shift
+  exec "$PILOT_DOCKER" run --log-driver=none "$@"
+fi
+exec "$PILOT_DOCKER" "$@"
+SH
+chmod 700 "$root/bin/docker"
+PILOT_DOCKER="$(command -v docker)" PATH="$root/bin:$PATH" \
+  python3 "$tools/governance-casdoor-isolation.py" ${callback[@]+"${callback[@]}"} --directory "$root" --postgres-container "$name-pg" --postgres-host "$name-pg" --network "$name"
 JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Djava.net.preferIPv4Stack=true" python3 tests/auth_platform.py
