@@ -81,6 +81,6 @@
 ### 运行检查
 
 - 用 `scripts/nexus doctor --json` 查看节点、预算、主备业务差异和统计偏差。分别采样有时间差，正在写入时应再次核对。独立登记编号仅提示。两侧账务不可相加。
-- `select * from usage_drift` 只读核对已刷新的日汇总。需要按日恢复时，先核实原始账本，再在授权维护事务内将对应 usage_day 行的 measures 置空并重新生成 generation。查询立即回源，后台自动重算。禁止改写原始账本来消除差异。
+- `select * from usage_drift` 只读核对已刷新的日汇总。需要按日恢复时，先核实原始账本，再在授权维护事务内将对应 usage_day_store 行（V42 起，usage_day 为只读视图）的 measures 置空并重新生成 generation。查询立即回源，后台自动重算。禁止改写原始账本来消除差异。
 - `.reserving` 仅在重启后转入取消，`.cancel` 仅重试取消，`.started` 重启后补报终态或未知，`.ready` 只上报用量，冲突与坏数据隔离。空闲回退时须先确认取消和用量已排空。两个节点均退回旧版协议时，应配套回退控制面程序，保留表数据。
 - 常规验证执行 `scripts/ci`。本机额外运行 `bash tests/shared.sh`、`bash deploy/bus/drill` 和 `scripts/docker-openai verify`，前两项仅在独立临时数据库或流中演练。

@@ -24,6 +24,7 @@ if [[ -x "$pg_bin/initdb" && -x "$pg_bin/postgres" ]]; then
   NEXUS_TEST_PG_BIN="$pg_bin" scripts/verify-evolution --receipt
   if command -v psql >/dev/null || [[ -x /opt/homebrew/opt/libpq/bin/psql || -x "$pg_bin/psql" ]]; then
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/performance.py
+    PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/rollup.py
   elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     echo "缺少 psql，无法验证隔离与归档" >&2
     exit 1

@@ -2,8 +2,11 @@
 from pathlib import Path
 import os,socket,secrets,tempfile,subprocess,time
 from budget import run
+from contextlib import contextmanager
 
-def isolated(experiment,extra=None,*,database_ready=None,control_jar=None,audit_log=None):
+@contextmanager
+def temporary_database():
+    """提供独立库，允许有意先停止 JVM 再验证崩溃恢复和并发 SQL。"""
     home=Path(os.environ["NEXUS_TEST_PG_BIN"]).resolve()
     with tempfile.TemporaryDirectory() as directory:
         password=secrets.token_urlsafe(28)
@@ -26,10 +29,15 @@ def isolated(experiment,extra=None,*,database_ready=None,control_jar=None,audit_
                         with socket.create_connection(("127.0.0.1",port),timeout=1):break
                     except OSError:time.sleep(.1)
                 else:raise TimeoutError("数据库未就绪")
-                if database_ready:database_ready(port,password)
-                options = {} if control_jar is None else {"control_jar": control_jar}
-                if audit_log is not None:options["audit_log"]=audit_log
-                run(experiment,extra=extra,private=(port,password),**options)
+                yield port,password
             finally:
                 service.terminate()
                 service.wait(timeout=30)
+
+
+def isolated(experiment,extra=None,*,database_ready=None,control_jar=None,audit_log=None):
+    with temporary_database() as private:
+        if database_ready:database_ready(*private)
+        options = {} if control_jar is None else {"control_jar": control_jar}
+        if audit_log is not None:options["audit_log"]=audit_log
+        run(experiment,extra=extra,private=private,**options)

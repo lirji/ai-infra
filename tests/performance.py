@@ -34,6 +34,20 @@ def verify(base,private):
     ack("B",version)
     assert int(execute("select ack from cluster_policy_state"))==version
     print("PASS independent receipts, stale, out of order and recovered")
+    # 汇总用独立调度线程。按实际阻塞和投递水位断言，不假定定时任务启动先后。
+    from rollup import Database
+    def relay_time():
+        metrics=check.call(base+"/actuator/prometheus",raw=True).read().decode()
+        return next(float(line.split()[-1]) for line in metrics.splitlines()
+                    if line.startswith("nexus_relay_last_success_seconds"))
+    with Database(private).unfinished("lock table usage_dirty in access exclusive mode",commit=False):
+        def waiting():
+            return execute("select count(*) from pg_stat_activity where wait_event_type='Lock' and query like '%refresh_usage_days%'")=="1"
+        check.wait(waiting)
+        before=relay_time()
+        check.wait(lambda:relay_time()>before)
+        assert waiting()
+    print("PASS stalled summary does not delay event delivery")
     # 大量同一账号事件中查找陌生环境与最近告警，验证真实规划器选择和读取行数。
     import json
     execute("""insert into console_event(workspace,login,actor,event,client_ip,device,browser,warning)

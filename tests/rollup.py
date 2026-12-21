@@ -1,0 +1,96 @@
+"""只连接本进程临时库，验证汇总领取、热点分散、并发回源及事务回滚。"""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+from private_database import temporary_database
+from budget import run
+
+
+class Database:
+    def __init__(self,private):
+        port,password=private
+        self.cmd=[shutil.which("psql") or "/opt/homebrew/opt/libpq/bin/psql","-XqAt",
+                  "-v","ON_ERROR_STOP=1","-h","127.0.0.1","-p",str(port),"-U","nexus","postgres"]
+        self.env={"PGPASSWORD":password,"PGOPTIONS":"-c lock_timeout=1500 -c timezone=UTC"}
+
+    def sql(self,query):
+        return subprocess.check_output(self.cmd,input=query,text=True,env=self.env,timeout=90).strip()
+
+    @contextmanager
+    def unfinished(self,query,commit=True):
+        with subprocess.Popen(self.cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=self.env) as conn:
+            try:
+                conn.stdin.write("begin; "+query+";select 'ready';\n")
+                conn.stdin.flush()
+                result=[]
+                while True:
+                    line=conn.stdout.readline()
+                    if not line:raise AssertionError("独立事务提前结束")
+                    if line.strip()=="ready":break
+                    result.append(line.strip())
+                yield result
+                if commit:
+                    conn.stdin.write("commit;\n")
+            finally:
+                conn.stdin.close()
+                conn.wait(timeout=5)
+                assert conn.returncode==0
+
+
+def setup(private):
+    # 使用真实 Flyway 和控制面构建测试库。退出后没有定时刷新干扰可重复的争用时序。
+    for name in ("ADMIN","DB","TEAM"):
+        os.environ[name+"_PASSWORD"]=secrets.token_hex(22)
+    run(lambda base: None,extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"},private=private)
+    db=Database(private)
+    db.sql("""insert into api_key(id,project,digest,label,expires)
+           values('00000000-0000-0000-0000-000000000001',1,repeat('e',64),'sample',now()+interval '1 day')""")
+    return db
+
+
+def usage(n,day="2025-10-03"):
+    return f"""insert into usage_record(id,project,key_id,revision,outcome,created)
+        values('{n:032x}',1,'00000000-0000-0000-0000-000000000001',1,'FAILED','{day}T12:00Z')"""
+
+
+def verify_usage(db):
+    sql=db.sql
+    dirty="select count(*) from usage_dirty"
+    totals="select sum((coalesce(measures,measure_usage(project,billed))).requests) from usage_day where project=1"
+    sql(usage(1))
+    with db.unfinished(usage(17)):
+        sql(usage(2))
+        assert sql(dirty)=="2"
+        assert sql("select refresh_usage_days()")=="1"
+        assert sql(dirty)=="1" and sql(totals)=="2"
+    assert sql(totals)=="3"
+    with db.unfinished("select refresh_usage_days()",commit=False) as result:
+        assert result==["1"],result
+        assert sql("select refresh_usage_days()")=="0"
+        sql(usage(3))
+    assert sql(totals)=="4"
+    assert sql("select refresh_usage_days()")=="1"
+    assert sql(dirty)=="0" and sql(totals)=="4"
+    sql(usage(4,"2025-10-04"))
+    with db.unfinished("select refresh_usage_days()") as result:
+        assert result==["1"]
+        sql(usage(5,"2025-10-04"))
+    assert sql(dirty)=="1" and sql(totals)=="6"
+    sql("update usage_record set created=null where id='00000000-0000-0000-0000-000000000005'")
+    assert sql(totals)=="6"
+    assert sql("select refresh_usage_days()")=="2"
+    assert sql("select count(*) from usage_drift")=="0"
+    sql("delete from usage_record")
+    assert sql(totals)=="0"
+    assert sql("select refresh_usage_days()")=="3"
+    assert sql(dirty)=="0"
+    print("PASS independent write buckets, skip locked, rollback, null dates and live fallback")
+
+
+if __name__=="__main__":
+    os.environ.setdefault("NEXUS_TEST_PG_BIN",str(Path(".local/private-pg/package/native/bin").resolve()))
+    with temporary_database() as private:
+        verify_usage(setup(private))
