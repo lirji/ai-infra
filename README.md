@@ -18,6 +18,8 @@ NexusAI is a multi-tenant inference gateway and web console for teams evaluating
 
 The [HTTP API](docs/openapi.yaml) implements a subset of OpenAI-style text chat, including streaming. The [Kubernetes lab](docs/FLEET.md) runs separately. Local redundancy does not protect against host failure.
 
+The [business integration guide (Chinese)](docs/BUSINESS_INTEGRATION.md) walks through a warehouse assistant pilot, model compatibility, and ways to measure quality and cost.
+
 ## Quick start
 
 **Try the gateway without a provider account.** Install Git, [Go 1.27.5](gateway/go.mod), Python 3.10+ and curl. Run these commands in a Unix shell. The [sandbox](scripts/sandbox.py) sets `GOPROXY=off` during compilation, so download the Go modules first.

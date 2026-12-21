@@ -18,6 +18,8 @@ NexusAI 是面向模型接入和评测团队的多租户推理网关与管理控
 
 [HTTP API](docs/openapi.yaml) 兼容 OpenAI 文本对话接口的部分功能，支持流式输出。[Kubernetes 实验环境](docs/FLEET.md)独立运行。本机多副本无法抵御宿主机故障。
 
+[业务价值与系统对接指南](docs/BUSINESS_INTEGRATION.md)从 WMS 仓储助手出发，介绍适用场景、接入示例、已验证的模型渠道和建议的试点指标。
+
 ## 快速开始
 
 **无需供应商账号即可试用网关。** 准备 Git、[Go 1.27.5](gateway/go.mod)、Python 3.10+ 和 curl，在类 Unix 终端执行以下命令。[沙箱](scripts/sandbox.py)编译时禁用了 Go 模块代理，首次运行前需联网下载依赖。

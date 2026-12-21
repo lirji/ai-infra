@@ -4,6 +4,8 @@
 
 **English guides** · [API contracts](CONTRACTS_EN.md) · [Local runbook](RUNBOOK_EN.md) · [Docker deployment](../deploy/docker/README_EN.md)
 
+想了解 NexusAI 适合哪些业务、可以对接哪些系统？参阅[业务价值与系统对接指南](BUSINESS_INTEGRATION.md)，其中包含 WMS 仓储助手的请求示例、验收指标和接入限制。
+
 ## 选择运行环境
 
 | 环境 | 入口 | 使用边界 |
