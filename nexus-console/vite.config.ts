@@ -1,7 +1,9 @@
-declare const process: {env: Record<string,string|undefined>};
+import process from "node:process";
 import { defineConfig } from "vite";
+import { adminProxy } from "./edge-proxy";
+
 const proxy = {
-  "/admin/v1/": "http://127.0.0.1:19100",
+  "/admin/v1/": adminProxy(process.env.NEXUS_EDGE_HANDOFF),
   "/v1/": process.env.NEXUS_LIVE==="1" ? "http://127.0.0.1:19120" : "http://127.0.0.1:19102",
 };
 export default defineConfig({
