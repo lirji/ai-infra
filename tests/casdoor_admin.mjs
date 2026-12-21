@@ -38,7 +38,10 @@ try {
   for (const port of [19104,19204]) {
     const root = "http://127.0.0.1:"+port+"/";
     const api = root+"admin/v1/";
-    await page.goto(root);
+    // Docker 普通书签会回到主站。显式进入第二端并确认签发会话的实际来源。
+    const created = page.waitForResponse(r=>r.request().method()==="POST" &&
+      new URL(r.url()).pathname==="/admin/v1/session");
+    await page.goto(root+(port===19204?"?standby=1":""));
     if (port === 19104) {
       await page.locator("#username").waitFor();
       assert.equal(new URL(page.url()).origin,"http://127.0.0.1:18190");
@@ -46,8 +49,14 @@ try {
       await page.locator("#password").fill(password);
       await page.getByRole("button",{name:"Sign In",exact:true}).click();
     }
+    const session=await created;
+    assert.equal(new URL(session.url()).origin+"/",root);
+    assert.equal(session.status(),200);
     await page.getByText("平台管理员",{exact:true}).first().waitFor();
+    assert.equal(new URL(page.url()).origin+"/",root);
     await page.reload();
+    await page.getByText("平台管理员",{exact:true}).first().waitFor();
+    assert.equal(new URL(page.url()).origin+"/",root);
     await page.getByRole("button",{name:"个人中心"}).click();
     const drawer=page.getByRole("dialog",{name:"个人中心"});
     await drawer.getByRole("tab",{name:"全站审计"}).click();
@@ -57,6 +66,9 @@ try {
     await page.getByRole("button",{name:"租户与权限"}).click();
     await page.getByText("新增项目",{exact:true}).waitFor();
     const sid = await page.evaluate(()=>sessionStorage.getItem("nexus.session"));
+    assert(/^[a-f0-9]{48}$/.test(sid));
+    const paired=(await ctx.cookies(api+"tenancy")).find(c=>c.name==="nexus_sid_"+sid);
+    assert(paired?.httpOnly);
     const headers = {Authorization:"Nexus "+sid,"X-Nexus":"console"};
     const identity = await (await ctx.request.get(api+"tenancy",{headers})).json();
     assert(identity.platform && /^@[a-f0-9-]{36}$/.test(identity.login));
@@ -70,6 +82,9 @@ try {
     console.log(port,"PASS platform administrator",active.map(p=>p.id),permissions);
     if (process.argv.includes("--write")) await checkWrite(api,headers);
     assert.equal((await ctx.request.delete(api+"session",{headers})).status(),204);
+    const replay=await fetch(api+"tenancy",{headers:{...headers,Cookie:paired.name+"="+paired.value},redirect:"error"});
+    assert.equal(replay.status,401);
+    console.log(port,"PASS old admin session denied");
   }
 } finally {
   await browser.close();
