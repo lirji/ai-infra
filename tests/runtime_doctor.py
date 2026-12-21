@@ -95,7 +95,7 @@ class LogTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             for child in ("scripts","runtime",".local"):(root/child).mkdir()
-            for name in ("process.py","service_logs.py"):
+            for name in ("process.py","service_logs.py","service_identity.py"):
                 shutil.copyfile(Path(__file__).resolve().parents[1]/"scripts"/name,root/"scripts"/name)
             (root/"runtime"/"mock.py").write_text("""import os,time
 from pathlib import Path
@@ -125,6 +125,82 @@ time.sleep(30)
                 action("stop")
             self.assertFalse(path.exists())
             self.assertFalse(list((root/".local").glob("*.archive")))
+
+    def test_concurrent_start_and_wrong_process(self):
+        """并发启动只能产生一个服务。复用 PID、相同参数的其他工作目录、链接均拒绝。"""
+        from concurrent.futures import ThreadPoolExecutor
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for child in ("scripts","runtime",".local","other/runtime"):(root/child).mkdir(parents=True)
+            for name in ("process.py","service_logs.py","service_identity.py"):
+                source=Path(__file__).resolve().parents[1]/"scripts"/name
+                if source.exists():
+                    shutil.copyfile(source,root/"scripts"/name)
+            script=root/"runtime/mock.py"
+            script.write_text("""import os,time
+from pathlib import Path
+with Path("starts").open("a") as f:f.write(str(os.getpid())+chr(10))
+time.sleep(60)
+""")
+            shutil.copyfile(script,root/"other/runtime/mock.py")
+            def invoke(action):
+                return subprocess.run([sys.executable,"scripts/process.py",action,"mock"],cwd=root,
+                    env={"PATH":os.environ["PATH"]},capture_output=True,timeout=12)
+            path=root/".local/mock.pid"
+            log=path.with_suffix(".log")
+            for cmd,where in ((["-c","import time;time.sleep(30)","runtime/mock.py"],root),
+                              (["runtime/mock.py","19107"],root),(["runtime/mock.py"],root/"other")):
+                with subprocess.Popen([sys.executable,*cmd],cwd=where,start_new_session=True) as helper:
+                    try:
+                        path.write_text(str(helper.pid))
+                        log.write_text("other")
+                        for action in ("start","stop","restart","typo"):
+                            self.assertNotEqual(invoke(action).returncode,0)
+                            self.assertIsNone(helper.poll())
+                            self.assertEqual(path.read_text(),str(helper.pid))
+                            self.assertEqual(log.read_text(),"other")
+                    finally:
+                        if helper.poll() is None:helper.terminate()
+            path.unlink()
+            path.symlink_to(log)
+            self.assertNotEqual(invoke("stop").returncode,0)
+            self.assertEqual(log.read_text(),"other")
+            path.unlink()
+            path.write_text("-1")
+            self.assertNotEqual(invoke("stop").returncode,0)
+            path.unlink()
+            log.unlink()
+            (root/"starts").unlink(missing_ok=True)
+            try:
+                with ThreadPoolExecutor(6) as pool:
+                    for result in pool.map(invoke,["start"]*6):
+                        self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(invoke("check").returncode,0)
+                self.assertEqual((root/"starts").read_text().splitlines(),[path.read_text()])
+                stamp=path.with_suffix(".identity")
+                original=stamp.read_text()
+                stamp.write_text(original+"expired")
+                try:
+                    self.assertNotEqual(invoke("stop").returncode,0)
+                    self.assertTrue(path.exists())
+                finally:
+                    stamp.write_text(original)
+                # 旧进程只有纯数字的 PID，无身份旁文件时仍严格核对进程。
+                stamp.unlink()
+                self.assertEqual(invoke("check").returncode,0)
+            finally:
+                stopped=invoke("stop")
+                self.assertEqual(stopped.returncode,0,stopped.stderr)
+            self.assertFalse(path.exists())
+            self.assertFalse(stamp.exists())
+            # 子进程自行退出后的遗留记录可以安全回收。
+            exited=subprocess.Popen([sys.executable,"-c","pass"])
+            exited.wait(timeout=5)
+            path.write_text(str(exited.pid))
+            stamp.write_text("obsolete")
+            log.write_text("stale")
+            self.assertEqual(invoke("stop").returncode,0)
+            self.assertFalse(any(f.exists() for f in (path,stamp,log)))
 
     def test_legacy_files(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(service_logs,"LIMIT",4):

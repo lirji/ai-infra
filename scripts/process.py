@@ -1,6 +1,6 @@
 """只管理本工作区启动并记录的本地前台服务。"""
 import urllib.request,shlex
-from service_logs import discard_log
+from service_identity import inspect_service, lifecycle_lock, prepare, register
 import os,sys,subprocess,pathlib,time,shutil
 root=pathlib.Path(__file__).resolve().parents[1]
 os.chdir(root)
@@ -19,28 +19,36 @@ commands={
   "billing":["python3","scripts/billing.py","--watch"],
   "console":["node","nexus-console/node_modules/vite/bin/vite.js","preview","nexus-console","--config","nexus-console/vite.config.ts"]
 }
+if len(sys.argv)<2 or sys.argv[1] not in ("start","stop","restart","check"):
+    raise SystemExit("指定 start、stop、restart 或 check 及服务名")
+action=sys.argv[1]
 live=os.getenv("NEXUS_LIVE")=="1"
 default=list(commands)
-if not live and sys.argv[1]!="stop":default=[x for x in default if x not in ("peer","ingress","billing","quality")]
-if live and sys.argv[1]=="restart" and not sys.argv[2:]:
-    # 先停入口和领取，再停止两个协调器。迁移只读取已排空的旧库。
-    subprocess.run([sys.executable,__file__,"stop","ingress","worker1","worker2","peer","gateway"],check=True)
-
-if os.getenv("NEXUS_LIVE")=="1" and sys.argv[1]!="stop":
+if not live and action!="stop":default=[x for x in default if x not in ("peer","ingress","billing","quality")]
+if live and action not in ("stop","check"):
     if os.getenv("NEXUS_PROVIDER")!="openai":raise RuntimeError("真实模式仅允许 OpenAI")
     default=[name for name in default if not name.startswith("mock")]
 commands["standby-control"]=commands["control"]
 commands["soak"]=["python3","-u","scripts/soak.py"]
-if sys.argv[1]=="stop":default.append("soak")
+if action=="stop":default.append("soak")
 commands["operator"]=["python3","cluster/controller.py","--watch"]
 # 单独重启服务时也必须保留已选定的真实工作区配置，校验先于停止进程。
 targets=sys.argv[2:] or default
-if sys.argv[1]!="stop" and (root/".local/openai-profile").exists() and not live and set(targets)&{"control","standby-control","gateway","peer","console","mock","mock2","mock3"}:
+if set(targets)-commands.keys() or len(targets)!=len(set(targets)):
+    raise SystemExit("未知或重复的服务名")
+local=root/".local"
+if action=="check":
+    for name in targets:
+        if not inspect_service(local/(name+".pid"),commands[name])[1]:
+            raise SystemExit(name+" 未运行")
+        print(name,"ok")
+    raise SystemExit(0)
+if action!="stop" and (root/".local/openai-profile").exists() and not live and set(targets)&{"control","standby-control","gateway","peer","console","mock","mock2","mock3"}:
     raise RuntimeError("真实工作区请使用 scripts/nexus restart，禁止降级启动")
 # 日常控制面使用独立身份包。重启前验证配置，避免错误时先停掉正在运行的实例。
 sso=root/".local/nexus-sso"
 identity={}
-if live and sys.argv[1]!="stop" and (sso/"enabled").exists() and set(targets)&{"control","standby-control"}:
+if live and action!="stop" and (sso/"enabled").exists() and set(targets)&{"control","standby-control"}:
     identity=dict(line.split("=",1) for line in (sso/"native.env").read_text().splitlines())
     admin=sso/"platform.env"
     if admin.exists():
@@ -50,29 +58,11 @@ if live and sys.argv[1]!="stop" and (sso/"enabled").exists() and set(targets)&{"
     if identity.get("NEXUS_OIDC_MODE")!="auth-platform-local" or not (sso/"control.jar").is_file() or not all(
             key.startswith(("NEXUS_AUTH_","NEXUS_OIDC_")) for key in identity):
         raise RuntimeError("日常身份配置或控制面包不完整")
-for name in targets:
+def run(task,name):
     command=commands[name]
-    path=root/".local"/(name+".pid")
-    if path.exists():
-        pid=int(path.read_text())
-        proc=subprocess.run(["ps","-p",str(pid),"-o","command="],capture_output=True,text=True)
-        if proc.returncode==0 and ((" ".join(command[1:]) in proc.stdout if len(command)>1 else command[0] in proc.stdout) or (name in ("edge","control","standby-control") and str(root/".local"/(name+".jar")) in proc.stdout)):
-            if sys.argv[1]=="start":
-                continue
-            os.kill(pid,15)
-            # 控制面退出时可能等待遥测导出超时，留足 JVM 优雅关闭窗口。
-            for i in range(300 if name in ("control","standby-control") else 80):
-                if subprocess.call(["ps","-p",str(pid)],stdout=subprocess.DEVNULL):
-                    break
-                time.sleep(.1)
-            else:
-                raise RuntimeError(name+" 仍在运行")
-        # 记录已过期或进程确实退出后才清理，PID 复用时不碰无关进程的输出。
-        if subprocess.run(["ps","-p",str(pid)],stdout=subprocess.DEVNULL).returncode==1:
-            discard_log(path.with_suffix(".log"))
-        path.unlink()
-    if sys.argv[1]=="stop":
-        continue
+    path=local/(name+".pid")
+    if not prepare(path,command,task):
+        return
     env={k:os.environ[k] for k in ("PATH","HOME","JAVA_HOME","TMPDIR","LANG") if k in os.environ}
     role="gateway" if name=="peer" else "control" if name=="standby-control" else name
     if name=="standby-control":
@@ -152,7 +142,16 @@ for name in targets:
     # 运行输出直接交给空设备，不在磁盘创建或截断日志。账本、审计和监控指标走原有独立通道。
     proc=subprocess.Popen(command,env=env,start_new_session=True,stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    path.write_text(str(proc.pid))
-    if "NEXUS_ROLLING_FILE" in env:
-        (root/".local"/(name+".rolling")).write_text(str(proc.pid))
+    register(path,commands[name],proc,"NEXUS_ROLLING_FILE" in env)
     print(name,proc.pid)
+
+
+# 先检查整组，再执行停止或启动。滚动期间预先停止入口和领取进程，不递归调用同一把锁。
+with lifecycle_lock(local):
+    for name in targets:
+        inspect_service(local/(name+".pid"),commands[name])
+    if live and action=="restart" and not sys.argv[2:]:
+        for name in ("ingress","worker1","worker2","peer","gateway"):
+            run("stop",name)
+    for name in targets:
+        run(action,name)
