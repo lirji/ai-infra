@@ -124,6 +124,11 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "运营事件投递超过一分钟未追平，检查控制面与数据库等待"}
+      - alert: NexusMaintenanceStalled
+        expr: time() - nexus_maintenance_last_success_seconds > 60 or increase(nexus_maintenance_errors_total[5m]) >= 3
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "控制面后台任务 {{ $labels.task }} 长时间未成功或持续失败，检查锁等待和数据库连接"}
       - alert: NexusSlowMapper
         expr: increase(nexus_mapper_slow_seconds_count{job="java"}[5m]) >= 5
         for: 30s

@@ -25,10 +25,6 @@ public class SessionStore {
         this.accounts=accounts;
     }
 
-    /** 无登录流量也要回收过期身份和关联的中央凭据。多实例共享跳锁扫描。 */
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelay=5000,scheduler="cleanupScheduler")
-    public void expire(){mapper.purge(WORKSPACE,64);}
-
     /** 数据库分配唯一容量槽，提交成功后方可下发 Cookie。 */
     @Transactional(timeout=3)
     public boolean create(byte[] fingerprint,SessionMapper.Entry entry,SessionClient client,SessionVault.Sealed proof){

@@ -81,20 +81,36 @@ def verify(base,private):
     assert int(execute("select ack from cluster_policy_state"))==version
     print("PASS independent receipts, stale, out of order and recovered")
     verify_replicas(base,private,execute)
-    # 汇总用独立调度线程。按实际阻塞和投递水位断言，不假定定时任务启动先后。
+    # 一个任务持续锁等待时，另一个任务要真实提交。持锁覆盖第一次超时，释放后等待下一次成功。
     from rollup import Database
-    def relay_time():
-        metrics=check.call(base+"/actuator/prometheus",raw=True).read().decode()
-        return next(float(line.split()[-1]) for line in metrics.splitlines()
-                    if line.startswith("nexus_relay_last_success_seconds"))
-    with Database(private).unfinished("lock table usage_dirty in access exclusive mode",commit=False):
-        def waiting():
-            return execute("select count(*) from pg_stat_activity where wait_event_type='Lock' and query like '%refresh_usage_days%'")=="1"
-        check.wait(waiting)
-        before=relay_time()
-        check.wait(lambda:relay_time()>before)
-        assert waiting()
-    print("PASS stalled summary does not delay event delivery")
+    def gauges():
+        with check.call(base+"/actuator/prometheus",raw=True) as response:
+            rows=response.read().decode().splitlines()
+        return {line.split()[0]:float(line.split()[-1]) for line in rows
+                if line.startswith(("nexus_maintenance_","nexus_relay_last_success_seconds"))}
+    def task(name,field="last_success_seconds"):
+        return f'nexus_maintenance_{field}{{task="{name}"}}'
+    def failures(name):return task(name,"errors_total")
+    def run_when_locked(table,query,blocked,peer):
+        with Database(private).unfinished("lock table "+table+" in access exclusive mode",commit=False):
+            def waiting():
+                return execute("select count(*) from pg_stat_activity where wait_event_type='Lock' and query like '%"+query+"%'")=="1"
+            check.wait(waiting)
+            before=gauges()
+            if blocked=="usage":
+                execute("insert into ledger_day(project,billed) values(1,'2001-01-01')")
+                check.wait(lambda:execute("select refreshed is not null from ledger_day where project=1 and billed='2001-01-01'")=="t")
+            def independent():
+                current=gauges()
+                return (current[failures(blocked)]>before[failures(blocked)] and
+                        current[task(peer)]>before[task(peer)] and
+                        current["nexus_relay_last_success_seconds"]>before["nexus_relay_last_success_seconds"])
+            check.wait(independent)
+            assert gauges()[task(blocked)]==before[task(blocked)]
+        check.wait(lambda:gauges()[task(blocked)]>before[task(blocked)])
+    run_when_locked("usage_dirty","refresh_usage_days","usage","ledger")
+    run_when_locked("gateway_ticket","delete from gateway_ticket","tickets","sessions")
+    print("PASS bounded lock failures, ledger, session and relay progress, recovery after release")
     # 大量同一账号事件中查找陌生环境与最近告警，验证真实规划器选择和读取行数。
     import json
     execute("""insert into console_event(workspace,login,actor,event,client_ip,device,browser,warning)

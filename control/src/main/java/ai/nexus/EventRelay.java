@@ -35,8 +35,4 @@ public class EventRelay {
             throw failure;
         }
     }
-
-    /** 从准入请求迁出过期清理。没有新流量也可以回收旧记录。 */
-    @Scheduled(fixedDelay=5000,scheduler="cleanupScheduler")
-    public void expire(){db.clean();}
 }

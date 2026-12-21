@@ -6,7 +6,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.scheduling.annotation.Scheduled;
 import static ai.nexus.AccessChecks.require;
 
 /** 按页面组装同一快照内的工作区数据。旧客户端继续使用全量响应。 */
@@ -61,13 +60,6 @@ public class ReportingService {
         }catch(java.io.IOException invalid){
             throw new IllegalStateException("账务汇总无法解析",invalid);
         }
-    }
-
-    /** 每轮只刷新有变化的日期，失败时查询仍可读取明细。 */
-    @Scheduled(fixedDelay=5000,scheduler="summaryScheduler")
-    public void refresh(){
-        db.refreshDays();
-        db.refreshLedger();
     }
 
     /** 本地数据和未裁剪的项目范围同一快照读取，由门面在事务提交后完成中央权限计算。 */

@@ -16,6 +16,9 @@ public interface Store extends BaseMapper<Store.Project> {
     List<Map<String,Object>> history(int p,int limit);
     /** 仅取首屏最新路由、最近五条请求与日累计。 */
     Map<String,Object> home(int p);
+    /** 在当前事务中设置日汇总刷新锁等待上限。 */
+    String limitRefresh();
+    /** 跳过其他实例已领取的日期。 */
     long refreshDays();
     /** 多实例跳过其他控制面已领取的账期。 */
     long refreshLedger();

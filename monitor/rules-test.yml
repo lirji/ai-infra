@@ -278,3 +278,36 @@ tests:
         exp_alerts:
           - exp_labels: {job: java, statement: ai.nexus.Store.gatewaySnapshot, severity: warning}
             exp_annotations: {summary: "同一 Mapper 调用反复超过 250 毫秒，按 statement 核查连接等待、锁和执行计划"}
+  - interval: 15s
+    input_series:
+      - series: 'nexus_maintenance_last_success_seconds{job="java",task="usage"}'
+        values: '0 0 0 0 0 0 0 0 120 135 150'
+      - series: 'nexus_maintenance_last_success_seconds{job="java",task="ledger"}'
+        values: '0+15x10'
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: NexusMaintenanceStalled
+        exp_alerts: []
+      - eval_time: 105s
+        alertname: NexusMaintenanceStalled
+        exp_alerts:
+          - exp_labels: {job: java, severity: warning, task: usage}
+            exp_annotations: {summary: "控制面后台任务 usage 长时间未成功或持续失败，检查锁等待和数据库连接"}
+      - eval_time: 120s
+        alertname: NexusMaintenanceStalled
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_maintenance_errors_total{job="java",task="sessions"}'
+        values: '0 0 0 1 2 3 4 4+0x25'
+      - series: 'nexus_maintenance_errors_total{job="java",task="tickets"}'
+        values: '0 0 0 0 0 0 1 1+0x25'
+    alert_rule_test:
+      - eval_time: 105s
+        alertname: NexusMaintenanceStalled
+        exp_alerts:
+          - exp_labels: {job: java, severity: warning, task: sessions}
+            exp_annotations: {summary: "控制面后台任务 sessions 长时间未成功或持续失败，检查锁等待和数据库连接"}
+      - eval_time: 7m
+        alertname: NexusMaintenanceStalled
+        exp_alerts: []

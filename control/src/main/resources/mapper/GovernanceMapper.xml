@@ -39,7 +39,7 @@
  <select id="risks" resultType="map">
  select request_id,kind,action,created from gateway_risk where project=#{p} order by created desc limit 100
  </select>
- <delete id="clean">
+ <delete id="clean" timeout="2">
  delete from gateway_ticket where ctid in (select ctid from gateway_ticket where created&lt;now()-interval '24 hours' order by created limit 2048 for update skip locked)
  </delete>
  <!-- 锁空间与资金预留隔离。同一策略下独立密钥可以并发。 -->
@@ -49,10 +49,10 @@
  <select id="scopeLock" resultType="int" flushCache="true" useCache="false">
  select 1 from pg_advisory_xact_lock(case when left(#{scope},6)='model:' then -#{p}-1 else #{p} end,hashtext(#{scope}))
  </select>
- <select id="oldest" resultType="long">
+ <select id="oldest" timeout="2" resultType="long">
  select coalesce(extract(epoch from clock_timestamp()-(select created from event_outbox order by created limit 1))::bigint,0)
  </select>
- <insert id="deliver">
+ <insert id="deliver" timeout="3">
  with batch as (select seq from event_outbox order by seq limit 1024 for update skip locked),
  moved as (delete from event_outbox o using batch b where b.seq=o.seq returning o.*)
  insert into event_history(project,seq,topic,reference,created)

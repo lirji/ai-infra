@@ -84,10 +84,14 @@
     </choose></if>
     order by u.created desc,u.id limit #{limit} offset #{offset}
   </select>
-  <select id="refreshDays" resultType="long" affectData="true" flushCache="true">
+  <!-- 先在本次刷新事务内设限。将设置写进刷新 SQL 无法约束规划阶段的关系锁。 -->
+  <select id="limitRefresh" resultType="string" timeout="2" flushCache="true" useCache="false">
+    select set_config('lock_timeout','3s',true)
+  </select>
+  <select id="refreshDays" timeout="15" resultType="long" affectData="true" flushCache="true">
     select refresh_usage_days()
   </select>
-  <select id="refreshLedger" resultType="long" affectData="true" flushCache="true">
+  <select id="refreshLedger" timeout="15" resultType="long" affectData="true" flushCache="true">
     select refresh_ledger_days()
   </select>
   <sql id="usageTotals">
