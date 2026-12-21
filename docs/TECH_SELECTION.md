@@ -21,6 +21,14 @@
 
 [Spring Cloud 兼容表](https://spring.io/projects/spring-cloud/)将 Boot 3.5.x 对应到 2025.0.x。兼容矩阵只用于配对。P00 要核实维护期限、补丁来源、BOM、MyBatis-Plus、迁移插件与 JDBC 驱动，实际构建并保存依赖树。如无可接受的维护来源，先记录升级差异再定版本。
 
+### 控制面 HTTP 调度补充（2026-12-21）
+
+控制面在 JDK 21 上通过 Spring Boot 的 Tomcat 定制器启用每请求虚拟线程。Spring 全局线程开关沿用原值。后台投递、清理和汇总使用各自的有界平台线程。身份和追踪由同一请求栈上的 Spring Security 与 Micrometer 管理。请求合并只共享同一次读取的结果或错误，不复制事务、数据库连接或自定义业务上下文，未新增 TTL 依赖。
+
+本机启动时若未指定两个 JVM 参数中的任意一个，在初始化虚拟线程调度器前设置 `jdk.virtualThreadScheduler.parallelism=4` 与 `jdk.virtualThreadScheduler.maxPoolSize=8`。这两个参数影响同一 JVM 的虚拟线程，显式配置任一参数即完全沿用启动配置。Tomcat 的 HTTP/1.1 连接上限为 768，包含空闲连接，最多复用 512 个空闲请求处理器。数据库和项目准入保留各自上限。切回平台线程时，保持 Spring 全局虚拟线程关闭并传入 `--nexus.http.virtual-threads=false` 或 JVM 选项 `-Dnexus.http.virtual-threads=false` 后逐个滚动重启，最多 256 个工作线程、768 个排队任务。
+
+更换 JDK、JDBC 驱动、追踪组件或引入新异步执行器后，重新检查固定阻塞、身份与追踪隔离以及尾延迟。压测与回退依据见[发布后统一审查](POST_RELEASE_REVIEW.md#五个全新库交叉验证)。
+
 ## 本机观察与准备
 
 | 检查项 | 当次观察 | 启动前动作 |
