@@ -5,6 +5,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from edge_capacity import edge
 import socket
+import time
 from urllib.parse import urlsplit
 import urllib.error
 import urllib.request
@@ -14,7 +15,8 @@ with socket.socket() as offline:
     offline.bind(("127.0.0.1",0))
     basic="Basic "+base64.b64encode(b"test:unused").decode()
     tokens=(basic,"Nexus "+"0"*48,"Bearer test")
-    with edge(f"http://127.0.0.1:{offline.getsockname()[1]}","--nexus.identity.capacity=1") as portal:
+    processes=[]
+    with edge(f"http://127.0.0.1:{offline.getsockname()[1]}","--nexus.identity.capacity=1",processes=processes) as portal:
         port=urlsplit(portal).port
         for token in tokens:
             request = urllib.request.Request(f"http://127.0.0.1:{port}/admin/v1/tenancy",
@@ -48,6 +50,10 @@ with socket.socket() as offline:
                 self.end_headers()
             def do_POST(self):
                 self.server.writes+=1
+                if self.path.endswith("/wait"):
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                    self.server.entered.set()
+                    assert self.server.release.wait(10)
                 if self.path.endswith("/drop"):
                     self.rfile.read(int(self.headers.get("Content-Length","0")))
                     self.close_connection=True
@@ -143,6 +149,33 @@ with socket.socket() as offline:
                         assert counts['nexus_identity_rejected_total{reason="'+reason+'"}']==len(tokens)
                     assert counts['nexus_identity_rejected_total{reason="unavailable"}']>=len(tokens)
                 print("退出 401 定向清理配对 Cookie，普通请求和依赖故障保留 Cookie")
+                # 确认上游已收到写入后再终止 JVM。入口停止接入新连接时必须仍然保留本次响应。
+                srv.code,srv.drops,srv.hold=200,0,False
+                srv.writes=0
+                srv.release.clear()
+                srv.entered.clear()
+                with ThreadPoolExecutor(1) as pool:
+                    req=urllib.request.Request(portal+"/admin/v1/wait",data=b"{}",headers={"Authorization":basic})
+                    pending=pool.submit(urllib.request.urlopen,req,timeout=12)
+                    try:
+                        assert srv.entered.wait(3)
+                        app,=processes
+                        app.terminate()
+                        deadline=time.monotonic()+5
+                        while time.monotonic()<deadline:
+                            try:
+                                with socket.create_connection(("127.0.0.1",port),timeout=.25):pass
+                            except ConnectionRefusedError:
+                                break
+                            time.sleep(.05)
+                        else:raise AssertionError("入口未摘流")
+                        assert app.poll() is None and not pending.done()
+                    finally:
+                        srv.release.set()
+                    with pending.result() as response:
+                        assert response.status==204 and srv.writes==1
+                app.wait(timeout=15)
+                print("SIGTERM 摘流后完成已接收的单笔管理写入")
             finally:
                 srv.shutdown()
         print("身份断连恢复、持续失败上限、拒绝不重试和写请求单次转发通过")

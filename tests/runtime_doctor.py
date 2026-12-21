@@ -32,7 +32,7 @@ class PulseTest(unittest.TestCase):
                 read.return_value=SSO if active else {"enabled":False}
                 header=av.pulse_header()
                 self.assertEqual(base64.b64decode(header["Authorization"].split()[1]),identity)
-                read.assert_called_with(19204,"/admin/v1/sso")
+                read.assert_called_with(19204,"/admin/v1/sso",expected_edge=None)
                 read.return_value={"enabled":False} if active else SSO
                 self.assertRaises(ValueError,av.pulse_header)
             marker.return_value=True
@@ -73,6 +73,9 @@ class PulseTest(unittest.TestCase):
                     self.end_headers()
                 else:
                     self.send_response(200)
+                    if self.path in ("/slot","/duplicate"):
+                        self.send_header("X-Nexus-Edge","warm")
+                    if self.path=="/duplicate":self.send_header("X-Nexus-Edge","main")
                     self.end_headers()
                     self.wfile.write(b'[12345]')
         with HTTPServer(("127.0.0.1",0),Handler) as server:
@@ -84,6 +87,9 @@ class PulseTest(unittest.TestCase):
                 error.exception.close()
                 self.assertRaises(ValueError,av.read_local,server.server_port,"/large",limit=4)
                 self.assertEqual(requests,["/redirect","/large"])
+                self.assertEqual(av.read_local(server.server_port,"/slot",expected_edge="warm"),[12345])
+                for path in ("/slot","/large","/duplicate"):
+                    self.assertRaises(ValueError,av.read_local,server.server_port,path,expected_edge="main")
             finally:
                 server.shutdown()
                 thread.join()

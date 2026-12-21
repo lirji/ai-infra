@@ -29,6 +29,8 @@ if live and action not in ("stop","check"):
     if os.getenv("NEXUS_PROVIDER")!="openai":raise RuntimeError("真实模式仅允许 OpenAI")
     default=[name for name in default if not name.startswith("mock")]
 commands["standby-control"]=commands["control"]
+# 短时预热只由换版命令点名启动，常规启动列表不包含它。
+commands["warm-edge"]=commands["edge"]
 commands["soak"]=["python3","-u","scripts/soak.py"]
 if action=="stop":default.append("soak")
 commands["operator"]=["python3","cluster/controller.py","--watch"]
@@ -43,7 +45,7 @@ if action=="check":
             raise SystemExit(name+" 未运行")
         print(name,"ok")
     raise SystemExit(0)
-if action!="stop" and (root/".local/openai-profile").exists() and not live and set(targets)&{"control","standby-control","gateway","peer","console","mock","mock2","mock3"}:
+if action!="stop" and (root/".local/openai-profile").exists() and not live and set(targets)&{"control","standby-control","edge","warm-edge","gateway","peer","console","mock","mock2","mock3"}:
     raise RuntimeError("真实工作区请使用 scripts/nexus restart，禁止降级启动")
 # 日常控制面使用独立身份包。重启前验证配置，避免错误时先停掉正在运行的实例。
 sso=root/".local/nexus-sso"
@@ -65,10 +67,13 @@ def run(task,name):
         return
     env={k:os.environ[k] for k in ("PATH","HOME","JAVA_HOME","TMPDIR","LANG") if k in os.environ}
     role="gateway" if name=="peer" else "control" if name=="standby-control" else name
+    if name=="warm-edge":
+        role="edge"
+        env["SERVER_PORT"]="19140"
     if name=="standby-control":
         env["SERVER_PORT"]="19141"
         env["SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE"]="1"
-    if live and role in ("edge","gateway"):
+    if live and name!="warm-edge" and role in ("edge","gateway"):
         env["NEXUS_ROLLING_FILE"]=str(root/".local"/"standby.active")
     if not live and role=="gateway" and os.getenv("NEXUS_LOCAL_STANDBY") in ("vllm","sglang"):
         env["NEXUS_LOCAL_STANDBY"]=os.environ["NEXUS_LOCAL_STANDBY"]
@@ -133,8 +138,10 @@ def run(task,name):
         else:raise RuntimeError("控制面迁移未就绪")
         if name=="gateway":subprocess.run([".local/gateway","transfer"],env=env,check=True)
     if live and name.startswith("worker"):env["NEXUS_COORDINATOR"]="http://127.0.0.1:19120"
-    if live and name=="console":env["NEXUS_LIVE"]="1"
-    if name in ("edge","control","standby-control"):
+    if live and name=="console":
+        env["NEXUS_LIVE"]="1"
+        env["NEXUS_EDGE_HANDOFF"]=str(local/"warm-edge")
+    if role in ("edge","control"):
         # 运行中的 JVM 延迟读取依赖，不能让后续 Maven 打包覆盖当前 JAR。
         target=root/".local"/(name+".jar")
         shutil.copyfile(command[-1],target)

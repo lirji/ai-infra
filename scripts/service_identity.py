@@ -1,5 +1,5 @@
 """只管理本工作区由 process.py 创建的独立进程组。记录当前身份，不保留历史。"""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import errno
 import fcntl
 import os
@@ -149,7 +149,8 @@ def inspect_service(path,command):
 
 def _terminate(path,pid,command,identity):
     """可用时用内核 PID 描述符固定目标。其他平台在发送前再次核实启动时间和参数。"""
-    timeout=30 if path.stem in ("control","standby-control") else 8
+    # 管理入口等待已接收的写入排空，不能在 Spring 的关闭预算到期前强行回收。
+    timeout=42 if path.stem in ("edge","warm-edge") else 30 if path.stem in ("control","standby-control") else 8
     fd=None
     try:
         if hasattr(os,"pidfd_open") and hasattr(signal,"pidfd_send_signal"):
@@ -158,6 +159,20 @@ def _terminate(path,pid,command,identity):
             except OSError as exc:
                 if exc.errno!=errno.ENOSYS:
                     raise
+        if sys.platform=="darwin":
+            # macOS 在退出期间先释放工作目录，反复读取 lsof 会误报身份异常。
+            # 先订阅这个 PID 当前实例的退出，再核对启动身份，确认后只发一次信号。
+            with closing(select.kqueue()) as queue:
+                event=select.kevent(pid,filter=select.KQ_FILTER_PROC,
+                                    flags=select.KQ_EV_ADD|select.KQ_EV_ONESHOT,fflags=select.KQ_NOTE_EXIT)
+                queue.control([event],0,0)
+                if not _identify(path,pid,command,identity):
+                    return
+                os.kill(pid,signal.SIGTERM)
+                events=queue.control(None,1,timeout)
+                if not events or events[0].flags & select.KQ_EV_ERROR or not events[0].fflags & select.KQ_NOTE_EXIT:
+                    raise RuntimeError(path.stem+" 未确认退出")
+                return
         if not _identify(path,pid,command,identity):
             return
         if fd is not None:

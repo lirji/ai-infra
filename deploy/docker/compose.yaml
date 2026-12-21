@@ -124,6 +124,7 @@ services:
       timeout: 4s
       retries: 20
   edge:
+    stop_grace_period: 45s
     cpu_shares: 3072
     <<: *java
     command: ["-Xmx192m","-jar","edge.jar"]

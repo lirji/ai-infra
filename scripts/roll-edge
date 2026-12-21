@@ -1,0 +1,8 @@
+#!/bin/bash
+# 本机管理入口专用。只传现有心跳账号，不需要模型访问凭据。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+test -f .local/openai-profile
+. .local/env
+if [[ -f .local/nexus-sso/enabled ]]; then export ADMIN_PASSWORD; else export TEAM_PASSWORD; fi
+exec python3 scripts/edge_roll.py "$@"

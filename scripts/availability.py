@@ -21,13 +21,15 @@ class LocalOnly(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def read_local(port,path,headers=None,limit=8192):
+def read_local(port,path,headers=None,limit=8192,*,expected_edge=None):
     """固定回环，禁止代理、重定向和无限响应，异常不回显正文。"""
     if type(port) is not int or not 0<port<=65535 or not path.startswith("/"):
         raise ValueError("非本机请求")
     req=urllib.request.Request(f"http://127.0.0.1:{port}"+path,headers=headers or {})
     client=urllib.request.build_opener(urllib.request.ProxyHandler({}),LocalOnly())
     with client.open(req,timeout=1.5) as response:
+        if expected_edge is not None and response.headers.get_all("X-Nexus-Edge")!=[expected_edge]:
+            raise ValueError("管理入口未到达预期进程")
         raw=response.read(limit+1)
     if len(raw)>limit:
         raise ValueError("响应超限")
@@ -39,12 +41,9 @@ def credential_name():
     return "ADMIN_PASSWORD" if Path(".local/nexus-sso/enabled").is_file() else "TEAM_PASSWORD"
 
 
-def pulse_header(port=19204):
-    """沿用滚动检查账号，验证部署模式后只向固定入口发送心跳读取请求。"""
-    if port not in (19104,19204):
-        raise ValueError("非本机控制台")
+def check_sso(sso):
+    """实际入口和预热进程都必须与本机登录方式匹配。"""
     key=credential_name()
-    sso=read_local(port,"/admin/v1/sso")
     if not isinstance(sso,dict) or type(sso.get("enabled")) is not bool:
         raise ValueError("登录方式无效")
     local_sso=key=="ADMIN_PASSWORD"
@@ -54,6 +53,16 @@ def pulse_header(port=19204):
             raise ValueError("本机登录配置不一致")
     elif sso.get("primary")=="casdoor":
         raise ValueError("本机登录配置不一致")
+    return local_sso
+
+
+def pulse_header(port=19204,*,expected_edge=None):
+    """沿用滚动检查账号，验证部署模式后只向固定入口发送心跳读取请求。"""
+    if port not in (19104,19204):
+        raise ValueError("非本机控制台")
+    key=credential_name()
+    sso=read_local(port,"/admin/v1/sso",expected_edge=expected_edge)
+    local_sso=check_sso(sso)
     secret=os.environ.get(key)
     if not secret:
         raise ValueError("未加载心跳凭据")
@@ -61,22 +70,29 @@ def pulse_header(port=19204):
     return {"Authorization":"Basic "+base64.b64encode(pair.encode()).decode(),"X-Nexus":"console"}
 
 
-def probe(kind,header,*,native=False,detail=False):
+def pulse_status(data,detail):
+    """直接核验进程和通过站点核验共用严格的策略、预算类型约束。"""
+    policy=data["policy"]
+    version,ack=policy["version"],policy["ack"]
+    if type(version) is not int or type(ack) is not int:
+        raise ValueError("策略版本无效")
+    result=dict(status="ok" if version==ack>0 else "unsynced")
+    if detail:
+        if type(data.get("billingActive")) is not bool:
+            raise ValueError("预算状态无效")
+        result.update(version=version,ack=ack,billing=data["billingActive"])
+    return result
+
+
+def probe(kind,header,*,native=False,detail=False,expected_edge=None):
     start=time.monotonic()
     result={}
     port=19104 if native else 19204
     try:
         if kind=="pulse":
-            data=read_local(port,"/admin/v1/projects/2/pulse",header)
-            policy=data["policy"]
-            version,ack=policy["version"],policy["ack"]
-            if type(version) is not int or type(ack) is not int:
-                raise ValueError("策略版本无效")
-            status="ok" if version==ack>0 else "unsynced"
-            if detail:
-                if type(data.get("billingActive")) is not bool:
-                    raise ValueError("预算状态无效")
-                result.update(version=version,ack=ack,billing=data["billingActive"])
+            data=read_local(port,"/admin/v1/projects/2/pulse",header,expected_edge=expected_edge)
+            result=pulse_status(data,detail)
+            status=result.pop("status")
         else:
             data=read_local(19120 if native else 19220,"/ready")
             status="ok" if type(data) is int and data>=2 else "single" if type(data) is int and data==1 else "invalid"

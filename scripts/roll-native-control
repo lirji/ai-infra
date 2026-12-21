@@ -4,6 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/env.sh
 [[ -e .local/openai-profile && $(cat .local/budget/owner) == native && ! -e .local/standby.active ]]
+exec 9>>.local/budget/switch.lock
+python3 -c 'import fcntl;fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)'
+[[ ! -e .local/warm-edge.pid && ! -e .local/warm-edge.active && $(cat .local/budget/owner) == native ]]
 export NEXUS_LIVE=1 NEXUS_PROVIDER=openai NEXUS_EMBEDDINGS=1
 python3 scripts/process.py check control edge gateway peer
 for name in edge gateway peer;do

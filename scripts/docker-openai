@@ -28,6 +28,8 @@ case ${1:-status} in
   exec 9>>.local/budget/switch.lock
   python3 -c 'import fcntl;fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)'
   [[ $(docker context show) == desktop-linux && $(cat .local/budget/owner) == native ]]
+  # 管理入口未完成上次交接时，不能同时换掉 Web 或后端。
+  compose exec -T web test ! -e /tmp/nexus-edge-switch
   nodes=(control-peer control)
   if [[ $1 == roll-identity ]];then
     [[ -f .local/nexus-sso/enabled ]]

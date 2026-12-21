@@ -16,7 +16,7 @@ from pressure import burst, request
 
 
 @contextmanager
-def edge(control,*options):
+def edge(control,*options,processes=None):
     with socket.socket() as s:
         s.bind(("127.0.0.1",0))
         port=s.getsockname()[1]
@@ -32,6 +32,7 @@ def edge(control,*options):
                         break
                 except OSError:time.sleep(.15)
             else:raise TimeoutError("临时入口未就绪")
+            if processes is not None:processes.append(app)
             yield f"http://127.0.0.1:{port}"
         finally:
             app.terminate()
