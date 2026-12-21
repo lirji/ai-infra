@@ -6,6 +6,9 @@ test -f .local/openai-profile
 test -z "$(git status --porcelain)"
 revision=$(git rev-parse HEAD)
 scripts/ci
+# 检查只构建隔离站点。通过后为本次本机换版单独生成候选。
+scripts/web-build
+if [[ -e .local/nexus-sso/enabled ]];then deploy/sso/build;fi
 . scripts/env.sh
 (cd gateway && go build -o ../.local/gateway.next .)
 test "$(git rev-parse HEAD)" = "$revision"

@@ -128,6 +128,8 @@ python3 scripts/soak.py --docker --control-ha
 
 ### 网关排空与入口切换
 
+在两端完成换版后运行 `scripts/docker-openai verify-release --json`。此命令只读本机 Docker Desktop 的编排服务名、容器状态和平台镜像清单、集群工作节点、应用文件散列、进程身份及 HTTP 静态文件，不加载模型密钥。任一缺项或版本偏差都会返回非零。镜像索引有变、运行平台内容相同的服务单列在 `same_platform`，无需为构建证明变化重启服务。两个代理各自的回环端口上，`/ready/console` 必须报告两台可用控制面。独立治理服务按实际挂载包校验，基础设施容器核对运行状态和无日志配置。发布核验与功能检查 `scripts/docker-openai verify` 分开执行。
+
 在工作区完成 Maven 打包且本机已有 PostgreSQL、Java、代理与任务镜像后，用 `python3 tests/edge_capacity.py --proxy --burst` 复验双控制面。测试在独立无外网命名空间内加载当前的两个 JAR 和代理配置，不用工作区凭据。依次同步发出 50、100、200、500 个请求，检查账单、授权、连接池超时和移除一台控制面及代理后的恢复。单控制面对照去掉 `--proxy`，使用本机专用测试数据库发行包。若打开文件数偏低，先在测试终端运行 `ulimit -n 4096`。
 
 两个代理使用同一 Linux 网络命名空间的端口复用，分别在 19136、19137 检查自己的后端状态。代理接收 SIGUSR1 后停止接入并等待现有连接退出，单个代理退出时另一个仍可建立新连接。突然终止或宿主机故障仍可能中断在途请求。首次升级旧的单代理时先启动 control-router-peer，再更新 control-router。使用 `( . scripts/env.sh && python3 tests/control_failover.py --routers )` 验证。

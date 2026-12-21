@@ -63,6 +63,7 @@ For an external Vault Agent, set `NEXUS_VAULT_AGENT_FILE` to an atomically repla
 
 | Task | Procedure |
 | --- | --- |
+| Check deployed files | `scripts/docker-openai verify-release --json` checks local Docker Desktop, workers, both site manifests, running processes, mounted packages and logging. Index changes with identical platform content appear under `same_platform`. Run the functional checks separately. |
 | Exercise the management edge | After a Maven build, run `python3 tests/edge_capacity.py --proxy --burst` with the local Java, jobs, PostgreSQL and proxy images. The isolated network has two controllers and two proxies. It exercises login and report reads, removes one controller and one proxy, and repeats the checks. |
 | Observe the standby | `python3 scripts/soak.py --docker` samples readiness, freshness and queues every 30 seconds for 24 hours. It generates no model load. Archive `.local/docker-soak.jsonl` before a new run. |
 | Investigate a failed sample | Compare the UTC timestamp with gateway readiness, HAProxy status and Patroni logs. Preserve failures. Only use `--resume` for the same interrupted run after the process exits. |

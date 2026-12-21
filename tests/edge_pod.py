@@ -92,6 +92,10 @@ def run(size,levels,rounds):
             cid=db.launch("nexus-local/state-proxy:16",opts=("-v",f"{cfg}:/etc/nexus.cfg:ro"),env=dict(CHECK_PORT=str(port)))
             routers.append(cid)
             db.wait(cid,"wget","-T","4","-qO-",f"http://127.0.0.1:{port}/ready")
+        def available(router,port):
+            return docker("exec",router,"wget","-T","3","-qO-",f"http://127.0.0.1:{port}/ready/console")
+        for cid,port in zip(routers,(19136,19137),strict=True):
+            assert available(cid,port)=="2"
         edge=db.java("edge",19100)
         db.wait(edge,"curl","-fsS","--max-time","4","http://127.0.0.1:19100/actuator/health")
         def benchmark(levels,rounds):
@@ -123,5 +127,9 @@ def run(size,levels,rounds):
         db.stop(controls[19135])
         db.stop(routers[1])
         db.wait(routers[0],"wget","-T","4","-qO-","http://127.0.0.1:19136/ready")
+        for _ in range(30):
+            if available(routers[0],19136)=="1":break
+            time.sleep(.2)
+        else:raise AssertionError("已停控制面仍在读队列中")
         benchmark((20,),1)
         print("PASS one proxy and one controller left, authorization and both reports available")

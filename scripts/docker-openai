@@ -16,6 +16,12 @@ compose(){
 case ${1:-status} in
  build) if [[ -e .local/event-bus ]];then docker build -t nexus-local/bridge:current deploy/bus;fi
   if [[ -e .local/state-ha ]];then bash deploy/state/build;else docker build -t nexus-local/state-proxy:16 deploy/state;fi; bash deploy/docker/build; bash deploy/docker/build-jobs; exit;;
+ verify-release)
+  shift
+  [[ $(docker context show) == desktop-linux ]]
+  services=$(compose config --services)
+  printf '%s\n' "$services" | python3 scripts/release_check.py "$@"
+  exit;;
  verify) . scripts/env.sh; python3 tests/state_runtime.py; python3 tests/runtime_ha.py; python3 tests/docker_runtime.py; python3 tests/ops_evidence.py; python3 tests/observe_runtime.py; (cd nexus-console; node docker-test.mjs); exit;;
  roll-control|roll-identity)
   # 仅适用于已切换到双控制面的空闲备用环境。先核对另一实例，再逐个更新。
@@ -87,7 +93,7 @@ except (ValueError,KeyError,TypeError):sys.exit(1)' &&
  stop) python3 deploy/docker/key_session.py stop; compose stop;exit;;
  owner) shift; . scripts/env.sh; python3 deploy/docker/owner.py "$@"; exit;;
  seed|up|vault) ;;
- *) echo 'scripts/docker-openai build | seed | up | roll-control | roll-identity | vault | verify | owner | status | stop';exit 2;;
+ *) echo 'scripts/docker-openai build | seed | up | roll-control | roll-identity | vault | verify | verify-release | owner | status | stop';exit 2;;
 esac
 . scripts/env.sh
 test -f .local/openai-profile
