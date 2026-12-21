@@ -16,7 +16,7 @@ func resetDelivery(t *testing.T) {
 	dir = t.TempDir()
 	t.Cleanup(func() {
 		dir, control, client.Timeout = oldDir, oldURL, timeout
-		retries = map[string]deliveryRetry{}
+		testReceipts = newDeliveryQueue()
 		backlog.Store(0)
 	})
 }

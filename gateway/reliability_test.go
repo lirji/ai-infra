@@ -12,7 +12,7 @@ import (
 
 func TestIndependentDelivery(t *testing.T) {
 	oldDir, oldURL := dir, control
-	defer func() { dir, control = oldDir, oldURL; retries = map[string]deliveryRetry{}; backlog.Store(0) }()
+	defer func() { dir, control = oldDir, oldURL; testReceipts = newDeliveryQueue(); backlog.Store(0) }()
 	dir = t.TempDir()
 	for _, f := range []string{"batches.db", "c.ready.conflict", "d.started"} {
 		if err := os.WriteFile(dir+"/"+f, nil, 0600); err != nil {
@@ -49,7 +49,7 @@ func TestIndependentDelivery(t *testing.T) {
 	if backlog.Load() != 1 || isolated.Load() != 2 || calls["c"] != 1 || calls["b"] != 1 || calls["a"] != 1 {
 		t.Fatal(calls)
 	}
-	retries = map[string]deliveryRetry{}
+	testReceipts = newDeliveryQueue()
 	replay()
 	replay()
 	if backlog.Load() != 0 || calls["b"] != 2 {

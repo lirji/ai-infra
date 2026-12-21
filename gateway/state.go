@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -289,121 +288,15 @@ func finish(e Event) error {
 	if err := save(e, ".started"); err != nil {
 		return err
 	}
-	if err := moveEvent(e.ID, ".started", ".ready"); err != nil {
-		return err
-	}
-	return syncEvents()
-}
-func recoverEvents() error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, f := range entries {
-		if id, ok := strings.CutSuffix(f.Name(), ".reserving"); ok {
-			if err = moveEvent(id, ".reserving", ".cancel"); err != nil {
-				return err
-			}
-		} else if strings.HasSuffix(f.Name(), ".started") {
-			path := filepath.Join(dir, f.Name())
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			var e Event
-			if json.Unmarshal(b, &e) != nil || e.ID+".started" != f.Name() {
-				return errors.New("损坏的请求记录")
-			}
-			if err = finish(e); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return queueEvent(e.ID, ".started", ".ready")
 }
 
-var backlog, conflicts, inProgress, isolated, oldestReady atomic.Int64
-
-type deliveryRetry struct {
-	count int
-	next  time.Time
-}
-
-// 只由补报协程维护，重启后保留原事件重新尝试。
-var retries = map[string]deliveryRetry{}
-
-const deliveryWidth = 4
-const deliveryLimit = 64
-
-type deliveryResult struct {
-	path   string
-	status int
-}
-
-var lastDelivery string
-
-// 只有调度协程修改重试表。每轮从上次扫描位置继续，避免大量失败项饿死新回执。
-func replay() {
-	files, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	var pending, active, quarantine, age int64
-	now := time.Now()
-	due := make([]string, 0, deliveryLimit)
-	next := map[string]deliveryRetry{}
-	start := sort.Search(len(files), func(i int) bool { return files[i].Name() > lastDelivery })
-	for i := range files {
-		f := files[(start+i)%len(files)]
-		if f.IsDir() {
-			continue
-		}
-		switch filepath.Ext(f.Name()) {
-		case ".ready", ".cancel":
-			pending++
-			if st, e := f.Info(); e == nil {
-				age = max(age, int64(now.Sub(st.ModTime()).Seconds()))
-			}
-			path := filepath.Join(dir, f.Name())
-			retry, ok := retries[path]
-			if ok {
-				next[path] = retry
-			}
-			if !now.Before(retry.next) && len(due) < deliveryLimit {
-				due = append(due, path)
-			}
-		case ".started", ".reserving":
-			active++
-		case ".conflict", ".invalid":
-			quarantine++
-		}
-	}
-	backlog.Store(pending)
-	inProgress.Store(active)
-	isolated.Store(quarantine)
-	oldestReady.Store(age)
-	retries = next
-	results := make(chan deliveryResult, deliveryWidth)
-	running := 0
-	for running > 0 || len(due) > 0 {
-		for running < deliveryWidth && len(due) > 0 {
-			path := due[0]
-			due = due[1:]
-			lastDelivery = filepath.Base(path)
-			running++
-			go func() { results <- deliveryResult{path, deliver(path)} }()
-		}
-		result := <-results
-		running--
-		if result.status == 401 || result.status == 403 {
-			due = nil
-		}
-		acknowledge(result.path, result.status)
-	}
-}
-
+// 控制面响应丢失时保留文件。扫描和即时唤醒可能指向同一文件，已完成时静默跳过。
 func deliver(path string) int {
 	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return deliveryMissing
+	}
 	if err != nil {
 		storeErrors.Add(1)
 		return 0
@@ -422,26 +315,4 @@ func deliver(path string) int {
 		return status
 	}
 	return internal("usage", b, nil, e.Parent)
-}
-
-func acknowledge(path string, status int) {
-	retry := retries[path]
-	delete(retries, path)
-	var err error
-	switch status {
-	case 200:
-		err = os.Remove(path)
-	case 409:
-		conflicts.Add(1)
-		err = os.Rename(path, path+".conflict")
-	case 400, 413, 422:
-		err = os.Rename(path, path+".invalid")
-	default:
-		retry.count = min(6, retry.count+1)
-		retry.next = time.Now().Add(time.Second << (retry.count - 1))
-		retries[path] = retry
-	}
-	if err != nil {
-		storeErrors.Add(1)
-	}
 }

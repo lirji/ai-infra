@@ -266,7 +266,10 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 		"release_errors_total":           releaseErrors.Load(),
 		"usage_started":                  inProgress.Load(),
 		"usage_isolated":                 isolated.Load(),
-		"usage_oldest_seconds":           oldestReady.Load(),
+		"usage_oldest_seconds":           receiptAge(),
+		"usage_deferred_total":           deferredHints.Load(),
+		"usage_reconciliation_total":     scans.Load(),
+		"usage_retries":                  retryDepth.Load(),
 		"batch_queue_age_seconds":        batchQueueAge.Load(),
 		"batch_queued":                   batchQueued.Load(),
 		"pending":                        backlog.Load(),
@@ -330,12 +333,9 @@ func main() {
 	if err := recoverEvents(); err != nil {
 		log.Fatal(err)
 	}
-	go func() {
-		for {
-			replay()
-			time.Sleep(400 * time.Millisecond)
-		}
-	}()
+	receipts := newDeliveryQueue()
+	liveReceipts.Store(receipts)
+	go receipts.run(context.Background())
 	if !openAIWorkspace() {
 		for i := range urls {
 			go probe(i)

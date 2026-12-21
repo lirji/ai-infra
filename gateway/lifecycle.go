@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ func (l *requestLife) admit(w http.ResponseWriter, rules Rules, c Chat, route Ro
 		fail(w, 503, errStorageUnavailable)
 		return false
 	}
+	trackStarted(1)
 	l.pending = true
 	status := reserve(rules, c, route, e.ID, e.Parent, e.Key)
 	switch status {
@@ -38,6 +40,10 @@ func (l *requestLife) admit(w http.ResponseWriter, rules Rules, c Chat, route Ro
 		// 明确拒绝没有新增预留，不能取消同号的其他已受理请求。
 		l.pending = false
 		if os.Remove(filepath.Join(dir, e.ID+".reserving")) != nil {
+			storeErrors.Add(1)
+		}
+		trackStarted(-1)
+		if syncEvents() != nil {
 			storeErrors.Add(1)
 		}
 		quotaDenied.Add(1)
@@ -51,7 +57,11 @@ func (l *requestLife) admit(w http.ResponseWriter, rules Rules, c Chat, route Ro
 // 原子改名后即使目录同步失败也禁止撤销。此后只能补报用量。
 func (l *requestLife) dispatch() error {
 	if !l.pending {
-		return save(*l.event, ".started")
+		if err := save(*l.event, ".started"); err != nil {
+			return err
+		}
+		trackStarted(1)
+		return nil
 	}
 	if err := moveEvent(l.event.ID, ".reserving", ".started"); err != nil {
 		return err
@@ -63,12 +73,44 @@ func (l *requestLife) dispatch() error {
 // 包含向量命中、网络超时和出站准备失败。后台只重试控制面取消。
 func (l *requestLife) abandon() {
 	if l.pending {
-		if moveEvent(l.event.ID, ".reserving", ".cancel") != nil || syncEvents() != nil {
+		l.pending = false
+		if queueEvent(l.event.ID, ".reserving", ".cancel") != nil {
 			releaseErrors.Add(1)
 		}
 	}
 }
 
+// 文件后缀是持久化状态。已出站的请求只能进入用量回执，终态只允许隔离，绝不能再次出站。
 func moveEvent(id, from, to string) error {
+	valid := false
+	switch from {
+	case ".reserving":
+		valid = to == ".started" || to == ".cancel"
+	case ".started":
+		valid = to == ".ready"
+	case ".ready", ".cancel":
+		valid = to == from+".invalid" || to == from+".conflict"
+	}
+	if !valid || !filepath.IsLocal(id) || filepath.Base(id) != id || id == "." {
+		return errors.New("非法回执状态迁移")
+	}
 	return os.Rename(filepath.Join(dir, id+from), filepath.Join(dir, id+to))
+}
+
+// 提交目录后才唤醒。唤醒丢失由定期扫描补齐，持久化结果不受队列容量影响。
+func queueEvent(id, from, to string) error {
+	path := filepath.Join(dir, id+to)
+	lock := publicationLock(path)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := moveEvent(id, from, to); err != nil {
+		return err
+	}
+	if err := syncEvents(); err != nil {
+		return err
+	}
+	if q := liveReceipts.Load(); q != nil {
+		q.enqueue(path)
+	}
+	return nil
 }

@@ -20,7 +20,7 @@ func watchPolicy(ctx context.Context, cfg *pgx.ConnConfig, wake chan<- struct{})
 		}
 		stop()
 		if err == nil {
-			delay = time.Second
+			connectedAt := time.Now()
 			for {
 				// 注册成功时也拉一次，覆盖断线与重新订阅之间的窗口。
 				select {
@@ -32,17 +32,24 @@ func watchPolicy(ctx context.Context, cfg *pgx.ConnConfig, wake chan<- struct{})
 				}
 				wakes.Add(1)
 			}
+			// 握手成功后立刻掉线仍需退避，稳定在线才恢复最短延迟。
+			if time.Since(connectedAt) > 10*time.Second {
+				delay = time.Second
+			}
 		}
 		if db != nil {
 			cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
 			db.Close(cleanup)
 			cancel()
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		listenFailures.Add(1)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay):
+		case <-time.After(backoff(delay)):
 		}
 		delay = min(delay*2, 10*time.Second)
 	}
@@ -69,7 +76,7 @@ func refreshLoop(ctx context.Context, wake <-chan struct{}, load func(), interva
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay):
+		case <-time.After(backoff(delay)):
 		case <-wake:
 			select {
 			case <-ctx.Done():
