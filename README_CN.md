@@ -77,7 +77,7 @@ scripts/nexus status
 2. 选择**研发工作区**，进入**访问密钥**创建项目密钥并妥善保存。等待页面显示**网关已同步**。
 3. 在**在线调试**中填入项目密钥，选择**单次**并发送 `hello`，在**请求记录**查看结果。API 客户端使用同一密钥，基础地址为 `http://127.0.0.1:19102/v1`。
 
-执行 `scripts/nexus stop` 停止服务并保留数据。启动失败时检查 `.local/*.log` 和[运行手册](docs/RUNBOOK.md)。
+执行 `scripts/nexus stop` 停止服务并保留数据。启动失败时运行 `scripts/nexus doctor`，参考[运行手册](docs/RUNBOOK.md)。
 
 <details>
 <summary>接入 OpenAI 或创建 Docker 副本</summary>

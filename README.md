@@ -77,7 +77,7 @@ The launcher generates `.local/env`, starts [PostgreSQL and pgvector](compose.ya
 2. Select **研发工作区** (development), create a project key under **访问密钥** and save it securely. Wait for **网关已同步**.
 3. In **在线调试** (playground), paste the project key, choose **单次** and send `hello`. Check **请求记录** for the result. API clients use `http://127.0.0.1:19102/v1` with this key.
 
-Run `scripts/nexus stop` to stop the stack and retain data. For startup failures, inspect `.local/*.log` and the [runbook](docs/RUNBOOK_EN.md).
+Run `scripts/nexus stop` to stop the stack and retain data. For startup failures, run `scripts/nexus doctor` and consult the [runbook](docs/RUNBOOK_EN.md).
 
 <details>
 <summary>Connect OpenAI or create a Docker replica</summary>

@@ -11,13 +11,13 @@
 1. 先看两侧 `ready` 和 `pulse`。心跳只读项目 2。开启本机统一登录时先比对本机标记、Casdoor 签发方和客户端，再使用已有应急 admin。其他模式使用 team。只向固定回环地址发 GET，禁用代理和重定向。原生认证被拒或限流会暂停 Docker 心跳，其他检查继续。
 2. 看 `targets`、`gateways`、`grafana` 和 `traces`。按本机启用的事件、观测、备份组件核对采集目标。每个网关的在线状态、策略、预算及工作节点须来自最近 20 秒内同一次采集。追踪检查服务注册和原生接收端连通性，核实新数据请另查 Jaeger 的最近链路。启用 Vault 时只查密封状态。恢复监控后先等两个采集周期再复查。
 3. 看 `billing`。归属文件、双方心跳及四个网关读数须一致且仅一侧启用。缺证据或冲突时先查采集与策略，保留现有归属。
-4. `large_log_bytes` 列出带进程记录且达到 256 MiB 的本机日志。预警不改变就绪结论。由 `scripts/process.py` 管理的原生服务只保留本轮输出。正常停止后删除对应日志，异常退出后再启动时清空，不生成历史归档。运行中达到阈值时先检查写入频率和磁盘余量。此策略不清理业务账本、账号审计或测试报告。
+4. 原生常驻服务的标准输出和错误均写入空设备。停机只清理该服务旧版遗留的本机日志，遇到链接、非独占或其他用户的文件会拒绝移除。`large_log_bytes` 保留对旧版 256 MiB 及以上日志的提示。此策略不清理业务账本、账号审计或测试报告。
 
 5. `billing_alerts` 只读取原生预算所有者的完整费用快照。按已结束的 UTC 日汇总异常、缺账单、差额和待核请求。缺账单和待核可重叠。超过 180 秒的快照显示过期，无法复核时不报正常。费用提醒和服务就绪独立，未配置供应商同步也能看到待办。项目内明细和提醒在「费用对账」查看。
 
 本机 Compose 服务统一使用 `logging.driver: none`。修改驱动需要重建容器，单纯重启无效。保留数据卷，先核对在途任务、Vault 恢复条件与镜像。原生 Grafana 使用独立 boards 卷，旧实例迁移前应先停 Grafana，将旧容器的 /var/lib/grafana 数据迁入该卷。禁止删除数据库、审计、追踪和备份卷。
 
-原生监控使用 `unless-stopped`，保留手动停机选择。查看追踪或日志时避免分享含认证信息的内容。
+原生监控使用 `unless-stopped`，保留手动停机选择。查看追踪或诊断时避免分享含认证信息的内容。
 
 ## 启动与登录
 
@@ -84,9 +84,9 @@ check 在验证工作区生成推理记录，在研发工作区登记 mock-ui �
 
 | 现象 | 处理 |
 |---|---|
-| 登录失败 | 核对账号与密码映射，查看 .local/edge.log 和 control.log，检查 19100 和 19101 的 /actuator/health |
+| 登录失败 | 核对账号与密码映射，执行 scripts/nexus doctor，检查 19100 和 19101 的 /actuator/health |
 | 网关未同步 | 核对 policy 版本和网关心跳，过期 15 秒拒绝新推理。检查内部令牌与控制面，勿延长过期时间绕过 |
-| 断流或 504 | 以 X-Request-Id 查 .local/gateway.log。真实请求先核账，不能据此判定未计费。检查网络和 HTTPS_PROXY |
+| 断流或 504 | 以 X-Request-Id 查用量明细和对应追踪。真实请求先核账，不能据此判定未计费。检查网络和 HTTPS_PROXY |
 | 用量积压 | 查看 nexus_pending 和 .local/events。恢复控制面后自动补报。冲突文件以 .conflict 结尾，按请求号查数据库，不重发推理 |
 | 回退路由 | 从历史重新发布上一绑定，观察新版本 ACK 和单条测试。密钥撤销不能随版本回退 |
 | 存储错误 | 停止入口、保护卷和 .local/events。确认空间与权限，再重启恢复未知事件。不要清理未确认记录 |
@@ -115,6 +115,6 @@ source scripts/env.sh
 
 ## 补报与批次告警
 
-- nexus_pending 只计扫描时的 .ready。nexus_usage_started 为执行日志，nexus_usage_isolated 为 .conflict 和 .invalid，nexus_usage_oldest_seconds 从文件修改时间计算。400、413、422 单独隔离，409 保留冲突副本，其他失败按文件退避 1 至 32 秒。检查文件权限、控制面日志和同一 ID 的账本，停网关后备份，修复原因且确认无冲突后才将原事件恢复为同 ID 的 .ready。只补报用量，不重发推理。
+- nexus_pending 只计扫描时的 .ready。nexus_usage_started 为执行日志，nexus_usage_isolated 为 .conflict 和 .invalid，nexus_usage_oldest_seconds 从文件修改时间计算。400、413、422 单独隔离，409 保留冲突副本，其他失败按文件退避 1 至 32 秒。检查文件权限、控制面指标和同一 ID 的账本，停网关后备份，修复原因且确认无冲突后才将原事件恢复为同 ID 的 .ready。只补报用量，不重发推理。
 - WorkersOffline / BatchDelayed / LeaseChurn 检查工作进程、心跳和协调器存储。BatchUnknown 按请求号核对生成结果。UsageIsolation / UsageAge 检查上一步。VectorErrors 检查向量库与嵌入日限额。ReleaseFailed 需核对 reservation 与供应商账单，不自动清除未知费用。
 - 付费在线向量化之前先获得聊天预留。命中向量缓存或未进入生成时释放未用预留，保留 RPM；释放失败保守占用预算。嵌入仍按单独日额度计费。请求共享 30 秒截止时间，HTTP 写入上限 35 秒。

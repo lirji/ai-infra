@@ -1,6 +1,6 @@
 """只管理本工作区启动并记录的本地前台服务。"""
 import urllib.request,shlex
-from service_logs import discard_log,open_log
+from service_logs import discard_log
 import os,sys,subprocess,pathlib,time,shutil
 root=pathlib.Path(__file__).resolve().parents[1]
 os.chdir(root)
@@ -149,9 +149,10 @@ for name in targets:
         target=root/".local"/(name+".jar")
         shutil.copyfile(command[-1],target)
         command=[*command[:-1],str(target)]
-    with open_log(root/".local"/(name+".log")) as out:
-        proc=subprocess.Popen(command,env=env,start_new_session=True,stdin=subprocess.DEVNULL,stdout=out,stderr=out)
-        path.write_text(str(proc.pid))
-        if "NEXUS_ROLLING_FILE" in env:
-            (root/".local"/(name+".rolling")).write_text(str(proc.pid))
-        print(name,proc.pid)
+    # 运行输出直接交给空设备，不在磁盘创建或截断日志。账本、审计和监控指标走原有独立通道。
+    proc=subprocess.Popen(command,env=env,start_new_session=True,stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    path.write_text(str(proc.pid))
+    if "NEXUS_ROLLING_FILE" in env:
+        (root/".local"/(name+".rolling")).write_text(str(proc.pid))
+    print(name,proc.pid)

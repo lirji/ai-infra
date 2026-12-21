@@ -63,7 +63,7 @@ V9 只新增两张共享调度表，保留旧批次库。共享协调器切换�
 
 预算由原生工作区持有且 Docker 没有活动密钥、评测或批次时执行 `bash deploy/docker/roll-gateways`。脚本预热 C，依次更新 B、A，每台至少连续三轮通过入口、正式网关和工作节点检查。启动失败或 30 轮内未稳定时按逆序尝试一次镜像恢复，核对镜像 ID 和双机就绪。回滚成功仍以非零退出，表明升级失败。恢复只覆盖本次更新的网关镜像，配置、数据库、入口及共享 current 标签不变。再次换版前需重新构建或核实 current。
 
-- 查看 `.local/gateway-roll.log` 及 `bash deploy/docker/roll-gateways check`。创建 `.local/gateway-roll.stop` 会在后续检查点阻止更新和自动回滚，不强杀进行中的 Docker 命令。未能恢复时保留 C，人工核实镜像、预算和正式节点后再清理备用容器和暂停标志。
+- 查看当前滚动过程的终端输出及 `bash deploy/docker/roll-gateways check`。创建 `.local/gateway-roll.stop` 会在后续检查点阻止更新和自动回滚，不强杀进行中的 Docker 命令。未能恢复时保留 C，人工核实镜像、预算和正式节点后再清理备用容器和暂停标志。
 - `bash tests/gateway_recovery.sh` 使用本机已有的 nginx 和 Prometheus 镜像，在无网络的独立 Compose 项目中验证暂停、第二台启动失败和两台回退。该演练不包含真实模型流量。
 - 入口遇到探测或转发失败立即摘流，连续通过两次探测后重新接流。可查看 `nexus_gateway_isolations_total` 计数。转发失败不自动重放推理请求。
 

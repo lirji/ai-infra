@@ -38,7 +38,7 @@ wait_for_stack(){
     fi
     sleep 1
   done
-  echo '启动失败，请检查 .local/*.log' >&2
+  echo '启动失败，请运行 scripts/nexus doctor 并检查未就绪的服务' >&2
   return 1
 }
 case "${1:-help}" in

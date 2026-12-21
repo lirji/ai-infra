@@ -1,6 +1,6 @@
 # 由 roll-gateways 加载。只在预算锁内处理本轮修改的节点，不覆盖共享 current 标签。
 audit_roll(){
-  printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$roll_log" >&2
+  printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2
 }
 roll_allowed(){
   [[ ! -e "$stop_file" ]] && idle && spare_ready

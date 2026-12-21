@@ -19,6 +19,7 @@ cat >"$tmp/pair.yaml" <<'YAML'
 services:
   peer: &app
     image: prom/prometheus:v3.5.0
+    logging: {driver: "none"}
     network_mode: none
     entrypoint: ["/bin/sh","-c","exec sleep 180"]
     healthcheck:
@@ -42,7 +43,7 @@ mv "$tmp/new" "$tmp/pair.yaml"
 touch "$stop_file"
 if roll_pair;then exit 1;fi
 rm "$stop_file"
-if roll_pair;then exit 1;fi
+if roll_pair 2>"$roll_log";then exit 1;fi
 [[ $keep_spare == 0 ]]
 [[ $(grep -c ' restored ' "$roll_log") == 2 ]]
 for node in peer gateway;do

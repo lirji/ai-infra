@@ -8,6 +8,9 @@ import json
 import os
 import sys
 import tempfile
+import shutil
+import subprocess
+import time
 import threading
 import unittest
 import urllib.error
@@ -88,27 +91,53 @@ class PulseTest(unittest.TestCase):
 
 class LogTest(unittest.TestCase):
     def test_restart(self):
+        # 在完全独立的目录启动会持续写标准输出与错误的进程，启动、重启、停机都不能落盘。
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for child in ("scripts","runtime",".local"):(root/child).mkdir()
+            for name in ("process.py","service_logs.py"):
+                shutil.copyfile(Path(__file__).resolve().parents[1]/"scripts"/name,root/"scripts"/name)
+            (root/"runtime"/"mock.py").write_text("""import os,time
+from pathlib import Path
+for fd in (1,2):
+    os.write(fd,b'test output'*1000)
+    assert os.path.samestat(os.fstat(fd),os.stat(os.devnull))
+Path('.local/started').write_text(str(os.getpid()))
+time.sleep(30)
+""")
+            def action(task):
+                subprocess.run([sys.executable,"scripts/process.py",task,"mock"],cwd=root,
+                    env={"PATH":os.environ["PATH"]},capture_output=True,timeout=12,check=True)
+            path=root/".local"/"mock.log"
+            ready=path.with_name("started")
+            try:
+                for task in ("start","restart"):
+                    action(task)
+                    for _ in range(80):
+                        if ready.exists() and ready.read_text()==path.with_suffix(".pid").read_text():break
+                        time.sleep(.05)
+                    else:self.fail("子进程输出未连接空设备")
+                    self.assertFalse(path.exists())
+                    # 模拟上一版本的在用日志，只在确认该实例已停止后回收。
+                    path.write_bytes(b"old")
+                    ready.unlink()
+            finally:
+                action("stop")
+            self.assertFalse(path.exists())
+            self.assertFalse(list((root/".local").glob("*.archive")))
+
+    def test_legacy_files(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(service_logs,"LIMIT",4):
             root=Path(tmp)
             path=root/"control.log"
             path.with_suffix(".pid").touch()
-            with service_logs.open_log(path) as log:
-                log.write(b"ab")
-                log.write(b"cd")
+            path.write_bytes(b"abcd")
             self.assertEqual(service_logs.large_logs(root),{"control":4})
-            for content in (b"1234",b"z"):
-                with service_logs.open_log(path) as log:
-                    self.assertEqual(path.stat().st_size,0)
-                    log.write(content)
-                self.assertEqual(path.read_bytes(),content)
-            self.assertFalse(list(root.glob("*.archive")))
+            path.write_bytes(b"z")
             self.assertEqual(service_logs.large_logs(root),{})
-            self.assertEqual(path.stat().st_mode & 0o077,0)
             link=root/"other.log"
             link.symlink_to(path)
-            self.assertRaises(OSError,service_logs.open_log,link)
             os.link(path,root/"linked.log")
-            self.assertRaises(ValueError,service_logs.open_log,path)
             self.assertEqual(path.read_bytes(),b"z")
             self.assertRaises(ValueError,service_logs.discard_log,link)
             self.assertRaises(ValueError,service_logs.discard_log,path)

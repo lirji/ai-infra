@@ -8,7 +8,7 @@ For a single simulated chat request, use the [standalone sandbox](../README.md#q
 
 Run `scripts/nexus doctor` or `scripts/nexus doctor --json` when both the native and Docker stacks are configured. Exit code 1 indicates failed or missing checks. The command compares gateway readiness, policy acknowledgements, active workers, monitoring and the sole billing owner. It reads Vault status when enabled. It never unseals Vault, changes billing or calls a model. The project 2 pulse uses the existing emergency admin after checking the local Casdoor settings, or team in other modes. It uses fixed loopback addresses and rejects redirects.
 
-The `large_log_bytes` warning lists local logs of at least 256 MiB with a PID file. When a service starts, `scripts/process.py` resets its log and keeps only the current run. It creates no archive. This policy leaves account audits, ledgers and test reports intact.
+Native services discard standard output and errors. On shutdown the launcher removes only legacy log files belonging to the stopped service. It refuses links, shared files and files owned by other users. The `large_log_bytes` field still flags legacy files of at least 256 MiB. Account audits, ledgers and test reports stay intact.
 
 ## Start a test workspace
 
@@ -81,9 +81,9 @@ Inspect Prometheus targets and the Grafana dashboard at `/d/nexus`. Grafana uses
 
 | Symptom | First checks |
 | --- | --- |
-| Login or startup fails | Check `.local/edge.log`, `.local/control.log` and `/actuator/health` on 19100 and 19101. Confirm the correct account and workspace. |
+| Login or startup fails | Run `scripts/nexus doctor` and check `/actuator/health` on 19100 and 19101. Confirm the account and workspace. |
 | Gateway policy is stale | Compare policy versions and heartbeats. Restore control-plane connectivity before admitting new work. |
-| Stream breaks or returns 504 | Use `X-Request-Id` in `.local/gateway.log` and check the [request outcome](CONTRACTS_EN.md#resolve-an-uncertain-outcome) before retrying. |
+| Stream breaks or returns 504 | Use `X-Request-Id` to look up usage records and check the [request outcome](CONTRACTS_EN.md#resolve-an-uncertain-outcome) before retrying. |
 | Workers stop or leases churn | Check coordinator storage, worker heartbeats and queue age. Reconcile unknown attempts individually. |
 | Storage fails | Stop new traffic, preserve volumes and `.local/events`, then check disk space and permissions. |
 | Release needs rollback | Publish the previous binding as a new revision, wait for acknowledgements and verify one request. Keep key revocations in effect. |

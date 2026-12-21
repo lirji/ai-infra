@@ -34,7 +34,6 @@ ready
 # 只回收本次创建的临时容器。正式节点未恢复时保留接流能力和独立事件卷。
 keep_spare=0
 restore_repo=nexus-local/gateway
-roll_log=.local/gateway-roll.log
 stop_file=.local/gateway-roll.stop
 . deploy/docker/gateway-recovery.sh
 [[ ! -e "$stop_file" ]] || { echo '存在人工暂停标志';exit 1; }
