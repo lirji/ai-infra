@@ -1,6 +1,9 @@
 """将已入库的运营事件可靠投递至本机 JetStream，只传递标识。"""
 import asyncio
+from collections import deque
+from contextlib import AsyncExitStack
 import json
+import random
 import os
 import time
 from pathlib import Path
@@ -15,9 +18,55 @@ CLUSTER = os.getenv("NEXUS_BUS_CLUSTER") == "1"
 REPLICAS = 3 if CLUSTER else 1
 SERVERS = [f"nats://127.0.0.1:{p}" for p in (range(19243,19246) if CLUSTER else [19242])]
 STATS = dict(cluster_enabled=int(CLUSTER), current_replicas=0, errors_total=0, published_total=0, received_total=0, rejected_total=0,
-             pending=0, oldest_seconds=0, dead_letters=0)
+             pending=0, oldest_seconds=0, dead_letters=0, inflight=0, high_water=0, clock_skew_total=0, redelivered_total=0)
 last_ok = {"producer": 0, "consumer": 0, "metrics": 0}
 MAX_ATTEMPTS = 8
+CONSUMERS = 4
+MAX_PENDING = 64
+MAX_BATCH = 64
+BUCKETS = (.005, .01, .025, .05, .1, .25, .5, 1, 2, 5, 10, 30, 60, 120)
+
+
+class Histogram:
+    """固定桶与固定阶段名。事件、项目、主题和异常文本均不进入指标。"""
+
+    def __init__(self):
+        self.count = 0
+        self.total = 0.
+        self.buckets = [0] * len(BUCKETS)
+
+    def observe(self, seconds):
+        if seconds < 0:
+            STATS["clock_skew_total"] += 1
+            return
+        self.total += seconds
+        self.count += 1
+        for i, upper in enumerate(BUCKETS):
+            if seconds <= upper:
+                self.buckets[i] += 1
+
+    def lines(self, stage):
+        key = "nexus_bus_stage_seconds"
+        for upper, count in zip(BUCKETS, self.buckets):
+            yield f'{key}_bucket{{stage="{stage}",le="{upper}"}} {count}\n'
+        yield f'{key}_bucket{{stage="{stage}",le="+Inf"}} {self.count}\n'
+        yield f'{key}_sum{{stage="{stage}"}} {self.total}\n'
+        yield f'{key}_count{{stage="{stage}"}} {self.count}\n'
+
+
+STAGES = {name: Histogram() for name in ("queue", "publish", "delivery", "commit", "ack")}
+
+
+def pace(count, limit, idle):
+    """有积压时继续逐条领取，满轮放大上限。空轮按 50 毫秒至 1 秒退避。"""
+    if count:
+        return (min(MAX_BATCH, 2 * limit) if count == limit else 8), 0
+    return 8, min(1., max(.05, idle*2))
+
+
+def jitter(seconds):
+    return random.uniform(.75*seconds, seconds)
+
 
 
 async def database(name="nexus"):
@@ -55,10 +104,11 @@ async def subscribe(js, stream, prefix):
         config=ConsumerConfig(durable_name="receipts", ack_policy=AckPolicy.EXPLICIT, ack_wait=10))
 
 
-async def publish(db, js, stream, prefix):
+async def publish(db, js, stream, prefix, limit=32):
     """未收到消费回执的行在租约过期后重发，后提交的小序号也能领取。"""
     # 逐条领取，避免首条断线时后面尚未发送的记录也耗尽重试预算。
-    for _ in range(32):
+    sent = 0
+    for _ in range(min(limit, MAX_BATCH)):
         rows = await db.execute("""
             with picked as (
               select project,seq from nexus_bus.delivery
@@ -67,15 +117,20 @@ async def publish(db, js, stream, prefix):
             update nexus_bus.delivery d set attempts=attempts+1,
               retry_after=now()+least(120,10*(1<<least(attempts,4)))*interval '1 second'
             from picked p where (d.project,d.seq)=(p.project,p.seq)
-            returning d.project,d.seq,d.topic""", (MAX_ATTEMPTS,))
+            returning d.project,d.seq,d.topic,extract(epoch from clock_timestamp()-d.queued)""", (MAX_ATTEMPTS,))
         row = await rows.fetchone()
         if not row:
             break
-        project, seq, topic = row
+        project, seq, topic, queued = row
         data = json.dumps(dict(project=project, seq=seq, topic=topic)).encode()
+        start = time.monotonic()
         await js.publish(f"{prefix}.{project}", data, stream=stream,
                          headers={"Nats-Msg-Id": f"{stream}:{project}:{seq}"})
+        STAGES["queue"].observe(float(queued))
+        STAGES["publish"].observe(time.monotonic()-start)
         STATS["published_total"] += 1
+        sent += 1
+    return sent
 
 
 async def receive(db, msg, prefix):
@@ -93,20 +148,103 @@ async def receive(db, msg, prefix):
         STATS["rejected_total"] += 1
         await msg.term()
         return
-    result = await db.execute("""update nexus_bus.delivery set consumed=clock_timestamp()
-        where project=%s and seq=%s and topic=%s and consumed is null""", (project, seq, topic))
-    STATS["received_total"] += result.rowcount
+    started = time.monotonic()
+    # 数据库内部已有四秒语句上限。外层限制网络等待，连接故障不能卡住整个窗口。
+    async with asyncio.timeout(6):
+        result = await db.execute("""update nexus_bus.delivery set consumed=clock_timestamp()
+            where project=%s and seq=%s and topic=%s and consumed is null""", (project, seq, topic))
+    # autocommit 模式的语句返回时已经提交。只在首次成功收件时计入跨进程交付耗时。
+    if result.rowcount:
+        STATS["received_total"] += result.rowcount
+        STAGES["commit"].observe(time.monotonic()-started)
+        STAGES["delivery"].observe(time.time()-msg.metadata.timestamp.timestamp())
+    started = time.monotonic()
     await msg.ack_sync(timeout=2)
+    STAGES["ack"].observe(time.monotonic()-started)
 
 
-async def consume_once(db, sub, prefix):
-    """服务端超时表示本轮无消息，消费连接继续复用。"""
-    try:
-        messages = await sub.fetch(32, timeout=1)
-    except nats.errors.TimeoutError:
-        return
-    for msg in messages:
-        await receive(db, msg, prefix)
+class Deliveries:
+    """同一项目只启动一个排队任务。跨批次共享上限，不等待整批最慢的项目。"""
+
+    def __init__(self, connections, group, prefix):
+        self.pool = asyncio.Queue()
+        for db in connections:
+            self.pool.put_nowait(db)
+        self.group = group
+        self.prefix = prefix
+        self.subjects = {}
+        self.pending = 0
+        self.high_water = self.accepted = 0
+        self.space = asyncio.Event()
+        self.space.set()
+
+    async def fetch(self, sub):
+        await self.space.wait()
+        try:
+            messages = await sub.fetch(min(32, MAX_PENDING-self.pending), timeout=1)
+        except nats.errors.TimeoutError:
+            return 0
+        for msg in messages:
+            # 只有单一拉取入口，按 JetStream 交付顺序追加。主题与项目号仍在入库前逐条核对。
+            if msg.metadata.num_delivered > 1:
+                STATS["redelivered_total"] += 1
+            subject = msg.subject
+            if subject not in self.subjects:
+                self.subjects[subject] = deque()
+                self.group.create_task(self.drain(subject))
+            self.subjects[subject].append(msg)
+        self.accepted += len(messages)
+        self.pending += len(messages)
+        self.high_water = max(self.high_water, self.pending)
+        STATS["high_water"] = max(STATS["high_water"], self.pending)
+        STATS["inflight"] = self.pending
+        if self.pending >= MAX_PENDING:
+            self.space.clear()
+        return len(messages)
+
+    async def renew(self):
+        """等待同项目前序提交时仅延长交付时限。未发送终态确认，进程结束后仍会重投。"""
+        messages = [msg for queue in self.subjects.values() for msg in queue]
+        for msg in messages:
+            if not msg.is_acked:
+                await msg.in_progress()
+
+    async def maintain(self):
+        while True:
+            await asyncio.sleep(3)
+            await self.renew()
+
+    async def drain(self, subject):
+        """每次使用一条独立连接。失败由任务组取消整个未确认窗口，等待持久订阅重投。"""
+        queue = self.subjects[subject]
+        while queue:
+            db = await self.pool.get()
+            try:
+                await receive(db, queue[0], self.prefix)
+            finally:
+                self.pool.put_nowait(db)
+            queue.popleft()
+            self.pending -= 1
+            STATS["inflight"] = self.pending
+            self.space.set()
+        del self.subjects[subject]
+
+
+async def consume(db, js, nc, ready):
+    async with AsyncExitStack() as stack:
+        connections = [db]
+        for _ in range(CONSUMERS-1):
+            connections.append(await stack.enter_async_context(await database()))
+        sub = await subscribe(js, "NEXUS_OPS", "nexus.ops")
+        ready.set()
+        async with asyncio.TaskGroup() as group:
+            window = Deliveries(connections, group, "nexus.ops")
+            renewal = group.create_task(window.maintain())
+            while nc.is_connected:
+                await window.fetch(sub)
+                await nc.flush(timeout=2)
+                last_ok["consumer"] = time.monotonic()
+            renewal.cancel()
 
 
 async def metrics(db, js):
@@ -130,26 +268,28 @@ async def worker(role, ready):
             async with await database() as db, await connect() as nc:
                 js = nc.jetstream(timeout=3)
                 if role == "consumer":
-                    sub = await subscribe(js, "NEXUS_OPS", "nexus.ops")
-                    ready.set()
-                while nc.is_connected:
+                    await consume(db, js, nc, ready)
+                limit, idle = 8, 0
+                while role != "consumer" and nc.is_connected:
                     if role == "producer":
-                        await publish(db, js, "NEXUS_OPS", "nexus.ops")
-                    elif role == "consumer":
-                        await consume_once(db, sub, "nexus.ops")
+                        count = await publish(db, js, "NEXUS_OPS", "nexus.ops", limit)
+                        limit, idle = pace(count, limit, idle)
                     else:
                         await metrics(db, js)
+                        idle = 1
                     await nc.flush(timeout=2)
                     last_ok[role] = time.monotonic()
-                    delay = 1
-                    if role != "consumer":
-                        await asyncio.sleep(1)
+                    await asyncio.sleep(jitter(idle) if role == "producer" else idle)
         except Exception as error:
             await report(error)
+        if last_ok[role]:
+            delay = 1
         last_ok[role] = 0
         if role == "metrics":
             STATS["current_replicas"] = 0
-        await asyncio.sleep(delay)
+        if role == "consumer":
+            STATS["inflight"] = 0
+        await asyncio.sleep(jitter(delay))
         delay = min(delay*2, 10)
 
 
@@ -164,6 +304,8 @@ async def health(reader, writer):
         elif request.startswith(b"GET /metrics "):
             code = "200 OK"
             body = "".join(f"nexus_bus_{k} {v}\n" for k,v in dict(STATS,connected=ok).items())
+            body += "# TYPE nexus_bus_stage_seconds histogram\n"
+            body += "".join(line for stage, timer in STAGES.items() for line in timer.lines(stage))
         writer.write(f"HTTP/1.1 {code}\r\nContent-Type: text/plain; version=0.0.4\r\nConnection: close\r\n\r\n{body}".encode())
         await writer.drain()
     finally:
