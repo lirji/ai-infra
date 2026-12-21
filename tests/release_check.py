@@ -114,7 +114,11 @@ class ReleaseTest(unittest.TestCase):
                 file.parent.mkdir(parents=True)
                 with ZipFile(file,"w") as z:
                     z.writestr("BOOT-INF/classes/mapper/Store.xml",b"current")
-            with ZipFile(active,"a") as z:z.writestr("BOOT-INF/classes/bridge.class",b"extra")
+            self.assertFalse(check.control_package(True))
+            with ZipFile(active,"a") as z:
+                z.writestr("BOOT-INF/classes/ai/nexus/PlatformMonitorScope.class",b"extra")
+                z.writestr("BOOT-INF/classes/META-INF/services/ai.nexus.MonitorScope",b"ai.nexus.PlatformMonitorScope")
+                z.writestr("BOOT-INF/classes/com/lrj/authz/sdk/CentralAccessClient.class",b"sdk")
             self.assertTrue(check.control_package(True))
             with ZipFile(standard,"w") as z:z.writestr("BOOT-INF/classes/mapper/Store.xml",b"changed")
             self.assertFalse(check.control_package(True))
@@ -123,6 +127,29 @@ class ReleaseTest(unittest.TestCase):
                 self.assertFalse(check.verify_files("fixture",files))
             with patch.object(check,"docker",return_value=check.digest(active.read_bytes())+"  /app/control.jar"):
                 self.assertTrue(check.verify_files("fixture",files))
+
+    def test_artifact_drift(self):
+        import warnings
+        with tempfile.TemporaryDirectory() as tmp,patch.object(check,"ROOT",Path(tmp)):
+            standard=Path(tmp)/"control/target/control-1.0-SNAPSHOT.jar"
+            active=Path(tmp)/".local/docker-build/java/control.jar"
+            for file in (standard,active):file.parent.mkdir(parents=True)
+            def write(file,dependency=b"current",extra=None):
+                with ZipFile(file,"w") as z:
+                    z.writestr("BOOT-INF/classes/app.class",b"app")
+                    z.writestr("BOOT-INF/lib/db.jar",dependency)
+                    if extra:z.writestr(extra,b"unexpected")
+            write(standard)
+            write(active)
+            self.assertTrue(check.control_package(False))
+            write(active,b"old")
+            self.assertFalse(check.control_package(False))
+            write(active,extra="BOOT-INF/classes/db/migration/V50__extra.sql")
+            self.assertFalse(check.control_package(False))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore",UserWarning)
+                write(active,extra="BOOT-INF/classes/app.class")
+            self.assertRaises(ValueError,check.control_package,False)
 
     def test_incomplete_roll(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(check,"ROOT",Path(tmp)), \

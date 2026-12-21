@@ -164,8 +164,28 @@ def control_package(sso):
     base=ROOT/"control/target/control-1.0-SNAPSHOT.jar"
     jar=ROOT/".local/nexus-sso/control.jar" if sso else ROOT/".local/docker-build/java/control.jar"
     with ZipFile(base) as standard, ZipFile(jar) as active:
-        resources=[p for p in standard.namelist() if p.startswith("BOOT-INF/classes/") and not p.endswith("/")]
-        return bool(resources) and all(standard.read(p)==active.read(p) for p in resources)
+        def entries(archive):
+            paths=[item.filename for item in archive.infolist() if not item.is_dir()]
+            if len(paths)!=len(set(paths)):raise ValueError("运行包存在重名文件")
+            return set(paths)
+
+        expected,actual=entries(standard),entries(active)
+        if not any(p.startswith("BOOT-INF/classes/") for p in expected) or not expected<=actual:
+            return False
+        # 逐项核对应用、启动器和依赖。只允许 build-monitor-pilot 添加指定的 SDK、协议类和桥接服务。
+        extras=actual-expected
+        if sso:
+            root="BOOT-INF/classes/"
+            service=root+"META-INF/services/ai.nexus.MonitorScope"
+            bridge=root+"ai/nexus/PlatformMonitorScope.class"
+            client=root+"com/lrj/authz/sdk/CentralAccessClient.class"
+            if not {service,bridge,client}<=extras:return False
+            if active.read(service).strip()!=b"ai.nexus.PlatformMonitorScope":return False
+            sdk=re.compile(r"BOOT-INF/classes/com/lrj/authz/(?:sdk|protocol)/(?:[\w$]+/)*[\w$]+\.class")
+            if any(not sdk.fullmatch(p) for p in extras-{service,bridge}):return False
+        elif extras:
+            return False
+        return all(standard.read(p)==active.read(p) for p in expected)
 
 
 def worker_versions(image,platform,replicas,pods,resolve=image_id):
