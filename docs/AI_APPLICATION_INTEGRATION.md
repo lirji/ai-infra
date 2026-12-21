@@ -2,6 +2,14 @@
 
 2026-12-22 · 契约 v1 · 目标设计。实施证据按 [项目进度](../CODEX_PROGRESS.md) 中的「企业 AI 联动」核对。本文的发布步骤不表示已启用真实渠道。
 
+## GPT 文本推理配置
+
+联动部署统一使用 GPT-4.1。Java 和 AgentScope 按原逻辑别名选择租户项目，向网关提交的 model 固定为 gpt-4.1。网关只接受当前项目、密钥分桶和已发布部署完全一致的型号。该机制不授予新的模型权限，也不会自动改写任何发布。向量、重排、图像和语音使用各自的专用模型。
+
+1. 先更新网关。仅在 NEXUS_LIVE=1 且 NEXUS_PROVIDER=openai 的正式工作区开放显式型号。对每把已授权的应用密钥查询 GET /v1/models，确认返回 gpt-4.1。旧网关或其他模型项目不会列出此型号。该检查无需生成内容。
+2. 使用 [Java 联动配置](https://github.com/lirji/langchain4j-platform/blob/07fe271/docs/平台工程/nexus-integration.md) 依次叠加 docker-compose.yml、docker-compose.nexus.yml、docker-compose.nexus-gpt.yml，搭配 [AgentScope 固定型号](https://github.com/lirji/platform-agentscope/blob/6b5c7ec/docs/nexus.md) 并排空旧任务。保留原有项目密钥隔离，供应商凭据只交给网关。
+3. 指定型号时禁止 X-Nexus-Route=auto。实际发布不匹配返回 403 model_binding_mismatch。不要改发逻辑别名绕过错误。若后续有意切换到 gpt-4.1-mini，须同时匹配项目发布和应用配置。普通别名与原灰度流程保持兼容。
+
 ## 1. 目标与边界
 
 以客服查询售后政策、查询订单、生成带来源的答复为贯穿场景。一次用户操作应能追到每笔推理、候选版本与费用。模型替换前用同一批业务问题对照，退化可回退，旧应用继续运行。既有 LiteLLM 路径保持默认。新增选择只在调用前生效，超时后绝不跨出口重发。
@@ -93,7 +101,7 @@ flowchart LR
 
 ## 8. 接入与复验手册
 
-消费者配置见 [Java 与 Compose](https://github.com/lirji/langchain4j-platform/blob/6fa29ee/docs/平台工程/nexus-integration.md) 和 [AgentScope](https://github.com/lirji/platform-agentscope/blob/0514310/docs/nexus.md)。三个仓库保留原目录结构，或用 LANGCHAIN_PROJECT、AGENTSCOPE_PROJECT 指定检出目录。准备 JDK 21、Maven、Go、uv 和已同步的 Python 开发依赖。
+消费者配置见 [Java 与 Compose](https://github.com/lirji/langchain4j-platform/blob/07fe271/docs/平台工程/nexus-integration.md) 和 [AgentScope](https://github.com/lirji/platform-agentscope/blob/6b5c7ec/docs/nexus.md)。三个仓库保留原目录结构，或用 LANGCHAIN_PROJECT、AGENTSCOPE_PROJECT 指定检出目录。准备 JDK 21、Maven、Go、uv 和已同步的 Python 开发依赖。
 
 ~~~sh
 scripts/test-business

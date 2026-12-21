@@ -1,5 +1,9 @@
 # Ai-Infra 进度
 
+### 2026-12-22 GPT 文本推理
+
+用户选择 GPT。应用联动配置固定为 gpt-4.1，项目号和逻辑别名仍用于授权与归因。Java 07fe271、AgentScope 6b5c7ec。只读核查本机研发项目发布 136 为 OpenAI gpt-4.1，100% 且策略已同步。网关已补型号发现与实际部署一致性检查。Go 竞态、Java 配置、Python 全量测试、七应用 Compose 及隔离跨仓联调通过。没有变更运行中的服务、项目发布或生产流量，没有调用收费推理。使用步骤见 [GPT 文本推理配置](docs/AI_APPLICATION_INTEGRATION.md#GPT-文本推理配置)。
+
 ### 2026-12-22 企业 AI 联动
 
 [改造方案与详细设计](docs/AI_APPLICATION_INTEGRATION.md)。三个原目录均使用 feat/nexus-business，默认关闭新出口。独立 WMS 工作树及历史观察不动。

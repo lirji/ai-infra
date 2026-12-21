@@ -46,6 +46,9 @@ func (h *inference) validate() {
 			return
 		}
 		models := modelList()
+		if route.servesGPT(route.Model) {
+			models = append(models, map[string]string{"id": route.Model, "object": "model"})
+		}
 		if task := capability(route); task != "" {
 			models = []map[string]string{{"id": task, "object": "model"}}
 		}
@@ -74,7 +77,7 @@ func (h *inference) validate() {
 		fail(w, 400, errInvalidRequest)
 		return
 	}
-	if task == "" && !slices.Contains(chatAliases, c.Model) {
+	if task == "" && !slices.Contains(chatAliases, c.Model) && !supportedGPT(c.Model) {
 		fail(w, 404, "model_not_found")
 		return
 	}

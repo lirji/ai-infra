@@ -221,6 +221,11 @@ func (c Chat) extended() bool {
 	return c.Model != alias || c.Wire != nil || c.User != "" || c.Temperature != nil || c.TopP != nil
 }
 func (c Chat) checkBusiness(w http.ResponseWriter, r *http.Request, route Route, k Key) bool {
+	// 在摘要、缓存、预留和上游调用前校验。指定型号不接受自动换模。
+	if supportedGPT(c.Model) && (!route.servesGPT(c.Model) || r.Header.Get("X-Nexus-Route") == "auto") {
+		fail(w, 403, "model_binding_mismatch")
+		return false
+	}
 	if !c.extended() {
 		return true
 	}

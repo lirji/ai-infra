@@ -83,8 +83,19 @@ var cloudAdapters = map[string]providerAdapter{
 	"deepseek": compatibleAdapter, "gemini": compatibleAdapter, "anthropic": compatibleAdapter,
 }
 
+// 显式 GPT 型号与 OpenAI 出口共用白名单，不能通过请求体增加可用模型。
+func supportedGPT(model string) bool {
+	return model == "gpt-4.1" || model == "gpt-4.1-mini"
+}
+
+// 只允许命中项目当前密钥对应的发布版本。禁止通过显式型号跳过灰度分桶。
+func (r Route) servesGPT(model string) bool {
+	return supportedGPT(model) && openAIWorkspace() && r.Provider == "openai" &&
+		r.Model == model && (r.Project == 1 || r.Project > 2) && r.permitsModel()
+}
+
 func openAIAdapter(r Route, c Chat, body map[string]any) (string, string) {
-	if !budgetOwner() || r.Model != "gpt-4.1-mini" && r.Model != "gpt-4.1" {
+	if !budgetOwner() || !supportedGPT(r.Model) {
 		return "", ""
 	}
 	delete(body, "max_tokens")

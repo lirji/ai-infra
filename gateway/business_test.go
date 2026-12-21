@@ -71,3 +71,78 @@ func TestBackgroundAndTaskIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestPinnedGPT(t *testing.T) {
+	t.Setenv("NEXUS_PROVIDER", "openai")
+	t.Setenv("NEXUS_LIVE", "1")
+	route := Route{Provider: "openai", Project: 1, Model: "gpt-4.1"}
+	chat := Chat{Model: "gpt-4.1"}
+	req := httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	check := func(r Route, want bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		if chat.checkBusiness(w, req, r, Key{}) != want || !want && (w.Code != 403 || !strings.Contains(w.Body.String(), "model_binding_mismatch")) {
+			t.Fatal(r, w.Code, w.Body.String())
+		}
+	}
+	check(route, true)
+	for _, r := range []Route{
+		{Provider: "openai", Project: 1, Model: "gpt-4.1-mini"},
+		{Provider: "mock", Project: 1, Model: "gpt-4.1"},
+		{Provider: "openai", Project: 2, Model: "gpt-4.1"},
+		{Provider: "openai", Project: 1, Model: "gpt-4.1", Disabled: true},
+	} {
+		check(r, false)
+	}
+	req.Header.Set("X-Nexus-Route", "auto")
+	check(route, false)
+	req.Header.Del("X-Nexus-Route")
+	t.Setenv("NEXUS_LIVE", "0")
+	check(route, false)
+}
+
+// 验证发现、解析和出站请求使用同一部署，仅构造 HTTP 消息，不发送给供应商。
+func TestPinnedGPTDiscoveryAndWire(t *testing.T) {
+	t.Setenv("NEXUS_PROVIDER", "openai")
+	t.Setenv("NEXUS_LIVE", "1")
+	t.Setenv("NEXUS_WORKSPACE", "")
+	t.Setenv("NEXUS_OWNER_FILE", "")
+	t.Setenv("NEXUS_OPENAI_KEY_FILE", "")
+	t.Setenv("OPENAI_API_KEY", "fixture")
+	for _, model := range []string{"gpt-4.1", "gpt-4.1-mini"} {
+		fixture(t, "openai", model)
+		req := httptest.NewRequest("GET", "/v1/models", nil)
+		req.Header.Set("Authorization", "Bearer test")
+		w := httptest.NewRecorder()
+		infer(w, req)
+		var list struct{ Data []struct{ ID string } }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil {
+			t.Fatal(w.Code)
+		}
+		found := false
+		for _, entry := range list.Data {
+			if supportedGPT(entry.ID) && entry.ID != model {
+				t.Fatal("发现未发布的模型", entry.ID)
+			}
+			if entry.ID == model {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("未发现项目绑定型号", model)
+		}
+		chat, ok := parseChat([]byte(`{"model":"` + model + `","messages":[{"role":"user","content":"test"}],"max_tokens":16,"stream":true}`))
+		if !ok {
+			t.Fatal("GPT 请求解析失败")
+		}
+		upstreamRequest, err := request(context.Background(), current.Load().Routes[0], chat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload map[string]any
+		if upstreamRequest.URL.Host != "api.openai.com" || json.NewDecoder(upstreamRequest.Body).Decode(&payload) != nil || payload["model"] != model || payload["max_completion_tokens"] != 16.0 || payload["stream"] != true {
+			t.Fatal("GPT 出站请求与部署不一致")
+		}
+		upstreamRequest.Body.Close()
+	}
+}

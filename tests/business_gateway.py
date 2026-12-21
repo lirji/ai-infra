@@ -39,6 +39,9 @@ def verify(port):
     form=b'--b\r\nContent-Disposition: form-data; name="model"\r\n\r\nasr-default\r\n--b\r\nContent-Disposition: form-data; name="file"; filename="voice.wav"\r\n\r\n'+wav+b'\r\n--b--\r\n'
     assert send("audio/transcriptions",form,200,"asr-default","multipart/form-data; boundary=b")["text"]
     body=dict(model="chat-default",temperature=0,top_p=0.9,user="test",messages=[dict(role="user",content="!tool")],tools=[dict(type="function",function=dict(name="order_query",parameters={"type":"object"}))])
+    for name in ("gpt-4.1","gpt-4.1-mini"):
+        denied=send("chat/completions",dict(body,model=name),403)
+        assert denied["error"]["code"]=="model_binding_mismatch"
     idem={"Idempotency-Key":"business-a"}
     call=send("chat/completions",body,**idem)["choices"][0]["message"]
     assert call["tool_calls"][0]["function"]["name"]=="order_query"
