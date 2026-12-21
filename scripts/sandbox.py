@@ -47,7 +47,7 @@ class ElasticModel(HTTPServer):
         self.peak=max(self.peak,n)
     def service_actions(self):
         with self.condition:
-            self.scale(desired({"min":1,"max":4,"target":2},self.active,len(self.workers),self.changed,time.monotonic()*50))
+            self.scale(desired({"min":1,"max":3,"target":2},self.active,len(self.workers),self.changed,time.monotonic()*50))
     def process_request(self,request,address):
         with self.condition:
             if self.jobs.full():
@@ -126,8 +126,8 @@ def exercise(port,model):
     for _ in range(80):
         if model.count==1:break
         time.sleep(.03)
-    if model.peak!=4 or model.count!=1:raise RuntimeError(("上游扩缩容异常",model.peak,model.count))
-    print("PASS 模拟上游执行线程 1→4→1")
+    if model.peak!=3 or model.count!=1:raise RuntimeError(("上游扩缩容异常",model.peak,model.count))
+    print("PASS 模拟上游执行线程 1→3→1")
     print("PASS 401、429、恢复、SSE 完整性，空闲目标回到 1")
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__)
