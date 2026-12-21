@@ -8,6 +8,7 @@ import zhCN from "antd/locale/zh_CN";
 import {ArrowRight} from "lucide-react";
 import {Enterprise} from "./Enterprise";
 import {beginExit,clearConsole,endCasdoor,exitVersion,pending,revoke,sharedSession,staleSession,watchExit,type Method} from "./SignOut";
+import {newPollScope,pollPermissions,type SessionPoller} from "./SessionPolling";
 import type {Identity} from "./Tenancy";
 import {brand,http,LoadingPage} from "./Shell";
 import "./style.css";
@@ -47,7 +48,9 @@ function restoreSession(){
     if(/^[a-f0-9]{48}$/.test(id))sessionStorage.setItem(revokeKey,id)
     return ""
   }
-  return /^[a-f0-9]{48}$/.test(id)?"Nexus "+id:""
+  if(!/^[a-f0-9]{48}$/.test(id))return ""
+  if(!sessionStorage.getItem("nexus.poll"))newPollScope()
+  return "Nexus "+id
 }
 function Root() {
   const [initialIdentity,seed]=useState<Identity>()
@@ -60,6 +63,7 @@ function Root() {
   const version=useSyncExternalStore(watchExit,exitVersion)
   const stale=!!auth && staleSession(version)
   const exiting=useRef(false)
+  const poller=useRef<SessionPoller|undefined>(undefined)
   const [leaving,leave]=useState(false)
   const [retryAuth,retry]=useState(outstanding)
   const [expires,expire]=useState(()=>Number(sessionStorage.getItem(expiryKey)))
@@ -102,6 +106,8 @@ function Root() {
 
   function leaveSession(explicit:boolean,renew=false){
     if(exiting.current)return
+    if(explicit||renew)poller.current?.exit()
+    poller.current?.stop()
     const shared=explicit && sharedSession() && !staleSession(exitVersion())
     const route=/^#\/[a-z0-9-]*$/i.test(location.hash)?location.hash:"#/"
     const method=sessionStorage.getItem("nexus.method")
@@ -139,19 +145,31 @@ function Root() {
   const membership=useQuery({
     queryKey:["identity",auth],enabled:!!auth&&!stale,
     // 首次登录刚获取过相同身份。刷新后内存种子消失，必须重新核验。
-    initialData:auth?initialIdentity:undefined,staleTime:5000,refetchOnMount:false,refetchOnWindowFocus:"always",
+    initialData:auth?initialIdentity:undefined,staleTime:5000,refetchOnMount:false,refetchOnWindowFocus:false,
     retryDelay:attempt=>500*(attempt+1)+Math.random()*500,
     retry:(attempt,e)=>attempt<2&&axios.isAxiosError(e)&&![401,403].includes(e.response?.status||0),
-    refetchInterval:()=>8000+Math.random()*1200,
     queryFn:async({signal})=>{
       const response=await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:auth},signal})
-      if(!signal.aborted)expiration(response.headers["x-nexus-expires"])
+      if(!signal.aborted){
+        expiration(response.headers["x-nexus-expires"])
+        // 收到的提示不能替换本页权限。实际发生变更时，让复制页各自重新核验。
+        const previous=client.getQueryData<Identity>(["identity",auth])
+        if(previous && JSON.stringify(previous)!==JSON.stringify(response.data))poller.current?.changed()
+      }
       return response.data
     }
   })
   useEffect(()=>{
     if(!auth||stale)return
-    const refresh=()=>void client.refetchQueries({queryKey:["identity",auth],exact:true,type:"active"},{cancelRefetch:false})
+    const queryKey=["identity",auth]
+    const refresh=()=>client.refetchQueries({queryKey,exact:true,type:"active"},{cancelRefetch:false})
+    const verifiedAt=()=>{
+      const state=client.getQueryState(queryKey)
+      return state?.status==="success"?state.dataUpdatedAt:0
+    }
+    // 统一处理窗口聚焦和标签页恢复，避免与查询库的可见性回调重复请求。
+    const watch=pollPermissions(refresh,verifiedAt,()=>leaveSession(false))
+    poller.current=watch
     let channel:BroadcastChannel|undefined
     try{
       channel=new BroadcastChannel("nexus.permissions")
@@ -172,7 +190,7 @@ function Root() {
       const id=api.interceptors.response.use(undefined,denied)
       return ()=>api.interceptors.response.eject(id)
     })
-    return ()=>{channel?.close();remove.forEach(fn=>fn())}
+    return ()=>{watch.stop();poller.current=undefined;channel?.close();remove.forEach(fn=>fn())}
   },[auth,stale])
   const current=membership.data
   const available=current?.projects.filter(x=>x.enabled)||[]
@@ -242,6 +260,7 @@ function Root() {
       expiration(expiresAt)
       sessionStorage.setItem("nexus.method",method)
       if(method==="casdoor")sessionStorage.setItem("nexus.exit",started)
+      newPollScope()
       sessionStorage.setItem(sessionKey,id)
       sessionStorage.setItem(projectKey,String(first.id))
       seed(data)
