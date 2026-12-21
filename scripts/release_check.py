@@ -10,6 +10,8 @@ import subprocess
 import sys
 from zipfile import BadZipFile, ZipFile
 
+from availability import check_sso, read_local
+from edge_roll import HANDOFF, SWITCH
 from site_release import ENTRY, GRAPH, JAR, ROOT, Release, digest, read_file, verify_http
 
 
@@ -142,6 +144,21 @@ def native():
     return True
 
 
+def handoff_done(target):
+    """入口返回正常响应仍可能在走临时端口。进程、标记和实际路由必须同时收敛。"""
+    if target=="native":
+        files=("warm-edge.pid","warm-edge.identity","warm-edge.jar","warm-edge.active",
+               "standby.active","standby-control.pid","roll.lock")
+        if any(os.path.lexists(ROOT/".local"/file) for file in files):return False
+        port=19104
+    else:
+        if docker("ps","-aq","--filter","name=^/"+HANDOFF+"$"):return False
+        docker("exec","nexus-openai-web-1","sh","-ec",'test ! -e "$1" && test ! -L "$1"',"edge",SWITCH)
+        port=19204
+    check_sso(read_local(port,"/admin/v1/sso",expected_edge="main"))
+    return True
+
+
 def control_package(sso):
     """身份版只在标准控制面附加 SDK 和桥接类。标准类、迁移和 Mapper 必须来自本次打包。"""
     base=ROOT/"control/target/control-1.0-SNAPSHOT.jar"
@@ -245,6 +262,8 @@ class Report:
             if image=="gateway:current" and (local/"cluster-workers").exists():
                 self.check("workers",lambda:workers(wanted,platform))
         self.check("native processes",native)
+        for name in ("native","docker"):
+            self.check(name+" handoff",lambda:handoff_done(name))
         self.check("control build",lambda:control_package(sso))
         control=local/"nexus-sso/control.jar" if sso else ROOT/"control/target/control-1.0-SNAPSHOT.jar"
         self.check("native control",lambda:read_file(local/"control.jar")==read_file(control))

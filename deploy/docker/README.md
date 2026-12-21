@@ -158,6 +158,12 @@ scripts/docker-openai verify-release --json
 
 更新与预算切换共用锁。确认无有效密钥、在途批次和评测后，临时副本 C 在共享网络的 19138 端口预热，独立使用 spare-events 事件卷。入口只在 A 或 B 不可用时选择 C。C 不替正式节点确认策略。工作节点、策略、数据库与备用环境检查通过后才可接入。入口指标 nexus_gateway_spare_ready、nexus_gateway_spare_serving 和 nexus_gateway_spare_routed_total 分别表示预热就绪、进入可选集合及转发尝试次数。正式网关就绪后自动回收 C，保留事件卷。若异常退出保留了 C，先修复正式网关，通过 `bash deploy/docker/roll-gateways check` 后核对容器归属再停止和移除 spare。不要直接清空事件卷。
 
+### 发布期间双端采样
+
+在另一个终端运行 `scripts/nexus cutover 300`，看到采样启动后执行换版。交互终端可按回车提前结束。独立并行读取两套工作区的管理心跳与推理入口就绪数，每秒一轮。仅读取现有登录方式的心跳账号。遇到 401、403、429 或预算异常立即停止。命令不写文件，结束时输出每个入口的状态计数、成功请求 P95、采样轮数和超过 1.5 秒的缺口。单网关、未同步和连接异常均会令命令非零退出。结果只适用于观察到的时点，不代表亚秒时段或真实模型调用。
+
+换版后使用 `scripts/docker-openai verify-release --json` 确认两端实际回到 19100，并且无未回收的控制面交接标记、管理入口进程或临时容器。它还检查容器与运行包版本。运行中出现交接提示时先核实换版是否完成。
+
 ### 逐秒可用性记录
 
 运行 `( . scripts/env.sh && python3 scripts/availability.py )` 开始独立 24 小时采样。按[本机登录方式](../../docs/RUNBOOK.md#双工作区只读诊断)只读检查项目 2 的策略心跳，同时读取 Docker 推理入口就绪数。统一登录使用已有应急 admin，其他模式使用 team。认证拒绝或限流时停止，禁止换号重试。仅保存采样时间、状态和耗时，拒绝重定向。若授权失效自动退出，已有 .local/availability.jsonl 需先归档。执行 `python3 scripts/availability_report.py` 查看摘要，追加 --watch 每分钟原子更新 .local/availability.report.json，直至窗口结束。返回 2 表示未完成，1 表示完整窗口有异常，0 表示通过。

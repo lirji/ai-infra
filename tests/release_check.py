@@ -1,6 +1,8 @@
 """发布核验的负例不需要实际接触工作区或读取服务配置。"""
 from dataclasses import replace
+import contextlib
 import json
+import io
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +13,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import release_check as check
+import cutover
 from release_check import Container, Image, Report, RUNTIME, worker_versions
 
 
@@ -19,6 +22,54 @@ PLATFORM="sha256:"+"b"*64
 OLD="sha256:"+"c"*64
 IMAGE=Image(TOP,PLATFORM)
 APP=Container("fixture",RUNTIME,"edge","running","healthy","none",TOP,PLATFORM)
+
+
+class CutoverTest(unittest.TestCase):
+    def setUp(self):
+        self.clock=0
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.enterContext(patch.object(cutover.time,"monotonic",side_effect=lambda:self.clock))
+        self.enterContext(patch.object(cutover.Path,"read_text",return_value="native"))
+        self.enterContext(patch.object(cutover,"pulse_header",return_value={"Authorization":"private"}))
+        self.enterContext(patch.dict(cutover.os.environ,{},clear=True))
+
+    def measure(self,change,step=1):
+        def sample(kind,header,*,native,detail):
+            self.assertEqual(bool(header),kind=="pulse")
+            result=dict(status="ok",ms=10+self.clock,billing=native)
+            if not native and self.clock==1:change(kind,result)
+            return result
+        def wait(seconds):
+            self.clock+=step
+        self.clock=0
+        with patch.object(cutover,"probe",side_effect=sample):
+            result=cutover.measure(4,wait)
+        self.assertNotIn("private",json.dumps(result))
+        return result
+
+    def test_count_only_success_and_detect_gap(self):
+        healthy=self.measure(lambda k,row:None)
+        self.assertTrue(healthy["ok"])
+        self.assertEqual(healthy["rounds"],4)
+        report=self.measure(lambda k,row:row.update(status="single" if k=="ready" else "http_502",ms=999))
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["counts"]["docker_ready"],{"ok":3,"single":1})
+        self.assertEqual(report["counts"]["docker_pulse"],{"ok":3,"http_502":1})
+        self.assertEqual(report["success_p95_ms"]["docker_pulse"],13)
+        gap=self.measure(lambda k,row:None,step=2)
+        self.assertFalse(gap["ok"])
+        self.assertEqual(gap["gaps"],2)
+
+    def test_stop_on_auth_or_budget_change(self):
+        for code in ("http_401","http_403","http_429","owner_changed"):
+            def refusal(kind,row):
+                if kind=="pulse":
+                    if code=="owner_changed":row["billing"]=True
+                    else:row["status"]=code
+            report=self.measure(refusal)
+            self.assertEqual(report["stopped"],"docker_pulse "+code)
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["rounds"],2)
 
 
 class ReleaseTest(unittest.TestCase):
@@ -72,6 +123,28 @@ class ReleaseTest(unittest.TestCase):
                 self.assertFalse(check.verify_files("fixture",files))
             with patch.object(check,"docker",return_value=check.digest(active.read_bytes())+"  /app/control.jar"):
                 self.assertTrue(check.verify_files("fixture",files))
+
+    def test_incomplete_roll(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(check,"ROOT",Path(tmp)), \
+             patch.object(check,"read_local",return_value={"enabled":False}) as read, \
+             patch.object(check,"check_sso"),patch.object(check,"docker",return_value="") as docker:
+            local=Path(tmp)/".local"
+            local.mkdir()
+            self.assertTrue(check.handoff_done("native"))
+            read.assert_called_with(19104,"/admin/v1/sso",expected_edge="main")
+            for name in ("warm-edge.jar","warm-edge.active","warm-edge.pid","roll.lock","standby.active"):
+                path=local/name
+                path.touch()
+                self.assertFalse(check.handoff_done("native"))
+                path.unlink()
+            self.assertTrue(check.handoff_done("docker"))
+            read.assert_called_with(19204,"/admin/v1/sso",expected_edge="main")
+            docker.return_value="leftover"
+            self.assertFalse(check.handoff_done("docker"))
+            docker.side_effect=["",subprocess.CalledProcessError(1,["test"])]
+            self.assertRaises(subprocess.CalledProcessError,check.handoff_done,"docker")
+            read.side_effect=ValueError("unexpected upstream")
+            self.assertRaises(ValueError,check.handoff_done,"native")
 
     def test_no_command_arguments_in_report(self):
         report=Report()
