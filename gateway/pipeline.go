@@ -3,12 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -45,38 +45,38 @@ func (h *inference) validate() {
 			writeJSON(w, 200, map[string]any{"object": "list", "data": []any{}})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"object": "list", "data": []any{map[string]string{"id": alias, "object": "model"}}})
+		models := modelList()
+		if task := capability(route); task != "" {
+			models = []map[string]string{{"id": task, "object": "model"}}
+		}
+		writeJSON(w, 200, map[string]any{"object": "list", "data": models})
 		return
 	}
-	var c Chat
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+
+	task := capability(route)
+	limit := int64(64 << 10)
+	if task == "asr-default" || task == "vision-default" {
+		limit = 8 << 20
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		fail(w, 413, "payload_too_large")
 		return
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&c) != nil || dec.Decode(new(any)) != io.EOF || len(c.Messages) == 0 || c.Max < 0 || c.Max > 2048 {
+	var c Chat
+	var valid bool
+	if task != "" {
+		c, valid = parseTask(task, r.URL.Path, r.Header.Get("Content-Type"), raw)
+	} else {
+		c, valid = parseChat(raw)
+	}
+	if !valid {
 		fail(w, 400, errInvalidRequest)
 		return
 	}
-	for _, m := range c.Messages {
-		if (m.Role != "user" && m.Role != "assistant" && m.Role != "system") || m.Content == "" {
-			fail(w, 400, errInvalidRequest)
-			return
-		}
-	}
-	if c.Model != alias {
+	if task == "" && !slices.Contains(chatAliases, c.Model) {
 		fail(w, 404, "model_not_found")
 		return
-	}
-	if c.Max == 0 {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(raw, &fields) != nil || fields["max_tokens"] != nil {
-			fail(w, 400, errInvalidRequest)
-			return
-		}
-		c.Max = 128
 	}
 	// 读取慢请求体后重新取授权，避免跨越吊销窗口。
 	s = current.Load()
@@ -92,6 +92,17 @@ func (h *inference) validate() {
 	// 提前拒绝备用副本，避免产生计费预留或自动摘要。
 	if openAIWorkspace() && !budgetOwner() {
 		fail(w, 503, "budget_owner_inactive")
+		return
+	}
+	if hint := r.Header.Get("X-Expected-Project"); hint != "" && hint != fmt.Sprint(k.Project) {
+		fail(w, 403, "scope_denied")
+		return
+	}
+	if !c.taskAllowed(r, route) {
+		fail(w, 403, "capability_denied")
+		return
+	}
+	if !c.checkBusiness(w, r, route, k) {
 		return
 	}
 	h.prepare(s, k, route, c)
@@ -210,6 +221,7 @@ func (h *inference) routeRequest(s *Snapshot, k Key, route Route, c Chat, prepar
 	if !preparing && !claimTicket(w, r.Header, route, k, rid, requestHash) {
 		return
 	}
+	w.Header().Set("X-Nexus-Project", fmt.Sprint(k.Project))
 	w.Header().Set("X-Nexus-Model", route.Model)
 	w.Header().Set("X-Route-Revision", fmt.Sprint(route.Revision))
 	h.schedule(s, k, route, c, policy, d)
@@ -235,7 +247,7 @@ func (h *inference) schedule(s *Snapshot, k Key, route Route, c Chat, policy str
 		return
 	}
 	mode := r.Header.Get("X-Nexus-Cache")
-	cacheable := !route.Inspect && (mode == "semantic" || mode == "vector") && !c.Stream && len(c.Messages) == 1 && c.Messages[0].Role == "user" && (route.Provider == "mock" || route.Provider == "openai")
+	cacheable := !c.extended() && !route.Inspect && (mode == "semantic" || mode == "vector") && !c.Stream && len(c.Messages) == 1 && c.Messages[0].Role == "user" && (route.Provider == "mock" || route.Provider == "openai")
 	var ck cacheKey
 	var probe probeVector
 	e := Event{Parent: parent, Trace: trace, Queue: &queueMS, Strategy: "direct", ID: rid, Key: k.ID, Project: k.Project, Revision: route.Revision, Outcome: "UNKNOWN"}
@@ -321,9 +333,7 @@ func (h *inference) dispatch(s *Snapshot, k Key, route Route, c Chat, rules Rule
 	rid, trace, start, caller := h.id, h.traceID, h.start, h.caller
 	e := life.event
 	queueMS := *e.Queue
-	if route.Provider == "mock" && len(s.Rules) > 0 {
-		c.Model = route.Model
-	}
+
 	ctx := r.Context()
 	outcome := neutral
 	if route.Provider != "mock" {
@@ -348,7 +358,9 @@ func (h *inference) dispatch(s *Snapshot, k Key, route Route, c Chat, rules Rule
 	}
 	if route.Provider == "mock" && len(s.Rules) > 0 {
 		e.Strategy = rules.Strategy
-		i, done := pool.selectNode(rules, c)
+		selection := c
+		selection.Model = route.Model
+		i, done := pool.selectNode(rules, selection)
 		if i < 0 {
 			noReplica.Add(1)
 			fail(w, 503, "no_replica")
@@ -358,6 +370,9 @@ func (h *inference) dispatch(s *Snapshot, k Key, route Route, c Chat, rules Rule
 		defer func() { done(outcome) }()
 		req.URL, _ = req.URL.Parse(urls[i])
 		w.Header().Set("X-Replica", fmt.Sprint(i+1))
+	}
+	if c.Task != nil {
+		c.Task.rewrite(req)
 	}
 	admit := time.Now()
 	if !life.admit(w, rules, c, route) {
@@ -445,6 +460,16 @@ func (h *inference) forward(req *http.Request, route Route, k Key, c Chat, e *Ev
 			fail(w, 502, "upstream_error")
 		}
 		return
+	}
+	if c.Task != nil && c.Model != "vision-default" {
+		if sent, ok := c.taskReply(w, resp, e); !ok {
+			if !sent {
+				fail(w, 502, "invalid_capability_reply")
+			}
+			return fault
+		}
+		e.Outcome = "SUCCEEDED"
+		return healthy
 	}
 	var capture []byte
 	// 检查通过前不向客户端提交任何响应字节，仍保留供应商已产生的用量。

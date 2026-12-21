@@ -21,10 +21,13 @@ type Message struct {
 	Content string `json:"content"`
 }
 type Chat struct {
-	Model    string    `json:"model"`
-	Messages []Message `json:"messages"`
-	Max      int       `json:"max_tokens"`
-	Stream   bool      `json:"stream"`
+	Task *localTask `json:"-"`
+	generation
+	Wire     []wireMessage `json:"-"`
+	Model    string        `json:"model"`
+	Messages []Message     `json:"messages"`
+	Max      int           `json:"max_tokens"`
+	Stream   bool          `json:"stream"`
 	Options  struct {
 		Include bool `json:"include_usage"`
 	} `json:"stream_options"`
@@ -69,7 +72,7 @@ func withinInputLimit(c Chat) bool {
 	for _, m := range c.Messages {
 		size += len(m.Content)
 	}
-	return size <= 16384
+	return size <= configuredLimit("NEXUS_MAX_INPUT_BYTES", 16384, 61440)
 }
 
 // 供应商适配器只负责协议差异。身份、预算和冒烟上限由统一出口约束。
@@ -107,6 +110,7 @@ func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 	if c.Stream {
 		body["stream_options"] = map[string]bool{"include_usage": true}
 	}
+	c.applyGeneration(body)
 	endpoint, key := mockURL, ""
 	denied := errors.New("真实渠道未开启或超出冒烟范围")
 	if port, local := map[string]string{"ollama": "19111", "vllm": "19112", "sglang": "19113"}[r.Provider]; local {
@@ -121,7 +125,7 @@ func request(ctx context.Context, r Route, c Chat) (*http.Request, error) {
 		manual := os.Getenv("NEXUS_PROVIDER") == r.Provider && len(c.Messages) == 1 && c.Messages[0].Role == "user" && len(c.Messages[0].Content) <= 512
 		if openAIWorkspace() && r.Provider == "openai" && (r.Project == 1 || r.Project > 2) {
 			manual = len(c.Messages) > 0 && len(c.Messages) <= 32
-			if !manual || !withinInputLimit(c) || c.Max > 2048 {
+			if !manual || !withinInputLimit(c) || c.Max > outputLimit() {
 				return nil, denied
 			}
 		} else if r.Project != 1 || c.Max > 32 || (!smoke && !manual) {

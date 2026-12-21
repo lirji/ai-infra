@@ -31,7 +31,7 @@
       from route_revision v join deployment d on d.id=v.deployment
       left join openai_text_rate rate on d.provider='openai' and rate.model=d.model
       where v.project=#{p} and v.revision=coalesce(nullif(#{revision},0),(select revision from project where id=#{p}))
-        and (d.provider!='openai' or (rate.model is not null and #{revision}>0 and #{output} between 1 and 2048 and #{budget}>#{output}))
+        and (d.provider!='openai' or (rate.model is not null and #{revision}>0 and #{output} between 1 and 4096 and #{budget}>#{output}))
     )
     insert into reservation(id,project,budget,held_usd,owner_key)
     select #{id}::uuid,#{p},#{budget},price.held,#{owner}::uuid from fleet f cross join price

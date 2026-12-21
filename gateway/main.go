@@ -64,7 +64,7 @@ func resolve(s *Snapshot, h string) (Key, Route, bool) {
 }
 
 // 解析上游独立用量帧，缺少计数时保留未知。
-func normalize(b []byte, e *Event, start time.Time) ([]byte, bool, error) {
+func normalize(b []byte, e *Event, start time.Time, requested ...string) ([]byte, bool, error) {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(b, &m) != nil || m["choices"] == nil {
 		return nil, false, errors.New("非法响应")
@@ -97,7 +97,11 @@ func normalize(b []byte, e *Event, start time.Time) ([]byte, bool, error) {
 			e.Cached = details.Cached
 		}
 	}
-	m["model"], _ = json.Marshal(alias)
+	name := alias
+	if len(requested) > 0 && requested[0] != "" {
+		name = requested[0]
+	}
+	m["model"], _ = json.Marshal(name)
 	out, err := json.Marshal(m)
 	return out, len(choices) == 0, err
 }
@@ -109,7 +113,7 @@ func proxy(w http.ResponseWriter, resp *http.Response, c Chat, e *Event, start t
 		if err != nil {
 			return false, false
 		}
-		out, empty, err := normalize(b, e, start)
+		out, empty, err := normalize(b, e, start, c.Model)
 		if err != nil || empty {
 			return false, false
 		}
@@ -138,7 +142,7 @@ func proxy(w http.ResponseWriter, resp *http.Response, c Chat, e *Event, start t
 		}
 		done := string(data) == "[DONE]"
 		if !done {
-			out, empty, err := normalize(data, e, start)
+			out, empty, err := normalize(data, e, start, c.Model)
 			if err != nil {
 				return sent, false
 			}
@@ -361,6 +365,7 @@ func main() {
 	mux.HandleFunc("POST /v1/memory", memory)
 	mux.HandleFunc("DELETE /v1/memory", memory)
 	mux.HandleFunc("POST /v1/chat/completions", infer)
+	taskRoutes(mux)
 	server := http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second}
 	if err := serveGateway(&server); err != nil {
 		log.Fatal(err)

@@ -20,10 +20,33 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         size=int(self.headers.get("Content-Length","0"))
-        if not 0<size<=65536:
+        if not 0<size<=(8<<20):
             return self.reply(413,{})
-        body=json.loads(self.rfile.read(size))
-        mode=body["messages"][-1]["content"]
+        raw=self.rfile.read(size)
+        if self.path=="/v1/audio/transcriptions":
+            return self.reply(200,{"text":"模拟转写"})
+        body=json.loads(raw)
+        if self.path=="/v1/embeddings":
+            values=body["input"] if isinstance(body["input"],list) else [body["input"]]
+            dim=body.get("dimensions",4)
+            if not 1<=dim<=8192 or not 1<=len(values)<=64:return self.reply(400,{})
+            return self.reply(200,dict(object="list",model=body["model"],usage=dict(total_tokens=len(values),prompt_tokens=len(values)),
+                data=[dict(index=i,object="embedding",embedding=[1.0]+[0.0]*(dim-1)) for i in range(len(values))]))
+        if self.path=="/v1/rerank":
+            return self.reply(200,dict(results=[dict(index=i,relevance_score=1/(i+1)) for i in range(body.get("top_n") or len(body["documents"]))]))
+        if self.path=="/v1/audio/speech":
+            import io,wave
+            out=io.BytesIO()
+            with wave.open(out,"wb") as wav:
+                wav.setparams((1,2,16000,0,"NONE",""))
+                wav.writeframes(bytes(3200))
+            self.send_response(200)
+            self.send_header("Content-Type","audio/wav")
+            self.end_headers()
+            return self.wfile.write(out.getvalue())
+        mode=body["messages"][-1].get("content")
+        if isinstance(mode,list):
+            mode="".join(block.get("text","") for block in mode)
         with lock:
             stats["calls"]+=1
             stats["active"]+=1
@@ -33,11 +56,18 @@ class Handler(BaseHTTPRequestHandler):
             if mode=="!timeout":
                 time.sleep(4)
             pieces=["你好，","这里是 ","NexusAI"," 模拟引擎。","消息已通过","推理网关。"]
+            if body.get("response_format",{}).get("type")=="json_object":
+                pieces=['{"answer":"OK"}']
             if mode=="!slow":
                 pieces=["片段"]*100
             pieces=pieces[:body.get("max_tokens",64)]
             info=dict(id="chatcmpl-"+uuid.uuid4().hex,model=body["model"],created=int(time.time()))
             usage=dict(prompt_tokens=8,completion_tokens=len(pieces),total_tokens=8+len(pieces))
+            if mode=="!tool" and body.get("tools"):
+                fn=body["tools"][0]["function"]["name"]
+                call=dict(id="order_1",type="function",function=dict(name=fn,arguments='{"id":"test-1"}'))
+                return self.reply(200,dict(**info,object="chat.completion",usage=usage,choices=[
+                    dict(index=0,message=dict(role="assistant",content=None,tool_calls=[call]),finish_reason="tool_calls")]))
             if not body.get("stream"):
                 return self.reply(200,dict(**info,object="chat.completion",usage=usage,choices=[
                     dict(index=0,message=dict(role="assistant",content="".join(pieces)),finish_reason="stop")]))

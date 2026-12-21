@@ -22,6 +22,9 @@ public class DeploymentService {
 
     private static final Set<String> OPENAI_MODELS=Set.of("gpt-4.1-mini","gpt-4.1");
 
+    /** 本地专用模型以发布别名提供服务，禁止调用方自选推理服务器。 */
+    private static final Set<String> LOCAL_TASKS=Set.of("embedding-default","rerank-default","vision-default","asr-default","tts-default");
+
     record Model(String provider,String model){}
     /** 登记受控模型，不能通过管理端修改上游地址。 */
     @Transactional
@@ -34,6 +37,7 @@ public class DeploymentService {
         require(body.model()!=null && (mock?body.model().matches("mock-[a-z0-9-]{1,40}"):
             "openai".equals(body.provider())?OPENAI_MODELS.contains(body.model()):
             compatible?body.model().matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,95}")&&body.model().equals(System.getenv(body.provider().toUpperCase(Locale.ROOT)+"_MODEL")):
+            body.provider()!=null && Set.of("vllm","sglang").contains(body.provider()) && LOCAL_TASKS.contains(body.model()) ||
             body.provider()!=null && body.model().equals(Map.of("bailian","qwen-plus","ollama","qwen3:8b","vllm","nexus-chat","sglang","nexus-chat").get(body.provider()))),HttpStatus.BAD_REQUEST);
         String target=UUID.randomUUID().toString();
         db.register(p,body.provider(),body.model(),target);

@@ -3,7 +3,7 @@ import argparse,json,pathlib,re,sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"runtime"))
 from gpu_lab import command,PORTS
 
-def plan(engine,image,pvc,model_digest,tp,pp,replicas,quota,namespace,pool):
+def plan(engine,image,pvc,model_digest,tp,pp,replicas,quota,namespace,pool,served_model="nexus-chat"):
     for name in [namespace,pvc,pool]:
         if len(name)>63 or not re.fullmatch("[a-z](?:[-a-z0-9]*[a-z0-9])?",name):
             raise ValueError("资源名称不合法")
@@ -13,8 +13,11 @@ def plan(engine,image,pvc,model_digest,tp,pp,replicas,quota,namespace,pool):
         raise ValueError("资源池需预留一个滚动更新副本")
     argv=command(engine,"/weights",tp,pp)
     argv[argv.index("127.0.0.1")]="0.0.0.0"
+    if served_model not in ("nexus-chat","vision-default","embedding-default","rerank-default","asr-default","tts-default"):
+        raise ValueError("未支持的专用部署名称")
+    argv[argv.index("--served-model-name")+1]=served_model
     port=PORTS[engine]
-    name="nexus-"+engine
+    name="nexus-"+engine+("-"+served_model if served_model!="nexus-chat" else "")
     labels={"app.kubernetes.io/name":name}
     meta=dict(name=name,namespace=namespace,labels=labels)
     limits={"nvidia.com/gpu":str(tp*pp),"memory":"16Gi","cpu":"4"}

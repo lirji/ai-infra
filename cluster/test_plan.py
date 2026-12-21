@@ -55,6 +55,23 @@ class ResourcePlan(unittest.TestCase):
             self.assertEqual(pod["containers"][0]["resources"]["limits"]["nvidia.com/gpu"],"2")
             self.assertTrue(pod["volumes"][0]["persistentVolumeClaim"]["readOnly"])
 
+    def test_business_pool(self):
+        from business_pool import prepare
+        args=dict(workload="evaluation",model="vision-default",nodes={"a":[12000]*4},
+                  memory=dict(weights_mib=6000,workspace_mib=1000,layers=20,kv_heads=8,head_dim=128,
+                              element_bytes=2,context=4096,concurrency=3),
+                  deployment=dict(engine="vllm",image="test/image@sha256:"+"a"*64,pvc="weights",
+                                  model_digest="b"*64,tp=1,pp=1,quota=4,namespace="test",pool="gpu"),
+                  scaling={"min":1,"max":3,"target":2},active=6,current=2,elapsed=60)
+        result=prepare(**args)
+        self.assertEqual(result["queue"],"batch")
+        deploy=result["manifest"]["items"][0]["spec"]
+        self.assertEqual(deploy["replicas"],3)
+        self.assertIn("vision-default",deploy["template"]["spec"]["containers"][0]["command"])
+        self.assertEqual(prepare(**dict(args,active=None))["desired"],2)
+        for bad in (dict(nodes={"a":[12000]*3}),dict(model="bad"),dict(scaling={"min":1,"max":3,"target":4})):
+            with self.assertRaises(ValueError):prepare(**dict(args,**bad))
+
     def test_workers(self):
         from worker_pool import target,manifest
         self.assertEqual([target(2,2,0),target(0,2,5),target(0,2,6),target(120,1,0)],[2,2,1,12])

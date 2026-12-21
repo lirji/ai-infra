@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -216,7 +217,9 @@ func reserve(r Rules, c Chat, route Route, id, parent, owner string) int {
 		return 503
 	}
 	budget := c.Max + 8
-	if route.Provider != "mock" {
+	if c.Task != nil {
+		budget += len(c.Task.body)
+	} else if route.Provider != "mock" {
 		for _, m := range c.Messages {
 			budget += len(m.Content) + 16
 		}
@@ -253,7 +256,7 @@ func (g *scheduler) admit(ctx context.Context, r Rules, c Chat) bool {
 	for _, m := range c.Messages {
 		size += len(m.Content)
 	}
-	if !g.enterClass(ctx, r.Project, r.Tenant, size > 4096 || c.Max > 512) {
+	if !g.enterClass(ctx, r.Project, r.Tenant, size > 4096 || c.Max > 512 || c.Task != nil) {
 		return false
 	}
 	g.Lock()
@@ -387,6 +390,15 @@ func (g *scheduler) enter(ctx context.Context, p int) bool {
 func (g *scheduler) enterTenant(ctx context.Context, p int, tenant string) bool {
 	return g.enterClass(ctx, p, tenant, false)
 }
+func backgroundProject(project int) bool {
+	for _, id := range strings.Split(os.Getenv("NEXUS_BACKGROUND_PROJECTS"), ",") {
+		if strings.TrimSpace(id) == strconv.Itoa(project) {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *scheduler) enterClass(ctx context.Context, p int, tenant string, long bool) bool {
 	if ctx.Err() != nil {
 		return false
@@ -416,6 +428,8 @@ func (g *scheduler) enterClass(ctx context.Context, p int, tenant string, long b
 		return false
 	}
 	_, batch := ctx.Value(ownerContext{}).(ticketOwner)
+	// 批量评测或离线索引项目只由运维分类，外部请求头不能提升优先级。
+	batch = batch || backgroundProject(p)
 	t := &ticket{long: long, since: time.Now(), tenant: tenant, batch: batch, project: p, ready: make(chan struct{})}
 	g.pending = append(g.pending, t)
 	g.Unlock()
