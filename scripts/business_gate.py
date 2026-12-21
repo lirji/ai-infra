@@ -1,0 +1,153 @@
+"""将业务双跑的每次调用与项目用量逐笔核对。只给出复核结论，不发布或读取凭据。"""
+import argparse
+import json
+import math
+import re
+from decimal import Decimal
+from pathlib import Path
+
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+def require(value, reason):
+    if not value:
+        raise ValueError(reason)
+
+def measured(n):
+    return type(n) is int and n >= 0
+
+def assess(report, evidence, minimum=5):
+    gate = report["gate"]
+    require(report["mode"] == "live" and gate["passed"] is True and not gate["regressions"], "业务双跑未通过")
+    require(minimum >= 1 and evidence["runId"] == report["runId"] and UUID.fullmatch(report["runId"]), "运行编号不符")
+    observed, seen, ids = {}, set(), set()
+    for name in ("oracle", "candidate"):
+        group, data = gate[name], evidence[name]
+        rows = group["results"]
+        require(measured(data["project"]) and data["project"] > 0 and measured(data["revision"])
+                and data["revision"] > 0 and isinstance(data["model"], str) and data["model"], "缺少目标发布信息")
+        require(group["passRate"] == 1 and group["averageScore"] >= 0 and group["averageScore"] <= 1,
+                "质量汇总异常")
+        require(group["runs"] == 1 and group["totalCases"] == len(rows) >= minimum, "需要完整单轮样本")
+        cases = {r["id"] for r in rows}
+        require(len(cases)==len(rows) and (not ids or ids==cases), "基线与候选用例不匹配")
+        ids=cases
+        ledger = {r["id"]:r for r in data["usage"]}
+        require(len(ledger) == len(data["usage"]), "重复账单行")
+        events = data["events"]
+        require(len(events) == len(ledger) and all(e["operation"]=="MODEL" for e in events), "事件与用量条数不符")
+        total, latencies, input_tokens, output_tokens = Decimal(0), [], 0, 0
+        first = []
+        for result in rows:
+            trace = result["workspaceTrace"]
+            require(UUID.fullmatch(trace) and trace not in seen, "缺少唯一业务追踪")
+            seen.add(trace)
+            require(result["passed"] is True and result["status"]==200 and measured(result["durationMs"]), "业务用例失败或延迟未知")
+            latencies.append(result["durationMs"])
+            linked=[e for e in events if e["trace"]==trace]
+            require(linked,"用例没有推理记录")
+            for event in linked:
+                request=event["inferenceRequest"]
+                require(UUID.fullmatch(request) and request not in seen, "推理请求重复")
+                seen.add(request)
+                record=ledger.pop(request)
+                require(record["project"]==event["nexusProject"]==data["project"]
+                        and record["revision"]==event["revision"]==data["revision"]
+                        and record["model"]==event["deployment"]==data["model"],"命中错误项目、版本或模型")
+                require(record["outcome"]=="SUCCEEDED" and event["status"]==200,"推理未成功")
+                require(measured(record["first_ms"]), "缺少首个内容帧的时间")
+                first.append(record["first_ms"])
+                a,b=record["input_tokens"],record["output_tokens"]
+                require(measured(a) and measured(b) and a+b==event["tokens"], "用量未知或不一致")
+                input_tokens+=a
+                output_tokens+=b
+                price=Decimal(str(record["estimated_usd"]))
+                require(price.is_finite() and price>=0,"金额未知或非法")
+                total+=price
+        require(not ledger,"存在未关联调用")
+        observed[name]=dict(cases=len(rows),calls=len(events),inputTokens=input_tokens,outputTokens=output_tokens,
+            firstP95Ms=sorted(first)[math.ceil(.95*len(first))-1],
+            p95Ms=sorted(latencies)[math.ceil(.95*len(rows))-1],usdPerSuccess=str(total/len(rows)))
+    require((evidence["candidate"]["project"],evidence["candidate"]["revision"]) !=
+            (evidence["oracle"]["project"],evidence["oracle"]["revision"]), "基线与候选命中同一发布")
+    base,new=observed["oracle"],observed["candidate"]
+    require(gate["candidate"]["averageScore"] >= gate["oracle"]["averageScore"], "业务质量分数退化")
+    require(new["firstP95Ms"]<=base["firstP95Ms"]*1.1,"首个内容帧 P95 退化超过 10%")
+    require(new["p95Ms"]<=base["p95Ms"]*1.1,"P95 退化超过 10%")
+    require(Decimal(new["usdPerSuccess"])<=Decimal(base["usdPerSuccess"]),"每成功任务估算费用上升")
+    return dict(decision="REVIEW",runId=report["runId"],observations=observed)
+
+def assemble(report, manifest, directory):
+    """读取两个已授权界面的原始导出。只接受报告中的 UUID，不从报告解析外部地址。"""
+    require(manifest["runId"] == report["runId"], "运行编号不符")
+    evidence = {"runId": manifest["runId"]}
+    for name in ("oracle", "candidate"):
+        group = evidence[name] = dict(manifest[name], events=[], usage=[])
+        for result in report["gate"][name]["results"]:
+            trace = result["workspaceTrace"]
+            require(UUID.fullmatch(trace), "非法业务追踪")
+            events = json.loads((directory / name / (trace + ".json")).read_text())
+            require(isinstance(events, list) and events, "缺少业务事件")
+            for event in events:
+                request = event["inferenceRequest"]
+                require(event["trace"] == trace and UUID.fullmatch(request), "追踪不匹配")
+                exported = json.loads((directory / name / (request + ".json")).read_text())
+                usage = exported["usage"]
+                require(len(usage) == 1 and usage[0]["id"] == request, "用量查询未唯一命中")
+                group["events"].append(event)
+                group["usage"].extend(usage)
+    return evidence
+
+
+def retrieval(report, evidence, directory):
+    """逐组复算召回率与首条命中排名，核查可见来源。原文与问题均不写入输出。"""
+    cases = {r["id"] for r in report["gate"]["oracle"]["results"]}
+    observations, gold = {}, {}
+    for k in (3, 5, 8):
+        pair = {}
+        for name in ("oracle", "candidate"):
+            allowed = set(evidence[name]["allowedSources"])
+            raw = json.loads((directory / name / f"retrieval-{k}.json").read_text())
+            rows = raw["results"]
+            require(raw["cases"] == len(rows) == len(cases) and {r["id"] for r in rows} == cases,
+                    "检索样本不完整")
+            recalls, ranks = [], []
+            for r in rows:
+                answers = r["retrievedIds"]
+                expected = set(r["relevantIds"])
+                require(expected and expected <= allowed and set(answers) <= allowed, "检索来源越界")
+                require(len(answers) == len(set(answers)) <= k, "检索条数异常")
+                label = (r["question"], expected)
+                require(gold.setdefault(r["id"], label) == label, "检索问题或标注不一致")
+                matches = [i for i, source in enumerate(answers, 1) if source in expected]
+                require(matches, "检索未命中标注来源")
+                recalls.append(len(matches) / len(expected))
+                ranks.append(1 / matches[0])
+            pair[name] = dict(recall=sum(recalls)/len(rows), mrr=sum(ranks)/len(rows))
+        require(all(pair["candidate"][key] >= pair["oracle"][key] for key in ("recall","mrr")),
+                "召回率或首条命中排名退化")
+        observations[str(k)] = pair
+    return observations
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report",type=Path)
+    parser.add_argument("evidence",type=Path)
+    parser.add_argument("--minimum",type=int,default=5)
+    parser.add_argument("--exports", type=Path, help="按运行和组隔离的原始导出目录")
+    parser.add_argument("--rag", type=Path, help="检查两组 topK 3、5、8 检索报告和来源白名单")
+    args=parser.parse_args()
+    try:
+        report = json.loads(args.report.read_text())
+        evidence = json.loads(args.evidence.read_text())
+        if args.exports:
+            evidence = assemble(report, evidence, args.exports)
+        result = assess(report, evidence, args.minimum)
+        if args.rag:
+            result["retrieval"] = retrieval(report, evidence, args.rag)
+    except (OSError,KeyError,TypeError,ValueError,ArithmeticError) as exc:
+        reason=str(exc) if type(exc) is ValueError else "证据不完整或格式错误"
+        print(json.dumps(dict(decision="HOLD",reason=reason),ensure_ascii=False))
+        raise SystemExit(1) from None
+    print(json.dumps(result,ensure_ascii=False))
+if __name__=="__main__":main()

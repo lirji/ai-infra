@@ -28,7 +28,7 @@ def verify():
             if not (site/"index.html").is_file():
                 raise RuntimeError("未生成独立站点")
             for script in ("local-session-cleanup-test.mjs","edge-test.mjs","account-test.mjs","tab-poll-test.mjs"):
-                subprocess.run(["node",script],cwd=WEB,env=env,check=True)
+                subprocess.run(["node",script],cwd=WEB,env=env,check=True,timeout=150)
     finally:
         if original!=published():
             raise RuntimeError("检查期间已发布站点发生变化")

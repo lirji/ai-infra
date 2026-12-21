@@ -171,6 +171,18 @@ try{
   await page.getByText(/当前为备用副本/).waitFor()
   await page.getByText(/暂无请求/).first().waitFor()
   assert.equal(heartbeats,0)
+  const receipt="11111111-1111-4111-8111-111111111111"
+  const usageRequest=page.waitForRequest(r=>new URL(r.url()).pathname.endsWith("/projects/2")&&new URL(r.url()).searchParams.get("trace")===receipt)
+  await page.goto(root+"#/usage?project=2&trace="+receipt)
+  await usageRequest
+  await page.getByText(/匹配 0 条/).waitFor()
+  const forbidden=[]
+  page.on("request",r=>{if(r.url().includes("/projects/3"))forbidden.push(r.url())})
+  await page.goto(root+"#/usage?project=3&trace="+receipt)
+  await page.getByText("当前账号无权查看该项目的推理记录").waitFor()
+  assert.deepEqual(forbidden,[])
+  await page.goto(root+"#/usage")
+  await page.getByText(/暂无请求/).first().waitFor()
   legacy=true
   await page.reload()
   await page.getByText(/当前为备用副本/).waitFor()

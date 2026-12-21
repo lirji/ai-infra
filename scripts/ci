@@ -44,6 +44,8 @@ elif [[ "${GITHUB_ACTIONS:-}" == true || -n "${NEXUS_TEST_PG_BIN:-}" ]]; then
 else
   echo "跳过隔离数据库测试，可设置 NEXUS_TEST_PG_BIN 启用"
 fi
+python3 -B tests/business_gateway.py
+python3 -B tests/business_gate.py
 python3 tests/pressure_budget.py
 python3 tests/edge_metrics_test.py
 python3 tests/test_holdout.py

@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""跨仓调用真实客户端和本机 Go 推理网关，隔离外部模型、数据库和运行工作区。"""
+import os, pathlib, subprocess, sys
+sys.dont_write_bytecode=True
+from sandbox import sandbox
+base=pathlib.Path(__file__).resolve().parents[2]/"LLM"
+with sandbox() as (port, _):
+    env=dict(os.environ,NEXUS_SANDBOX_PORT=str(port))
+    subprocess.run(["mvn","-B","-q","-pl","conversation-service,knowledge-service,vision-service,voice-service","-am","-Dtest=NexusGatewayTest,ConversationControllerTest,NexusCapabilityTest","-Dsurefire.failIfNoSpecifiedTests=false","test"],cwd=os.getenv("LANGCHAIN_PROJECT",base/"langchain4j-platform"),env=env,check=True)
+    subprocess.run(["uv","run","pytest","-q","tests/test_nexus.py"],cwd=os.getenv("AGENTSCOPE_PROJECT",base/"agentscope-platform"),env=env,check=True)

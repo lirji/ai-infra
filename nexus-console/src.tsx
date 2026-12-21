@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState,useSyncExternalStore} from "react";
 import {createRoot} from "react-dom/client";
-import {HashRouter} from "react-router-dom";
+import {HashRouter,useLocation} from "react-router-dom";
 import {QueryClient,QueryClientProvider,useQuery} from "@tanstack/react-query";
 import axios from "axios";
 import {Alert,App,Button,ConfigProvider,Form,Input,Space,Spin} from "antd";
@@ -56,7 +56,11 @@ function Root() {
   const [initialIdentity,seed]=useState<Identity>()
 
   const [auth,setAuth]=useState(restoreSession)
-  const [p,project]=useState(()=>Number(sessionStorage.getItem(projectKey))||1)
+  const [selected,project]=useState(()=>Number(sessionStorage.getItem(projectKey))||1)
+  // 业务深链只在本次用量查询中选择项目，不覆写原工作区或跳过权限复核。
+  const route=useLocation()
+  const target=route.pathname==="/usage"?new URLSearchParams(route.search).get("project"):null
+  const p=target&&/^[1-9][0-9]{0,8}$/.test(target)?Number(target):selected
   const [busy, loading] = useState(false),
     [error, report] = useState("");
   const [paused,pause]=useState(false)
@@ -223,12 +227,13 @@ function Root() {
   },[auth,expires,stale,p,current])
   useEffect(()=>{
     if(stale)leaveSession(false)
+    else if(auth&&!denied&&current&&target&&available.length)return
     else if(auth&&!denied&&current&&!scope&&available.length)selectProject(available[0].id)
     else if(auth&&(denied||(current&&!scope))){
       leaveSession(false)
       report("授权已失效，请重新登录")
     }
-  },[auth,denied,current,scope,stale])
+  },[auth,denied,current,scope,stale,target])
   async function accept(token:string,method:Method="local"){
       const started=exitVersion()
       if(method==="casdoor"&&pending(started))throw Error()
@@ -347,6 +352,9 @@ function Root() {
     <Space><Button onClick={()=>membership.refetch()} loading={membership.isFetching}>重试</Button>
       <Button onClick={logout}>退出登录</Button></Space>
   </section></main>
+  if(current&&!denied&&target&&(!scope?.permissions.includes("WORKSPACE")||String(p)!==target))
+    return <main className="login"><section><Alert type="warning" message="当前账号无权查看该项目的推理记录"/>
+      <Space><Button onClick={()=>selectProject(selected)}>返回工作区</Button><Button onClick={logout}>退出登录</Button></Space></section></main>
   if(!current||!scope||denied)return <LoadingPage label="正在验证登录状态" logout={logout}/>
   const selector=<React.Suspense fallback={<Spin/>}>
     <Selector identity={current} scope={scope} auth={auth} refresh={membership.refetch}
