@@ -9,22 +9,52 @@ import urllib.parse
 
 from availability import read_local
 
-# 每分钟独立取样，范围选择器排除默认五分钟回看导致的伪连续。
-FIELDS = {
-    "started": 'last_over_time(process_start_time_seconds{job="java"}[1m]) or (last_over_time(nexus_process_start_millis{job="gateway"}[1m]) / 1000)',
-    "heap": 'sum by(instance)(last_over_time(jvm_memory_used_bytes{job="java",area="heap"}[1m])) or last_over_time(nexus_heap_bytes{job="gateway"}[1m])',
-    "fds": 'last_over_time(process_files_open_files{job="java"}[1m]) or last_over_time(nexus_open_fds{job="gateway"}[1m])',
-    "connections": 'sum by(instance)(max_over_time(hikaricp_connections_active{job="java"}[1m])) or max_over_time(nexus_pool_acquired{job="gateway"}[1m])',
-    "waiting": 'sum by(instance)(max_over_time(hikaricp_connections_pending{job="java"}[1m]))',
-    "timeouts": 'sum by(instance)(last_over_time(hikaricp_connections_timeout_total{job="java"}[1m]))',
-    "receipts": 'max_over_time(nexus_pending{job="gateway"}[1m])',
-    "jobs": 'max_over_time(nexus_batch_queued{job="gateway"}[1m])',
-    "receipt_age": 'max_over_time(nexus_usage_oldest_seconds{job="gateway"}[1m])',
-    "job_age": 'max_over_time(nexus_batch_queue_age_seconds{job="gateway"}[1m])',
-    "up": 'min_over_time(up{job=~"gateway|java"}[1m])',
-    "scrapes": 'count_over_time(up{job=~"gateway|java"}[1m])',
+# 每个来源同时生成数值与采集密度查询。范围选择器避免默认五分钟回看造成的伪连续。
+MIN_SAMPLES=10
+GATEWAYS={19102,19109}
+START_JAVA='process_start_time_seconds{job="java"}'
+START_GO='nexus_process_start_millis{job="gateway"}'
+HEAP='jvm_memory_used_bytes{job="java",area="heap"}'
+# 只对池、堆分区求和。计算采集密度时必须取最少的分区，不能用其他分区的样本填补。
+SOURCES={
+    "started": (START_JAVA,START_GO),
+    "heap": (HEAP,'nexus_heap_bytes{job="gateway"}'),
+    "fds": ('process_files_open_files{job="java"}','nexus_open_fds{job="gateway"}'),
+    "connections": ('hikaricp_connections_active{job="java"}','nexus_pool_acquired{job="gateway"}'),
+    "waiting": ('hikaricp_connections_pending{job="java"}',),
+    "timeouts": ('hikaricp_connections_timeout_total{job="java"}',),
+    "receipts": ('nexus_pending{job="gateway"}',),
+    "jobs": ('nexus_batch_queued{job="gateway"}',),
+    "receipt_age": ('nexus_usage_oldest_seconds{job="gateway"}',),
+    "job_age": ('nexus_batch_queue_age_seconds{job="gateway"}',),
 }
-GATEWAYS = {19102,19109}
+
+
+def queries():
+    fields={
+        "up":'min_over_time(up{job=~"gateway|java"}[1m])',
+        "scrapes":'count_over_time(up{job=~"gateway|java"}[1m])',
+        "changes":f'changes({START_JAVA}[1m]) or changes({START_GO}[1m])',
+        "earliest":f'min_over_time({START_JAVA}[1m]) or (min_over_time({START_GO}[1m]) / 1000)',
+        "regions":f'count by(instance)(count_over_time({HEAP}[1m]))',
+    }
+    for field,selectors in SOURCES.items():
+        values=[]
+        count=[]
+        for selector in selectors:
+            operation="last" if field in ("started","heap","fds","timeouts") else "max"
+            expr=f"{operation}_over_time({selector}[1m])"
+            if selector==START_GO:expr=f"({expr} / 1000)"
+            if selector==HEAP or selector.startswith("hikaricp_"):
+                expr=f"sum by(instance)({expr})"
+            values.append(expr)
+            count.append(f"min by(instance)(count_over_time({selector}[1m]))")
+        fields[field]=" or ".join(values)
+        fields[field+"_samples"]=" or ".join(count)
+    return fields
+
+
+FIELDS=queries()
 
 
 def read_window(native, end, minutes):
@@ -62,7 +92,7 @@ def segment(rows):
     """用首尾各十分之一的中位数抑制单次 GC 和瞬时尖峰，增长为复核信号。"""
     size = max(1,len(rows)//10)
     result = dict(minutes=len(rows),start=rows[0]["started"],peaks={},growth={},alerts=[])
-    for field in sorted(set(rows[0])-{"started","up","scrapes"}):
+    for field in sorted(set(rows[0])-{"started"}):
         values = [r[field] for r in rows]
         result["peaks"][field] = max(values)
         first = statistics.median(values[:size])
@@ -79,40 +109,65 @@ def segment(rows):
     return result
 
 
-def summarize(target, samples, minutes):
-    required = {"up","scrapes","started","heap","fds"}
+def required_fields(target):
+    fields={"started","heap","fds"}
     if target in GATEWAYS:
-        required.update(("connections","receipts","jobs","receipt_age","job_age"))
+        fields.update(("connections","receipts","jobs","receipt_age","job_age"))
     elif target!=19100:
-        required.update(("connections","waiting","timeouts"))
-    segments,group = [],[]
-    gaps = down = restarts = 0
-    previous = None
-    continuous = 0
+        fields.update(("connections","waiting","timeouts"))
+    return fields
+
+
+def summarize(target,samples,minutes):
+    required=required_fields(target)
+    segments,group=[],[]
+    missing=sparse=down=mixed=restarts=0
+    previous=None
+    incomplete=defaultdict(int)
     for i in range(minutes):
-        item = samples.get(i,{})
-        valid = required.issubset(item) and item["up"] in (0,1) and item["scrapes"]>=10 and item["started"]>0
-        if group and (not valid or item["started"]!=group[-1]["started"]):
-            segments.append(segment(group))
-            group = []
-        if item.get("up")==0:
-            down += 1
-        if not valid:
-            continuous = 0
-            gaps += 1
+        item=samples.get(i,{})
+        changes=item.get("changes")
+        started=item.get("started",0)
+        # 同一分钟多次切换按实际次数记录。用最早启动时刻判定分钟边界，防止下分钟重复计数。
+        if started>0 and changes is not None:
+            first=item.get("earliest",started) if changes else started
+            if previous is not None and first!=previous:
+                restarts+=1
+            restarts+=int(changes)
+            previous=started
+        bad={k for k in required if k not in item or item.get(k+"_samples",0)<MIN_SAMPLES}
+        if item.get("scrapes",0)<MIN_SAMPLES:bad.add("up")
+        # 当前两种 JVM 分别使用 G1 和 Serial，均有三个堆分区。某分区整分钟消失时 min 无法识别。
+        if target not in GATEWAYS and item.get("regions",0)<3:bad.add("heap")
+        if changes or (started>0 and item.get("earliest",started)!=started):
+            mixed+=1
+        elif item.get("up")==0:
+            down+=1
+        elif item.get("up")!=1 or started<=0 or changes is None or "earliest" not in item or not required<=item.keys():
+            missing+=1
+        elif bad:
+            sparse+=1
+            for field in bad:incomplete[field]+=1
+        else:
+            if group and started!=group[-1]["started"]:
+                segments.append(segment(group))
+                group=[]
+            group.append({k:item[k] for k in required})
             continue
-        if previous is not None and previous!=item["started"]:
-            restarts+=1
-        previous=item["started"]
-        continuous = (continuous+1 if group else 1) if item["up"] else 0
-        group.append({k:item[k] for k in required})
-    if group:
-        segments.append(segment(group))
-    # 区分采集中断和已知的进程重启。缺失的尾部不能算进本次部署的连续时间。
-    return dict(gaps=gaps,down=down,observed=minutes-gaps,segments=len(segments),restarts=restarts,
-                continuous=continuous,latest=segments[-1] if segments else None,
-                alerts=sorted({a for s in segments for a in s["alerts"]}),
-                complete=not gaps,stable=not gaps and not down and len(segments)==1 and not segments[0]["alerts"])
+        # 不跨缺口、离线和混合分钟比较极值。尾部缺测时连续时长必须归零。
+        if group:
+            segments.append(segment(group))
+            group=[]
+    continuous=len(group)
+    if group:segments.append(segment(group))
+    gaps=missing+sparse
+    observed=minutes-gaps-down-mixed
+    complete=observed==minutes
+    return dict(gaps=gaps,missing=missing,sparse=sparse,incomplete=dict(incomplete),down=down,mixed=mixed,
+                observed=observed,segments=len(segments),restarts=restarts,continuous=continuous,
+                latest=segments[-1] if segments else None,
+                alerts=sorted({a for s in segments for a in s["alerts"]}),complete=complete,
+                stable=complete and len(segments)==1 and not restarts and not segments[0]["alerts"])
 
 
 def main():
