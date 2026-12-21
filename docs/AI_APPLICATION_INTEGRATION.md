@@ -90,3 +90,52 @@ flowchart LR
 | D | 多模态、向量、重排、语音、本地资源池与调度。按能力独立验收，核对计量与压力隔离 | 单项恢复旧端点，保留旧索引 |
 
 交付顺序为兼容生产者、默认关闭的消费者、隔离联调、分组启用。已有 Compose 与本机工作区不自动换版。沙箱覆盖协议，独立 PostgreSQL 覆盖预留与回执，供应商收费、GPU 和生产发布需对应资源与授权。未满足时在进度记录逐项列出，不把替身结果当成生产验收。
+
+## 8. 接入与复验手册
+
+消费者配置见 [Java 与 Compose](https://github.com/lirji/langchain4j-platform/blob/6fa29ee/docs/平台工程/nexus-integration.md) 和 [AgentScope](https://github.com/lirji/platform-agentscope/blob/0514310/docs/nexus.md)。三个仓库保留原目录结构，或用 LANGCHAIN_PROJECT、AGENTSCOPE_PROJECT 指定检出目录。准备 JDK 21、Maven、Go、uv 和已同步的 Python 开发依赖。
+
+~~~sh
+scripts/test-business
+python3 -B tests/business_gateway.py
+python3 -B tests/business_gate.py
+python3 -B cluster/test_plan.py
+scripts/ci
+~~~
+
+第一项启用随机回环沙箱。真实 Java 客户端、对话控制器、计量监听器、向量、重排、视觉、语音和 Python SDK 访问本机 Go 网关。知识命中用固定样本，工作台测试捕获 Redis 写入，推理引擎与控制面用替身。scripts/ci 单独验证临时 PostgreSQL 的预留、结算、权限、账单、灰度及故障恢复。两组测试不能证明生产厂商能力。
+
+### 8.1 入口与限额
+
+应用挂载独立的只读 TSV，每行依次为租户、项目号、项目密钥、可选别名，列间为制表符。每个项目先查询 GET /v1/models 并验证期望身份。绑定错配必须拒绝。保持旧 LiteLLM 实例可用，将隔离租户定向到候选应用。不要在全体用户共用的实例上只为少量租户挂载映射。
+
+- 文本请求体最多 64 KiB。正式 OpenAI 工作区消息数最多 32，NEXUS_MAX_INPUT_BYTES 默认 16384，上限 61440。NEXUS_MAX_OUTPUT_TOKENS 默认 2048，上限 4096。还须满足项目和模型限制。工具或格式约束计入上下文。不允许自动拆开工具历史或复用结构化答案。现有云厂商冒烟约束继续生效。
+- 专用部署使用 vision-default、embedding-default、rerank-default、asr-default、tts-default。沙箱登记时加 mock- 前缀，客户端始终使用逻辑别名。真实专用端点沿用本机项目 1 的 vllm 或 sglang 出口，NEXUS_PROVIDER 必须匹配，分别只连接回环 19112、19113。各能力可分实例部署，后端须实测支持相应路径与响应格式。未授权任何新的公网出口。
+- 图像限一张 PNG、JPEG 或 WebP data URI，转写为 multipart。两者整包上限 8 MiB。向量最多 64 条、8192 维，重排最多 128 条。合成返回音频。专用请求拒绝不适用的检查、脱敏、模板与缓存策略。先核准独立项目权限和数据范围。转写、合成、重排缺少可信 Token 单位时保留未知，不按零费用放行。
+- NEXUS_BACKGROUND_PROJECTS 为运维配置的逗号分隔项目编号。评测与索引项目进入后台队列，有交互和后台竞争时每三次交互给后台一次机会。长输入和专用请求按现有长任务规则排队。
+- python3 -B cluster/business_pool.py < pool.json 根据当前并发、冷却时间、实测显存和配额输出容量及 Kubernetes 清单。输入样例见 [单池回归](../cluster/test_plan.py) 中的 test_business_pool。权重和镜像替换为已核验摘要。预检按最大副本加一滚动余量。只输出计划，不自动创建资源。实机部署还需确认设备类型、调度位置、就绪探测、模型支持及延迟。
+
+### 8.2 业务发布门禁
+
+先固定测试租户、业务版本、知识快照与两组预期模型，不从实际回执反推目标。业务方运行一次 live 双跑，将原始返回保存为 report.json。manifest.json 的 runId 取报告编号，其余字段来自预期发布和授权来源。以下是合成示例。
+
+~~~json
+{
+  "runId": "11111111-1111-4111-8111-111111111111",
+  "oracle": {"project": 11, "revision": 2, "model": "mock-stable", "allowedSources": ["nexus-customer-source.md#0"]},
+  "candidate": {"project": 12, "revision": 3, "model": "mock-candidate", "allowedSources": ["nexus-customer-source.md#0"]}
+}
+~~~
+
+在工作区外新建受限目录 proof，按 oracle、candidate 分子目录。使用各组已授权的只读接口导出，不在目录保存令牌、完整控制台快照或未脱敏日志。
+
+1. 对每条结果的 workspaceTrace 调用 GET /chat/workspace/traces/{workspaceTrace}，将模型事件数组保存为 {workspaceTrace}.json。
+2. 每个 inferenceRequest 对应 GET /admin/v1/projects/{project}?view=USAGE&trace={inferenceRequest}。只保存含 usage 数组的对象到 {inferenceRequest}.json。多次模型调用都要保留。尚未结算等回执补齐后再核对。
+3. 知识发布把两个目标的 POST /eval/retrieval 返回分别存为 retrieval-3.json、retrieval-5.json、retrieval-8.json。每组同一标注与可见来源，加入不可见来源做隔离反例。使用不重名的测试文档，displayName#index 不能替代真实授权。
+4. 执行下方命令。纯生成发布可省略 --rag。已有聚合文件时可省略 --exports，每组直接提供 events 与 usage 两个数组。只有合成样本时不得据此放量。
+
+~~~sh
+python3 -B scripts/business_gate.py report.json manifest.json --exports proof --rag proof --minimum 5
+~~~
+
+HOLD 返回非零状态。检查双跑结果、逐笔费用、输入输出 Token、实际版本、每成功任务成本、业务 P95 和首内容帧 P95。非流式首内容帧是收到完整响应的时间。检索比较 Recall 和 MRR，拒绝越界、来源缺失与排名退化。通过只输出 REVIEW。由有权限的发布者复核授权、引用、工具结果、账单与流量分布，使用现有灰度和回退入口。出现不明费用时按原项目和原幂等键查单，禁止重放。所有证据保留在对应受控环境。

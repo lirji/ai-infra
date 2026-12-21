@@ -6,10 +6,12 @@
 
 | 仓库 / 基线 | 契约依赖与验收 | 当前状态 |
 |---|---|---|
-| Ai-Infra 4e1634d | v1 生产者，scripts/ci、隔离沙箱 | 先修沙箱并扩展协议 |
-| langchain4j-platform acaaff6 | Java 对话、评测、应用计量，Maven 与跨仓 HTTP | 待接入 |
-| agentscope-platform cf315f9 | Python 任务与工具，ruff、mypy、pytest、双跑 | 待接入 |
+| Ai-Infra 4e1634d | v1 生产者，scripts/ci、隔离沙箱 | fa26018、16e8583，沙箱扩缩、应用协议、资源池、门禁与本地全套 CI 通过，控制台 9eaf202 |
+| langchain4j-platform acaaff6 | Java 对话、评测、应用计量，Maven 与跨仓 HTTP | 6fa29ee 已推 main，25 模块成功，1880 项中跳过 42，工作台 666 项通过 |
+| agentscope-platform cf315f9 | Python 任务与工具，ruff、mypy、pytest、双跑 | 0514310 已推 main，全量通过，覆盖率 89.12%，[远端 CI](https://github.com/lirji/platform-agentscope/actions/runs/50849414252) 通过 |
 
+
+三仓 scripts/test-business 已通过，包含真实客户端请求、Java 账本捕获、流式、工具、五类专用能力与未绑定租户拒绝。业务评测门禁验证合成回执和来源越界。两套 Compose 叠加配置通过解析，未启动。多标签权限测试曾等待未结束，改为等待拦截器接收事件并限制等待时间后，整套 scripts/ci 通过。检索门禁新增样例另行复验。原工作区、历史授权观察和生产流量未变。真实供应商、实际双跑及费用、实体 GPU、灰度与生产部署仍须在授权环境另验。
 
 ### 2026-12-21 23:40 台北时间，本机发布完成，独立观察未通过
 
