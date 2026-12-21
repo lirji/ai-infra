@@ -57,6 +57,26 @@ def verify_live(sql):
     print("PASS live report seven sections, empty windows, minute series, multiple models and admin-only nodes")
 
 
+def verify_home(sql):
+    def compare(p):
+        current=check.manage("?view=HOME",p=p,user="admin")
+        legacy=check.manage(p=p,user="admin")
+        expected=dict(legacy,history=legacy["history"][:1],models=[],keys=[],usage=legacy["usage"][:5],projects=[])
+        assert current==expected,[key for key in set(current)|set(expected) if current.get(key)!=expected.get(key)]
+    compare(1)
+    sql("""update usage_record set trace_id=repeat('e',32),queue_ms=4,admission_ms=2,header_ms=5,
+           upstream_status=200,replica=1,strategy='least' where project=2""")
+    compare(2)
+    sql("""insert into route_revision(project,revision,deployment,idem,baseline,percent)
+        select 2,2,deployment,gen_random_uuid(),1,25 from route_revision where project=2 and revision=1""")
+    compare(2)
+    sql("delete from route_revision where project=2 and revision=2")
+    check.manage("?view=HOME",p=2,user="viewer",status=403)
+    check.manage("?view=HOME",p=1,user="team",status=403)
+    assert check.manage("?view=HOME",p=2,user="team")["usage"]
+    print("PASS home equality including time, trace, costs, empty rows, rollouts and member permissions")
+
+
 def verify_cursors(sql):
     run=str(uuid.uuid4())
     sql(f"""insert into invoice_line(project,billed,model,kind,usd,digest)
@@ -223,6 +243,7 @@ def verify_revocation(db):
 def verify(base,db):
     check.admin=base+"/admin/v1/projects/"
     verify_live(db.sql)
+    verify_home(db.sql)
     verify_cursors(db.sql)
     verify_billing(db)
     verify_anomalies(db)

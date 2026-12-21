@@ -73,6 +73,33 @@ public class ReportingService {
     /** 本地数据和未裁剪的项目范围同一快照读取，由门面在事务提交后完成中央权限计算。 */
     record WorkspaceSnapshot(List<Map<String,Object>> localProjects,Map<String,Object> fields) {}
 
+    /** 固定首页先核对权限并读取策略，再一次取回发布与近期用量。保留原有时间精度和空字段。 */
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public WorkspaceSnapshot home(Principal user,int p){
+        boolean real="1".equals(System.getenv("NEXUS_LIVE"));
+        var scope=tenants.pulse(user.getName(),p,real);
+        require(scope!=null && AuthorizationService.permissions(scope).contains("WORKSPACE"),HttpStatus.FORBIDDEN);
+        var policy=new HashMap<String,Object>();
+        for(String field:List.of("version","ack","seen"))policy.put(field,scope.get(field));
+        var route=db.home(p);
+        try{
+            var activity=JSON.readValue((String)route.remove("activity"),HomeActivity.class);
+            rollout(p,route);
+            return new WorkspaceSnapshot(List.of(),Map.of("live",real,"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),
+                "models",List.of(),"keys",List.of(),"history",List.of(route),"policy",policy,
+                "usage",activity.usage(),"totals",activity.totals()));
+        }catch(java.io.IOException invalid){
+            throw new IllegalStateException("工作区近期用量无法解析",invalid);
+        }
+    }
+
+    private void rollout(int p,Map<String,Object> live){
+        if(live.get("baseline")==null)return;
+        var window=db.window(p,((Number)live.get("revision")).longValue(),PolicyService.ENV);
+        live.put("window",Map.of("samples",window.get("samples"),"failures",window.get("failures")));
+        live.put("recovery",Map.of("required",window.get("required"),"threshold",window.get("threshold")));
+    }
+
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public WorkspaceSnapshot snapshot(Principal user,int p,int page,String trace,View view,Long micros,UUID after){
         var scope=tenants.role(user.getName(),p);
@@ -87,11 +114,7 @@ public class ReportingService {
               (trace==null && usage && micros>=0 && micros<=9007199254740991L)),HttpStatus.BAD_REQUEST);
         var history=db.history(p,models?50:1);
         var live=history.getFirst();
-        if((models||view==View.HOME)&&live.get("baseline")!=null){
-            var window=db.window(p,((Number)live.get("revision")).longValue(),PolicyService.ENV);
-            live.put("window",Map.of("samples",window.get("samples"),"failures",window.get("failures")));
-            live.put("recovery",Map.of("required",window.get("required"),"threshold",window.get("threshold")));
-        }
+        if(models||view==View.HOME)rollout(p,live);
         boolean real="1".equals(System.getenv("NEXUS_LIVE"));
         return new WorkspaceSnapshot(full?tenants.scopes(user.getName()):List.of(),Map.of("live",real,"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),
           "models",models?db.models(p):List.of(),

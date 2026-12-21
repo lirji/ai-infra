@@ -14,6 +14,8 @@ public interface Store extends BaseMapper<Store.Project> {
     List<Map<String,Object>> keys(int p);
     List<Map<String,Object>> models(int p);
     List<Map<String,Object>> history(int p,int limit);
+    /** 仅取首屏最新路由、最近五条请求与日累计。 */
+    Map<String,Object> home(int p);
     long refreshDays();
     /** 多实例跳过其他控制面已领取的账期。 */
     long refreshLedger();

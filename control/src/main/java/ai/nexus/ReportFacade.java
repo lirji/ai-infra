@@ -24,11 +24,13 @@ public class ReportFacade {
     public byte[] workspace(Principal user,int p,int page,String trace,ReportingService.View view,Long micros,UUID after){
         var kind=view==ReportingService.View.HOME && page==0 && trace==null && micros==null && after==null
             ?DashboardReads.View.HOME:DashboardReads.View.INDIVIDUAL;
-        return reads.read(user.getName(),p,kind,()->loadWorkspace(user,p,page,trace,view,micros,after));
+        return reads.read(user.getName(),p,kind,()->{
+            var snapshot=kind==DashboardReads.View.HOME?reports.home(user,p):reports.snapshot(user,p,page,trace,view,micros,after);
+            return workspaceFields(user,view,snapshot);
+        });
     }
 
-    private Map<String,Object> loadWorkspace(Principal user,int p,int page,String trace,ReportingService.View view,Long micros,UUID after){
-        var snapshot=reports.snapshot(user,p,page,trace,view,micros,after);
+    private Map<String,Object> workspaceFields(Principal user,ReportingService.View view,ReportingService.WorkspaceSnapshot snapshot){
         var fields=new LinkedHashMap<>(snapshot.fields());
         fields.put("projects",view==ReportingService.View.ALL
             ?authorization.effectiveProjects(user,snapshot.localProjects(),AuthorizationService.ProjectView.WORKSPACE)
