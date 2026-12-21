@@ -129,7 +129,10 @@ def run(size,levels,rounds,*,diagnose=False):
                 assert waits and errors and not any(errors) and reads>0
             raw=docker("exec",edge,"curl","-fsS","http://127.0.0.1:19100/actuator/prometheus")
             print("probe",[line for line in raw.splitlines() if line.startswith("nexus_identity_")])
-        assert total>=sum(levels)*rounds,total
+        # 每次独立核验只计一次，若网络中断重连，后端实际调用量可以更高。
+        measured,=[int(float(line.split()[-1])) for line in raw.splitlines()
+                   if line.startswith("nexus_identity_verification_seconds_count ")]
+        assert sum(levels)*rounds<=measured<=total,(measured,total)
         assert "nexus_identity_available 544.0" in raw.splitlines()
         # 在临时网络中真实移除一个控制面和一台代理。另一台应同时接管认证和业务读请求。
         db.stop(controls[19135])

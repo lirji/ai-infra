@@ -2,9 +2,11 @@ package ai.nexus;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -26,11 +28,13 @@ final class IdentityProbe {
     static final int CAPACITY=544;
     private final Semaphore slots;
     private final Counter saturated,upstream,unavailable;
+    private final Timer verification;
 
     IdentityProbe(@Value("${nexus.identity.capacity:544}") int capacity,MeterRegistry meters){
         if(capacity<1 || capacity>CAPACITY)throw new IllegalArgumentException("身份校验容量超出范围");
         slots=new Semaphore(capacity);
         meters.gauge("nexus.identity.available",slots,Semaphore::availablePermits);
+        verification=meters.timer("nexus.identity.verification");
         saturated=meters.counter("nexus.identity.rejected","reason","capacity");
         upstream=meters.counter("nexus.identity.rejected","reason","upstream");
         unavailable=meters.counter("nexus.identity.rejected","reason","unavailable");
@@ -40,6 +44,8 @@ final class IdentityProbe {
     Mono<Authentication> verify(WebClient.RequestHeadersSpec<?> request,String principal){
         return Mono.defer(()->{
             if(!slots.tryAcquire())return Mono.error(limit(saturated,null));
+            // 从获准到核验结束只计一次，包含连接排队和允许的重连。容量外的请求只计拒绝。
+            long start=System.nanoTime();
             return Mono.defer(()->request.<Authentication>exchangeToMono(response->{
                     var status=response.statusCode();
                     if(status.is2xxSuccessful())
@@ -53,7 +59,11 @@ final class IdentityProbe {
                                                     e.getCause() instanceof PrematureCloseException))
                 .timeout(Duration.ofSeconds(4))
                 .onErrorMap(this::classify)
-                .doFinally(signal->slots.release());
+                .doFinally(signal->{
+                    long elapsed=System.nanoTime()-start;
+                    slots.release();
+                    verification.record(elapsed,TimeUnit.NANOSECONDS);
+                });
         });
     }
 

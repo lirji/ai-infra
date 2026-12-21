@@ -23,6 +23,7 @@ TIMERS={
     "hikaricp_connections_acquire_seconds":"pool_wait",
     "hikaricp_connections_usage_seconds":"pool_hold",
     "nexus_admin_read_wait_seconds":"read_wait",
+    "nexus_identity_verification_seconds":"verification",
     "spring_cloud_gateway_requests_seconds":"forward"
 }
 PORTS=(19134,19135,19100)

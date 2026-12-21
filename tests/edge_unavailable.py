@@ -145,6 +145,10 @@ with socket.socket() as offline:
                     rows=metrics.read().decode().splitlines()
                     counts={k:float(v) for row in rows if row.startswith("nexus_identity_") for k,v in [row.split()]}
                     assert counts["nexus_identity_available"]==1
+                    # 每种凭据先离线一次，再跑故障矩阵。断连重试共用一次计时，容量外的三次不计。
+                    accepted=len(tokens)*(1+len(cases))+1+2+4
+                    assert counts["nexus_identity_verification_seconds_count"]==accepted
+                    assert counts["nexus_identity_verification_seconds_sum"]>0
                     for reason in ("upstream","capacity"):
                         assert counts['nexus_identity_rejected_total{reason="'+reason+'"}']==len(tokens)
                     assert counts['nexus_identity_rejected_total{reason="unavailable"}']>=len(tokens)

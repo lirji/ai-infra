@@ -30,11 +30,14 @@ http_server_requests_seconds_count{uri="/admin/v1/identity",status="200"} 3
 http_server_requests_seconds_sum{uri="/admin/v1/projects/{p}",label="private"} 0.2
 http_server_requests_seconds_count{uri="/admin/v1/projects/{p}",label="private"} 2
 http_server_requests_seconds_sum{uri="/actuator/prometheus"} 60
+nexus_identity_verification_seconds_sum 0.416
+nexus_identity_verification_seconds_count 4
 unknown{label="private"} 10
 """)
         report=metrics.delta(start,after)
         self.assertEqual(report["identity_avg_ms"],15)
         self.assertEqual(report["reports_avg_ms"],100)
+        self.assertEqual(report["verification_avg_ms"],104)
         self.assertNotIn("private",str(report))
         self.assertNotIn("jvm_start",report)
 
