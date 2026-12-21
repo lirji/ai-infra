@@ -44,6 +44,7 @@ python3 tests/reconcile.py
 python3 tests/scale_contract.py
 python3 tests/loop_contract.py
 python3 tests/soak_diagnostics.py
+python3 tests/resource_window.py
 python3 tests/availability.py
 python3 tests/runtime_doctor.py
 python3 tests/observation_report.py
