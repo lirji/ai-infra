@@ -6,7 +6,7 @@ import org.apache.ibatis.annotations.Mapper;
 /** 只持久化联合摘要与身份绑定信息，不记录明文凭据或项目权限。 */
 @Mapper
 public interface SessionMapper {
-    record Entry(String login, String subject, byte[] binding, Instant expires) {}
+    record Entry(String login, String subject, byte[] binding, Instant expires, boolean seenDue) {}
 
     /** 后台和签发路径共享按批回收，已锁定会话留给下一轮。 */
     int purge(String workspace,int limit);

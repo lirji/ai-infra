@@ -162,12 +162,17 @@
     select version,#{p},#{actor},#{action},#{target}::uuid from bumped returning version
   </select>
   <update id="ack">update policy set ack=#{version},seen=now() where ack &lt;= #{version} and version >= #{version}</update>
-  <insert id="ingest">
-    insert into usage_record as u(id,project,key_id,revision,outcome,input_tokens,output_tokens,duration_ms,first_ms,cached_tokens,trace_id,queue_ms,admission_ms,header_ms,upstream_status,replica,strategy)
-    select #{id}::uuid,#{project},#{key}::uuid,#{revision},#{outcome},#{input},#{output},#{duration},#{first},#{cached},#{trace_id},#{queue_ms},#{admission_ms},#{header_ms},#{upstream_status},#{replica},#{strategy}
-    where not exists(select from reservation_cancel where id=#{id}::uuid)
-    on conflict(id) do update set id=excluded.id
-    where (u.project,u.key_id,u.revision,u.outcome,u.input_tokens,u.output_tokens,u.duration_ms,u.first_ms,u.cached_tokens,u.trace_id,u.queue_ms,u.admission_ms,u.header_ms,u.upstream_status,u.replica,u.strategy)
-    is not distinct from (excluded.project,excluded.key_id,excluded.revision,excluded.outcome,excluded.input_tokens,excluded.output_tokens,excluded.duration_ms,excluded.first_ms,excluded.cached_tokens,excluded.trace_id,excluded.queue_ms,excluded.admission_ms,excluded.header_ms,excluded.upstream_status,excluded.replica,excluded.strategy)
-  </insert>
+  <!-- 调用前按请求号串行。已存在的同内容回执只读比对，不再产生无意义的 UPDATE。 -->
+  <select id="ingest" resultType="ai.nexus.UsageReceipt$Acceptance" affectData="true" flushCache="true">
+    with prior as materialized (select id,project,key_id,revision,outcome,input_tokens,output_tokens,duration_ms,first_ms,cached_tokens,trace_id,queue_ms,admission_ms,header_ms,upstream_status,replica,strategy from usage_record where id=#{id}::uuid),
+    added as (
+      insert into usage_record(id,project,key_id,revision,outcome,input_tokens,output_tokens,duration_ms,first_ms,cached_tokens,trace_id,queue_ms,admission_ms,header_ms,upstream_status,replica,strategy)
+      select #{id}::uuid,#{project},#{key}::uuid,#{revision},#{outcome},#{input},#{output},#{duration},#{first},#{cached},#{trace_id},#{queue_ms},#{admission_ms},#{header_ms},#{upstream_status},#{replica},#{strategy}
+      where not exists(select from prior) and not exists(select from reservation_cancel where id=#{id}::uuid)
+      on conflict(id) do nothing returning 1
+    )
+    select case when exists(select from added) then 'APPLIED'
+        when exists(select from prior where (id,project,key_id,revision,outcome,input_tokens,output_tokens,duration_ms,first_ms,cached_tokens,trace_id,queue_ms,admission_ms,header_ms,upstream_status,replica,strategy) is not distinct from (#{id}::uuid,#{project},#{key}::uuid,#{revision},#{outcome},#{input},#{output},#{duration},#{first},#{cached},#{trace_id},#{queue_ms},#{admission_ms},#{header_ms},#{upstream_status},#{replica},#{strategy}))
+        then 'REPLAY' else 'CONFLICT' end
+  </select>
 </mapper>

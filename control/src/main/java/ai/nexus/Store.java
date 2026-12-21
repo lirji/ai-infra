@@ -36,5 +36,6 @@ public interface Store extends BaseMapper<Store.Project> {
     int ack(long version);
     /** 首次确认返回微秒，重复或滞后确认返回 -1，冲突无返回行。 */
     Long ackNode(String node,long version);
-    int ingest(UsageReceipt event);
+    /** 同号、同内容的重投不触发二次更新或汇总重建。 */
+    UsageReceipt.Acceptance ingest(UsageReceipt event);
 }

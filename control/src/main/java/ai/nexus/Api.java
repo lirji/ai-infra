@@ -21,14 +21,14 @@ public class Api {
     private final AuditService audit;
     private final PolicyService policy;
     private final DeploymentService deployments;
-    private final SettlementService settlement;
+    private final ReceiptInbox settlement;
     private final TenantMapper tenants;
     private final PulseReader heartbeat;
     private final Timer pulseQuery,pulseOwner;
     /** 控制器只持有用例服务和当前端点所需依赖。 */
     public Api(Store db,TenantMapper tenants,MeterRegistry meters,PulseReader heartbeat,
             AuthorizationService authorization,ReportFacade reports,AuditService audit,
-            PolicyService policy,DeploymentService deployments,SettlementService settlement){
+            PolicyService policy,DeploymentService deployments,ReceiptInbox settlement){
         this.reports=reports;
         this.authorization=authorization;
         this.audit=audit;
@@ -61,8 +61,8 @@ public class Api {
     }
 
     /** 工作区数据在同一快照内读取，不下发验证摘要。 */
-    @GetMapping("/admin/v1/projects/{p}")
-    public Map<String,Object> workspace(Principal user,@PathVariable int p,@RequestParam(defaultValue="0") int page,@RequestParam(required=false) String trace,
+    @GetMapping(value="/admin/v1/projects/{p}",produces="application/json")
+    public byte[] workspace(Principal user,@PathVariable int p,@RequestParam(defaultValue="0") int page,@RequestParam(required=false) String trace,
             @RequestParam(defaultValue="ALL") ReportingService.View view,
             @RequestParam(required=false) Long micros,@RequestParam(required=false) UUID after){
         return reports.workspace(user,p,page,trace,view,micros,after);

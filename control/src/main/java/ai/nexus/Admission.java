@@ -18,6 +18,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class Admission extends OncePerRequestFilter {
     private static final Pattern PROJECT=Pattern.compile("^/admin/v1/projects/0*([0-9]{1,10})(?:/|$)");
+    // 这两个传输入口由 ReportFacade 对类型化参数完成同一套准入，等待者不占数据库名额。
+    private static final Pattern DASHBOARD=Pattern.compile("^/admin/v1/projects/[0-9]+(?:/ops/billing)?$");
     private final Semaphore reads,reports,pulses=new Semaphore(1,true);
     private final int perProject;
     private final ConcurrentHashMap<String,Lane> lanes=new ConcurrentHashMap<>();
@@ -27,8 +29,13 @@ public class Admission extends OncePerRequestFilter {
     /** 引用数只在同一项目的 compute 内修改，最后一个等待者退出时回收。 */
     private static final class Lane {
         final Semaphore slots;
+        final Semaphore heavy;
         int users;
-        Lane(int permits){slots=new Semaphore(permits,true);}
+        Lane(int permits){
+            slots=new Semaphore(permits,true);
+            // 有多个项目名额时至少为短查询留一个。小连接池仍允许一条报表进入。
+            heavy=new Semaphore(Math.max(1,permits-1),true);
+        }
     }
 
     /** 预留写入及内部调用余量。极小测试池仍保留一个普通读取名额。 */
@@ -44,7 +51,7 @@ public class Admission extends OncePerRequestFilter {
     }
     @Override protected boolean shouldNotFilter(HttpServletRequest r){
         String path=r.getRequestURI();
-        return !"GET".equals(r.getMethod())||!(path.startsWith("/admin/v1/projects/")||path.startsWith("/admin/v1/tenancy"));
+        return !"GET".equals(r.getMethod())||DASHBOARD.matcher(path).matches()||!(path.startsWith("/admin/v1/projects/")||path.startsWith("/admin/v1/tenancy"));
     }
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain)
         throws ServletException,IOException {
@@ -52,38 +59,52 @@ public class Admission extends OncePerRequestFilter {
         var match=PROJECT.matcher(path);
         boolean pulse=path.endsWith("/pulse");
         String project=!pulse && match.find()?match.group(1):null;
+        boolean heavy=path.contains("/ops/billing")||path.endsWith("/governance/flow")||path.endsWith("/ops/quality");
+        try(ConcurrentRequests.Lease lease=acquire(project,pulse,heavy)){
+            if(lease==null){
+                response.setHeader("Retry-After","1");
+                response.setStatus(429);
+                return;
+            }
+            chain.doFilter(request,response);
+        }
+    }
+
+    /** 等待、超时和失败统一归还名额。领取后调用方必须在当前操作结束时关闭。 */
+    ConcurrentRequests.Lease acquire(String project,boolean pulse,boolean heavy){
         Lane lane=project==null?null:lanes.compute(project,(id,current)->{
             if(current==null)current=new Lane(perProject);
             current.users++;
             return current;
         });
         Semaphore global=pulse?pulses:reads;
-        boolean heavy=path.contains("/ops/billing")||path.endsWith("/governance/flow")||path.endsWith("/ops/quality");
-        boolean local=false,accepted=false,report=false;
+        boolean local=false,accepted=false,report=false,projectReport=false;
         long start=System.nanoTime();
         try{
-            // 两级排队合用原有 500ms 预算，避免多层串联放大等待时间。
-            try{
-                // 重查询等待时不占用普通名额，所有层共用一次截止时间。
-                if(heavy)report=reports.tryAcquire(500,TimeUnit.MILLISECONDS);
-                if((!heavy||report)&&lane!=null)local=lane.slots.tryAcquire(
-                    Math.max(0,TimeUnit.MILLISECONDS.toNanos(500)-(System.nanoTime()-start)),TimeUnit.NANOSECONDS);
-                if((!heavy||report)&&(lane==null || local))
-                    accepted=global.tryAcquire(Math.max(0,TimeUnit.MILLISECONDS.toNanos(500)-(System.nanoTime()-start)),TimeUnit.NANOSECONDS);
-            }catch(InterruptedException ex){Thread.currentThread().interrupt();}
-            wait.record(System.nanoTime()-start,TimeUnit.NANOSECONDS);
-            if(!accepted){
-                rejected.increment();
-                response.setHeader("Retry-After","1");
-                response.setStatus(429);
-                return;
-            }
-            chain.doFilter(request,response);
-        }finally{
-            if(accepted)global.release();
-            if(local)lane.slots.release();
-            if(report)reports.release();
-            if(lane!=null)lanes.compute(project,(id,current)->--current.users==0?null:current);
+            if(heavy && lane!=null)projectReport=lane.heavy.tryAcquire(remaining(start),TimeUnit.NANOSECONDS);
+            if(heavy && (lane==null||projectReport))report=reports.tryAcquire(remaining(start),TimeUnit.NANOSECONDS);
+            if((!heavy||report)&&lane!=null)local=lane.slots.tryAcquire(remaining(start),TimeUnit.NANOSECONDS);
+            if((!heavy||report)&&(lane==null||local))accepted=global.tryAcquire(remaining(start),TimeUnit.NANOSECONDS);
+        }catch(InterruptedException ex){
+            Thread.currentThread().interrupt();
         }
+        wait.record(System.nanoTime()-start,TimeUnit.NANOSECONDS);
+        boolean releaseLocal=local,releaseReport=report,releaseProjectReport=projectReport;
+        ConcurrentRequests.Lease release=()->{
+            if(releaseLocal)lane.slots.release();
+            if(releaseReport)reports.release();
+            if(releaseProjectReport)lane.heavy.release();
+            if(lane!=null)lanes.compute(project,(id,current)->--current.users==0?null:current);
+        };
+        if(!accepted){
+            release.close();
+            rejected.increment();
+            return null;
+        }
+        return ()->{global.release();release.close();};
+    }
+
+    private static long remaining(long start){
+        return Math.max(0,TimeUnit.MILLISECONDS.toNanos(500)-(System.nanoTime()-start));
     }
 }

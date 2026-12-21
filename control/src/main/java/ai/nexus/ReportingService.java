@@ -16,12 +16,14 @@ public class ReportingService {
     private final Store db;
     private final TenantMapper tenants;
     private final OpsMapper ops;
+    private final AuthorizationService authorization;
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON=new com.fasterxml.jackson.databind.ObjectMapper();
     private static final com.fasterxml.jackson.databind.ObjectReader BILLING=JSON.readerFor(
           new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {})
           .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
-    ReportingService(Store db,TenantMapper tenants,OpsMapper ops){
+    ReportingService(Store db,TenantMapper tenants,OpsMapper ops,AuthorizationService authorization){
+        this.authorization=authorization;
         this.db=db;
         this.tenants=tenants;
         this.ops=ops;
@@ -36,6 +38,19 @@ public class ReportingService {
         }
     }
 
+    /** 各明细共用当前事务快照，账务只要求独立的财务权限。 */
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> report(Principal user,int p,String area){
+        if("billing".equals(area))authorization.permit(user,p,AuthorizationService.Action.BILLING,false);else authorization.access(user,p);
+        if("quality".equals(area))return Map.of("experiments",ops.experiments(p),"review",Enterprise.isPlatform(user.getName())?ops.review(p):List.of(),"result",Objects.toString(ops.report(p),"{}"),"routes",ops.routes(p),"versions",ops.feedback(p));
+        if (!"billing".equals(area))AccessChecks.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
+        return switch(area){
+          case "billing" -> billing(p);
+          case "access" -> Map.of("owners",ops.owners(p),"history",ops.history(p));
+          case "incidents" -> Map.of("diagnostics",ops.diagnostics(p),"incidents",ops.incidents(p),"dead",ops.dead(p));
+          default -> throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND);
+        };
+    }
     /** 从同一个聚合结果提取全部账务区块，金额按十进制传递。 */
     Map<String,Object> billing(int p){
         try{

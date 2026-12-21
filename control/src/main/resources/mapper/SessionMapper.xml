@@ -25,7 +25,8 @@
     where p.workspace=#{workspace} and p.fingerprint=#{fingerprint} and s.expires_at > now()
   </select>
   <select id="find" resultType="ai.nexus.SessionMapper$Entry" timeout="2">
-    select login,subject,binding,expires_at as expires from console_session
+    select login,subject,binding,expires_at as expires,
+      (last_seen is null or last_seen &lt; now()-interval '1 minute') as "seenDue" from console_session
     where workspace=#{workspace} and fingerprint=#{fingerprint} and expires_at &gt; now()
   </select>
   <select id="active" resultType="map" timeout="2">

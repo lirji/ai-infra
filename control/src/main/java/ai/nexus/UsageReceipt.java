@@ -13,6 +13,8 @@ public record UsageReceipt(UUID id,UUID key,int project,long revision,Outcome ou
         @JsonDeserialize(using=Tokens.class) Integer cached,
         Long duration,Long first,String trace_id,Long queue_ms,Long admission_ms,Long header_ms,
         Integer upstream_status,Integer replica,String strategy,String traceparent){
+    /** 数据库返回明确的提交、重复或冲突状态。重复收件不再触发灰度评估。 */
+    public enum Acceptance { APPLIED, REPLAY, CONFLICT }
     public enum Outcome {
         SUCCEEDED,FAILED,CANCELLED,UNKNOWN;
         /** 拒绝以序号代替协议码。 */

@@ -28,7 +28,9 @@ public class SettlementService {
         require(event.cached()==null || event.input()!=null && event.cached()>=0 && event.cached()<=event.input(),HttpStatus.BAD_REQUEST);
         // 让取消与同号回执在锁授予后读取最新已提交状态，避免已撤销请求被补记。
         fleet.lockRequest(event.id().toString());
-        require(db.ingest(event)==1,HttpStatus.CONFLICT);
+        var result=db.ingest(event);
+        if(result==UsageReceipt.Acceptance.REPLAY)return;
+        require(result==UsageReceipt.Acceptance.APPLIED,HttpStatus.CONFLICT);
         fleet.settle(event.id().toString(),event.project(),actual);
         if(event.outcome()==UsageReceipt.Outcome.FAILED || event.outcome()==UsageReceipt.Outcome.SUCCEEDED)
             evaluate(event.project(),event.revision());

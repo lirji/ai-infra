@@ -29,8 +29,8 @@ public class OpsApi {
         return reports.live(user,p);
     }
     /** 仅管理账号能读取责任人、审计、异常费用与批次明细。 */
-    @GetMapping("/{area}")
-    public Map<String,Object> report(Principal user,@PathVariable int p,@PathVariable String area){
+    @GetMapping(value="/{area}",produces="application/json")
+    public byte[] report(Principal user,@PathVariable int p,@PathVariable String area){
         return reports.report(user,p,area);
     }
 

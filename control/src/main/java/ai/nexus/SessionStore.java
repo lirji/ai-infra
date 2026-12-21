@@ -1,5 +1,9 @@
 package ai.nexus;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import java.nio.ByteBuffer;
+import java.time.Duration;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -11,7 +15,15 @@ public class SessionStore {
 
     private final AccountMapper accounts;
 
-    public SessionStore(SessionMapper mapper,AccountMapper accounts){this.mapper=mapper;this.accounts=accounts;}
+    private final ConcurrentRequests<ByteBuffer,SessionMapper.Entry> lookups;
+    private static final Duration ARRIVALS=Duration.ofMillis(1);
+
+    public SessionStore(SessionMapper mapper,AccountMapper accounts,MeterRegistry meters){
+        lookups=new ConcurrentRequests<>(meters.counter("nexus.session.coalesced")::increment,
+                ()->new QueryTimeoutException("会话查询超时"));
+        this.mapper=mapper;
+        this.accounts=accounts;
+    }
 
     /** 无登录流量也要回收过期身份和关联的中央凭据。多实例共享跳锁扫描。 */
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay=5000,scheduler="cleanupScheduler")
@@ -39,8 +51,11 @@ public class SessionStore {
 
     void touch(byte[] fp){accounts.touch(WORKSPACE,fp);}
 
-    /** 不使用跨请求缓存，确保退出后其他控制面立即拒绝旧会话。 */
-    public SessionMapper.Entry find(byte[] fingerprint){return mapper.find(WORKSPACE,fingerprint);}
+    /** 仅相同联合摘要在查询开始前可同批读取，退出后新请求一定重新查库。后续身份绑定仍逐请求复核。 */
+    public SessionMapper.Entry find(byte[] fingerprint){
+        return lookups.read(ByteBuffer.wrap(fingerprint).asReadOnlyBuffer(),ARRIVALS,null,
+                ()->mapper.find(WORKSPACE,fingerprint));
+    }
 
     SessionVault.Sealed proof(byte[] fingerprint){return mapper.proof(WORKSPACE,fingerprint);}
 

@@ -27,6 +27,7 @@ public class ConsoleSessions {
     static final String PATH="/admin/v1/session";
     private static final Duration TTL=Duration.ofHours(8);
     private static final String PREFIX="nexus_sid_";
+    private static final java.util.regex.Pattern NONCE=java.util.regex.Pattern.compile("[a-f0-9]{48}");
     private final SecureRandom random=new SecureRandom();
     private final SessionStore sessions;
     private final Enterprise enterprise;
@@ -84,7 +85,7 @@ public class ConsoleSessions {
         if(!expires.isAfter(now))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         String id=nonce(),secret=nonce(),login=auth.getName();
         String version=subject==null?users.loadUserByUsername(login).getPassword():enterpriseVersion();
-        var entry=new SessionMapper.Entry(login,subject,binding(secret,login,subject,expires,version),expires);
+        var entry=new SessionMapper.Entry(login,subject,binding(secret,login,subject,expires,version),expires,false);
         byte[] fingerprint=hash(id+secret);
         SessionVault.Sealed proof=null;
         if(enterprise.vault!=null && auth instanceof JwtAuthenticationToken jwt){
@@ -154,9 +155,9 @@ public class ConsoleSessions {
     public void unavailable(){}
 
     private boolean authenticate(HttpServletRequest req,String id){
-        if(!id.matches("[a-f0-9]{48}")||req.getCookies()==null)return false;
+        if(!NONCE.matcher(id).matches()||req.getCookies()==null)return false;
         for(Cookie cookie:req.getCookies()){
-            if(!cookie.getName().equals(PREFIX+id)||!cookie.getValue().matches("[a-f0-9]{48}"))continue;
+            if(!cookie.getName().equals(PREFIX+id)||!NONCE.matcher(cookie.getValue()).matches())continue;
             byte[] fingerprint=hash(id+cookie.getValue());
             var entry=sessions.find(fingerprint);
             if(entry==null)return false;
@@ -193,7 +194,8 @@ public class ConsoleSessions {
                     return false;
                 }
             }
-            if(!"/admin/v1/identity".equals(req.getRequestURI()))sessions.touch(fingerprint);
+            // 仍逐请求查库鉴权，只在数据库判定间隔已到时执行带条件的在线时间更新。
+            if(entry.seenDue() && !"/admin/v1/identity".equals(req.getRequestURI()))sessions.touch(fingerprint);
             req.setAttribute(PATH+".expires",entry.expires().toString());
             req.setAttribute(PATH,fingerprint);
             SecurityContextHolder.getContext().setAuthentication(auth);
