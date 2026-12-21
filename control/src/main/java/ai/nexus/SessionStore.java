@@ -13,11 +13,14 @@ public class SessionStore {
 
     public SessionStore(SessionMapper mapper,AccountMapper accounts){this.mapper=mapper;this.accounts=accounts;}
 
-    /** 锁、过期清理和限额插入必须处于同一事务，提交成功后方可下发 Cookie。 */
+    /** 无登录流量也要回收过期身份和关联的中央凭据。多实例共享跳锁扫描。 */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay=5000,scheduler="cleanupScheduler")
+    public void expire(){mapper.purge(WORKSPACE,64);}
+
+    /** 数据库分配唯一容量槽，提交成功后方可下发 Cookie。 */
     @Transactional(timeout=3)
     public boolean create(byte[] fingerprint,SessionMapper.Entry entry,SessionClient client,SessionVault.Sealed proof){
-        mapper.lockWorkspace(WORKSPACE);
-        mapper.purge(WORKSPACE);
+        mapper.purge(WORKSPACE,8);
         if(mapper.insert(WORKSPACE,fingerprint,entry,client)!=1)return false;
         // 凭据与父会话一起提交，失败不得产生无法复核的半成品会话。
         if(proof!=null && mapper.seal(WORKSPACE,fingerprint,proof)!=1)

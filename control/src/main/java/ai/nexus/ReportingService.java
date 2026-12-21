@@ -40,7 +40,7 @@ public class ReportingService {
     }
 
     /** 每轮只刷新有变化的日期，失败时查询仍可读取明细。 */
-    @Scheduled(fixedDelay=5000)
+    @Scheduled(fixedDelay=5000,scheduler="summaryScheduler")
     public void refresh(){db.refreshDays();}
 
     /** 本地数据和未裁剪的项目范围同一快照读取，由门面在事务提交后完成中央权限计算。 */

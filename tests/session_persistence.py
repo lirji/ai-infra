@@ -100,6 +100,20 @@ def verify():
             sql("alter table offline_session rename to console_session")
             request(a,keep)
             print("跨实例读取、凭据隔离、撤销与存储故障恢复通过",flush=True)
+            # 旧工作区锁不再阻塞新签发。验证真实事务回滚后无槽位遗留。
+            with concurrent.futures.ThreadPoolExecutor(1) as pool:
+                lock=pool.submit(sql,"begin;select pg_advisory_xact_lock(26001,hashtext('test'));select pg_sleep(4);rollback")
+                for _ in range(20):
+                    if sql("select count(*) from pg_locks where locktype='advisory' and classid=26001 and granted")!="0":break
+                    time.sleep(.05)
+                else:raise AssertionError("工作区旧锁未生效")
+                temporary=request(b,method="POST")
+                assert not lock.done()
+                request(a,temporary,"DELETE",204)
+                lock.result()
+            sql("""begin;insert into console_session(workspace,fingerprint,login,binding,expires_at)
+                values('test',sha256('rollback'), 'temp', sha256('rollback'), now()+interval '1 hour');rollback;""")
+            assert sql("select count(*) from console_session where workspace='test'")=="1"
             sql("""insert into console_session select 'test',sha256(i::text::bytea),'test',null,
                    sha256(i::text::bytea),now()+interval '1 hour' from generate_series(1,1022)i""")
             with concurrent.futures.ThreadPoolExecutor(2) as pool:
@@ -116,6 +130,20 @@ def verify():
         request(d,keep,expected=401)
         changed=request(d,method="POST")
         assert sql("select count(*) from console_session")=="1"
+        # 空闲时回收测试工作区的过期凭据，另一工作区在本次清理中不能受影响。
+        sql("""insert into console_session(workspace,fingerprint,login,binding,expires_at)
+          select w,sha256(i::text::bytea),'stale',sha256(i::text::bytea),now()-interval '1 minute'
+          from generate_series(1,80) i cross join (values('test'),('untouched')) v(w);
+          insert into console_session_proof
+          select workspace,fingerprint,'test',substring(fingerprint for 12),fingerprint
+          from console_session where login='stale'""")
+        for _ in range(36):
+            if sql("select count(*) from console_session where workspace='test' and login='stale'")=="0":break
+            time.sleep(.4)
+        assert sql("select count(*) from console_session_proof where workspace='test'")=="0"
+        assert sql("select count(*) from console_session_proof where workspace='untouched'")=="80"
+        request(d,changed)
+        print("PASS idle session cleanup, credential cascade and workspace isolation")
     with control(credential=secrets.token_hex(24)) as e:
         request(e,changed,expected=401)
     print("容量竞争、重启、工作区隔离、过期和改密验证通过")

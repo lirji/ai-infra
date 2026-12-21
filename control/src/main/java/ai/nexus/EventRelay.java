@@ -24,7 +24,7 @@ public class EventRelay {
     }
 
     /** 投递与出队单语句提交。其他控制面跳过已锁行，失败后下一轮继续。 */
-    @Scheduled(fixedDelay=1000)
+    @Scheduled(fixedDelay=1000,scheduler="relayScheduler")
     public void deliver(){
         try{
             moved.increment(db.deliver());
@@ -37,6 +37,6 @@ public class EventRelay {
     }
 
     /** 从准入请求迁出过期清理。没有新流量也可以回收旧记录。 */
-    @Scheduled(fixedDelay=5000)
+    @Scheduled(fixedDelay=5000,scheduler="cleanupScheduler")
     public void expire(){db.clean();}
 }

@@ -1,16 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.SessionMapper">
-  <select id="lockWorkspace" resultType="int" timeout="2">
-    select 1 from pg_advisory_xact_lock(26001,hashtext(#{workspace}))
-  </select>
-  <delete id="purge">
-    delete from console_session where workspace=#{workspace} and expires_at &lt;= now()
+  <!-- 只删除本工作区已过期的会话。并发登录与后台清理互相跳过已锁记录。 -->
+  <delete id="purge" timeout="2">
+    with stale as (
+      select fingerprint from console_session where workspace=#{workspace} and expires_at &lt;= now()
+      order by expires_at,fingerprint limit #{limit} for update skip locked
+    )
+    delete from console_session s using stale t
+    where s.workspace=#{workspace} and s.fingerprint=t.fingerprint
   </delete>
   <insert id="insert">
     insert into console_session(workspace,fingerprint,login,subject,binding,expires_at,browser,device,client_ip,last_seen)
     select #{workspace},#{fingerprint},#{entry.login},#{entry.subject},#{entry.binding},#{entry.expires},#{client.browser},#{client.device},#{client.ip},now()
-    where (select count(*) from console_session where workspace=#{workspace}) &lt; 1024
+    on conflict(workspace,slot) do nothing
   </insert>
   <insert id="seal">
     insert into console_session_proof(workspace,fingerprint,key_id,nonce,ciphertext)
