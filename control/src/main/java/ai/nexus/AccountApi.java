@@ -11,21 +11,10 @@ import static org.springframework.http.HttpStatus.*;
 @RestController
 @RequestMapping("/admin/v1/account")
 public class AccountApi {
-    static final String WORKSPACE=System.getenv().getOrDefault("NEXUS_WORKSPACE","local");
+    private static final String WORKSPACE=SessionStore.WORKSPACE;
     private final AccountMapper accounts;
 
     public AccountApi(AccountMapper accounts){this.accounts=accounts;}
-
-    record Client(String ip,String device,String browser){}
-    /** 只保存粗粒度环境。接入端不使用可伪造的转发地址来做账号保护。 */
-    static Client client(HttpServletRequest req){
-        String agent=Objects.toString(req.getHeader("User-Agent"),"");
-        String browser=agent.contains("Edg/")?"Edge":agent.contains("Firefox/")?"Firefox":
-            agent.contains("Chrome/")?"Chrome":agent.contains("Safari/")?"Safari":"其他";
-        String device=agent.contains("Android")?"Android":agent.contains("iPhone")||agent.contains("iPad")?"iOS":
-            agent.contains("Windows")?"Windows":agent.contains("Macintosh")?"macOS":agent.contains("Linux")?"Linux":"其他";
-        return new Client(req.getRemoteAddr(),device,browser);
-    }
 
     private byte[] current(HttpServletRequest req){
         Object fp=req.getAttribute(ConsoleSessions.PATH);

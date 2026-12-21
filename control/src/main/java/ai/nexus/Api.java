@@ -16,7 +16,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 @RestController
 public class Api {
     private final Store db;
-    private final ReportingService reports;
+    private final ReportFacade reports;
     private final AuthorizationService authorization;
     private final AuditService audit;
     private final PolicyService policy;
@@ -27,7 +27,7 @@ public class Api {
     private final Timer pulseQuery,pulseOwner;
     /** 控制器只持有用例服务和当前端点所需依赖。 */
     public Api(Store db,TenantMapper tenants,MeterRegistry meters,PulseReader heartbeat,
-            AuthorizationService authorization,ReportingService reports,AuditService audit,
+            AuthorizationService authorization,ReportFacade reports,AuditService audit,
             PolicyService policy,DeploymentService deployments,SettlementService settlement){
         this.reports=reports;
         this.authorization=authorization;
@@ -62,7 +62,6 @@ public class Api {
 
     /** 工作区数据在同一快照内读取，不下发验证摘要。 */
     @GetMapping("/admin/v1/projects/{p}")
-    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> workspace(Principal user,@PathVariable int p,@RequestParam(defaultValue="0") int page,@RequestParam(required=false) String trace,
             @RequestParam(defaultValue="ALL") ReportingService.View view,
             @RequestParam(required=false) Long micros,@RequestParam(required=false) UUID after){
@@ -74,7 +73,7 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/keys",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> issue(Principal user,@PathVariable int p,@RequestBody Issue body) throws NoSuchAlgorithmException {
-        authorization.permit(user,p,"KEY_ISSUE",true);
+        authorization.permit(user,p,AuthorizationService.Action.KEY_ISSUE,true);
         require(body.label()!=null&&!body.label().isBlank()&&body.label().length()<=48&&body.hours()>=1&&body.hours()<=720,HttpStatus.BAD_REQUEST);
         String key=id(),secret="nx_"+id()+id();
         String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(secret.getBytes(UTF_8)));
@@ -86,7 +85,7 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/keys/{oldId}/transition/{nextId}",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> transition(Principal user,@PathVariable int p,@PathVariable UUID oldId,@PathVariable UUID nextId){
-        authorization.permit(user,p,"KEY_ROTATE",true);
+        authorization.permit(user,p,AuthorizationService.Action.KEY_ROTATE,true);
         require(!oldId.equals(nextId),HttpStatus.BAD_REQUEST);
         require(db.transition(p,oldId.toString(),nextId.toString(),user.getName())==1,HttpStatus.CONFLICT);
         return Map.of("version",audit.record(p,user,"KEY_TRANSITION",oldId.toString()));
@@ -96,7 +95,7 @@ public class Api {
     @PostMapping(value="/admin/v1/projects/{p}/keys/{key}/revoke",headers="X-Nexus=console")
     @Transactional
     public Map<String,Object> revoke(Principal user,@PathVariable int p,@PathVariable UUID key){
-        var role=authorization.permit(user,p,"KEY_REVOKE",true);
+        var role=authorization.permit(user,p,AuthorizationService.Action.KEY_REVOKE,true);
         String issuer=(role.equals("OPERATOR")||role.startsWith("C_"))?user.getName():null;
         if(issuer!=null)require(tenants.owns(p,key.toString(),issuer),HttpStatus.FORBIDDEN);
         if(db.revoke(p,key.toString(),issuer)==1) audit.record(p,user,"REVOKE",key.toString());

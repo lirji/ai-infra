@@ -27,12 +27,12 @@ public interface GovernanceMapper {
     Map<String,Object> capacity(int p);
     List<Map<String,Object>> releases(int p);
     Map<String,Object> guard(int p);
-    int save(int p,GovernanceApi.Guard g);
+    int save(int p,GatewayGuard g);
     int event(int p,String request,String kind,String action);
     List<Map<String,Object>> risks(int p);
     String strategies(long version);
     Map<String,Object> receipt(int p,String owner,String request);
-    int profile(int p,GovernanceApi.Profile d);
+    int profile(int p,ModelProfile d);
     List<Map<String,Object>> profiles(int p);
     List<Map<String,Object>> events(int p);
     Map<String,Object> queueHealth(int p);
@@ -52,7 +52,7 @@ public interface GovernanceMapper {
     boolean available(int p,String owner,String model);
     int claim(int p,String owner,String digest,String request,String model,String fingerprint);
     List<Map<String,Object>> documents(int p,String kind);
-    int append(int p,GovernanceApi.Document d,String actor);
+    int append(int p,StudioDocument d,String actor);
     List<Map<String,Object>> report(int p);
     List<Map<String,Object>> costs(int p);
     List<Map<String,Object>> failures(int p);

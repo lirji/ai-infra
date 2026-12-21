@@ -56,7 +56,7 @@
   <select id="history" resultType="map">
     select * from routing_archive where project=#{p} order by version desc limit 30
   </select>
-  <select id="snapshot" resultType="ai.nexus.PlatformApi$Archived">
+  <select id="snapshot" resultType="ai.nexus.ArchivedPolicy">
     select version,gap,cutoff,shadow,warning,approved_run::text as run from routing_archive
     where project=#{p} and version=#{version}
   </select>

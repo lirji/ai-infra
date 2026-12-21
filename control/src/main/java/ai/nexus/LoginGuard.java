@@ -6,7 +6,7 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.transaction.support.TransactionTemplate;
-import static ai.nexus.AccountApi.WORKSPACE;
+import static ai.nexus.SessionStore.WORKSPACE;
 
 /** 在密码认证前检查应急入口，所有副本共用失败窗口。只记录类别，不保存请求头或任意输入的账号。 */
 final class LoginGuard extends OncePerRequestFilter {
@@ -49,10 +49,10 @@ final class LoginGuard extends OncePerRequestFilter {
             transactions.executeWithoutResult(status->{
                 boolean warning=admin && accounts.failed(WORKSPACE)>=5;
                 accounts.rejected(WORKSPACE,admin?"admin":"",warning?"LOCKED":
-                        header.regionMatches(true,0,"Basic ",0,6)?"PASSWORD":"IDENTITY",AccountApi.client(req),warning);
+                        header.regionMatches(true,0,"Basic ",0,6)?"PASSWORD":"IDENTITY",SessionClient.from(req),warning);
             });
         }else if(ConsoleSessions.PATH.equals(path) && res.getStatus()==403){
-            accounts.rejected(WORKSPACE,req.getRemoteUser()==null?"":req.getRemoteUser(),"DENIED",AccountApi.client(req),false);
+            accounts.rejected(WORKSPACE,req.getRemoteUser()==null?"":req.getRemoteUser(),"DENIED",SessionClient.from(req),false);
         }
     }
 }

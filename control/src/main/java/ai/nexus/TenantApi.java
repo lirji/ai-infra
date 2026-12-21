@@ -16,8 +16,14 @@ public class TenantApi {
     private final TenantMapper tenants;
     private final Store store;
     private final MonitorShadow shadow;
+    private final AuthorizationService authorization;
     private final SecureRandom random=new SecureRandom();
-    public TenantApi(TenantMapper tenants,Store store,MonitorShadow shadow){this.shadow=shadow;this.tenants=tenants;this.store=store;}
+    public TenantApi(TenantMapper tenants,Store store,MonitorShadow shadow,AuthorizationService authorization){
+        this.shadow=shadow;
+        this.tenants=tenants;
+        this.store=store;
+        this.authorization=authorization;
+    }
 
     /** 边缘认证只读取身份，不接受代理传入的角色。 */
     @GetMapping("/identity")
@@ -26,16 +32,7 @@ public class TenantApi {
     /** 动作代码供控制台判断入口，写请求仍会单独授权。 */
     @GetMapping("/tenancy")
     public Map<String,Object> tenancy(Principal user){
-        var scopes=tenants.scopes(user.getName());
-        scopes=shadow.list(user,scopes,"tenancy");
-        return identityWithProjects(user,scopes);
-    }
-
-    /** 初次登录与刷新共用项目和权限映射，避免两条路径产生差异。 */
-    static Map<String,Object> identityWithProjects(Principal user,List<Map<String,Object>> scopes){
-        // 不同 JVM 的不可变集合迭代顺序可能不同，统一对外数组顺序，授权仍按集合判断。
-        for(var s:scopes)s.putIfAbsent("permissions",AuthorizationService.permissions(s).stream().sorted().toList());
-        return Map.of("login",user.getName(),"platform",Enterprise.isPlatform(user.getName()),"projects",scopes);
+        return authorization.identity(user,AuthorizationService.ProjectView.TENANCY);
     }
 
     private boolean valid(String value,int limit){

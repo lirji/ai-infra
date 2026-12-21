@@ -26,7 +26,7 @@ public class DeploymentService {
     /** 登记受控模型，不能通过管理端修改上游地址。 */
     @Transactional
     public Map<String,Object> register(Principal user,int p,Model body){
-        authorization.permit(user,p,"MODEL_CREATE",true);
+        authorization.permit(user,p,AuthorizationService.Action.MODEL_CREATE,true);
         require(!"1".equals(System.getenv("NEXUS_LIVE")) || "openai".equals(body.provider()),HttpStatus.FORBIDDEN);
         boolean mock="mock".equals(body.provider());
         boolean compatible=body.provider()!=null&&Set.of("deepseek","gemini","anthropic").contains(body.provider());
@@ -44,7 +44,7 @@ public class DeploymentService {
     /** 比较并交换。若部署不属于本项目，整个事务回滚。 */
     @Transactional
     public Map<String,Object> publish(Principal user,int p,Publish body){
-        authorization.permit(user,p,"MODEL_PUBLISH",true);
+        authorization.permit(user,p,AuthorizationService.Action.MODEL_PUBLISH,true);
         require(body.idem()!=null&&body.deployment()!=null,HttpStatus.BAD_REQUEST);
         int percent=body.percent()==null?100:body.percent();
         require(percent>=1 && percent<=100,HttpStatus.BAD_REQUEST);

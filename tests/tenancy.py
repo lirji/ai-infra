@@ -107,6 +107,8 @@ def verify_tenants(base):
     scopes=request("/tenancy",login="worker")["projects"]
     assert {p["id"] for p in scopes}=={east,third}
     assert set(scopes[0]["permissions"])=={"WORKSPACE","MONITOR","KEYS","BILLING"}
+    assert get(east)["projects"]==scopes
+    assert get(east,"?view=SHELL")["projects"]==[]
     get(sub,status=403)
     get(sub,"/pulse",status=403)
     get(third,"/pulse")

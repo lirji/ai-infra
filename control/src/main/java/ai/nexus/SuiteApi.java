@@ -24,10 +24,10 @@ public class SuiteApi {
     }
     private void admin(Principal user,int p){
         AccessChecks.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
-        authorization.permit(user,p,"WORKSPACE",false);
+        authorization.permit(user,p,AuthorizationService.Action.WORKSPACE,false);
     }
     private String access(Principal user,int p,boolean lock){
-        String role=authorization.permit(user,p,"RELEASE",lock);
+        String role=authorization.permit(user,p,AuthorizationService.Action.RELEASE,lock);
         if(lock)AccessChecks.require(fleet.lock(p)!=null,NOT_FOUND);
         return role;
     }
@@ -42,16 +42,15 @@ public class SuiteApi {
         return Map.of("env",ENV,"login",user.getName(),"reviewer",reviewer(role),
             "plan",db.plan(p,ENV),"requests",db.requests(p,ENV),"rollbacks",db.rollbacks(p));
     }
-    public record Plan(int version,int samples,int failures,int cooldown,BigDecimal monthly){}
     /** 申请只写草案，不能直接改变灰度行为。 */
     @PostMapping(value="/recovery",headers="X-Nexus=console")
     @Transactional
-    public void submit(Principal user,@PathVariable int p,@RequestBody Plan r){
+    public void submit(Principal user,@PathVariable int p,@RequestBody RecoveryPlan r){
         access(user,p,true);
-        AccessChecks.require(r.samples>=3 && r.samples<=20 && r.failures>=1 && r.failures<=r.samples &&
-            r.cooldown>=0 && r.cooldown<=1440 && r.monthly!=null && r.monthly.scale()<=6 &&
-            r.monthly.signum()>=0 && r.monthly.compareTo(BigDecimal.TEN.pow(10))<0,BAD_REQUEST);
-        AccessChecks.require(r.version==version(p),CONFLICT);
+        AccessChecks.require(r.samples()>=3 && r.samples()<=20 && r.failures()>=1 && r.failures()<=r.samples() &&
+            r.cooldown()>=0 && r.cooldown()<=1440 && r.monthly()!=null && r.monthly().scale()<=6 &&
+            r.monthly().signum()>=0 && r.monthly().compareTo(BigDecimal.TEN.pow(10))<0,BAD_REQUEST);
+        AccessChecks.require(r.version()==version(p),CONFLICT);
         String id=db.submit(p,ENV,user.getName(),r);
         AccessChecks.require(id!=null,CONFLICT);
         store.change(p,user.getName(),"RECOVERY_SUBMIT",id);
@@ -65,20 +64,19 @@ public class SuiteApi {
         String author=db.author(p,ENV,id.toString());
         AccessChecks.require(author!=null,CONFLICT);
         AccessChecks.require(!user.getName().equals(author),FORBIDDEN);
-        if("APPROVED".equals(decision))authorization.permit(()->author,p,"RELEASE",false);
+        if("APPROVED".equals(decision))authorization.permit(()->author,p,AuthorizationService.Action.RELEASE,false);
         AccessChecks.require(db.decide(p,ENV,id.toString(),user.getName(),decision,version(p))==1,CONFLICT);
         store.change(p,user.getName(),"RECOVERY_"+decision,id.toString());
     }
-    public record Note(UUID request,String remedy,String outcome){}
     private static final Set<String> REMEDIES=Set.of("ROLLBACK","CAPACITY","ACCESS","QUOTA","PROVIDER","POOL","RETRY_LATER");
     /** 记录已执行的操作与人工结论，拒绝任意文本、重复记录和不存在的请求。 */
     @PostMapping(value="/knowledge",headers="X-Nexus=console")
     @Transactional
-    public void remember(Principal user,@PathVariable int p,@RequestBody Note entry){
+    public void remember(Principal user,@PathVariable int p,@RequestBody IncidentNote entry){
         admin(user,p);
-        authorization.permit(user,p,"WORKSPACE",true);
-        AccessChecks.require(entry.request!=null && entry.remedy!=null && REMEDIES.contains(entry.remedy)
-            && entry.outcome!=null && Set.of("RESOLVED","PERSISTING").contains(entry.outcome),BAD_REQUEST);
+        authorization.permit(user,p,AuthorizationService.Action.WORKSPACE,true);
+        AccessChecks.require(entry.request()!=null && entry.remedy()!=null && REMEDIES.contains(entry.remedy())
+            && entry.outcome()!=null && Set.of("RESOLVED","PERSISTING").contains(entry.outcome()),BAD_REQUEST);
         String id=db.note(p,ENV,user.getName(),entry);
         AccessChecks.require(id!=null,CONFLICT);
         store.change(p,user.getName(),"INCIDENT_NOTE",id);
@@ -107,7 +105,7 @@ public class SuiteApi {
     @Transactional(timeout=5)
     public Object prune(Principal user,@PathVariable int p,@RequestBody Batch batch){
         admin(user,p);
-        authorization.permit(user,p,"WORKSPACE",true);
+        authorization.permit(user,p,AuthorizationService.Action.WORKSPACE,true);
         duration(batch.days);
         AccessChecks.require(ENV.equals(batch.workspace)&&batch.sequences!=null&&!batch.sequences.isEmpty()&&batch.sequences.size()<=500,BAD_REQUEST);
         var ids=db.archive(p,batch.days,true).stream().map(r->r.get("seq").toString()).toList();

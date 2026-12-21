@@ -1,11 +1,41 @@
 """固定跨层约束，在已有编译、竞态和浏览器门禁外检查职责回退。"""
 from pathlib import Path
 import re
+import subprocess
 import xml.etree.ElementTree as ET
+
+
+def verify_compiled_boundaries(java):
+    """检查字节码中的类型依赖，覆盖注解服务、持久层、嵌套 DTO 及非 Service 命名的实现。"""
+    controllers=set()
+    domain=set()
+    for source in java.rglob("*.java"):
+        name="ai.nexus."+str(source.relative_to(java).with_suffix("")).replace("/",".")
+        content=source.read_text()
+        if "@RestController" in content:
+            controllers.add(name)
+        if any(mark in content for mark in ("@Mapper","@Service","@Component")) or name.endswith(("Mapper","Service","Store")):
+            domain.add(name)
+    deps=subprocess.check_output(["jdeps","--ignore-missing-deps","-verbose:class","-filter:none",
+                                  "control/target/classes"],text=True)
+    checked=set()
+    errors=[]
+    for line in deps.splitlines():
+        parts=line.split()
+        if len(parts)<3 or parts[1]!="->":continue
+        owner,target=(item.split("$")[0] for item in (parts[0],parts[2]))
+        checked.add(owner)
+        if owner in domain and target in controllers:
+            errors.append((owner,parts[2]))
+    assert domain<=checked,domain-checked
+    assert not errors,errors
+    for mapper in Path("control/src/main/resources/mapper").glob("*.xml"):
+        assert not any(name+"$" in mapper.read_text() for name in controllers),mapper
 
 
 def verify():
     java=Path("control/src/main/java/ai/nexus")
+    verify_compiled_boundaries(java)
     for source in java.glob("*.java"):
         content=source.read_text()
         if "@RestController" in content or "@Service" in content:

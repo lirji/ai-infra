@@ -31,16 +31,23 @@ public class ConsoleSessions {
     private final SessionStore sessions;
     private final Enterprise enterprise;
     private final MonitorShadow shadow;
+    private final AuthorizationService authorization;
     private final TenantMapper tenants;
     private final UserDetailsService users;
 
-    public ConsoleSessions(TenantMapper tenants,UserDetailsService users,SessionStore sessions,Enterprise enterprise,MonitorShadow shadow){
+    public ConsoleSessions(TenantMapper tenants,UserDetailsService users,SessionStore sessions,Enterprise enterprise,MonitorShadow shadow,
+                           AuthorizationService authorization){
+        this.authorization=authorization;
         this.shadow=shadow;
         this.enterprise=enterprise;
         this.sessions=sessions;
         this.tenants=tenants;
         this.users=users;
     }
+
+    /** 浏览器只取得公开的联合登录配置。 */
+    @GetMapping("/admin/v1/sso")
+    public Map<String,Object> config(){return enterprise.config();}
 
     private static byte[] hash(String value){
         try{return MessageDigest.getInstance("SHA-256").digest(value.getBytes(UTF_8));}
@@ -63,14 +70,7 @@ public class ConsoleSessions {
             @RequestParam(defaultValue="false") boolean bootstrap){
         if(req.getAttribute(PATH)!=null)throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         // 先验证存在可用项目，再分配会话。旧客户端仍只接收 id。
-        Map<String,Object> identity=null;
-        if(bootstrap){
-            var scopes=tenants.scopes(auth.getName());
-            scopes=shadow.list(auth,scopes,"bootstrap");
-            if(scopes.stream().noneMatch(s->Boolean.TRUE.equals(s.get("enabled"))))
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-            identity=TenantApi.identityWithProjects(auth,scopes);
-        }
+        var identity=bootstrap?authorization.identity(auth,AuthorizationService.ProjectView.BOOTSTRAP):null;
         Instant now=Instant.now(),expires=now.plus(TTL);
         String subject=null;
         if(auth instanceof JwtAuthenticationToken jwt){
@@ -91,7 +91,7 @@ public class ConsoleSessions {
             if(!(jwt.getDetails() instanceof String member))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
             proof=enterprise.vault.seal(fingerprint,entry.binding(),member,jwt.getToken().getTokenValue());
         }
-        if(!sessions.create(fingerprint,entry,AccountApi.client(req),proof))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        if(!sessions.create(fingerprint,entry,SessionClient.from(req),proof))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
         cookie(req,res,id,secret,Duration.between(now,expires));
         return bootstrap?Map.of("id",id,"identity",identity,"expiresAt",expires):Map.of("id",id);
     }

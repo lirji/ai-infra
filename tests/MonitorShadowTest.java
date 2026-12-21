@@ -128,6 +128,24 @@ public final class MonitorShadowTest implements MonitorScope {
             assert filtered.size()==2 && filtered.contains(lab);
             assert filtered.getLast().get("permissions").equals(List.of("KEYS","WORKSPACE"));
             assert !multi.containsKey("permissions");
+            // 使用相同的中央结果复核三个对外入口，禁止旧版工作区把纯监控项目重新带回。
+            Map<String,Object> custom=Map.of("tenant","lab","id",6,"role","C_OPS","actions","MONITOR,BILLING");
+            var local=List.of(lab,viewer,multi,custom);
+            var service=new AuthorizationService(null,shadow);
+            List<Map<String,Object>> first=null;
+            for(var view:AuthorizationService.ProjectView.values()){
+                var scopes=service.effectiveProjects(auth,local,view);
+                if(first==null)first=scopes;
+                assert first.equals(scopes);
+                assert scopes.stream().map(row->row.get("id")).toList().equals(List.of(3,5,6));
+                assert scopes.getLast().get("actions").equals("BILLING");
+                assert scopes.getLast().get("permissions").equals(List.of("BILLING"));
+            }
+            var basic=UsernamePasswordAuthenticationToken.authenticated("admin",null,List.of());
+            assert service.effectiveProjects(basic,List.of(viewer),AuthorizationService.ProjectView.WORKSPACE).isEmpty();
+            assert AuthorizationService.Action.KEY_ISSUE.allowed(Set.of("KEYS"));
+            assert !AuthorizationService.Action.KEY_ISSUE.allowed(Set.of("KEY_ROTATE"));
+            assert !AuthorizationService.Action.MODEL_CREATE.allowed(Set.of("KEYS"));
             System.out.println("PASS enforced MONITOR busy, unavailable, recovery, denied and mixed-role list");
             return;
         }

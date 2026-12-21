@@ -14,7 +14,7 @@ public interface AccountMapper {
     List<Map<String,Object>> events(String workspace,String login);
     Map<String,Object> profile(String workspace,String login);
     int save(String workspace,String login,String nickname,String avatar);
-    int rejected(String workspace,String login,String event,AccountApi.Client client,boolean warning);
+    int rejected(String workspace,String login,String event,SessionClient client,boolean warning);
     boolean locked(String workspace);
     int failed(String workspace);
     int reset(String workspace);

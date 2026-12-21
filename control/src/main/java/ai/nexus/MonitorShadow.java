@@ -88,7 +88,10 @@ final class MonitorShadow {
                 if(actions.remove("MONITOR")){
                     if(actions.isEmpty())continue;
                     scope=new HashMap<>(scope);
-                    scope.put("permissions",actions.stream().sorted().toList());
+                    var effective=actions.stream().sorted().toList();
+                    scope.put("permissions",effective);
+                    // 兼容仍读 actions 的客户端，避免降权后原始动作与最终列表互相矛盾。
+                    if(scope.get("actions")!=null)scope.put("actions",String.join(",",effective));
                 }
             }
             visible.add(scope);

@@ -7,10 +7,10 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.stereotype.Component;
 
 /** 只信任部署方设置的签发方与资源受众，外部声明不能直接授予本地角色。 */
-@RestController
+@Component
 public class Enterprise {
     final AuthPlatform platform = AuthPlatform.enabled() ? new AuthPlatform(setting("CLIENT"),setting("AUDIENCE")) : null;
     final SessionVault vault = platform != null && System.getenv("NEXUS_AUTH_SESSION_KEYS") != null
@@ -65,7 +65,6 @@ public class Enterprise {
     }
 
     /** 只公开浏览器所需的公共客户端配置，不接收客户端密钥。 */
-    @GetMapping("/admin/v1/sso")
     public Map<String,Object> config(){
         if(!enabled())return Map.of("enabled",false);
         var data = new LinkedHashMap<String,Object>(Map.of("enabled",true,"issuer",issuer(),"client",setting("CLIENT"),"scope",System.getenv().getOrDefault("NEXUS_OIDC_SCOPE","openid")));

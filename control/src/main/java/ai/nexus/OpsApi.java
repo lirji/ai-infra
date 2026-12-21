@@ -10,15 +10,14 @@ import static org.springframework.http.HttpStatus.*;
 @RestController
 @RequestMapping("/admin/v1/projects/{p}/ops")
 public class OpsApi {
-    private final ReportingService reports;
+    private final ReportFacade reports;
     private final AuthorizationService authorization;
     private final OpsMapper data;
     private final Store store;
-    private final PlatformMapper platform;
     private final AlertService insights;
-    public OpsApi(ReportingService reports,AuthorizationService authorization,OpsMapper data,Store store,PlatformMapper platform,AlertService insights) {
+    public OpsApi(ReportFacade reports,AuthorizationService authorization,OpsMapper data,Store store,AlertService insights) {
         this.authorization=authorization;
-        this.reports=reports;this.data=data;this.store=store;this.platform=platform;this.insights=insights;
+        this.reports=reports;this.data=data;this.store=store;this.insights=insights;
     }
     private void admin(Principal user,int p){
         authorization.access(user,p);
@@ -27,46 +26,22 @@ public class OpsApi {
     /** 分钟聚合不包含正文、令牌或凭证。 */
     @GetMapping("/live")
     public Map<String,Object> live(Principal user,@PathVariable int p) {
-        authorization.monitor(user,p,"live");
-        return Map.of("points",data.points(p),"lanes",data.lanes(p),"patterns",data.patterns(p),
-          "clusters",data.clusters(p),"matches",data.matches(p),"savings",data.savings(p),"nodes",Enterprise.isPlatform(user.getName())?platform.nodes():List.of());
+        return reports.live(user,p);
     }
     /** 仅管理账号能读取责任人、审计、异常费用与批次明细。 */
     @GetMapping("/{area}")
-    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> report(Principal user,@PathVariable int p,@PathVariable String area){
-        if("billing".equals(area))authorization.permit(user,p,"BILLING",false);else authorization.access(user,p);
-        if("quality".equals(area))return Map.of("experiments",data.experiments(p),"review",Enterprise.isPlatform(user.getName())?data.review(p):List.of(),"result",Objects.toString(data.report(p),"{}"),"routes",data.routes(p),"versions",data.feedback(p));
-        if (!"billing".equals(area))admin(user,p);
-        return switch(area){
-          case "billing" -> reports.billing(p);
-          case "access" -> Map.of("owners",data.owners(p),"history",data.history(p));
-          case "incidents" -> Map.of("diagnostics",data.diagnostics(p),"incidents",data.incidents(p),"dead",data.dead(p));
-          default -> throw new org.springframework.web.server.ResponseStatusException(NOT_FOUND);
-        };
+        return reports.report(user,p,area);
     }
-    /** 将明细限制在同一项目、一个自然周期内。多取一行判断是否还有下一页。 */
+
+    /** 账期明细由统一报表门面校验用户范围和时间边界。 */
     @GetMapping("/billing/lines")
     public Map<String,Object> lines(Principal user,@PathVariable int p,
         @RequestParam String span,@RequestParam java.time.LocalDate start,
         @RequestParam(defaultValue="ALL") String filter,@RequestParam(defaultValue="1") int page){
-        authorization.permit(user,p,"BILLING",false);
-        AccessChecks.require(page>=1 && page<=1000000 && Set.of("ALL","EXCEPTION","INCOMPLETE","DIFFERENCE").contains(filter),BAD_REQUEST);
-        java.time.LocalDate end=switch(span){
-            case "day" -> start.plusDays(1);
-            case "week" -> {
-                AccessChecks.require(start.getDayOfWeek()==java.time.DayOfWeek.MONDAY,BAD_REQUEST);
-                yield start.plusWeeks(1);
-            }
-            case "month" -> {
-                AccessChecks.require(start.getDayOfMonth()==1,BAD_REQUEST);
-                yield start.plusMonths(1);
-            }
-            default -> throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);
-        };
-        var rows=data.lines(p,start,end,filter,(page-1)*8);
-        return Map.of("rows",rows.subList(0,Math.min(rows.size(),8)),"more",rows.size()>8);
+        return reports.lines(user,p,span,start,filter,page);
     }
+
     /** 确认误命中后递增项目缓存版本，旧记录自然过期，拒绝重复提交。 */
     @PostMapping(value="/reject/{id}",headers="X-Nexus=console")
     @Transactional

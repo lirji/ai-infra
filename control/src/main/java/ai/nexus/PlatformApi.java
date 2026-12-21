@@ -53,7 +53,6 @@ public class PlatformApi {
         AccessChecks.require(data.configure(p,r.version,r.gap,r.cutoff,r.shadow,r.warning,r.run==null?null:r.run.toString())==1,CONFLICT);
         store.change(p,user.getName(),"ROUTING_POLICY",UUID.randomUUID().toString());
     }
-    public record Archived(int version,int gap,BigDecimal cutoff,Boolean shadow,int warning,String run){}
     /** 只接受当前版本和目标编号。旧评测失效时，由发布 SQL 拒绝恢复并回滚归档。 */
     @PostMapping(value="/policy/restore",headers="X-Nexus=console")
     @Transactional
@@ -61,8 +60,8 @@ public class PlatformApi {
         admin(user,p);
         var old=data.snapshot(p,target);
         AccessChecks.require(old!=null && target<version,CONFLICT);
-        policy(user,p,new Policy(version,old.gap,old.cutoff,old.shadow,old.warning,
-            old.run==null?null:UUID.fromString(old.run)));
+        policy(user,p,new Policy(version,old.gap(),old.cutoff(),old.shadow(),old.warning(),
+            old.run()==null?null:UUID.fromString(old.run())));
     }
     public record Template(int version,String body,int percent){}
     /** 发布新版本。回滚通过重发历史正文完成，不改写旧记录。 */

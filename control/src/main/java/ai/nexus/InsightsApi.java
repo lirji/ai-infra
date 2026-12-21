@@ -49,7 +49,7 @@ public class InsightsApi {
     /** 财务按 UTC 日期核对生成费用，预留和实际估算分列。 */
     @GetMapping("/admin/v1/projects/{p}/ledger")
     public List<Map<String,Object>> ledger(Principal user,@PathVariable int p,@RequestParam LocalDate day){
-        authorization.permit(user,p,"BILLING",false);
+        authorization.permit(user,p,AuthorizationService.Action.BILLING,false);
         return data.ledger(p,day);
     }
 

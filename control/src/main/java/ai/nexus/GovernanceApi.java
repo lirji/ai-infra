@@ -27,7 +27,7 @@ public class GovernanceApi {
     }
     private void admin(Principal user,int p,boolean write){
         AccessChecks.require(Enterprise.isPlatform(user.getName()),FORBIDDEN);
-        authorization.permit(user,p,"WORKSPACE",write);
+        authorization.permit(user,p,AuthorizationService.Action.WORKSPACE,write);
         if(write)AccessChecks.require(fleet.lock(p)!=null,NOT_FOUND);
     }
 
@@ -104,40 +104,36 @@ public class GovernanceApi {
         return db.traces(p,search.toLowerCase(Locale.ROOT));
     }
 
-    public record Profile(UUID deployment,int version,int limit,Boolean streaming,Boolean enabled){}
     /** 只允许限制已登记的模型，发布渠道、凭据及真实灰度仍走原审批入口。 */
     @PostMapping(value=BASE+"/profiles",headers="X-Nexus=console")
     @Transactional
-    public Map<String,Object> profile(Principal user,@PathVariable int p,@RequestBody Profile d){
+    public Map<String,Object> profile(Principal user,@PathVariable int p,@RequestBody ModelProfile d){
         admin(user,p,true);
-        AccessChecks.require(d.deployment!=null&&d.limit>0&&d.limit<=10000000&&d.version>=0&&d.streaming!=null&&d.enabled!=null,BAD_REQUEST);
+        AccessChecks.require(d.deployment()!=null&&d.limit()>0&&d.limit()<=10000000&&d.version()>=0&&d.streaming()!=null&&d.enabled()!=null,BAD_REQUEST);
         AccessChecks.require(db.profile(p,d)==1,CONFLICT);
-        return Map.of("version",store.change(p,user.getName(),"MODEL_PROFILE",d.deployment.toString()));
+        return Map.of("version",store.change(p,user.getName(),"MODEL_PROFILE",d.deployment().toString()));
     }
 
-    public record Guard(int version,String mode,Boolean outbound,Boolean injection,Boolean inspect,
-                        int keyRpm,int modelRpm,String allow,String preference){}
     /** 新建必须从零开始，更新必须命中当前版本，策略和审计同时提交。 */
     @PostMapping(value=BASE+"/guard",headers="X-Nexus=console")
     @Transactional
-    public Map<String,Object> save(Principal user,@PathVariable int p,@RequestBody Guard g){
+    public Map<String,Object> save(Principal user,@PathVariable int p,@RequestBody GatewayGuard g){
         admin(user,p,true);
-        AccessChecks.require(g.mode!=null&&Set.of("OBSERVE","MASK","BLOCK").contains(g.mode)
-            &&g.preference!=null&&Set.of("BALANCED","QUALITY","LATENCY","COST").contains(g.preference)
-            &&g.outbound!=null&&g.injection!=null&&g.inspect!=null&&g.allow!=null&&g.allow.length()<=512
-            &&g.keyRpm>=0&&g.keyRpm<=100000&&g.modelRpm>=0&&g.modelRpm<=100000,BAD_REQUEST);
-        if(!g.allow.isEmpty()){
+        AccessChecks.require(g.mode()!=null&&Set.of("OBSERVE","MASK","BLOCK").contains(g.mode())
+            &&g.preference()!=null&&Set.of("BALANCED","QUALITY","LATENCY","COST").contains(g.preference())
+            &&g.outbound()!=null&&g.injection()!=null&&g.inspect()!=null&&g.allow()!=null&&g.allow().length()<=512
+            &&g.keyRpm()>=0&&g.keyRpm()<=100000&&g.modelRpm()>=0&&g.modelRpm()<=100000,BAD_REQUEST);
+        if(!g.allow().isEmpty()){
             var models=store.models(p).stream().map(x->x.get("model")).toList();
-            AccessChecks.require(Arrays.stream(g.allow.split(",",-1)).allMatch(models::contains),BAD_REQUEST);
+            AccessChecks.require(Arrays.stream(g.allow().split(",",-1)).allMatch(models::contains),BAD_REQUEST);
         }
         db.guardLock(p,true);
         var old=db.guard(p);
-        AccessChecks.require((old==null?0:((Number)old.get("version")).intValue())==g.version,CONFLICT);
+        AccessChecks.require((old==null?0:((Number)old.get("version")).intValue())==g.version(),CONFLICT);
         AccessChecks.require(db.save(p,g)==1,CONFLICT);
         return Map.of("version",store.change(p,user.getName(),"GATEWAY_GUARD",UUID.randomUUID().toString()));
     }
 
-    public record Document(String kind,String name,int version,String body){}
     /** 同一数据集内按规范化题面去重，禁止训练与留出共用同一题。 */
     private void validateData(String body){
         try{
@@ -156,14 +152,14 @@ public class GovernanceApi {
     /** 版本只允许追加，恢复历史内容也会生成一个新版本。 */
     @PostMapping(value=BASE+"/documents",headers="X-Nexus=console")
     @Transactional
-    public void append(Principal user,@PathVariable int p,@RequestBody Document d){
+    public void append(Principal user,@PathVariable int p,@RequestBody StudioDocument d){
         admin(user,p,true);
-        AccessChecks.require(d.name!=null&&d.name.matches("[\\p{L}0-9_-]{1,48}")&&d.body!=null&&!d.body.isBlank()
-            &&d.kind!=null&&Set.of("PROMPT","DATASET").contains(d.kind)&&d.version>=0,BAD_REQUEST);
-        AccessChecks.require(d.body.length()<=("PROMPT".equals(d.kind)?1200:64000),BAD_REQUEST);
-        if("DATASET".equals(d.kind))validateData(d.body);
+        AccessChecks.require(d.name()!=null&&d.name().matches("[\\p{L}0-9_-]{1,48}")&&d.body()!=null&&!d.body().isBlank()
+            &&d.kind()!=null&&Set.of("PROMPT","DATASET").contains(d.kind())&&d.version()>=0,BAD_REQUEST);
+        AccessChecks.require(d.body().length()<=("PROMPT".equals(d.kind())?1200:64000),BAD_REQUEST);
+        if("DATASET".equals(d.kind()))validateData(d.body());
         AccessChecks.require(db.append(p,d,user.getName())==1,CONFLICT);
-        store.change(p,user.getName(),"STUDIO_"+d.kind,UUID.randomUUID().toString());
+        store.change(p,user.getName(),"STUDIO_"+d.kind(),UUID.randomUUID().toString());
     }
 
     public record Ticket(int project,UUID owner,String digest,UUID request,String model,int version,String fingerprint){}

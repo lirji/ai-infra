@@ -244,6 +244,7 @@ def main():
                     call(strict + f"/projects/{project}/overview", headers=headers, status=403)
                     admin = call(strict + "/tenancy", headers=headers)["projects"]
                     assert "MONITOR" not in next(p for p in admin if p["id"] == project)["permissions"]
+                    assert call(strict + f"/projects/{project}", headers=headers)["projects"] == admin
                     assert any(p["tenant"] != "lab" and "MONITOR" in p["permissions"] for p in admin)
                 # 专用库暂时将本地授权推迟，中央仍允许，旧会话和 Bearer 都不能越权。
                 member_row = " where tenant='lab' and login='external'"

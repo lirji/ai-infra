@@ -4,6 +4,8 @@ import java.util.*;
 import java.security.Principal;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.scheduling.annotation.Scheduled;
 import static ai.nexus.AccessChecks.require;
 
@@ -41,7 +43,11 @@ public class ReportingService {
     @Scheduled(fixedDelay=5000)
     public void refresh(){db.refreshDays();}
 
-    Map<String,Object> workspace(Principal user,int p,int page,String trace,View view,Long micros,UUID after){
+    /** 本地数据和未裁剪的项目范围同一快照读取，由门面在事务提交后完成中央权限计算。 */
+    record WorkspaceSnapshot(List<Map<String,Object>> localProjects,Map<String,Object> fields) {}
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public WorkspaceSnapshot snapshot(Principal user,int p,int page,String trace,View view,Long micros,UUID after){
         var scope=tenants.role(user.getName(),p);
         var actions=scope==null?Set.<String>of():AuthorizationService.permissions(scope);
         require(actions.contains("WORKSPACE"),HttpStatus.FORBIDDEN);
@@ -60,12 +66,11 @@ public class ReportingService {
             live.put("recovery",Map.of("required",window.get("required"),"threshold",window.get("threshold")));
         }
         boolean real="1".equals(System.getenv("NEXUS_LIVE"));
-        return Map.of("live",real,"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),
-          "projects",full?tenants.scopes(user.getName()):List.of(),
+        return new WorkspaceSnapshot(full?tenants.scopes(user.getName()):List.of(),Map.of("live",real,"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),
           "models",models?db.models(p):List.of(),
           "keys",(full||view==View.KEYS)&&actions.stream().anyMatch(x->x.startsWith("KEY"))?db.keys(p):List.of(),
           "history",history,"policy",real?db.clusterPolicy():db.policy(),
           "usage",usage?db.usage(p,micros==null?page*20:0,trace,micros,Objects.toString(after,null),view==View.HOME?5:20):List.of(),
-          "totals",usage?db.totals(p):Map.of(),"billingActive",PolicyService.billingActive());
+          "totals",usage?db.totals(p):Map.of()));
     }
 }
