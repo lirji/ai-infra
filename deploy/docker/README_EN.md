@@ -63,6 +63,7 @@ For an external Vault Agent, set `NEXUS_VAULT_AGENT_FILE` to an atomically repla
 
 | Task | Procedure |
 | --- | --- |
+| Exercise the management edge | After a Maven build, run `python3 tests/edge_capacity.py --proxy --burst` with the local Java, jobs, PostgreSQL and proxy images. The isolated network has two controllers and two proxies. It exercises login and report reads, removes one controller and one proxy, and repeats the checks. |
 | Observe the standby | `python3 scripts/soak.py --docker` samples readiness, freshness and queues every 30 seconds for 24 hours. It generates no model load. Archive `.local/docker-soak.jsonl` before a new run. |
 | Investigate a failed sample | Compare the UTC timestamp with gateway readiness, HAProxy status and Patroni logs. Preserve failures. Only use `--resume` for the same interrupted run after the process exits. |
 | Inspect background jobs | Billing and evaluation use PgBouncer transaction pooling. Open the [pool dashboard](http://127.0.0.1:19206/d/nexus-job-pool) after at least two scrapes. The control plane, migrations and gateways connect directly. |

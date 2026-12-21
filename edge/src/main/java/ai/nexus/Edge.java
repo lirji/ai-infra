@@ -6,12 +6,9 @@ import org.springframework.cloud.gateway.route.builder.*;
 import org.springframework.context.annotation.*;
 import org.springframework.security.authentication.*;
 import org.springframework.web.reactive.function.client.WebClient;
-import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import reactor.netty.http.client.HttpClient;
-import reactor.netty.http.client.PrematureCloseException;
 import reactor.netty.resources.ConnectionProvider;
-import reactor.util.retry.Retry;
 import java.time.Duration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -48,18 +45,14 @@ public class Edge {
     /** 身份检查的空闲连接先于上游代理淘汰。固定总连接数，禁止底层隐式叠加重试。 */
     @Bean(destroyMethod="dispose")
     ConnectionProvider identityPool(){
-        return ConnectionProvider.builder("identity").maxConnections(32).pendingAcquireMaxCount(64)
+        return ConnectionProvider.builder("identity").maxConnections(32).pendingAcquireMaxCount(IdentityProbe.CAPACITY)
+            .pendingAcquireTimeout(Duration.ofSeconds(3))
             .maxIdleTime(Duration.ofSeconds(2)).build();
     }
     /** Basic 和会话共用连接，不共享认证头或认证结果。 */
     @Bean WebClient identityClient(ConnectionProvider identityPool){
         return WebClient.builder().baseUrl(control)
             .clientConnector(new ReactorClientHttpConnector(HttpClient.create(identityPool).disableRetry(true))).build();
-    }
-    /** 只重试未收到响应的身份 GET，超时预算覆盖两次尝试，拒绝和业务写入不参与。 */
-    private static Retry identityRetry(){
-        return Retry.max(1).filter(e->e instanceof WebClientRequestException &&
-            e.getCause() instanceof PrematureCloseException);
     }
     /** 其他标签页可能已经注销中央身份。仅在明确退出且凭据被拒绝时过期本页 Cookie，保留 401 和所有鉴权检查。 */
     private static void expireRejectedLogout(ServerWebExchange exchange,String id){
@@ -78,33 +71,20 @@ public class Edge {
     }
 
     /** 边缘层只校验身份，不缓存租户权限。转发后控制面独立鉴权并按目标资源校验。 */
-    @Bean ReactiveAuthenticationManager accounts(WebClient identityClient){
-        return auth->Mono.deferContextual(context->identityClient.get().uri(identity())
+    @Bean ReactiveAuthenticationManager accounts(WebClient identityClient,IdentityProbe probe){
+        return auth->Mono.deferContextual(context->probe.verify(identityClient.get().uri(identity())
             .header("User-Agent",context.getOrDefault("nexus.agent",""))
-            .headers(headers->headers.setBasicAuth(auth.getName(),auth.getCredentials().toString()))
-            .retrieve().toBodilessEntity().retryWhen(identityRetry()).timeout(Duration.ofSeconds(4))
-            .<org.springframework.security.core.Authentication>map(ok->UsernamePasswordAuthenticationToken.authenticated(auth.getName(),null,java.util.List.of())))
-            // 仅控制面明确拒绝身份时提示密码错误。连接失败、超时和服务故障保留可重试语义。
-            .onErrorMap(e->e instanceof org.springframework.web.reactive.function.client.WebClientResponseException.Unauthorized
-                ?new BadCredentialsException("身份校验失败")
-                :e instanceof org.springframework.web.reactive.function.client.WebClientResponseException.TooManyRequests
-                ?new org.springframework.web.server.ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)
-                :new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"身份服务暂时不可用"));
+            .headers(headers->headers.setBasicAuth(auth.getName(),auth.getCredentials().toString())),auth.getName()));
     }
-    @Bean SecurityWebFilterChain auth(ServerHttpSecurity h,ReactiveAuthenticationManager accounts,WebClient identityClient) {
-        // 企业令牌逐次交给控制面验证，业务请求继续转发原始令牌。
-        // 刷新会话时只向内部身份接口转发与当前标签对应的 Cookie。
+    @Bean SecurityWebFilterChain auth(ServerHttpSecurity h,ReactiveAuthenticationManager accounts,
+                                     WebClient identityClient,IdentityProbe probe) {
+        // 企业令牌和会话逐次交给控制面验证，内部身份接口只接收当前标签对应的 Cookie。
         var bearer=new org.springframework.security.web.server.authentication.AuthenticationWebFilter(
-            (ReactiveAuthenticationManager) auth->identityClient.get().uri(identity())
+            (ReactiveAuthenticationManager) auth->probe.verify(identityClient.get().uri(identity())
             .header("Authorization",auth.getCredentials().toString())
             .header("User-Agent",auth.getDetails() instanceof String agent?agent:"")
             .cookies(c->{if(auth.getDetails() instanceof org.springframework.http.HttpCookie cookie)
-                c.add(cookie.getName(),cookie.getValue());}).retrieve().toBodilessEntity().retryWhen(identityRetry()).timeout(Duration.ofSeconds(4))
-            .<org.springframework.security.core.Authentication>map(ok->UsernamePasswordAuthenticationToken.authenticated("enterprise",null,java.util.List.of()))
-            .onErrorMap(e->e instanceof org.springframework.web.reactive.function.client.WebClientResponseException.Unauthorized
-                ?new BadCredentialsException("身份校验失败")
-                :new AuthenticationServiceException("身份服务暂时不可用")));
+                c.add(cookie.getName(),cookie.getValue());}),"enterprise"));
         // Bearer 失败不得触发浏览器的本地 Basic 账号弹窗。
         bearer.setAuthenticationFailureHandler((exchange,failure)->{
             var response=exchange.getExchange().getResponse();
@@ -128,10 +108,17 @@ public class Edge {
                 if(v.startsWith("Bearer "))token.setDetails(exchange.getRequest().getHeaders().getFirst("User-Agent"));
                 return token;
             }));
-        // 内部身份请求仅透传浏览器类别判定所需的请求头，不转发客户端声明的 IP。
-        h.addFilterBefore((exchange,chain)->chain.filter(exchange).contextWrite(context->
+        // HTTP_BASIC 在 AUTHENTICATION 之前。两类过滤器都要收到相同的浏览器信息与限流响应。
+        // 内部身份请求不接收客户端声明的 IP。
+        h.addFilterBefore((exchange,chain)->chain.filter(exchange)
+            .onErrorResume(IdentityProbe.Limited.class,limited->{
+                var response=exchange.getResponse();
+                response.setStatusCode(HttpStatus.TOO_MANY_REQUESTS);
+                response.getHeaders().set(org.springframework.http.HttpHeaders.RETRY_AFTER,limited.seconds);
+                return response.setComplete();
+            }).contextWrite(context->
             context.put("nexus.agent",java.util.Objects.toString(exchange.getRequest().getHeaders().getFirst("User-Agent"),""))),
-            org.springframework.security.config.web.server.SecurityWebFiltersOrder.AUTHENTICATION);
+            org.springframework.security.config.web.server.SecurityWebFiltersOrder.HTTP_BASIC);
         h.addFilterAt(bearer,org.springframework.security.config.web.server.SecurityWebFiltersOrder.AUTHENTICATION);
         return h.csrf(c->c.disable()).securityContextRepository(org.springframework.security.web.server.context.NoOpServerSecurityContextRepository.getInstance())
           .authorizeExchange(a->a.pathMatchers("/actuator/**","/admin/v1/sso").permitAll()
