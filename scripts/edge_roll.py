@@ -21,9 +21,7 @@ BUILD=Path("edge/target/edge-1.0-SNAPSHOT.jar")
 PULSE="/admin/v1/projects/2/pulse"
 HANDOFF="nexus-openai-edge-handoff"
 SWITCH="/tmp/nexus-edge-switch"
-IDLE="""select (select count(*) from api_key where not revoked and expires>now())+
-    (select count(*) from quality_job where state in ('queued','running'))+
-    (select count(*) from batch_cipher where waiting>0 or worker is not null)"""
+IDLE=Path(__file__).with_name("release-idle.sql").read_text()
 
 
 class Refused(Exception):

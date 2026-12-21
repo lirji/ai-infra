@@ -123,9 +123,28 @@ def verify_refresh(db):
     print("PASS final rollup batch commit, rollback, bounded wait and recovery")
 
 
+def verify_idle(db):
+    query=Path("scripts/release-idle.sql").read_text()
+    assert db.sql(query)=="1"  # setup 的有效密钥
+    db.sql("update api_key set revoked=true")
+    assert db.sql(query)=="0"
+    for command in (
+        "insert into quality_job(project,cases) values(1,'[]')",
+        "update quality_job set state='running'",
+        "update quality_job set state='passed'; insert into batch_cipher(id,payload,waiting) values(repeat('a',64),'',1)",
+        "update batch_cipher set waiting=0,worker='test'",
+    ):
+        db.sql(command)
+        assert db.sql(query)=="1"
+    db.sql("update batch_cipher set worker=null")
+    assert db.sql(query)=="0"
+    print("PASS release guard for keys, queued/running evaluations, waiting/leased batches and idle")
+
+
 if __name__=="__main__":
     os.environ.setdefault("NEXUS_TEST_PG_BIN",str(Path(".local/private-pg/package/native/bin").resolve()))
     with temporary_database() as private:
         db=setup(private)
         verify_usage(db)
         verify_refresh(db)
+        verify_idle(db)

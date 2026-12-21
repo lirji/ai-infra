@@ -7,6 +7,14 @@ cd "$(dirname "$0")/.."
 exec 9>>.local/budget/switch.lock
 python3 -c 'import fcntl;fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)'
 [[ ! -e .local/warm-edge.pid && ! -e .local/warm-edge.active && $(cat .local/budget/owner) == native ]]
+[[ $(docker context show) == desktop-linux ]]
+idle_sql=$(cat scripts/release-idle.sql)
+idle(){
+  local activity
+  activity=$(docker --context desktop-linux exec nexusai-db-1 psql -U nexus -d nexus -XAtq -v ON_ERROR_STOP=1 -c "$idle_sql") || return 1
+  [[ $activity == 0 ]] || { echo "原生工作区未空闲，停止换版" >&2; return 1; }
+}
+idle
 export NEXUS_LIVE=1 NEXUS_PROVIDER=openai NEXUS_EMBEDDINGS=1
 python3 scripts/process.py check control edge gateway peer
 for name in edge gateway peer;do
@@ -25,7 +33,8 @@ python3 scripts/process.py start standby-control
 ready(){
   python3 scripts/process.py check "$1" && python3 scripts/control_health.py native "$1"
 }
-if ! ready standby-control;then python3 scripts/process.py stop standby-control; exit 1;fi
+# 预热可能耗时数秒。接流前再次检查，在切路前失败只回收本次启动的进程。
+if ! ready standby-control || ! idle;then python3 scripts/process.py stop standby-control; exit 1;fi
 cp .local/standby-control.pid .local/standby.active
 ready edge
 python3 scripts/process.py restart control

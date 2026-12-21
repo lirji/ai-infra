@@ -36,8 +36,10 @@ case ${1:-status} in
     . deploy/docker/web-reload.sh
     nodes=(control-peer control web)
   fi
+  idle=$(cat scripts/release-idle.sql)
   for node in "${nodes[@]}"; do
-    [[ $(compose exec -T db psql -U nexus -XAtq -c "select (select count(*) from api_key where not revoked and expires>now())+(select count(*) from quality_job where state in ('queued','running'))+(select count(*) from batch_cipher where waiting>0 or worker is not null)") == 0 ]]
+    activity=$(compose exec -T db psql -U nexus -XAtq -v ON_ERROR_STOP=1 -c "$idle")
+    [[ $activity == 0 ]] || { echo "Docker 工作区未空闲，停止换版" >&2; exit 1; }
     for port in 19134 19135 19101;do
       compose exec -T pod wget -q -T 3 -O /dev/null "http://127.0.0.1:$port/actuator/health"
     done
@@ -102,7 +104,7 @@ if [[ -e .local/state-ha ]];then
 fi
 compose up -d --wait --wait-timeout 150 pod db vectors
 sql(){ compose exec -T "$1" psql -U nexus -d "$2" -XAtq -v ON_ERROR_STOP=1 -c "$3"; }
-idle="select (select count(*) from api_key where not revoked and expires>now())+(select count(*) from quality_job where state in ('queued','running'))+(select count(*) from batch_cipher where waiting>0 or worker is not null)"
+idle=$(cat scripts/release-idle.sql)
 if [[ $1 == seed ]];then
   [[ $(docker compose exec -T db psql -U nexus -XAtq -c "$idle") == 0 ]] || { echo "源工作区有活动任务或密钥，停止复制";exit 1; }
   for service in db vectors;do

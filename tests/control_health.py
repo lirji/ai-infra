@@ -117,5 +117,49 @@ class ControlHealthTest(unittest.TestCase):
             self.assertEqual(fetch.call_count,1)
 
 
+class NativeIdle(unittest.TestCase):
+    def test_busy_or_failed_probe_stops_before_handoff(self):
+        import shutil
+        import tempfile
+        for first,second in (("1","0"),("0","1"),("0","failed"),("0","unknown")):
+            with self.subTest(first=first,second=second),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory)
+                local=root/".local"
+                (local/"budget").mkdir(parents=True)
+                (local/"budget/owner").write_text("native")
+                (local/"openai-profile").touch()
+                for name in ("edge","gateway","peer"):
+                    for suffix in (".pid",".rolling"):
+                        (local/(name+suffix)).write_text(str(os.getpid()))
+                scripts=root/"scripts"
+                scripts.mkdir()
+                for name in ("roll-native-control","release-idle.sql"):
+                    shutil.copy(Path("scripts")/name,scripts/name)
+                # 只在临时目录模拟进程和数据库。失败命令即使已经输出零也不能放行。
+                (scripts/"env.sh").write_text("""
+docker(){
+  if [[ $1 == context ]];then echo desktop-linux; return;fi
+  local value=$FIRST
+  if [[ -e calls ]];then value=$SECOND;fi
+  if [[ $value == failed ]];then echo 0;return 1;fi
+  echo "$value"
+}
+python3(){
+  if [[ $1 == scripts/process.py ]];then echo "$2 $3" >>calls;fi
+  return 0
+}
+""")
+                run=subprocess.run(["bash","scripts/roll-native-control"],cwd=root,
+                                   env=dict(PATH=os.environ["PATH"],FIRST=first,SECOND=second),
+                                   capture_output=True,timeout=5)
+                self.assertNotEqual(run.returncode,0)
+                self.assertFalse((local/"standby.active").exists())
+                self.assertFalse((local/"roll.lock").exists())
+                calls=root/"calls"
+                if first=="1":self.assertFalse(calls.exists())
+                else:self.assertEqual(calls.read_text().splitlines(),["check control","start standby-control",
+                                        "check standby-control","stop standby-control"])
+
+
 if __name__=="__main__":
     unittest.main()
