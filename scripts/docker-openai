@@ -31,6 +31,7 @@ case ${1:-status} in
   nodes=(control-peer control)
   if [[ $1 == roll-identity ]];then
     [[ -f .local/nexus-sso/enabled ]]
+    . deploy/docker/web-reload.sh
     nodes=(control-peer control web)
   fi
   for node in "${nodes[@]}"; do
@@ -40,20 +41,27 @@ case ${1:-status} in
     done
     if [[ $1 == roll-identity ]];then
       if [[ $node == control-peer ]];then
+        # 首次装载由站点工具创建目录，避免预检时 Docker 代建 root 所有的宿主机目录。
+        if [[ ! -e .local/nexus-sso/site ]];then
+          mkdir .local/nexus-sso/site
+          chmod 755 .local/nexus-sso/site
+        fi
+        web_preflight
         candidate=$(python3 scripts/site_release.py install docker)
         python3 scripts/site_release.py prepare docker
       fi
-      # 身份包使用只读文件挂载，原子换包后必须重新挂载。单独验证两个控制面和签发方。
-      compose up -d --force-recreate --no-deps --pull never --wait --wait-timeout 120 "$node"
       if [[ $node == web ]]; then
         compose exec -T control curl -fsS --max-time 5 http://127.0.0.1:18190/.well-known/openid-configuration -o /dev/null
         # 发布入口前再次核对两个已启动 JVM 的挂载，不能仅凭共享代理的健康检查放行。
         for backend in control-peer control;do
           [[ $(compose exec -T "$backend" sha256sum /app/control.jar | cut -d' ' -f1) == "$(shasum -a 256 .local/nexus-sso/control.jar | cut -d' ' -f1)" ]]
         done
+        web_activate
         python3 scripts/site_release.py publish docker --expected "$candidate" --verify
         continue
       else
+        # 身份包使用只读文件挂载，原子换包后必须为两台控制面分别重新挂载。
+        compose up -d --force-recreate --no-deps --pull never --wait --wait-timeout 120 "$node"
         compose exec -T "$node" sh -ec 'curl -fsS --max-time 5 "http://127.0.0.1:$SERVER_PORT/admin/v1/sso"' |
           python3 -c 'import json,sys;sys.exit(json.load(sys.stdin).get("primary")!="casdoor")'
       fi

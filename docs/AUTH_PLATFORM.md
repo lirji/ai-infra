@@ -37,7 +37,7 @@
 
 ### 部署与复验
 
-退出时清理失效 Cookie 需要同步更新原生和 Docker 的 edge 服务。已有旧环境更新时，先构建最新 Java 镜像并单独重建 Docker 的 edge，再用原生启动器重启 edge。`roll-identity` 只更新站点和控制面。无参数的 `scripts/web-build` 与 `deploy/sso/build` 分别把原生站点、Docker 站点与身份包写入 .local/web-release 的候选文件，构建不切换入口。首次启用时按下方顺序安装。后续更新使用 `scripts/roll-native-control` 和 `scripts/docker-openai roll-identity`。后者持有预算互斥锁，每个控制面独立完成认证方式、策略同步和入口就绪检查，再核对签发方及两份挂载的 JAR，最后发布。保留上一版本的静态文件供已打开的页面加载，验证失败恢复原入口。仅更新身份配置时可复用已发布版本。复验脚本默认调用 Chrome，已安装 Playwright Chromium 时也可设置 `NEXUS_TEST_BROWSER=bundled`。
+退出时清理失效 Cookie 需要同步更新原生和 Docker 的 edge 服务。已有旧环境更新时，先构建最新 Java 镜像并单独重建 Docker 的 edge，再用原生启动器重启 edge。`roll-identity` 只更新站点和控制面。无参数的 `scripts/web-build` 与 `deploy/sso/build` 分别把原生站点、Docker 站点与身份包写入 .local/web-release 的候选文件，构建不切换入口。首次启用时按下方顺序安装。后续更新使用 `scripts/roll-native-control` 和 `scripts/docker-openai roll-identity`。后者持有预算互斥锁，每个控制面独立完成认证方式、策略同步和入口就绪检查，再核对签发方及两份挂载的 JAR，最后发布。Web 在变更前使用候选镜像预检 Nginx 配置。镜像与挂载兼容时复用现有容器，配置散列一致且重载出现新工作进程才允许换页。首次接入或需要替换 Web 容器时保留维护窗口。保留上一版本的静态文件供已打开的页面加载，验证失败恢复原入口。仅更新身份配置时可复用已发布版本。复验脚本默认调用 Chrome，已安装 Playwright Chromium 时也可设置 `NEXUS_TEST_BROWSER=bundled`。
 
 仅适用于本机 Docker Desktop、已初始化的原生及 Docker 双控制面、相同项目编号及可用的本地 Java 镜像。宿主只绑定回环。所需 auth-platform 源码及构建产物固定至 e71b86a。使用同仓库回调修复脚本生成的 U1 镜像，首次配置可通过 NEXUS_CASDOOR_CALLBACK_IMAGE 指定镜像 ID。已部署环境正常重启无需重新开通。
 
