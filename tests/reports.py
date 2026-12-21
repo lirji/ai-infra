@@ -156,11 +156,77 @@ def verify_billing(db):
     print("PASS invoice, daily/weekly/monthly, pending, candidate, rolling 30 days and charge review match source views")
 
 
+def verify_anomalies(db):
+    # 交错两个模型，包含相同时间、跨天不足百条、日中极值、部分首日和最近五十条截断。
+    db.sql("""with d as (insert into deployment(id,project,provider,model)
+           values(gen_random_uuid(),1,'mock','different') returning id)
+           insert into route_revision(project,revision,deployment,idem) select 1,87,id,gen_random_uuid() from d;
+        insert into usage_record(id,project,key_id,revision,outcome,input_tokens,output_tokens,created)
+        select ('f'||lpad(to_hex(i),31,'0'))::uuid,1,'00000000000000000000000000000001',
+            case when i%4=0 then 87 else 1 end,'SUCCEEDED',case when i%79=0 then 9000 else i%20+10 end,3,
+            date_trunc('day',now(),'UTC')-(case when i<300 then 30 when i<400 then 29 else i%5+1 end)*interval '1 day'
+            +((i%23)*interval '1 hour')
+        from generate_series(1,7200)i""")
+    def compare():
+        raw=json.loads(db.sql("""with history as (
+            select id,model,created,input_tokens::bigint+output_tokens tokens from effective_usage
+            where project=1 and created>now()-interval '30 days' and input_tokens is not null and output_tokens is not null
+        ), samples as (select *,avg(tokens) over w baseline,stddev_samp(tokens) over w deviation,count(*) over w n
+          from history window w as (partition by model order by created,id rows between 100 preceding and 1 preceding))
+        select json_agg(s) from (select id,model,date_trunc('milliseconds',created) as created,tokens,round(baseline) usual from samples
+          where n>=20 and tokens>greatest(2*baseline,baseline+3*deviation) order by samples.created desc,id limit 50) s"""))
+        items=check.manage("/ops/billing",p=1,user="admin")["anomalies"]
+        def instants(rows):
+            return [dict(r,created=datetime.fromisoformat(r["created"])) for r in rows]
+        diff=[(x,y) for x,y in zip(instants(items),instants(raw or [])) if x!=y]
+        assert raw and len(items)==len(raw) and not diff,(len(items),len(raw or []),diff[:2])
+    compare()
+    db.sql("select refresh_ledger_days();select refresh_ledger_days()")
+    compare()
+    db.sql("""delete from usage_record where created>=date_trunc('day',now(),'UTC')-interval '3 days' and revision in(87,1) and project=1;
+        update usage_record set created=created-interval '25 hours' where project=1 and input_tokens=9000""")
+    compare()
+    db.sql("select refresh_ledger_days();select refresh_ledger_days()")
+    compare()
+    db.sql("delete from usage_record where project=1 and input_tokens in (9000,100)")
+    assert check.manage("/ops/billing",p=1,user="admin")["anomalies"]==[]
+    print("PASS bounded 100-row token windows, first partial UTC day, sparse history, multiple models and stale changes")
+
+
+def verify_revocation(db):
+    from concurrent.futures import ThreadPoolExecutor
+    # 先让一个合法请求停在权限检查之后。撤权后的同名请求必须重新开始授权快照。
+    sql=db.sql
+    for path,table in (("?view=HOME","route_revision"),("/ops/billing","ledger_projection")):
+        def read(status=200):
+            return check.manage(path,p=1,user="admin",status=status)
+        def enable(value):
+            sql(f"update tenant set enabled={value} where code=(select tenant from project where id=1)")
+        with ThreadPoolExecutor(1) as pool:
+            try:
+                with db.unfinished(f"lock table {table} in access exclusive mode",commit=False):
+                    previous=pool.submit(read)
+                    query="select r.revision" if table=="route_revision" else "with spending"
+                    check.wait(lambda:sql(f"""select count(*) from pg_locks l join pg_stat_activity a using(pid)
+                        where relation='{table}'::regclass and not granted and a.query like '%{query}%'""")!="0")
+                    enable("false")
+                    read(403)
+                    check.manage(path,p=1,user="viewer",status=403)
+                assert previous.result()
+                read(403)
+            finally:
+                enable("true")
+        assert read()
+    print("PASS late requests cannot join a snapshot started before revocation")
+
+
 def verify(base,db):
     check.admin=base+"/admin/v1/projects/"
     verify_live(db.sql)
     verify_cursors(db.sql)
     verify_billing(db)
+    verify_anomalies(db)
+    verify_revocation(db)
 
 
 if __name__=="__main__":

@@ -255,14 +255,8 @@ group by 1,2,3)
  </insert>
  <select id="accepted" resultType="map">select id,usd,note,actor,approved from charge_review where project=#{p} order by approved desc limit 100</select>
  <select id="anomalies" resultType="map">
- with history as (
-   select u.id,d.model,u.created,u.input_tokens::bigint+u.output_tokens tokens
-   from usage_record u join route_revision r using(project,revision) join deployment d on d.id=r.deployment
-   where u.project=#{p} and u.created>now()-interval '30 days' and u.input_tokens is not null and u.output_tokens is not null
- ),
- samples as (select id,model,created,tokens,avg(tokens) over w baseline,stddev_samp(tokens) over w deviation,count(*) over w n
- from history window w as (partition by model order by created,id rows between 100 preceding and 1 preceding))
- select id,model,created,tokens,round(baseline) usual from samples where n>=20 and tokens>greatest(2*baseline,baseline+3*deviation) order by created desc,id limit 50
+ select id,model,created,tokens,usual from token_anomalies(#{p},now()-interval '30 days')
+ order by created desc,id
  </select>
 
  <select id="groups" resultType="map">select * from charge_group where project=#{p} order by billed,model</select>
