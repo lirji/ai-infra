@@ -3,7 +3,7 @@ import {preview} from "vite"
 import {chromium} from "playwright"
 import assert from "node:assert/strict"
 
-const server=await preview({configFile:false,preview:{host:"127.0.0.1",port:0}})
+const server=await preview({configFile:false,build:{outDir:process.env.NEXUS_TEST_SITE??"dist"},preview:{host:"127.0.0.1",port:0}})
 const root="http://127.0.0.1:"+server.httpServer.address().port+"/"
 const browser=await chromium.launch({channel:process.env.NEXUS_TEST_BROWSER==="bundled"?undefined:"chrome",headless:true})
 try{

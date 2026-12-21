@@ -56,6 +56,5 @@ python3 tests/availability.py
 python3 tests/runtime_doctor.py
 python3 tests/observation_report.py
 python3 tests/edge_unavailable.py
-scripts/web-build
-(cd nexus-console && node account-test.mjs && node tab-poll-test.mjs)
+python3 tests/console_build.py
 docker run --rm --network none -v "$PWD/monitor:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules-test.yml

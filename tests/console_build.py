@@ -1,0 +1,39 @@
+"""检查与日常工作台共享源码，构建和浏览器回归只使用本次临时站点。"""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT=Path(__file__).resolve().parents[1]
+WEB=ROOT/"nexus-console"
+
+
+def published():
+    """检查当前入口及全部懒加载资源。干净检出没有运行目录时返回空快照。"""
+    live=WEB/"dist"
+    return {f.relative_to(live):hashlib.sha256(f.read_bytes()).digest()
+            for f in live.rglob("*") if f.is_file()}
+
+
+def verify():
+    original=published()
+    try:
+        with tempfile.TemporaryDirectory(prefix="nexus-check-") as directory:
+            site=Path(directory).resolve()/"site"
+            env=dict(os.environ,NEXUS_TEST_SITE=str(site))
+            env.pop("VITE_NEXUS_DOCKER",None)
+            subprocess.run(["scripts/web-build","--outDir",str(site),"--emptyOutDir"],
+                           cwd=ROOT,env=env,check=True)
+            if not (site/"index.html").is_file():
+                raise RuntimeError("未生成独立站点")
+            for script in ("account-test.mjs","tab-poll-test.mjs"):
+                subprocess.run(["node",script],cwd=WEB,env=env,check=True)
+    finally:
+        if original!=published():
+            raise RuntimeError("检查期间已发布站点发生变化")
+    print("PASS browser checks ran from a temporary build, published site unchanged")
+
+
+if __name__=="__main__":
+    verify()
