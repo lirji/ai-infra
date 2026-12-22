@@ -5,15 +5,24 @@ import hashlib
 import sqlite3
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
+# 小批推理仅使用一层并行，避免 BLAS 按宿主机核心数为每层创建工作线程。
+import os
+os.environ["OPENBLAS_NUM_THREADS"]="1"
+os.environ["OMP_NUM_THREADS"]="1"
 import torch
 from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
 
-torch.set_num_threads(2)
+torch.set_num_threads(1)
 
 
 def load(path, factory):
     tokenizer = AutoTokenizer.from_pretrained(path,local_files_only=True,trust_remote_code=False)
     model = factory.from_pretrained(path,local_files_only=True,use_safetensors=True,trust_remote_code=False)
+    # 只复制每次前向都会访问的全连接权重，避免在内存压力下反复从宿主挂载分页读取。
+    # 大词表仍按需映射，保持原始浮点精度。
+    for layer in model.modules():
+        if isinstance(layer,torch.nn.Linear):
+            layer.weight=torch.nn.Parameter(layer.weight.detach().clone(),requires_grad=False)
     return tokenizer,model.eval()
 
 
@@ -30,6 +39,9 @@ for folder in ("/embed","/rank"):
                 for part in iter(lambda:source.read(4194304),b""):
                     version.update(part)
 memo=sqlite3.connect("/memo/synthetic.db")
+# 仅限可重算的合成模型结果。事务仍逐次提交，WAL 避免每道题反复创建和同步回滚日志。
+memo.execute("pragma journal_mode=WAL")
+memo.execute("pragma synchronous=NORMAL")
 memo.execute("create table if not exists scores (digest blob primary key, payload text not null)")
 
 
@@ -100,4 +112,8 @@ class Model(BaseHTTPRequestHandler):
         self.send_error(404)
 
 
+# 就绪前初始化算子和分词器，不写入任何分数或请求计数。
+with torch.inference_mode():
+    encoder(**embed("初始化",return_tensors="pt"))
+    scorer(**rank("初始化","模型",return_tensors="pt"))
 HTTPServer(("127.0.0.1",19109),Model).serve_forever()

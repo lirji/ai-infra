@@ -392,7 +392,7 @@ def teardown(containers,actual):
     return dict(stopped=True)
 
 
-def manage(action):
+def manage(action,rounds=1):
     if docker("context","show")!="desktop-linux":
         raise RuntimeError("仅允许本机 Docker Desktop")
     if action=="up" and not HOME.exists():
@@ -427,7 +427,7 @@ def manage(action):
         return dict(mode="SANDBOX",readiness=states,ports=dependencies(containers),ageHours=round((time.time()-state["created"])/3600,2))
     if action=="latency":
         from business_latency import compare
-        return compare(docker,containers,HOME)
+        return compare(docker,containers,HOME,rounds)
     if action in ("branches","publication"):
         secret=next(v.split("=",1)[1] for v in (HOME/"chat.env").read_text().splitlines()
                     if v.startswith("INTERNAL_JWT_SECRET="))
@@ -449,7 +449,10 @@ if __name__ == "__main__":
     parser.add_argument("--reuse",action="store_true",help="使用已构建的本机 JAR")
     parser.add_argument("action",nargs="?",default="test",
                         choices=("test","up","status","verify","rebuild","rollback","drill","recover","failover","latency","budget","branches","publication","down"))
+    parser.add_argument("--rounds",type=int,choices=range(1,11),help="连续冷热缓存对照次数，仅用于 latency")
     args=parser.parse_args()
+    if args.rounds is not None and args.action!="latency":
+        parser.error("--rounds 仅用于 latency")
     os.chdir(ROOT)
     os.umask(0o077)
     (ROOT/".local").mkdir(exist_ok=True)
@@ -467,5 +470,5 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=ROOT/".local") as raw, contextlib.ExitStack() as cleanup:
                 result=run(Path(raw),cleanup)
         else:
-            result=manage(args.action)
+            result=manage(args.action,args.rounds or 1)
         print(json.dumps(result,ensure_ascii=False))

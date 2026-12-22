@@ -93,18 +93,41 @@ with tempfile.TemporaryDirectory() as tmp:
         db.execute("create table scores (digest blob primary key,payload text not null)")
         db.execute("insert into scores values(?,?)",(b"original","before"))
     def local(*args,**kwargs):
+        if args[0]=="logs":return ""
         if args[1]=="-i":
             assert db.execute("select count(*) from scores").fetchone()[0]==0
             raise RuntimeError("模拟冷检索失败")
         assert args[-3]==CACHE
         with patch.object(sys,"argv",["local",*args[-2:]]):
             exec(CACHE.replace("/memo/synthetic.db",str(file)),{})
-    try:compare(local,dict(rank="local",index="local"),home)
+    try:compare(local,dict(rank="local",index="local",knowledge_text="app"),home)
     except RuntimeError as e:assert str(e)=="模拟冷检索失败"
     else:raise AssertionError("缺少失败回报")
     assert db.execute("select * from scores").fetchall()==[(b"original","before")]
+    nodes=dict(rank="local",index="local",knowledge_text="app")
+    def trial(cold=300,warm=50,signature="same"):
+        common=dict(cases=48,requests=51,mrr=.98958,recall3=1)
+        return json.dumps(dict(cold=dict(common,hits=0,p95Ms=cold,rerankPairs=12),
+                               warm=dict(common,hits=51,p95Ms=warm,rerankPairs=0),rankingDigest=signature))
+    def series(reports,logs):
+        def engine(*args,**kwargs):
+            if args[0]=="logs":return next(logs)
+            if args[1]=="-i":
+                assert not db.execute("select count(*) from scores").fetchone()[0]
+                with db:db.execute("insert into scores values(?,?)",(b"sample","cached"))
+                return next(reports)
+            return local(*args,**kwargs)
+        return compare(engine,nodes,home,2)
+    for slow in (trial(),trial(300.01),trial(warm=50.01)):
+        pair=series(iter([slow,trial()]),iter([""]*3))
+        assert pair["targetMet"]==(slow==trial()) and len(pair["rounds"])==2
+    for second,log in [(trial(signature="other"),""),(trial(),"rerank failed; preserving initial retrieval order")]:
+        try:series(iter([trial(),second]),iter(["","",log]))
+        except ValueError:pass
+        else:raise AssertionError("排序漂移或重排降级应拒绝")
+    assert db.execute("select * from scores").fetchall()==[(b"original","before")]
     db.close()
-print("PASS 冷检索异常时复原本机隔离缓存")
+print("PASS 冷热多轮独立缓存、阈值、排序漂移、降级与异常复原")
 
 # 工具与订单读取嵌套，不能重复累计费用或串入别人的任务。
 events2=[dict(e,app="agentscope") for e in events]

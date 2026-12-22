@@ -22,7 +22,22 @@ with db:
 """
 
 
-def compare(docker,containers,home):
+def compare(docker,containers,home,rounds=1):
+    """每轮从空表开始。单轮保持旧接口，多轮必须逐轮通过且排序一致。"""
+    def failures():
+        return docker("logs",containers["knowledge_text"]).count("rerank failed; preserving initial retrieval order")
+    initial=failures()
+    results=[]
+    for _ in range(rounds):
+        report=measure(docker,containers,home)
+        require(failures()==initial,"重排发生降级，结果不计入评测")
+        require(not results or report["rankingDigest"]==results[0]["rankingDigest"],"跨轮排序或索引发生变化")
+        results.append(report)
+    if rounds==1:return results[0]
+    return dict(rounds=results,targetMet=all(item["targetMet"] for item in results))
+
+
+def measure(docker,containers,home):
     token=next(v.split("=",1)[1] for v in (home/"chat.env").read_text().splitlines()
                if v.startswith("INTERNAL_JWT_SECRET="))
     marker="saved_"+uuid.uuid4().hex
@@ -34,6 +49,8 @@ def compare(docker,containers,home):
         report=json.loads(docker("exec","-i",containers["index"],"python","-c",script,data=token,timeout=240))
         cold,warm=report["cold"],report["warm"]
         require(cold["hits"]==0 and warm["hits"]==warm["requests"],"缓存状态不符")
+        require(cold["requests"]==warm["requests"] and cold["rerankPairs"]>0 and warm["rerankPairs"]==0,
+                "冷热重排工作量异常")
         require(cold["cases"]==warm["cases"]>=48 and cold["mrr"]==warm["mrr"]>=.90
                 and cold["recall3"]==warm["recall3"]>=.95,"冷热质量不一致")
         report["targetMet"]=cold["p95Ms"]<=300 and warm["p95Ms"]<=50
