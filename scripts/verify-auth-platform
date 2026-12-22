@@ -78,14 +78,15 @@ if [[ "${1:-}" == --scope ]]; then
   cp "$AUTH_PLATFORM_SOURCE"/auth-platform-sdk/target/auth-platform-sdk-*.jar "$root/runner/sdk.jar"
   javac -proc:none -cp "$root/runner/sdk.jar:$root/runner/BOOT-INF/lib/*" -d "$root/runner" tests/ProjectScopeProbe.java
   printf 'SPICEDB_GRPC_PRESHARED_KEY=%s\n' "$(openssl rand -hex 32)" > "$root/graph.env"
-  scope_graph=$(docker run --log-driver=none -d --network "$name" --label "nexus.pilot=$name" --env-file "$root/graph.env" \
+  # 仅提高隔离判权依赖在本机 CPU 竞争时的相对权重，不调整超时或宿主机资源上限。
+  scope_graph=$(docker run --cpu-shares 2048 --log-driver=none -d --network "$name" --label "nexus.pilot=$name" --env-file "$root/graph.env" \
     -p 127.0.0.1::8443 authzed/spicedb@sha256:aa96009a0477f8a759149823407d47ad16d1a74390bae3102b3b0b7143502764 \
     serve --datastore-engine=memory --http-enabled --http-addr=:8443)
   export NEXUS_SCOPE_GRAPH="$(docker port "$scope_graph" 8443/tcp)"
   [[ "$NEXUS_SCOPE_GRAPH" =~ ^127\.0\.0\.1:[0-9]+$ ]]
 fi
 openssl rand -hex 28 > "$root/password"
-pg=$(docker run --log-driver=none -d --name "$name-pg" --network "$name" --label "nexus.pilot=$name" \
+pg=$(docker run --cpu-shares 2048 --log-driver=none -d --name "$name-pg" --network "$name" --label "nexus.pilot=$name" \
   --mount "type=bind,src=$root/password,dst=/run/pg-password,readonly" \
   -e POSTGRES_PASSWORD_FILE=/run/pg-password -e POSTGRES_USER=postgres -p 127.0.0.1::5432 postgres:16)
 endpoint=$(docker port "$pg" 5432/tcp)

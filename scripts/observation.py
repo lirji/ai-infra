@@ -21,7 +21,7 @@ def diagnostic(diag):
     if not isinstance(diag,dict) or diag.get("kind") not in ("timeout","transport","http","assertion","response"):
         return None
     clean={"kind":diag["kind"]}
-    for k in ("status","gc_us","pool_us","pool_timeout","auth_errors","cpu_ns","peak_threads","busy_threads","pool_pending"):
+    for k in ("status","load_milli","gc_us","pool_us","pool_timeout","auth_errors","cpu_ns","peak_threads","busy_threads","pool_pending"):
         if type(diag.get(k)) is int and 0<=diag[k]<10**18:clean[k]=diag[k]
     if diag.get("decision") in RESULTS:clean["decision"]=diag["decision"]
     if diag.get("reason") in ("connection","timeout","response","dependency","capacity","interrupted"):
@@ -92,6 +92,10 @@ def summarize(root,now,smoke=False):
                         failed["reason"]=item["reason"]
                     failures.append(failed)
             if failures:
+                if "diagnostic" in row:
+                    clean=diagnostic(row["diagnostic"])
+                    if not clean:return result("invalid")
+                    timing["diagnostic"]=clean
                 reasons={item["result"] for item in failures}
                 status="unavailable" if "unavailable" in reasons else "busy"
                 if reasons-{"busy","unavailable"}:status="mismatch"

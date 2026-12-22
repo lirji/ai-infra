@@ -40,6 +40,15 @@ class ObservationTest(unittest.TestCase):
         self.write([row(0)])
         self.assertEqual(observation.summarize(self.root,1100)["status"],"invalid")
 
+    def test_shadow_failure_with_successful_http(self):
+        failed=row(1)
+        failed["checks"][0].update(result="unavailable",reason="timeout")
+        failed["diagnostic"]=dict(kind="response",load_milli=12000,gc_us=87,unsafe="raw")
+        self.write([row(0),failed])
+        data=observation.summarize(self.root,1061)
+        self.assertEqual(data["status"],"unavailable")
+        self.assertEqual(data["diagnostic"],dict(kind="response",load_milli=12000,gc_us=87))
+
     def test_bad_window(self):
         for bad in (dict(index=3),dict(timestamp=1091),dict(timestamp=999)):
             self.write([row(0),dict(row(1),**bad)])

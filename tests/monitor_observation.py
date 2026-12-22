@@ -1,5 +1,6 @@
 """在同一隔离环境按分钟核对四个入口，遇到缺样、差异或依赖故障停止并保留脱敏结果。"""
 import json
+import os
 import time
 from check import call
 from monitor_diagnostics import snapshot,failure
@@ -67,8 +68,18 @@ def sample(api, project, root, duration, renew, probe):
                                          "diagnostic":diagnostic,"stage_us": spans}) + "\n")
                 raise RuntimeError(f"对照请求未通过 {route}") from None
             rows = decisions(log)
-            report.write(json.dumps({"timestamp": now, "index": index, "checks": rows, "stage_us": spans}) + "\n")
-            if len(rows) != 4 or {r["route"] for r in rows if r["result"] == "match"} != expected:
+            record={"timestamp": now, "index": index, "checks": rows, "stage_us": spans}
+            mismatch=len(rows)!=4 or {r["route"] for r in rows if r["result"]=="match"}!=expected
+            if mismatch:
+                # 影子判权超时时业务 HTTP 仍可能成功，同样保留本轮计数和并发背景。
+                diagnostic=failure(RuntimeError(),previous,snapshot(api))
+                try:
+                    diagnostic["load_milli"]=round(os.getloadavg()[0]*1000)
+                except (AttributeError,OSError):
+                    pass  # 主机未提供负载时仍保留判权结果
+                record["diagnostic"]=diagnostic
+            report.write(json.dumps(record) + "\n")
+            if mismatch:
                 raise RuntimeError("对照发现差异或缺少决定")
             previous=snapshot(api)
             print("MONITOR", index, "elapsed", round(now-started), "seconds", flush=True)
