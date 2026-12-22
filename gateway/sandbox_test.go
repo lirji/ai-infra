@@ -32,6 +32,12 @@ func TestIsolatedSandbox(t *testing.T) {
 		snap.Routes = append(snap.Routes, Route{Project: project, Revision: 1, Provider: "mock", Model: "mock-" + model})
 		snap.Keys = append(snap.Keys, Key{ID: key, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Project: project, Expires: sandboxExpiry()})
 	}
+	// 第二个合成租户使用独立项目和密钥，验证已认证的跨租户文档访问。
+	if os.Getenv("NEXUS_RESIDENT") == "1" && os.Getenv("NEXUS_STACK") == "1" {
+		key := "test-tenant-b-embedding"
+		snap.Routes = append(snap.Routes, Route{Project: 12, Revision: 1, Provider: "mock", Model: "mock-embedding-default"})
+		snap.Keys = append(snap.Keys, Key{ID: key, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Project: 12, Expires: sandboxExpiry()})
+	}
 	if !snap.buildIndexes() {
 		t.Fatal("invalid sandbox bindings")
 	}

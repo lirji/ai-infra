@@ -241,9 +241,17 @@ group by 1,2,3)
  </insert>
  <select id="review" resultType="map">
  select id,question,rubric,answer,score,note,reviewed,
+ (select q.failure_kind from quality_case q where q.project=answer_review.project and q.source_review=answer_review.id) as attribution,
  case when score is not null then judge_a end judge_a,case when score is not null then judge_b end judge_b,
  judge_a!=judge_b disputed from answer_review where project=#{p} order by reviewed nulls first,disputed desc,id limit 200
  </select>
+ <insert id="promote">
+ insert into quality_case(project,question,expected,source_review,failure_kind)
+ select project,trim(question),#{expected},id,#{kind} from answer_review
+ where project=#{p} and id=cast(#{id} as uuid) and reviewed is not null and score in (0,1)
+ and length(trim(question)) between 1 and 512
+ on conflict do nothing
+ </insert>
  <update id="grade">
  update answer_review set actor=#{actor},score=#{score},note=#{note},reviewed=now()
  where project=#{p} and id=#{id}::uuid and score is null

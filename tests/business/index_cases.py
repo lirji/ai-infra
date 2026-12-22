@@ -174,5 +174,12 @@ except Exception:
         if current:publish(state)
         else:snapshot.unlink()
     raise
-print(json.dumps(dict(version=candidate["digest"],delta=delta,quality=metrics,vector=vector,ranker=ranker,work=work,
+# 入口文档按租户和内容寻址，只有隔离测试通过显式集合可查，未加入应用清单。
+entry={}
+keyed={r[0]:i for i,r in enumerate(catalog)}
+for topic in config["linked"]:
+    target=ids[keyed[topic]]
+    body=f"测试店办理须知 {topic} 请参阅关联细则 [[ref:{target}]]"
+    entry[topic]=hydrate([[topic+"-entry",body]],known)[0]
+print(json.dumps(dict(entry=entry,version=candidate["digest"],delta=delta,quality=metrics,vector=vector,ranker=ranker,work=work,
         cases=3*len(questions)+3*len(ids)+2,p95Ms=sorted(query_times)[math.ceil(len(query_times)*.95)-1])))

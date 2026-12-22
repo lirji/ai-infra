@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """本机隔离业务定时评测。只执行固定测试命令，不加载供应商账户。"""
 import argparse
+from decimal import Decimal,InvalidOperation
 import fcntl
 import json
 import os
@@ -75,7 +76,12 @@ def evaluate(force,project):
                     # 异常首轮只告警，连续确认后才回收本任务标记的断网容器。
                     if state.get("reason")!="STACK_UNAVAILABLE":
                         raise
-                    age=24*28
+                    try:
+                        call(STACK,"recover")
+                        age=call(STACK,"status")["ageHours"]
+                        changed=True
+                    except subprocess.CalledProcessError:
+                        age=24*28
                 if age>=24*28:
                     subprocess.run([STACK,"down"],check=True,stdout=subprocess.DEVNULL)
             if not (LOCAL/"business-stack").exists():
@@ -90,21 +96,26 @@ def evaluate(force,project):
             if suite["decision"]!="SANDBOX" or replay["decision"]!="SANDBOX" or replay["profiles"]["calls"]!=7:
                 raise ValueError("评测来源无效")
             sample=suite["quality"]
+            cost=Decimal(suite["operations"]["usdPerTask"])
+            if not cost.is_finite() or cost<0:
+                raise ValueError("无效任务成本")
             cases=sum(suite["portfolio"].values())
-            if cases!=1050 or suite["contract"]!=contract(CATALOG.parent):
+            if cases!=5050 or suite["contract"]!=contract(CATALOG.parent):
                 raise ValueError("业务回归版本或数量不完整")
             summary=dict(cases=cases,passed=cases,p95Ms=suite["p95Ms"],mrr=sample["mrr"],
                          suite=suite,paired=replay["paired"],observed=replay["observations"],
                          profiles=replay["profiles"]["calls"],agreement=replay["agreement"])
             previous=state.get("metrics")
             reason=None
+            if previous and not changed and "usdPerTask" in previous and cost>Decimal(previous["usdPerTask"])*Decimal("1.20"):
+                reason="TASK_COST_REGRESSION"
             if previous and (sample["mrr"]<previous["mrr"] or sample["recall3"]<previous["recall3"]):
                 reason="RETRIEVAL_REGRESSION"
             if previous and suite["p95Ms"]>max(previous["p95Ms"]*1.5,previous["p95Ms"]+100):
                 reason="LATENCY_REGRESSION"
             if replay["observations"]["candidate"]["simulatedInputUnits"]>replay["observations"]["oracle"]["simulatedInputUnits"]:
                 reason="INPUT_REGRESSION"
-        except (subprocess.SubprocessError,KeyError,ValueError,OSError):
+        except (subprocess.SubprocessError,KeyError,ValueError,OSError,InvalidOperation,TypeError):
             reason=step
             summary={}
         if reason:
@@ -123,7 +134,7 @@ def evaluate(force,project):
     reason=item["summary"].get("reason")
     if not reason:
         suite=item["summary"]["suite"]
-        state.update(metrics=dict(suite["quality"],p95Ms=suite["p95Ms"]),catalog=item["catalog"])
+        state.update(metrics=dict(suite["quality"],p95Ms=suite["p95Ms"],usdPerTask=suite["operations"]["usdPerTask"]),catalog=item["catalog"])
     state.update(last=now,reason=reason,run=str(run))
     save(state)
     print(json.dumps(state))

@@ -153,9 +153,16 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
         cfg = temp/"migration.env"
         cfg.write_text(f"MIGRATION_SCHEMA={schema}\nMIGRATION_DB_USER=migration\nMIGRATION_DB_PASSWORD={password}\n"
                        f"MIGRATION_DB_URL=jdbc:mysql://127.0.0.1:3306/{database}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&nullCatalogMeansCurrent=true\n")
-        docker("run","--rm","--network","container:"+containers["cache"],"--pull=never","--env-file",str(cfg),
+        migrate=PREFIX+"-migrate-"+schema
+        try:
+            docker("run","--name",migrate,"--label","nexus.test="+PREFIX,"--rm","--network","container:"+containers["cache"],"--pull=never","--env-file",str(cfg),
                "-v",f"{migrator}:/migration.jar:ro","eclipse-temurin:21-jre","java","-XX:ActiveProcessorCount=2",
-               "-Xmx256m","-XX:TieredStopAtLevel=1","-jar","/migration.jar", timeout=100)
+               "-Xmx256m","-XX:TieredStopAtLevel=1","-jar","/migration.jar", timeout=240)
+        except subprocess.TimeoutExpired:
+            # Docker CLI 超时不会终止容器。只收回本轮带标记的短期迁移进程。
+            owned=docker("ps","-aq","--filter","name=^/"+migrate+"$","--filter","label=nexus.test="+PREFIX)
+            if owned:docker("rm","-f",owned)
+            raise
     secret = secrets.token_hex(24)
     budget = secrets.token_hex(24)
     shared = dict(INTERNAL_JWT_SECRET=secret, INTERNAL_AUTH_REQUIRED="true",
@@ -169,6 +176,9 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
           "-XX:TieredStopAtLevel=1","-jar","/service.jar"],dict(shared,SPRING_CLOUD_CONFIG_ENABLED="false",
           ORDER_DB_PASSWORD=password, ORDER_SEED_DEMO="true"),{order:"/service.jar"},("--user","10001:10001"))
     for project,(name,role,mode,prop) in enumerate(ROLES,21):
+        # 同时冷启动过多 JVM 会使回环探针本身得不到调度。每两个应用等待上一批真正就绪。
+        if resident and project in (22,24,26):
+            ready(containers)
         alias = {"eval":"chat-judge","agent":"chat-reasoning"}.get(role,"chat-default")
         binding = temp / (role+".tsv")
         binding.write_text(f"tenantA\t{project}\ttest-{role}\t{alias}\n")
@@ -211,6 +221,7 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
             if resident:
                 routing=temp/"vector.tsv"
                 routing.write_text("tenantA\t2\ttest-embedding-default\tembedding-default\n"
+                                   "tenantB\t12\ttest-tenant-b-embedding\tembedding-default\n"
                                    "tenantA\t3\ttest-rerank-default\trerank-default\n")
                 routing.chmod(0o444)
                 mounts[routing]="/vector.tsv"
@@ -259,7 +270,7 @@ for name,url in %r.items():
             out[name]=r.status
     except Exception:out[name]=0
 print(json.dumps(out))""" % {role:f"http://127.0.0.1:{port}/"+("health" if role=="agent" else "actuator/health/readiness")
-                            for role,port in PORTS.items()}
+                            for role,port in PORTS.items() if role in containers}
     for _ in range(60):
         states = json.loads(docker("exec",pod,"python","-c",probe))
         if all(status==200 for status in states.values()):
@@ -309,6 +320,35 @@ def verify(containers,secret,states):
 
 
 
+def dependencies(containers):
+    """检查回环端口，捕获应用健康端点未覆盖的依赖进程退出。无模型请求。"""
+    ports=dict(cache=6379,mysql=3306,rank=19109,mock=19103,index=18084)
+    for role in ("gateway","vectors"):
+        match=re.search(r"SANDBOX http://127[.]0[.]0[.]1:([0-9]+)",docker("logs",containers[role]))
+        if not match:raise RuntimeError("网关回环地址不可用")
+        ports[role]=int(match[1])
+    code="""import json,socket
+out={}
+for name,port in %r.items():
+    with socket.create_connection(("127.0.0.1",port),timeout=1) as conn:
+        out[name]=True
+print(json.dumps(out))""" % ports
+    return json.loads(docker("exec",containers["mock"],"python","-c",code))
+
+
+def recover(containers):
+    """只重启本任务退出的无状态实例，不能重置数据库、内存知识或网关日志。"""
+    allowed={"analytics","agent","legacy","eval","order"}
+    result=docker("inspect","-f","{{.Id}} {{.State.Status}}",*containers.values())
+    statuses=dict(row.split() for row in result.splitlines())
+    failed={role for role,cid in containers.items() if statuses[cid]!="running"}
+    if not failed<=allowed or any(statuses[containers[r]]!="exited" for r in failed):
+        raise RuntimeError("依赖状态需重新验证")
+    if failed:
+        docker("start",*(containers[r] for r in sorted(failed)))
+    return sorted(failed)
+
+
 def manage(action):
     if docker("context","show")!="desktop-linux":
         raise RuntimeError("仅允许本机 Docker Desktop")
@@ -328,11 +368,22 @@ def manage(action):
         docker("rm","-fv",*reversed(list(containers.values())),timeout=90)
         shutil.rmtree(HOME)
         return dict(stopped=True)
+    if action in ("recover","failover"):
+        start=time.monotonic()
+        if action=="failover":
+            ready(containers)
+            dependencies(containers)
+            start=time.monotonic()
+            docker("stop","-t","10",containers["analytics"])
+        restored=recover(containers)
+        states=ready(containers)
+        ports=dependencies(containers)
+        return dict(restored=restored,seconds=round(time.monotonic()-start,3),readiness=states,ports=ports)
     if "false" in docker("inspect","-f","{{.State.Running}}", *containers.values()):
         raise RuntimeError("容器未全部运行")
     states=ready(containers)
     if action in ("status","up"):
-        return dict(mode="SANDBOX",readiness=states,ageHours=round((time.time()-state["created"])/3600,2))
+        return dict(mode="SANDBOX",readiness=states,ports=dependencies(containers),ageHours=round((time.time()-state["created"])/3600,2))
     from business_suite import exercise
     return exercise(docker,containers,HOME,action)
 
@@ -342,7 +393,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reuse",action="store_true",help="使用已构建的本机 JAR")
     parser.add_argument("action",nargs="?",default="test",
-                        choices=("test","up","status","verify","rebuild","rollback","drill","down"))
+                        choices=("test","up","status","verify","rebuild","rollback","drill","recover","failover","down"))
     args=parser.parse_args()
     os.chdir(ROOT)
     os.umask(0o077)

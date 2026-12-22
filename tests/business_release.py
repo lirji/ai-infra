@@ -1,5 +1,5 @@
 """真实控制面和独立 PostgreSQL，验证手工绕过、错误项目、旧报告和重放。"""
-import os,sys,uuid,secrets,subprocess
+import os,sys,uuid,secrets,subprocess,time
 from pathlib import Path
 import check
 from budget import run
@@ -7,6 +7,27 @@ from rollup import Database
 from private_database import temporary_database
 sys.path.insert(0,str(Path("scripts").resolve()))
 from business_history import statement
+
+
+def recovery(private):
+    """仅在本次随机端口的临时库制作逻辑备份，恢复到第二个全新实例再检查门禁。"""
+    opts=["-h","127.0.0.1","-U","nexus","-d","postgres","-p"]
+    tools=Path(db.cmd[0]).parent
+    evidence="""select (select count(*) from business_receipt),(select count(*) from business_review),
+          (select count(*) from quality_case where source_review is not null),
+          (select count(*) from usage_record), (select max(revision) from route_revision where project=1),
+          (select ledger_fingerprint(true)),
+          (select business_ready(project,baseline,deployment) from business_review where decision='REVIEW' limit 1)"""
+    expected=db.sql(evidence)
+    assert expected.startswith("10|") and "|1|10|3|" in expected
+    archive=subprocess.check_output([str(tools/"pg_dump"),"-Fc",*opts,str(private[0])],env=db.env,timeout=90)
+    start=time.monotonic()
+    with temporary_database() as other:
+        restored=Database(other)
+        subprocess.run([str(tools/"pg_restore"),"--exit-on-error","--single-transaction",*opts,str(other[0])],
+                       input=archive,env=restored.env,timeout=90,check=True)
+        assert restored.sql(evidence)==expected
+        print("PASS isolated restore",len(archive),"bytes",round(time.monotonic()-start,2),"seconds")
 
 
 def verify(base):
@@ -28,7 +49,8 @@ def verify(base):
         if p==2:
             db.sql("update deployment set provider='openai',model='gpt-4.1-mini' where id=(select deployment from route_revision where project=2 and revision=1)")
         rev=3-p
-        targets[side]=dict(project=p,revision=rev,model=model)
+        deployment=db.sql(f"select deployment from route_revision where project={p} and revision={rev}").strip()
+        targets[side]=dict(project=p,revision=rev,model=model,prompt=0,deployment=deployment)
         key=uuid.uuid4()
         db.sql(f"insert into api_key(id,project,digest,label,expires) values('{key}',{p},'{secrets.token_hex(32)}','test',now()+interval '1 hour')")
         for i in range(5):
@@ -38,12 +60,25 @@ def verify(base):
             db.sql(f"""insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace)
                 values('{rid}',{p},'local','{model}','test','{model}','fixed','test',0,90,1,0,200,'test')""")
             receipts.append(dict(side=side,sample=str(i),request_id=rid))
-    summary=dict(knowledgeDigest="a"*64,contract="b"*64,observations=dict(oracle=metrics,candidate=metrics),targets=targets)
+    source=receipts[0]["request_id"]
+    path="/ops/regression/"+source
+    case=dict(kind="RETRIEVAL",expected='{"days":7}')
+    db.sql(f"""insert into answer_review(project,id,question,rubric,answer,judge_a,judge_b)
+              values(1,'{source}','公开退货题','天数','错误答案',0,1)""")
+    admin(path,case,409)
+    admin("/ops/review/answer/"+source,dict(score=1,note="缺失证据"))
+    check.manage(path,case,status=403,p=1,user="viewer")
+    admin(path,dict(case,expected="1 2"),400)
+    admin(path,dict(case,kind="other"),400)
+    admin(path,case)
+    admin(path,dict(case,expected="0"),409)
+    assert db.sql(f"select expected from quality_case where source_review='{source}'").strip()==case["expected"]
+    summary=dict(knowledgeDigest="a"*64,contract="b"*64,artifactDigest="d"*64,observations=dict(oracle=metrics,candidate=metrics),targets=targets)
     def review(rows):
         return db.sql(statement(1,uuid.uuid4(),"REVIEW",summary,models[1],rows,2)).splitlines()[-1]
     assert review([])=="HOLD"
-    portfolio=dict(profiles=7,agreement=1,mrr=1,suite=dict(version="a"*64,contract="b"*64,
-        portfolio=dict(customer=150,rag=200,dialog=100,agent=150,sql=150,workflow=100,security=100,fault=100),quality=dict(cases=48,recall3=1),
+    portfolio=dict(profiles=7,agreement=1,mrr=1,suite=dict(version="a"*64,contract="b"*64,artifactDigest="d"*64,
+        portfolio=dict(linked=4000,customer=150,rag=200,dialog=100,agent=150,sql=150,workflow=100,security=100,fault=100),quality=dict(cases=48,recall3=1),
         work=dict(reranks=12),checks=["tenant","auth","order","sql","write-blocked","agent-order",
         "session-isolated","legacy-tools","eval-gate","eval-empty-blocked","workflow-approval"]))
     db.sql(statement(1,uuid.uuid4(),"SANDBOX",portfolio))
@@ -65,7 +100,7 @@ def verify(base):
     db.sql("update business_review set created=now()-interval '27 hours' where mode='SANDBOX'")
     admin("/revisions",body,412)
     db.sql(statement(1,uuid.uuid4(),"SANDBOX",portfolio))
-    for change in (dict(version="c"*64),dict(contract="c"*64),dict(portfolio={"rag":1050})):
+    for change in (dict(artifactDigest="e"*64),dict(version="c"*64),dict(contract="c"*64),dict(portfolio={"rag":1050})):
         db.sql(statement(1,uuid.uuid4(),"SANDBOX",dict(portfolio,suite=dict(portfolio["suite"],**change))))
         admin("/revisions",body,412)
     db.sql(statement(1,uuid.uuid4(),"SANDBOX",portfolio))
@@ -84,3 +119,4 @@ if __name__=="__main__":
     with temporary_database() as private:
         db=Database(private)
         run(verify,extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"},private=private)
+        recovery(private)

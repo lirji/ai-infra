@@ -120,9 +120,38 @@ def boundaries():
                 check("fault",(i,path,bad),call(path,payload,uid=i,bad=bad,expected=(401,403)) in (401,403))
 
 
-for suite in (boundaries,customers,retrieval,analytics,agents,conversations):
+def linked():
+    # 索引编排器只为合成案例创建可定位的入口文档。查询身份没有上传权限。
+    labels=config["linked"]
+    index={row[0]:i for i,row in enumerate(docs)}
+    for topic,questions in labels.items():
+        anchor=config["entry"][topic]
+        target=ids[index[topic]]
+        others=[v for v in ids if v!=target]
+        for q in questions:
+            for context in ("","第一次购买，","代家人咨询，","线上订单，"):
+                text=context+q
+                for n,(scope,tenant,category,include) in enumerate((
+                     ([anchor,target],"tenantA","portfolio",True),
+                     ([target,anchor,others[0]],"tenantA",None,True),
+                     ([anchor,*ids],"tenantA","portfolio",True),
+                     ([*ids,anchor],"tenantA",None,True),
+                     ([anchor],"tenantA","portfolio",False),
+                     ([anchor,*others],"tenantA",None,False),
+                     ([target],"tenantA","portfolio",False),
+                     ([],"tenantA",None,False),
+                     ([anchor,target],"tenantB",None,False),
+                     ([anchor,target],"tenantA","unrelated",False))):
+                    hits=call("8084/rag/query",dict(query=text,topK=3,category=category,
+                              entryDocumentId=anchor,documentIds=scope),uid=n,tenant=tenant)["hits"]
+                    valid=([h["docId"] for h in hits]==[anchor,target] and "[[ref:" not in hits[0]["text"]
+                           and hits[1]["text"]==docs[index[topic]][1]) if include else not hits
+                    check("linked",(text,n),valid)
+
+
+for suite in (linked,boundaries,customers,retrieval,analytics,agents,conversations):
     suite()
     print(suite.__name__,dict(counts),file=sys.stderr,flush=True)
-if counts!=dict(customer=150,rag=200,dialog=100,agent=150,sql=150,workflow=100,security=100,fault=100):
+if counts!=dict(linked=4000,customer=150,rag=200,dialog=100,agent=150,sql=150,workflow=100,security=100,fault=100):
     raise RuntimeError("评测分布发生变化")
 print(json.dumps(counts))

@@ -56,10 +56,13 @@ def live(args):
         result=assess(report,evidence)
         require(evidence["oracle"]["project"]==args.project,"基线错误")
         # 两侧必须明确标注已检索的知识快照，拒绝入库时用当前指针补签旧报告。
-        for field in ("knowledgeDigest","contract"):
+        for field in ("knowledgeDigest","contract","artifactDigest"):
             value=manifest["oracle"][field]
             require(isinstance(value,str) and value==manifest["candidate"][field],"评测版本错配")
             result[field]=value
+        for side in ("oracle","candidate"):
+            result["targets"][side]["prompt"]=manifest[side]["prompt"]
+            result["targets"][side]["deployment"]=str(uuid.UUID(manifest[side]["deployment"]))
         result["retrieval"]=retrieval(report,evidence,args.rag)
         receipts=[]
         for side in ("oracle","candidate"):

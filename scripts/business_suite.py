@@ -4,7 +4,7 @@ import json
 import re
 from business_ledger import reconcile,require
 from sandbox import ROOT
-from business_operations import contract,operations
+from business_operations import contract,operations,artifacts
 
 CASES=ROOT/"tests/business"
 
@@ -36,7 +36,7 @@ for path in glob.glob(sys.argv[1]):
     def failures():
         return logs("knowledge_text").count("rerank failed; preserving initial retrieval order")
     prior_failures=failures()
-    config=dict(action=action,secret=secret,gateway=url,catalog=json.loads((CASES/"catalog.json").read_text()))
+    config=dict(action=action,secret=secret,linked=json.loads((CASES/"linked.json").read_text()),gateway=url,catalog=json.loads((CASES/"catalog.json").read_text()))
     durable=home.parent/"business-data"/"catalog.json"
     if durable.exists():
         config["saved"]=json.loads(durable.read_text())
@@ -45,7 +45,10 @@ for path in glob.glob(sys.argv[1]):
         require(prior_state,"先验证当前索引")
         return drill(docker,containers["index"],config,prior_state)
     try:
+        build=artifacts(home)
         result=run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prior)
+        require(build==artifacts(home),"运行时制品变更")
+        result["artifactDigest"]=build
         state=docker("exec",containers["index"],"cat","/tmp/index.json")
         require(json.loads(state)["active"]["digest"]==result["version"],"评测期间索引发生变化")
         temp=durable.with_suffix(".tmp")
@@ -67,7 +70,7 @@ def run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prio
     require(failures()==prior_failures,"重排发生降级，结果不计入评测")
     cases=json.loads(docker("exec","-i",containers["mock"],"python","/cases.py",data=secret,timeout=180))
     active=json.loads(docker("exec",containers["index"],"cat","/tmp/index.json"))["active"]
-    payload=dict(secret=secret,catalog=active["catalog"],ids=active["ids"])
+    payload=dict(secret=secret,linked=config["linked"],entry=metrics.pop("entry"),catalog=active["catalog"],ids=active["ids"])
     portfolio=json.loads(docker("exec","-i",containers["mock"],"python","-c",(CASES/"portfolio.py").read_text(),
                                 data=json.dumps(payload),timeout=600))
     require(failures()==prior_failures,"扩展评测发生重排降级")

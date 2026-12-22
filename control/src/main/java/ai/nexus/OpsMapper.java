@@ -32,6 +32,7 @@ public interface OpsMapper {
     List<Map<String,Object>> review(int p);
     List<Map<String,Object>> accepted(int p);
     List<Map<String,Object>> anomalies(int p);
+    int promote(int p,String id,String kind,String expected);
     int grade(int p,String id,String actor,int score,String note);
     int approve(int p,String id,String actor,String digest,java.math.BigDecimal usd,String note);
     String report(int p);

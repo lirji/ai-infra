@@ -21,6 +21,7 @@ data=operations(events,ledger)
 assert "private" not in json.dumps(data)
 assert data["usd"]=="0.000006" and Decimal(data["usdPerTask"])==Decimal("0.000003")
 trace,=data["traces"]
+assert data["distribution"]["user"]==dict(count=2,total="0.000006",peak="0.000004")
 assert trace["ms"]==7 and [s["start"] for s in trace["spans"]]==[0,2]
 assert data["apps"][0]["tokens"]==18
 
@@ -41,3 +42,42 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert allow
             assert append.called==allow
 print("PASS 项目隔离与时间线、重复任务计费和双库差异拒写")
+
+from business_manifest import capture, write
+import hashlib
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    (root/"src").mkdir()
+    for name in ["gateway","src/agent.py"]+[str(n)+".jar" for n in range(7)]:
+        (root/name).write_text("fixture")
+    catalog=root/"catalog"
+    catalog.write_text(json.dumps(dict(active=dict(catalog=[],digest=hashlib.sha256(b"[]").hexdigest()))))
+    targets={k:dict(project=n,allowedSources=["public"]) for n,k in enumerate(("oracle","candidate"),1)}
+    read=lambda sql:json.dumps(dict(model="gpt-4.1",revision=1,prompt=0,deployment=str(uuid.UUID(int=1))))
+    def freeze():
+        return capture(root,catalog,Path("tests/business"),targets,read)
+    manifest=freeze()
+    output=root/"frozen"
+    write(output,manifest)
+    try:write(output,manifest)
+    except FileExistsError:pass
+    else:raise AssertionError("不应覆盖既有快照")
+    (root/"src/agent.py").write_text("changed")
+    assert freeze()["candidate"]["artifactDigest"]!=manifest["candidate"]["artifactDigest"]
+    targets["oracle"]["allowedSources"]=[]
+    try:freeze()
+    except ValueError:pass
+    else:raise AssertionError("空来源应拒绝")
+print("PASS 制品漂移检测、清单不可覆盖与来源限制")
+
+import runpy
+recover=runpy.run_path("scripts/test-business-stack")["recover"]
+containers={"analytics":"id-a","mysql":"id-b"}
+for status,allowed in [("exited running",True),("running exited",False),("paused running",False)]:
+    a,b=status.split()
+    with patch.dict(recover.__globals__,docker=lambda *args: f"id-a {a}\nid-b {b}" if args[0]=="inspect" else starts.append(args)):
+        starts=[]
+        try:assert recover(containers)==["analytics"]
+        except RuntimeError:assert not allowed
+        assert starts==([("start","id-a")] if allowed else [])
+print("PASS 修复仅限归属明确的已退出无状态应用")

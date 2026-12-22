@@ -21,13 +21,14 @@ def verify(folder):
     stored={}
     fail_commit=True
     score=1.0
+    price="1.00"
 
     def call(*cmd):
         if cmd[-1]=="status":
             return dict(ageHours=1)
         if cmd[-1]=="verify":
             runs.append(score)
-            return dict(decision="SANDBOX",quality=dict(mrr=score,recall3=1),cases=182,contract="fixture",portfolio=dict(customer=150,rag=200,dialog=100,agent=150,sql=150,workflow=100,security=100,fault=100),checks=["order"],p95Ms=150)
+            return dict(decision="SANDBOX",operations=dict(usdPerTask=price),quality=dict(mrr=score,recall3=1),cases=182,contract="fixture",portfolio=dict(linked=4000,customer=150,rag=200,dialog=100,agent=150,sql=150,workflow=100,security=100,fault=100),checks=["order"],p95Ms=150)
         return dict(decision="SANDBOX",profiles=dict(calls=7),paired={},agreement=1,
                     observations={s:dict(simulatedInputUnits=30) for s in ("candidate","oracle")})
 
@@ -70,6 +71,14 @@ def verify(folder):
     evaluate(False,1)
     assert json.loads(state.read_text())["reason"] is None
     assert list(stored.values())==["SANDBOX","HOLD","SANDBOX"]
+    price="1.20001"
+    try:evaluate(True,1)
+    except SystemExit:pass
+    else:raise AssertionError("成本突增应被拦截")
+    assert json.loads(state.read_text())["reason"]=="TASK_COST_REGRESSION"
+    price="1.20"
+    evaluate(False,1)
+    assert json.loads(state.read_text())["reason"] is None
 
 
 if __name__=="__main__":

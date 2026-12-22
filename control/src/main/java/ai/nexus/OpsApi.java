@@ -79,9 +79,8 @@ public class OpsApi {
         AccessChecks.require(p==1&&x.action!=null,BAD_REQUEST);
         switch(x.action){
             case "save" -> {
-                AccessChecks.require(valid(x.question,512)&&valid(x.expected,256),BAD_REQUEST);
-                try{new com.fasterxml.jackson.databind.ObjectMapper().enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(x.expected);}
-                catch(java.io.IOException e){throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);}
+                AccessChecks.require(valid(x.question,512),BAD_REQUEST);
+                validateReference(x.expected);
                 data.addCase(p,x.question.strip(),x.expected);
             }
             case "retire" -> AccessChecks.require(data.retire(p,x.id)==1,CONFLICT);
@@ -93,6 +92,28 @@ public class OpsApi {
         }
         store.change(p,user.getName(),"EXAM_"+x.action.toUpperCase(Locale.ROOT),UUID.randomUUID().toString());
     }
+    public record Regression(String kind,String expected){}
+    /** 只接受人工填写的参考答案，保留首次归因，既有题和已撤销题均不可被覆盖。 */
+    @Transactional
+    @PostMapping(value="/regression/{id}",headers="X-Nexus=console")
+    public void regression(Principal user,@PathVariable int p,@PathVariable UUID id,@RequestBody Regression x){
+        admin(user,p);
+        AccessChecks.require(p==1 && x.kind!=null &&
+                java.util.Set.of("RETRIEVAL","REASONING","TOOL","FORMAT").contains(x.kind),BAD_REQUEST);
+        validateReference(x.expected);
+        AccessChecks.require(data.promote(p,id.toString(),x.kind,x.expected)==1,CONFLICT);
+        store.change(p,user.getName(),"EXAM_"+x.kind,id.toString());
+    }
+
+    private void validateReference(String expected){
+        AccessChecks.require(valid(expected,256),BAD_REQUEST);
+        try{
+            new com.fasterxml.jackson.databind.ObjectMapper()
+                    .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(expected);
+        }catch(java.io.IOException e){throw new org.springframework.web.server.ResponseStatusException(BAD_REQUEST);}
+    }
+
     public record Review(String note,Integer score,String digest,java.math.BigDecimal usd){}
     /** 终评与费用审批分别复查业务前提，任何冲突均回滚审计。 */
     @PostMapping(value="/review/{kind}/{id}",headers="X-Nexus=console")
