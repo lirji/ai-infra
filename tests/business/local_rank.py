@@ -1,6 +1,9 @@
 """离线双模型，分开统计编码和交叉编码器的真实开销。"""
 import json
 import time
+import hashlib
+import sqlite3
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import torch
 from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
@@ -16,7 +19,31 @@ def load(path, factory):
 
 embed, encoder = load("/embed",AutoModel)
 rank, scorer = load("/rank",AutoModelForSequenceClassification)
-stats = dict(embeddings=0,reranks=0,tokens=0,embeddingMs=0,rerankMs=0)
+stats = dict(embeddings=0,reranks=0,tokens=0,embeddingMs=0,rerankMs=0,embeddingHits=0,rerankHits=0,rerankPairs=0)
+# 仅用于本机合成题。权重由启动器钉死，分词与实现变化自动隔离。缓存不保存用户文本或身份。
+version=hashlib.sha256(Path(__file__).read_bytes())
+for folder in ("/embed","/rank"):
+    for path in sorted(Path(folder).glob("*")):
+        if path.is_file() and path.suffix in (".json",".txt",".model",".safetensors"):
+            version.update(path.name.encode())
+            with path.open("rb") as source:
+                for part in iter(lambda:source.read(4194304),b""):
+                    version.update(part)
+memo=sqlite3.connect("/memo/synthetic.db")
+memo.execute("create table if not exists scores (digest blob primary key, payload text not null)")
+
+
+def predict(body,kind,compute):
+    key=hashlib.sha256(version.digest()+kind.encode()+json.dumps(body,sort_keys=True).encode()).digest()
+    cached=memo.execute("select payload from scores where digest=?",(key,)).fetchone()
+    if cached:
+        stats[kind+"Hits"]+=1
+        return json.loads(cached[0])
+    result=compute()
+    with memo:
+        memo.execute("insert into scores values(?,?)",(key,json.dumps(result,allow_nan=False)))
+        memo.execute("delete from scores where rowid <= (select max(rowid)-2048 from scores)")
+    return result
 
 
 class Model(BaseHTTPRequestHandler):
@@ -42,24 +69,30 @@ class Model(BaseHTTPRequestHandler):
         body=json.loads(self.rfile.read(size))
         start=time.monotonic()
         if self.path=="/v1/embeddings":
-            texts=body["input"]
-            inputs=embed([texts] if isinstance(texts,str) else texts,padding=True,
-                         truncation=True,max_length=512,return_tensors="pt")
-            vectors=torch.nn.functional.normalize(encoder(**inputs).last_hidden_state[:,0],dim=1)
-            count=int(inputs.attention_mask.sum())
+            def encode():
+                texts=body["input"]
+                inputs=embed([texts] if isinstance(texts,str) else texts,padding=True,
+                             truncation=True,max_length=512,return_tensors="pt")
+                vectors=torch.nn.functional.normalize(encoder(**inputs).last_hidden_state[:,0],dim=1)
+                return vectors.tolist(),int(inputs.attention_mask.sum())
+            vectors,count=predict(body,"embedding",encode)
             stats["embeddings"]+=1
             stats["tokens"]+=count
             stats["embeddingMs"]+=round(1000*(time.monotonic()-start))
             return self.reply(dict(model=body["model"],object="list",usage=dict(prompt_tokens=count,total_tokens=count),
-                              data=[dict(index=i,embedding=v,object="embedding") for i,v in enumerate(vectors.tolist())]))
+                              data=[dict(index=i,embedding=v,object="embedding") for i,v in enumerate(vectors)]))
         if self.path=="/v1/rerank":
             # 每个问句与文档共同编码，限制峰值批大小。
             docs=body["documents"]
-            scores=[]
-            for start_at in range(0,len(docs),8):
-                chunk=docs[start_at:start_at+8]
-                inputs=rank([body["query"]]*len(chunk),chunk,padding=True,truncation=True,max_length=512,return_tensors="pt")
-                scores.extend(scorer(**inputs).logits.flatten().sigmoid().tolist())
+            def score():
+                stats["rerankPairs"]+=len(docs)
+                scores=[]
+                for start_at in range(0,len(docs),8):
+                    chunk=docs[start_at:start_at+8]
+                    inputs=rank([body["query"]]*len(chunk),chunk,padding=True,truncation=True,max_length=512,return_tensors="pt")
+                    scores.extend(scorer(**inputs).logits.flatten().sigmoid().tolist())
+                return scores
+            scores=predict(body,"rerank",score)
             stats["reranks"]+=1
             stats["rerankMs"]+=round(1000*(time.monotonic()-start))
             indices=sorted(range(len(scores)),key=scores.__getitem__,reverse=True)

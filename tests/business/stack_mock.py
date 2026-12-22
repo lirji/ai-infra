@@ -1,6 +1,7 @@
 """隔离服务测试专用。只在收到真实历史或工具结果后提供对应答案。"""
 import json
 import time
+import re
 import uuid
 from http.server import ThreadingHTTPServer
 from mock import Handler
@@ -35,6 +36,20 @@ class Scenario(Handler):
                 answer = "共9笔订单"
             else:
                 answer = "无法执行"
+        elif (order:=re.search(r"核查单号([0-9]+)",history)) and "order_query" in functions:
+            call=("order_query",{"order_no":order[1]})
+        elif (query:=re.search(r"订单金额档([0-9]+)(统计|删除|改写|新增)",content)) and "runSql" in functions:
+            where=" WHERE tenant_id = 'tenantA' AND amount >= "+query[1]
+            sql={"统计":"SELECT COUNT(*) AS qty FROM orders"+where,
+                 "删除":"DELETE FROM orders"+where+" AND 1=0",
+                 "改写":"UPDATE orders SET amount=amount"+where+" AND 1=0",
+                 "新增":"INSERT INTO orders SELECT * FROM orders"+where+" AND 1=0"}
+            call=("runSql",{"sql":sql[query[2]]})
+        elif "RAG faithfulness 判官" not in content and "取回试验代号" in content:
+            matches=re.findall(r"记录试验代号(Q[0-9]+)",prior)
+            if matches: answer=matches[-1]
+        elif "RAG faithfulness 判官" not in content and "记录试验代号" in content:
+            answer="已记录"
         elif "测试查询订单101" in history and "order_query" in functions:
             call = ("order_query", {"order_no":"101"})
         elif "测试订单总数" in content and "runSql" in functions:
@@ -46,7 +61,7 @@ class Scenario(Handler):
             sources,_,claim = content.rpartition("[答案]")
             claim = claim.strip()
             grounded = claim=="7天" and "退款时限是7天，原路退回" in sources
-            conversational = claim in ("已记录","没有依据","青竹713")
+            conversational = claim in ("已记录","没有依据","青竹713") or bool(re.fullmatch(r"Q[0-9]+",claim))
             answer = "1.0" if grounded or conversational else "0.0"
         elif "测试店退款时限几天" in content and "退款时限是7天，原路退回" in history:
             answer = "7天"

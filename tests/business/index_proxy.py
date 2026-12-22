@@ -23,6 +23,9 @@ class Entry(BaseHTTPRequestHandler):
         if body.get("category") not in (None,"",active["category"]):
             return self.send_error(403)
         scope=body.get("documentIds")
+        if scope is not None and (not isinstance(scope,list) or len(scope)>500 or
+                                  not all(isinstance(v,str) for v in scope)):
+            return self.send_error(400)
         body.update(category=active["category"],documentIds=[v for v in active["ids"]
                     if scope is None or v in scope])
         conn=http.client.HTTPConnection("127.0.0.1",8084,timeout=15)

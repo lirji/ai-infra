@@ -35,12 +35,15 @@ def verify(base):
             rid=str(uuid.uuid4())
             db.sql(f"""insert into usage_record(id,project,key_id,revision,outcome,created,input_tokens,output_tokens,cached_tokens,duration_ms,first_ms)
                 values('{rid}',{p},'{key}',{rev},'SUCCEEDED',now(),12,10,0,90,10)""")
+            db.sql(f"""insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace)
+                values('{rid}',{p},'local','{model}','test','{model}','fixed','test',0,90,1,0,200,'test')""")
             receipts.append(dict(side=side,sample=str(i),request_id=rid))
-    summary=dict(observations=dict(oracle=metrics,candidate=metrics),targets=targets)
+    summary=dict(knowledgeDigest="a"*64,contract="b"*64,observations=dict(oracle=metrics,candidate=metrics),targets=targets)
     def review(rows):
         return db.sql(statement(1,uuid.uuid4(),"REVIEW",summary,models[1],rows,2)).splitlines()[-1]
     assert review([])=="HOLD"
-    portfolio=dict(profiles=7,agreement=1,mrr=1,suite=dict(quality=dict(cases=48,recall3=1),
+    portfolio=dict(profiles=7,agreement=1,mrr=1,suite=dict(version="a"*64,contract="b"*64,
+        portfolio=dict(customer=150,rag=200,dialog=100,agent=150,sql=150,workflow=100,security=100,fault=100),quality=dict(cases=48,recall3=1),
         work=dict(reranks=12),checks=["tenant","auth","order","sql","write-blocked","agent-order",
         "session-isolated","legacy-tools","eval-gate","eval-empty-blocked","workflow-approval"]))
     db.sql(statement(1,uuid.uuid4(),"SANDBOX",portfolio))
@@ -62,6 +65,13 @@ def verify(base):
     db.sql("update business_review set created=now()-interval '27 hours' where mode='SANDBOX'")
     admin("/revisions",body,412)
     db.sql(statement(1,uuid.uuid4(),"SANDBOX",portfolio))
+    for change in (dict(version="c"*64),dict(contract="c"*64),dict(portfolio={"rag":1050})):
+        db.sql(statement(1,uuid.uuid4(),"SANDBOX",dict(portfolio,suite=dict(portfolio["suite"],**change))))
+        admin("/revisions",body,412)
+    db.sql(statement(1,uuid.uuid4(),"SANDBOX",portfolio))
+    db.sql("insert into prompt_revision(project,version,body,percent,actor) values(2,1,'changed',100,'test')")
+    admin("/revisions",body,412)
+    db.sql("delete from prompt_revision where project=2 and version=1")
     assert admin("/revisions",body)["revision"]==3
     assert admin("/revisions",body)["revision"]==3
     admin("/revisions",check.publish(models[0],3),412)

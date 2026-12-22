@@ -13,6 +13,7 @@ import uuid
 
 sys.dont_write_bytecode=True
 from business_history import record,statement
+from business_operations import contract
 
 ROOT=Path(__file__).resolve().parents[1]
 LOCAL=ROOT/".local"
@@ -60,7 +61,7 @@ def call(*args):
 def evaluate(force,project):
     state=json.loads(STATE.read_text()) if STATE.exists() else {}
     now=int(time.time())
-    version=CATALOG.stat().st_mtime_ns
+    version=str(CATALOG.stat().st_mtime_ns)+":"+contract(CATALOG.parent)
     changed=state.get("catalog")!=version
     if state.get("pending"):
         item=state["pending"]
@@ -89,7 +90,9 @@ def evaluate(force,project):
             if suite["decision"]!="SANDBOX" or replay["decision"]!="SANDBOX" or replay["profiles"]["calls"]!=7:
                 raise ValueError("评测来源无效")
             sample=suite["quality"]
-            cases=suite["cases"]+len(suite["checks"])
+            cases=sum(suite["portfolio"].values())
+            if cases!=1050 or suite["contract"]!=contract(CATALOG.parent):
+                raise ValueError("业务回归版本或数量不完整")
             summary=dict(cases=cases,passed=cases,p95Ms=suite["p95Ms"],mrr=sample["mrr"],
                          suite=suite,paired=replay["paired"],observed=replay["observations"],
                          profiles=replay["profiles"]["calls"],agreement=replay["agreement"])
@@ -152,4 +155,9 @@ if __name__=="__main__":
                         fcntl.flock(stack,fcntl.LOCK_EX|fcntl.LOCK_NB)
                     except BlockingIOError:
                         raise SystemExit(0)
-            evaluate(action=="run",args.project)
+            try:
+                evaluate(action=="run",args.project)
+            finally:
+                if args.project==1:
+                    from business_replica import check
+                    check(json.loads(STATE.read_text()).get("run") if STATE.exists() else None)

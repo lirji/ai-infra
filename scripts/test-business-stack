@@ -48,6 +48,11 @@ def run(temp, cleanup, resident=False):
                    env=dict(env, GOOS="linux", GOARCH=arch, CGO_ENABLED="0", GOPROXY="off"), check=True)
     os.chmod(temp / "gateway", 0o755)
     containers = {}
+    services = {}
+    persistent = ROOT/".local/business-data"
+    if resident:
+        persistent.mkdir(mode=0o700, exist_ok=True)
+        (persistent/"vectors").mkdir(mode=0o700, exist_ok=True)
     def start(name, image, cmd, values=None, mounts=None, options=()):
         namespace = "container:" + containers["cache"] if containers else "none"
         args = ["run", "-di", "--pull=never", "--network", namespace, "--name", PREFIX+"-"+name,
@@ -58,7 +63,28 @@ def run(temp, cleanup, resident=False):
             args.extend(["--env-file", str(cfg)])
         for path, dest in (mounts or {}).items():
             args.extend(["-v", f"{path}:{dest}:ro"])
-        cid = docker(*args, *options, image, *cmd)
+        if resident:
+            # 先启动依赖并取得网关随机回环端口，再追加应用。Compose 清单中只保存私有 env 文件名。
+            service = dict(image=image, command=cmd, container_name=PREFIX+"-"+name, pull_policy="never",
+                           network_mode="service:cache" if containers else "none",
+                           cap_drop=["NET_RAW"], labels={"nexus.test":PREFIX}, stdin_open=True,
+                           logging={"options":{"max-size":"3m"}},
+                           volumes=[f"{path}:{dest}:ro" for path,dest in (mounts or {}).items()])
+            if name=="rank":
+                service["volumes"].append(f"{persistent}/vectors:/memo:rw")
+            if values: service["env_file"]=[str(cfg)]
+            if options:
+                if options[0]=="--user": service["user"]=options[1]
+                elif options[0]=="--tmpfs": service["tmpfs"]=[options[1]]
+                else: raise RuntimeError("未支持的服务选项")
+            services[name]=service
+            manifest=temp/"compose.json"
+            manifest.write_text(json.dumps(dict(name=PREFIX,services=services)))
+            docker("compose","-p",PREFIX,"-f",str(manifest),"up","-d","--quiet-pull",
+                   "--no-deps","--no-build",name,timeout=75)
+            cid=docker("inspect","-f","{{.Id}}",PREFIX+"-"+name)
+        else:
+            cid = docker(*args, *options, image, *cmd)
         if not re.fullmatch("[0-9a-f]{64}", cid):
             raise RuntimeError("容器标识异常")
         containers[name] = cid
@@ -191,7 +217,7 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
                 params.update(RAG_EMBEDDING_PROVIDER="openai",RAG_EMBEDDING_DIMENSIONS="512",
                               NEXUS_EMBEDDING_BINDINGS="/vector.tsv",NEXUS_EMBEDDING_URL=vectors,
                               RAG_CACHE_INVALIDATION_ENABLED="false",RAG_PUBLIC_ENABLED="false",RAG_ES_ENABLED="false",RAG_CONTEXTUAL_ENABLED="false",
-                              RAG_QUERY_EXPANSION_ENABLED="false",RAG_QUERY_ADAPTIVE="true",
+                              RAG_QUERY_EXPANSION_ENABLED="false",RAG_QUERY_ADAPTIVE="true",RAG_HYBRID_BM25="true",
                               RAG_RERANK_ENABLED="true",RAG_RERANK_TYPE="bailian",
                               RAG_RERANK_BAILIAN_MODEL="rerank-default",RAG_RERANK_BAILIAN_INSTRUCT="",
                               NEXUS_RERANK_BINDINGS="/vector.tsv",NEXUS_RERANK_URL=vectors)
@@ -316,7 +342,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reuse",action="store_true",help="使用已构建的本机 JAR")
     parser.add_argument("action",nargs="?",default="test",
-                        choices=("test","up","status","verify","rebuild","rollback","down"))
+                        choices=("test","up","status","verify","rebuild","rollback","drill","down"))
     args=parser.parse_args()
     os.chdir(ROOT)
     os.umask(0o077)

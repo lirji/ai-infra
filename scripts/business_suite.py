@@ -4,6 +4,7 @@ import json
 import re
 from business_ledger import reconcile,require
 from sandbox import ROOT
+from business_operations import contract,operations
 
 CASES=ROOT/"tests/business"
 
@@ -23,7 +24,7 @@ for path in glob.glob(sys.argv[1]):
             raw=docker("exec",containers[role],"python","-c",script,path)
         else:
             raw=docker("exec",containers[role],"sh","-ec",
-                       'for f in /tmp/????????-????-????-????-????????????.json; do if test -f "$f"; then cat "$f"; echo; fi; done')
+                       'find /tmp -maxdepth 1 -name "????????-????-????-????-????????????.json" -exec awk "1" {} +')
         return [json.loads(line) for line in raw.splitlines() if line.strip()]
 
     def snapshot():
@@ -36,9 +37,21 @@ for path in glob.glob(sys.argv[1]):
         return logs("knowledge_text").count("rerank failed; preserving initial retrieval order")
     prior_failures=failures()
     config=dict(action=action,secret=secret,gateway=url,catalog=json.loads((CASES/"catalog.json").read_text()))
+    durable=home.parent/"business-data"/"catalog.json"
+    if durable.exists():
+        config["saved"]=json.loads(durable.read_text())
     prior_state=docker("exec",containers["index"],"sh","-ec","if test -f /tmp/index.json; then cat /tmp/index.json; fi")
+    if action=="drill":
+        require(prior_state,"先验证当前索引")
+        return drill(docker,containers["index"],config,prior_state)
     try:
-        return run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prior)
+        result=run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prior)
+        state=docker("exec",containers["index"],"cat","/tmp/index.json")
+        require(json.loads(state)["active"]["digest"]==result["version"],"评测期间索引发生变化")
+        temp=durable.with_suffix(".tmp")
+        temp.write_text(state)
+        temp.replace(durable)
+        return result
     except Exception:
         # 栈级回归覆盖对话、工具和网关对账。任何一步失败都恢复上轮可用指针。
         restore="cat >/tmp/restore && mv /tmp/restore /tmp/index.json" if prior_state else "rm -f /tmp/index.json"
@@ -47,11 +60,17 @@ for path in glob.glob(sys.argv[1]):
 
 
 def run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prior):
+    tested=contract(CASES)
     secret=config["secret"]
     metrics=json.loads(docker("exec","-i",containers["index"],"python","-c",(CASES/"index_cases.py").read_text(),
                               data=json.dumps(config),timeout=420))
     require(failures()==prior_failures,"重排发生降级，结果不计入评测")
     cases=json.loads(docker("exec","-i",containers["mock"],"python","/cases.py",data=secret,timeout=180))
+    active=json.loads(docker("exec",containers["index"],"cat","/tmp/index.json"))["active"]
+    payload=dict(secret=secret,catalog=active["catalog"],ids=active["ids"])
+    portfolio=json.loads(docker("exec","-i",containers["mock"],"python","-c",(CASES/"portfolio.py").read_text(),
+                                data=json.dumps(payload),timeout=600))
+    require(failures()==prior_failures,"扩展评测发生重排降级")
     events,ledger=snapshot()
     keys={e["key"] for e in old}
     previous={r["id"] for r in prior}
@@ -61,5 +80,29 @@ def run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prio
             for r in ledger if r["id"] not in previous]
     proof=reconcile(events,ledger,sandbox=True)
     require(not proof["undelivered"] and {r["project"] for r in ledger}=={21,22,25},"项目或应用回执缺失")
+    require(tested==contract(CASES),"评测期间契约变动")
     return dict(decision="SANDBOX",textCalls=proof["calls"],tasks=len(proof["tasks"]),
+                portfolio=portfolio,contract=tested,operations=operations(events,ledger),
                 checks=cases,**metrics)
+
+def drill(docker,index,config,original):
+    """只在断网测试栈进行单文档替换和回退，不更改磁盘批准记录。"""
+    state=json.loads(original)
+    active=state["active"]
+    rows=active["catalog"]
+    rows[-1][0]+="-revised"
+    def execute(action):
+        return json.loads(docker("exec","-i",index,"python","-c",(CASES/"index_cases.py").read_text(),
+                                 data=json.dumps(dict(config,catalog=rows,action=action)),timeout=420))
+    try:
+        changed=execute("rebuild")
+        require(changed["delta"]==dict(added=1,removed=1,reused=len(rows)-1,restored=0),"增量范围不符")
+        ids=json.loads(docker("exec",index,"cat","/tmp/index.json"))["active"]["ids"]
+        require(ids[:-1]==active["ids"][:-1] and ids[-1]!=active["ids"][-1],"复用的文档编号不符")
+        restored=execute("rollback")
+        require(restored["version"]==active["digest"],"未回到原清单")
+        require(json.loads(docker("exec",index,"cat","/tmp/index.json"))["active"]["ids"]==active["ids"],
+                "回退后的文档编号发生变化")
+        return dict(delta=changed["delta"],rollback=restored["version"],quality=restored["quality"])
+    finally:
+        docker("exec","-i",index,"sh","-ec","cat >/tmp/restore && mv /tmp/restore /tmp/index.json",data=original)

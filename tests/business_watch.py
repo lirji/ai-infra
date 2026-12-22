@@ -27,7 +27,7 @@ def verify(folder):
             return dict(ageHours=1)
         if cmd[-1]=="verify":
             runs.append(score)
-            return dict(decision="SANDBOX",quality=dict(mrr=score,recall3=1),cases=182,checks=["order"],p95Ms=150)
+            return dict(decision="SANDBOX",quality=dict(mrr=score,recall3=1),cases=182,contract="fixture",portfolio=dict(customer=150,rag=200,dialog=100,agent=150,sql=150,workflow=100,security=100,fault=100),checks=["order"],p95Ms=150)
         return dict(decision="SANDBOX",profiles=dict(calls=7),paired={},agreement=1,
                     observations={s:dict(simulatedInputUnits=30) for s in ("candidate","oracle")})
 
@@ -43,7 +43,7 @@ def verify(folder):
             raise OSError("提交后断连")
         return decision
 
-    scope.update(LOCAL=folder,STATE=state,CATALOG=catalog,call=call,record=record,
+    scope.update(contract=lambda folder:"fixture",LOCAL=folder,STATE=state,CATALOG=catalog,call=call,record=record,
                  statement=lambda project,run,decision,summary:(project,str(run),decision,summary))
     try:
         evaluate(False,1)
