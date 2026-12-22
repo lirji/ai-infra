@@ -106,7 +106,7 @@ def assemble(report, manifest, directory):
     return evidence
 
 
-def retrieval(report, evidence, directory):
+def retrieval(report, evidence, directory, *, replay_sources=None):
     """逐组复算召回率与首条命中排名，核查可见来源。原文与问题均不写入输出。"""
     cases = {r["id"] for r in report["gate"]["oracle"]["results"]}
     observations, gold = {}, {}
@@ -124,6 +124,9 @@ def retrieval(report, evidence, directory):
                 expected = set(r["relevantIds"])
                 require(expected and expected <= allowed and set(answers) <= allowed, "检索来源越界")
                 require(len(answers) == len(set(answers)) <= k, "检索条数异常")
+                if replay_sources is not None:
+                    require(expected == {replay_sources[r["id"]]}, "回放标注来源不符")
+                    require(len(answers) == k, "回放检索未返回指定数量")
                 label = (r["question"], expected)
                 require(gold.setdefault(r["id"], label) == label, "检索问题或标注不一致")
                 matches = [i for i, source in enumerate(answers, 1) if source in expected]
@@ -146,10 +149,15 @@ def replay(report, receipts, directory):
                for name in ("oracle", "candidate")]
     require(answers[0] == answers[1] and all(isinstance(text, str) and text.strip() for text in answers[0].values()),
             "回放正文或引用不一致")
+    sources = {case: f"nexus-{case}.md#0" for case in ("refund", "shipping", "policy", "hours", "delivery")}
+    require(answers[0].keys() == sources.keys(), "回放题目不符")
+    for case, source in sources.items():
+        require(re.findall(r"\[doc=([^\]]+)\]", answers[0][case]) == [source], "回放引用错误")
+    allowed = [*sources.values(), "nexus-payment.md#0", "nexus-invoice.md#0", "nexus-address.md#0"]
     evidence = {"runId": report["runId"]}
     for i, name in enumerate(("oracle", "candidate")):
         evidence[name] = dict(project=11+i, revision=2+i, model="gpt-4.1",
-                              allowedSources=["nexus-customer-source.md#0"], usage=[],
+                              allowedSources=allowed, usage=[],
                               events=json.loads((directory / name / "events.json").read_text()))
     for row in receipts:
         group = {11: "oracle", 12: "candidate"}.get(row["project"])
@@ -172,7 +180,7 @@ def replay(report, receipts, directory):
     require(Decimal(observations["candidate"]["simulatedUsdPerSuccess"]) <=
             Decimal(observations["oracle"]["simulatedUsdPerSuccess"]), "模拟费用退化")
     return dict(decision="SANDBOX", runId=report["runId"], agreement=report["gate"]["agreement"],
-                observations=observations, retrieval=retrieval(report, evidence, directory))
+                observations=observations, retrieval=retrieval(report, evidence, directory, replay_sources=sources))
 
 
 def main():

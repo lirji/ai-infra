@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """在本机跨仓双跑客服样本。只输出模拟汇总，不读取业务凭据，不生成发布凭证。"""
 import argparse
+import contextlib
 import json
 import os
 import pathlib
@@ -8,10 +9,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 sys.dont_write_bytecode = True
 from business_gate import replay
+from business_profiles import profiles
 from sandbox import ROOT, sandbox
 
 JAVA = pathlib.Path(os.getenv("LANGCHAIN_PROJECT", ROOT.parent / "LLM/langchain4j-platform")).resolve()
@@ -19,8 +22,8 @@ ENV = {k: os.environ[k] for k in ("HOME", "LANG", "PATH", "JAVA_HOME", "TMPDIR")
 
 
 def build(folder):
-    """沿用两份 Spring Boot 制品的依赖，避免引入第三套版本或读取个人 Maven 凭据下载依赖。"""
-    services = ("conversation-service", "eval-service")
+    """沿用三份 Spring Boot 制品的依赖，避免引入额外版本或读取个人 Maven 凭据下载依赖。"""
+    services = ("conversation-service", "eval-service", "knowledge-service")
     subprocess.run(["mvn", "-o", "-B", "-q", "-pl", ",".join(services), "-am", "-DskipTests", "package"],
                    cwd=JAVA, env=ENV, check=True, timeout=240, stdout=sys.stderr)
     libs = folder / "libs"
@@ -30,7 +33,7 @@ def build(folder):
     for service in services:
         target = JAVA / service / "target"
         paths.append(target / "classes")
-        jar, = target.glob(service + "-*.jar")
+        jar, = (f for f in target.glob(service + "-*.jar") if not f.name.endswith("-stubs.jar"))
         with zipfile.ZipFile(jar) as artifact:
             for member in artifact.infolist():
                 if not (member.filename.startswith("BOOT-INF/lib/") and member.filename.endswith(".jar")):
@@ -45,23 +48,55 @@ def build(folder):
                     shutil.copyfileobj(src, dst)
     cp = os.pathsep.join(map(str, [*paths, libs / "*"]))
     subprocess.run(["javac", "-proc:none", "-cp", cp, "-d", str(folder),
-                    str(ROOT / "tests/business/OfflineDualRun.java")], cwd=folder, env=ENV, check=True, timeout=60)
+                    str(ROOT / "tests/business/OfflineDualRun.java"), str(ROOT / "tests/business/ReplayKnowledge.java"),
+                    str(ROOT / "tests/business/GptProfile.java")], cwd=folder, env=ENV, check=True, timeout=60)
     return cp
 
 
-def run():
+@contextlib.contextmanager
+def target(command, directory, port):
+    """失败也关闭管道并回收子进程，避免泄漏监听器或沿用上一轮的导出。"""
+    directory.mkdir()
+    with subprocess.Popen([*command, directory.name, str(port)], stdin=subprocess.PIPE,
+                          cwd=directory, env=ENV, stdout=sys.stderr) as process:
+        try:
+            deadline = time.monotonic() + 45
+            while not (directory / "ready").is_file():
+                if process.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError(directory.name + " 启动失败或超时")
+                time.sleep(0.05)
+            yield
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+        if process.returncode:
+            raise RuntimeError(directory.name + " 未正常导出")
+
+
+def run(check_profiles):
     with tempfile.TemporaryDirectory() as temp:
         folder = pathlib.Path(temp).resolve()
         cp = build(folder)
         receipts = []
-        with sandbox(receipts=receipts) as (port, _):
-            subprocess.run(["java", "-cp", cp, "com.lrj.platform.conversation.memory.profile.OfflineDualRun",
-                            str(port), str(JAVA / "eval-service/src/main/resources/eval")],
+        command = ["java", "-cp", cp, "com.lrj.platform.conversation.memory.profile.OfflineDualRun"]
+        with sandbox(receipts=receipts) as (port, _), contextlib.ExitStack() as stack:
+            for group in ("oracle", "candidate"):
+                stack.enter_context(target(command, folder / group, port))
+            subprocess.run([*command, str(JAVA / "eval-service/src/main/resources/eval")],
                            cwd=folder, env=ENV, check=True, timeout=90, stdout=sys.stderr)
         report = json.loads((folder / "report.json").read_text())
-        return replay(report, receipts, folder)
+        result = replay(report, receipts, folder)
+        if check_profiles:
+            result["profiles"] = profiles(folder, JAVA, cp, ENV)
+        return result
 
 
 if __name__ == "__main__":
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    print(json.dumps(run(), ensure_ascii=False, indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profiles", action="store_true", help="另测七份 Compose 配置和客户端，不启动容器")
+    print(json.dumps(run(parser.parse_args().profiles), ensure_ascii=False, indent=2))

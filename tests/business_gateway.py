@@ -79,6 +79,39 @@ def verify_replay_gateway():
     print("PASS 离线 GPT 协议、合成知识引用、独立终态回执与跨项目拒绝")
 
 
+def verify_profiles():
+    """单仓 CI 也逐应用核对错误身份、错误型号与正确版本，拒绝的流量不能打到模拟上游。"""
+    from business_profiles import ROLES
+    from mock import stats
+    with sandbox(profiles=True) as (port, _):
+        before = stats["calls"]
+        for project, (_, role, _, _) in enumerate(ROLES, 21):
+            for expected, model, status in ((project + 1, "gpt-4.1", 403),
+                                            (project, "gpt-4.1-mini", 403),
+                                            (project, "gpt-4.1", 200)):
+                headers = {"Authorization": "Bearer test-" + role, "X-Expected-Project": str(expected),
+                           "Content-Type": "application/json"}
+                body = dict(model=model, max_tokens=48, messages=[dict(role="user", content="hello")])
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
+                try:
+                    conn.request("POST", "/v1/chat/completions", json.dumps(body), headers)
+                    response = conn.getresponse()
+                    data = json.load(response)
+                    assert response.status == status, (role, response.status)
+                    if status == 200:
+                        assert data["usage"]["total_tokens"] > 0
+                        assert response.getheader("X-Route-Revision") == str(project + 100)
+                        assert response.getheader("X-Nexus-Project") == str(project)
+                    else:
+                        code = "scope_denied" if expected != project else "model_binding_mismatch"
+                        assert data["error"]["code"] == code
+                finally:
+                    conn.close()
+        assert stats["calls"] - before == len(ROLES) == 7
+    print("PASS 七组 GPT 项目、版本和拒绝路径")
+
+
 if __name__=="__main__":
+    verify_profiles()
     verify_replay_gateway()
     with sandbox() as (port,_):verify(port)

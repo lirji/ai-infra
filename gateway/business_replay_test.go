@@ -27,11 +27,12 @@ var demoFacts = map[string]*regexp.Regexp{
 	"快递": regexp.MustCompile("使用(.+)快递"),
 }
 
+// 只从当前文档块取值并引用该块，不能从相邻干扰文档中拼出答案。
+var demoSource = regexp.MustCompile(`(?s)<source id="(nexus-(?:customer-source|refund|shipping|policy|hours|delivery)\.md#0)"[^>]*>(.*?)</source>`)
+
 func extractDemo(source, question string) string {
-	const id = "nexus-customer-source.md#0"
-	_, part, ok := strings.Cut(source, `<source id="`+id+`"`)
-	doc, _, closed := strings.Cut(part, "</source>")
-	if ok && closed {
+	for _, block := range demoSource.FindAllStringSubmatch(source, -1) {
+		id, doc := block[1], block[2]
 		for term, pattern := range demoFacts {
 			if strings.Contains(question, term) {
 				if m := pattern.FindStringSubmatch(doc); m != nil {
@@ -71,6 +72,10 @@ func (replayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestDemoGrounding(t *testing.T) {
+	multi := `<source id="nexus-refund.md#0">无</source><source id="private.md#0">退款时限是9天。</source>`
+	if extractDemo(multi, "退款") != "" || extractDemo(multi+`<source id="nexus-shipping.md#0" type="file">从杭州发货。</source>`, "城市") != "杭州 [doc=nexus-shipping.md#0]" {
+		t.Fatal("不得引用其他文档的内容")
+	}
 	doc := `<source id="nexus-customer-source.md#0">退款时限是9天。</source>`
 	if extractDemo(doc, "退款") != "9天 [doc=nexus-customer-source.md#0]" || extractDemo("", "退款") != "" ||
 		extractDemo(strings.Replace(doc, "#0", "#1", 1), "退款") != "" {

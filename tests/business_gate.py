@@ -35,24 +35,27 @@ def verify_replay():
     with tempfile.TemporaryDirectory() as folder:
         path = pathlib.Path(folder)
         receipts = []
+        questions = ["refund", "shipping", "policy", "hours", "delivery"]
+        sources = ["nexus-" + case + ".md#0" for case in [*questions, "payment", "invoice", "address"]]
         for i, name in enumerate(("oracle", "candidate")):
             target = path / name
             target.mkdir()
             data = evidence[name]
             events = []
             rows = []
-            for result in report["gate"][name]["results"]:
-                result["responseSnippet"] = "测试答案"
+            for index, result in enumerate(report["gate"][name]["results"]):
+                result.update(id=questions[index], responseSnippet=f"测试答案 [doc={sources[index]}]")
                 event = next(e for e in data["events"] if e["trace"] == result["workspaceTrace"])
                 event.update(deployment="gpt-4.1", nexusProject=11+i, revision=2+i)
                 events.append(event)
                 record = next(r for r in data["usage"] if r["id"] == event["inferenceRequest"])
                 record.update(project=11+i, revision=2+i, model="gpt-4.1")
                 receipts.append(record)
-                ids = ["nexus-customer-source.md#0"]
-                rows.append(dict(id=result["id"], question=result["id"], relevantIds=ids, retrievedIds=ids))
+                rows.append(dict(id=result["id"], question=result["id"], relevantIds=[sources[index]]))
             (target/"events.json").write_text(json.dumps(events))
             for k in (3, 5, 8):
+                for index, row in enumerate(rows):
+                    row["retrievedIds"] = (sources[index:] + sources[:index])[:k]
                 (target/f"retrieval-{k}.json").write_text(json.dumps(dict(cases=5, results=rows)))
 
         report["gate"]["candidate"]["results"][0]["durationMs"] = 400
@@ -76,6 +79,19 @@ def verify_replay():
         rejected(receipts[:-1]+[dict(receipts[-1], input_tokens=None)], "模拟计量")
         # 总量不变，输出计量增多仍应发现单价造成的费用上升。
         rejected(receipts[:-1]+[dict(receipts[-1], input_tokens=7, output_tokens=7)], "模拟费用")
+        # 两组同时错引同一可见来源，一致率仍为 1，必须按各题的独立标注拒绝。
+        for name in ("oracle", "candidate"):
+            report["gate"][name]["results"][0]["responseSnippet"] = "测试答案 [doc=nexus-policy.md#0]"
+        rejected(receipts, "引用错误")
+        for name in ("oracle", "candidate"):
+            report["gate"][name]["results"][0]["responseSnippet"] = "测试答案 [doc=nexus-refund.md#0]"
+        proof = path / "oracle" / "retrieval-8.json"
+        rows[0]["retrievedIds"].pop()
+        proof.write_text(json.dumps(dict(cases=5, results=rows)))
+        rejected(receipts, "指定数量")
+        rows[0]["retrievedIds"].append("nexus-archive.md#0")
+        proof.write_text(json.dumps(dict(cases=5, results=rows)))
+        rejected(receipts, "越界")
         report["gate"]["candidate"]["results"][0]["responseSnippet"] = "不同答案"
         rejected(receipts, "正文")
 

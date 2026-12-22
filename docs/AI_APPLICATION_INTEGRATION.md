@@ -111,7 +111,7 @@ flowchart LR
 
 ## 8. 接入与复验手册
 
-消费者配置见 [Java 与 Compose](https://github.com/lirji/langchain4j-platform/blob/9c85b2a/docs/平台工程/nexus-integration.md) 和 [AgentScope](https://github.com/lirji/platform-agentscope/blob/6b5c7ec/docs/nexus.md)。三个仓库保留原目录结构，或用 LANGCHAIN_PROJECT、AGENTSCOPE_PROJECT 指定检出目录。准备 JDK 21、Maven、Go、uv 和已同步的 Python 开发依赖。
+消费者配置见 [Java 与 Compose](https://github.com/lirji/langchain4j-platform/blob/b59e7b2/docs/平台工程/nexus-integration.md) 和 [AgentScope](https://github.com/lirji/platform-agentscope/blob/6b5c7ec/docs/nexus.md)。三个仓库保留原目录结构，或用 LANGCHAIN_PROJECT、AGENTSCOPE_PROJECT 指定检出目录。准备 JDK 21、Maven、Go、uv 和已同步的 Python 开发依赖。
 
 ~~~sh
 scripts/test-business
@@ -160,11 +160,17 @@ HOLD 返回非零状态。检查双跑结果、逐笔费用、输入输出 Token
 
 ### 8.3 无供应商额度时的离线双跑
 
-在 Ai-Infra 根目录运行 `scripts/test-business-replay`。依赖上文 Java 版本及本地 Go、Maven 构建缓存。命令用 Maven 离线打包 conversation-service 与 eval-service，在临时目录加载测试入口。Java 项目路径可用 LANGCHAIN_PROJECT 指定。不需要项目密钥、供应商密钥、数据库或 Docker。标准输出为一份汇总 JSON，日志在标准错误。执行失败返回非零状态。
+在 Ai-Infra 根目录运行 `scripts/test-business-replay`。需要 JDK 21、Go 和本地 Maven 依赖缓存。命令离线打包 conversation-service、knowledge-service 和 eval-service。Java 项目路径可用 LANGCHAIN_PROJECT 指定，使用 b59e7b2 或包含该修复的版本。默认无需项目密钥、供应商密钥、数据库或 Docker。标准输出为汇总 JSON，日志在标准错误。执行失败返回非零状态。
 
-1. 两个回环 HTTP 入口分别使用隔离租户、对话记忆和项目映射。Java 双跑器在每端执行退款、发货城市、换货凭证、客服时间、快递五题。客服套件用 `responseTextPath` 选取 `$.reply`，排除租户和会话标识对打分的影响。逐题核对回答和引用，保留原始结构断言。
-2. 检索端提供一份固定合成指南。对话控制器使用严格引用检查。评测器分别请求 topK 3、5、8，按可见来源重算召回率和首个正确结果的排名倒数，另查不可见类目。单文档样本只验证管道和来源边界，不代表真实索引的检索质量。
-3. 两组都运行同一份 Java 代码，分别命中测试项目 11 和 12。Go 测试二进制在 HTTP 发送前检查 GPT 请求格式，并在内存里从注入文档抽取答案。应用计量监听器的 Redis 写入由测试接收器捕获。网关停服后单独读取终态回执，按请求号核对项目、发布版本、模型、结果和计量。
-4. 每个输入和输出字符计一个模拟单位，示例费率分别为每百万单位 2 和 8 美元。汇总只给出模拟成本和本机实测时延。候选先运行，五题中的冷启动会影响 P95。firstCaseMs 和 remainingMaxMs 分列首题耗时及其余四题最大耗时，P95 始终保留全部样本。此处不据此判定生产性能。真实发布门禁仍要求 8.2 的原始证据与时延阈值。
+1. 基线和候选各用独立 JVM、随机回环端口、测试租户、对话记忆、内存索引和临时目录。另一个 JVM 用 Java 双跑器经 HTTP 在每端执行退款、发货城市、换货凭证、客服时间、快递五题。客服套件用 `responseTextPath` 选取 `$.reply`。逐题核对回答和引用，保留原始结构断言。
+2. 每组通过 DocumentService 写入八份可见文档，以及其他租户的同名退款文档和当前租户的归档文档。先确认两份干扰文档能在各自的分区检索到，再检查限定查询、无结果和正常查询。以文档 ID、名称、类目和可见性核对所有命中。KnowledgeQueryService 使用中文关键词和内存哈希向量，沙箱权重分别为 1 和 0.1。这个设置只适用于合成数据，未调整实际业务权重。
+3. 回放沿用原问题，每题独立标注 `nexus-题号.md#0`。三档检索各需返回恰好 3、5、8 个不同的可见来源，逐题重算召回和首个正确结果的排名倒数。回答须引用对应文档，只比较两组是否一致会漏掉两组同时错引。真实环境 8.2 的单文档样例保持原标注。
+4. 两组运行同版 Java 代码，分别命中测试项目 11 和 12。Go 测试进程检查 GPT 请求格式，用内存实现从注入的文档块抽取答案。应用计量监听器的 Redis 写入由测试接收器捕获。网关停服后读取终态回执，核对请求号、项目、发布版本、模型、结果和计量。每个字符计一个模拟单位，输入和输出分别按每百万单位 2 和 8 美元演算。firstCaseMs、remainingMaxMs 和 P95 分别保留首题耗时、其余四题最大耗时和全量分位数。五个样本的 P95 等于最大值，受进程预热影响。
 
-完成时仅输出 `SANDBOX` 结论。回放报告的 mode 固定为 sandbox，发布门禁拒绝该模式。临时目录随命令结束回收，不更改工作区的发布、授权和账本。
+### 8.4 七个文本服务的离线配置检查
+
+执行 `scripts/test-business-replay --profiles`。需另备 Docker Compose CLI 和已有开发依赖的 AgentScope 项目，可用 AGENTSCOPE_PROJECT 指定。脚本仅调用 `docker compose config` 解析三层文件，使用私有临时目录中的合成映射。各客户端分别加载解析出的配置和对应的应用配置，不启动常驻服务。
+
+- 六个 Java 客户端覆盖对话流式输出、工作流和评测的 JSON、知识文本、分析和旧版 Agent 的同步回答。AgentScope 只验证一次工具选择的名称和参数，不执行业务工具。
+- 使用七个独立测试项目 21 至 27，版本 121 至 127。检查实际请求使用 GPT-4.1、输出上限为 48、回执项目与版本匹配、请求号不重复。测试传输只将请求体发送至随机回环模拟服务，不转发授权头。另用 `python3 -B tests/business_gateway.py` 检查各项目的身份和型号错配被拒绝。
+- 两条命令均只输出 SANDBOX 结论。回放报告的 mode 固定为 sandbox，发布门禁拒绝该模式。临时文件和进程随命令结束回收。不验证完整部署、外部鉴权、真实模型、账单或生产性能，不改变工作区发布、授权和账本。

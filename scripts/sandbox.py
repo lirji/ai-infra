@@ -61,7 +61,9 @@ class ElasticModel(HTTPServer):
 
 
 @contextlib.contextmanager
-def sandbox(*, receipts=None):
+def sandbox(*, receipts=None, profiles=False):
+    if profiles and receipts is not None:
+        raise ValueError("配置检查与问答回放须独立运行")
     env={"HOME":os.environ["HOME"],"PATH":str(ROOT/".local/go/bin")+":"+os.environ["PATH"],"GOMAXPROCS":"2","GOPROXY":"off"}
     with tempfile.TemporaryDirectory() as temp,contextlib.ExitStack() as cleanup:
         binary=temp+"/sandbox"
@@ -84,6 +86,8 @@ def sandbox(*, receipts=None):
             if p.poll() is None:p.terminate()
             p.wait(timeout=5)
         test = "TestBusinessReplay" if receipts is not None else "TestIsolatedSandbox"
+        if profiles:
+            test = "TestBusinessProfiles"
         proc=subprocess.Popen([binary,"-test.run","^"+test+"$","-test.v","-test.timeout=10m"],
             cwd=temp,env=dict(env,NEXUS_SANDBOX="1",NEXUS_MOCK_PORT=port),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
         cleanup.callback(stop,proc)
