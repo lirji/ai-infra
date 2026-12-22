@@ -65,11 +65,11 @@ class RollTest(unittest.TestCase):
         self.probe=self.enterContext(patch.object(roll,"probe",side_effect=self.sample))
 
     def sample(self,kind,headers,*,native,expected_edge=None,detail=False):
-        if kind=="ready":return {"status":"ok"}
+        if kind=="ready":return {"status":"ok","ms":12}
         self.assertEqual(native,self.app.native)
         self.assertEqual(expected_edge,"warm" if self.app.warm else "main")
         self.app.record("web_"+expected_edge)
-        return dict(status="ok",billing=native)
+        return dict(status="ok",billing=native,ms=20)
 
     def execute(self,resume=False):
         roll.handoff(self.app,"expected",{},resume)
@@ -120,6 +120,19 @@ class RollTest(unittest.TestCase):
             self.assertEqual(self.probe.call_count,1)
             self.assertNotIn("restart",self.app.history)
             self.assertFalse(self.app.warm or self.app.running)
+
+    def test_slow_success_aborts_and_switches_back(self):
+        for slot in ("warm","main"):
+            self.app=Fixture()
+            def slow(*args,**kwargs):
+                sample=self.sample(*args,**kwargs)
+                if kwargs.get("expected_edge")==slot:sample["ms"]=1001
+                return sample
+            self.probe.side_effect=slow
+            self.assertRaises(roll.Refused,self.execute)
+            self.assertEqual(self.app.warm,slot=="main")
+            self.assertEqual(self.app.running,slot=="main")
+            self.assertEqual("restart" in self.app.history,slot=="main")
 
     def test_ownership(self):
         with tempfile.TemporaryDirectory() as tmp:

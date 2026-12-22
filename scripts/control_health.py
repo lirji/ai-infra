@@ -89,8 +89,12 @@ def wait(fetch,native):
         if attempt:time.sleep(1)
         if time.monotonic()>=deadline:break
         try:
+            started=time.perf_counter()
             data=fetch()
             if data is not PENDING:
+                # 包括本机监听归属核验或容器内探针启动，慢成功同样不能推进滚动。
+                if time.perf_counter()-started>1:
+                    raise Refused("控制面探针超过一秒预算，停止换版")
                 result=pulse_status(data,True)
                 if result["billing"] is not native:
                     raise Refused("预算归属与工作区不符")

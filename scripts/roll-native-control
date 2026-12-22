@@ -35,12 +35,27 @@ ready(){
 }
 # 预热可能耗时数秒。接流前再次检查，在切路前失败只回收本次启动的进程。
 if ! ready standby-control || ! idle;then python3 scripts/process.py stop standby-control; exit 1;fi
-cp .local/standby-control.pid .local/standby.active
-ready edge
+# 首次切入失败时旧主进程尚在。重新切回正式端口后失败则恢复已验证的同库预热进程。
+route_warm(){
+  cp .local/standby-control.pid .local/roll.lock/marker
+  mv .local/roll.lock/marker .local/standby.active
+}
+route_warm
+if ! ready edge;then
+  rm .local/standby.active
+  python3 scripts/process.py stop standby-control
+  echo '切入预热失败，保留原生主进程' >&2
+  exit 1
+fi
 python3 scripts/process.py restart control
 ready control
 rm .local/standby.active
-ready edge
+if ! ready edge;then
+  python3 scripts/process.py check standby-control
+  route_warm
+  echo '正式端口复核失败，已回切本机同库预热进程，停止发布' >&2
+  exit 1
+fi
 python3 scripts/process.py stop standby-control
 python3 scripts/site_release.py publish native --expected "$candidate" --verify
 echo '原生控制面切换并回切完成'

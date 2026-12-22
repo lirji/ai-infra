@@ -231,7 +231,10 @@ def check_slot(app,warm,headers):
         if index:time.sleep(.5)
         check=probe("pulse",headers,native=app.native,detail=True,expected_edge=slot)
         require(check["status"]=="ok" and check.get("billing") is app.native,"实际路由、策略或预算未通过")
-        require(probe("ready",{},native=app.native)["status"]=="ok","双网关未就绪")
+        require(type(check.get("ms")) is int and 0<=check["ms"]<=1000,"管理心跳超过一秒预算")
+        gateway=probe("ready",{},native=app.native)
+        require(gateway["status"]=="ok","双网关未就绪")
+        require(type(gateway.get("ms")) is int and 0<=gateway["ms"]<=1000,"入口就绪超过一秒预算")
 
 
 def handoff(app,expected,headers,resume):

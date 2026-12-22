@@ -5,8 +5,8 @@ if [[ ${1:-} == observation ]]; then
   shift
   exec python3 scripts/observation.py "$@"
 fi
-# 只读诊断不初始化工作区、不生成配置，未配置时仍展示可用的独立检查结果。
-if [[ ${1:-} == doctor || ${1:-} == cutover ]]; then
+# 诊断和验收不初始化工作区、不生成配置。验收额外创建并撤销独立测试会话。
+if [[ ${1:-} == accept || ${1:-} == doctor || ${1:-} == cutover ]]; then
   check_name=$1
   shift
   if [[ -f .local/env ]]; then
@@ -112,5 +112,5 @@ case "${1:-help}" in
  drill) python3 scripts/process.py stop operator; python3 cluster/drill.py;;
  bench) wait_for_stack; python3 tests/benchmark.py;;
  recovery) wait_for_stack; python3 tests/recovery.py;;
- *) echo 'scripts/nexus openai | openai-probe | build | up | status | doctor | cutover | observation | soak | soak-stop | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|deepseek|gemini|anthropic|ollama|vllm|sglang';;
+ *) echo 'scripts/nexus openai | openai-probe | build | up | status | accept | doctor | cutover | observation | soak | soak-stop | check | fleet | cluster | watch | unwatch | drill | recovery | bench | restart | stop | metrics | metrics-stop | manual openai|bailian|deepseek|gemini|anthropic|ollama|vllm|sglang';;
 esac

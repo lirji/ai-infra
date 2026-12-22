@@ -311,3 +311,26 @@ tests:
       - eval_time: 7m
         alertname: NexusMaintenanceStalled
         exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'nexus_summary_oldest_seconds{job="java",task="ledger"}'
+        values: '60 61 76 91 0'
+      - series: 'scrape_duration_seconds{job="java"}'
+        values: '0.2 4.2 0.1+0x23'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: NexusSummaryBacklog
+        exp_alerts:
+          - exp_labels: {job: java, severity: warning, task: ledger}
+            exp_annotations: {summary: "日汇总 ledger 积压超过一分钟，检查推进量、锁和刷新错误"}
+      - eval_time: 60s
+        alertname: NexusSummaryBacklog
+        exp_alerts: []
+      - eval_time: 15s
+        alertname: NexusJavaScrapeSlow
+        exp_alerts:
+          - exp_labels: {job: java, severity: warning}
+            exp_annotations: {summary: "Java 采集接近超时，检查 JVM 暂停、调度等待及同期采集缺口"}
+      - eval_time: 6m
+        alertname: NexusJavaScrapeSlow
+        exp_alerts: []

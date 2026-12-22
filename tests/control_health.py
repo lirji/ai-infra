@@ -109,6 +109,12 @@ class ControlHealthTest(unittest.TestCase):
             self.assertRaises(health.Refused,health.wait,fetch,True)
             self.assertEqual(fetch.call_count,1)
 
+    def test_slow_success_stops(self):
+        fetch=Mock(return_value=SUCCESS)
+        with patch.object(health.time,"perf_counter",side_effect=[0,1.01]):
+            self.assertRaises(health.Refused,health.wait,fetch,True)
+        fetch.assert_called_once()
+
     def test_wrong_owner_or_malformed_status(self):
         for data in (DOCKER,dict(SUCCESS,billingActive=1),dict(SUCCESS,policy=dict(version=True,ack=1)),None):
             fetch=Mock(return_value=data)
@@ -121,7 +127,7 @@ class NativeIdle(unittest.TestCase):
     def test_busy_or_failed_probe_stops_before_handoff(self):
         import shutil
         import tempfile
-        for first,second in (("1","0"),("0","1"),("0","failed"),("0","unknown")):
+        for first,second in (("1","0"),("0","1"),("0","failed"),("0","unknown"),("0","early"),("0","late")):
             with self.subTest(first=first,second=second),tempfile.TemporaryDirectory() as directory:
                 root=Path(directory)
                 local=root/".local"
@@ -141,11 +147,18 @@ docker(){
   if [[ $1 == context ]];then echo desktop-linux; return;fi
   local value=$FIRST
   if [[ -e calls ]];then value=$SECOND;fi
+  if [[ $value == early || $value == late ]];then echo 0;return;fi
   if [[ $value == failed ]];then echo 0;return 1;fi
   echo "$value"
 }
 python3(){
-  if [[ $1 == scripts/process.py ]];then echo "$2 $3" >>calls;fi
+  if [[ $1 == scripts/process.py ]];then
+    echo "$2 $3" >>calls
+    if [[ $2 == start ]];then echo 1234 >.local/standby-control.pid;fi
+  fi
+  if [[ $1 == scripts/control_health.py && $3 == edge ]];then
+    if [[ $SECOND == early ]] || grep -q 'restart control' calls;then return 1;fi
+  fi
   return 0
 }
 """)
@@ -153,10 +166,14 @@ python3(){
                                    env=dict(PATH=os.environ["PATH"],FIRST=first,SECOND=second),
                                    capture_output=True,timeout=5)
                 self.assertNotEqual(run.returncode,0)
-                self.assertFalse((local/"standby.active").exists())
+                self.assertEqual((local/"standby.active").exists(),second=="late")
                 self.assertFalse((local/"roll.lock").exists())
                 calls=root/"calls"
-                if first=="1":self.assertFalse(calls.exists())
+                if second in ("early","late"):
+                    history=calls.read_text()
+                    self.assertEqual("restart control" in history,second=="late")
+                    self.assertEqual("stop standby-control" in history,second=="early")
+                elif first=="1":self.assertFalse(calls.exists())
                 else:self.assertEqual(calls.read_text().splitlines(),["check control","start standby-control",
                                         "check standby-control","stop standby-control"])
 

@@ -15,6 +15,7 @@ import urllib.parse
 from availability import AUTH_STOP, probe, pulse_header, read_local
 from service_logs import large_logs
 import billing_alerts
+from recent import recent
 
 OWNER=Path(".local/budget/owner")
 VAULT=Path(".local/use-vault")
@@ -262,8 +263,16 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json",action="store_true")
     parser.add_argument("--deep",action="store_true",help="从原始账本完整核对日汇总、摘要和费用投影")
+    parser.add_argument("--recent",action="store_true",help="另列最近一小时异常、慢采集、JVM 暂停与连接等待")
     args=parser.parse_args()
     report=diagnose(args.deep)
+    if args.recent:
+        report["recent"]={name:safe(recent,name=="native") for name in ("native","docker")}
+        report["recent_ok"]=all(item["status"]=="ok" for item in report["recent"].values())
+        if not args.json:
+            for name,item in report["recent"].items():
+                print(name,"最近一小时",item["status"])
+                for port,row in item.get("nodes",{}).items():print(port,row)
     if args.json:
         print(json.dumps(report,ensure_ascii=False,allow_nan=False))
     else:
@@ -281,7 +290,7 @@ def main():
         else:
             for service,size in report["large_log_bytes"].items():
                 print(f"  容量提醒 · {service}.log 已达 {size/1024**2:.1f} MiB，检查写入频率和磁盘余量")
-    return 0 if report["ok"] else 1
+    return 0 if report["ok"] and report.get("recent_ok",True) else 1
 
 
 if __name__=="__main__":

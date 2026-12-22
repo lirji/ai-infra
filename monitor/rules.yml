@@ -124,6 +124,15 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "运营事件投递超过一分钟未追平，检查控制面与数据库等待"}
+      - alert: NexusSummaryBacklog
+        expr: nexus_summary_oldest_seconds{job="java"} > 60
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "日汇总 {{ $labels.task }} 积压超过一分钟，检查推进量、锁和刷新错误"}
+      - alert: NexusJavaScrapeSlow
+        expr: count_over_time(scrape_duration_seconds{job="java"}[5m]) >= 2 and max_over_time(scrape_duration_seconds{job="java"}[5m]) >= 4
+        labels: {severity: warning}
+        annotations: {summary: "Java 采集接近超时，检查 JVM 暂停、调度等待及同期采集缺口"}
       - alert: NexusMaintenanceStalled
         expr: time() - nexus_maintenance_last_success_seconds > 60 or increase(nexus_maintenance_errors_total[5m]) >= 3
         for: 30s
