@@ -61,32 +61,39 @@ class ElasticModel(HTTPServer):
 
 
 @contextlib.contextmanager
-def sandbox():
+def sandbox(*, receipts=None):
     env={"HOME":os.environ["HOME"],"PATH":str(ROOT/".local/go/bin")+":"+os.environ["PATH"],"GOMAXPROCS":"2","GOPROXY":"off"}
     with tempfile.TemporaryDirectory() as temp,contextlib.ExitStack() as cleanup:
         binary=temp+"/sandbox"
         subprocess.run(["go","test","-c","-o",binary,"."],cwd=ROOT/"gateway",env=env,check=True)
-        model=cleanup.enter_context(ElasticModel())
-        port=str(model.server_port)
-        service=threading.Thread(target=model.serve_forever,args=(.025,),daemon=True)
-        service.start()
-        def stop_model():
-            model.shutdown()
-            service.join()
-            for _ in model.workers:model.jobs.put(None)
-            for thread in model.workers:thread.join()
-        cleanup.callback(stop_model)
+        model = None
+        port = ""
+        # 客服双跑使用纯内存响应，不启动通用模拟模型监听器。
+        if receipts is None:
+            model=cleanup.enter_context(ElasticModel())
+            port=str(model.server_port)
+            service=threading.Thread(target=model.serve_forever,args=(.025,),daemon=True)
+            service.start()
+            def stop_model():
+                model.shutdown()
+                service.join()
+                for _ in model.workers:model.jobs.put(None)
+                for thread in model.workers:thread.join()
+            cleanup.callback(stop_model)
         def stop(p):
             if p.poll() is None:p.terminate()
             p.wait(timeout=5)
-        proc=subprocess.Popen([binary,"-test.run","^TestIsolatedSandbox$","-test.v","-test.timeout=10m"],
+        test = "TestBusinessReplay" if receipts is not None else "TestIsolatedSandbox"
+        proc=subprocess.Popen([binary,"-test.run","^"+test+"$","-test.v","-test.timeout=10m"],
             cwd=temp,env=dict(env,NEXUS_SANDBOX="1",NEXUS_MOCK_PORT=port),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
         cleanup.callback(stop,proc)
         for line in proc.stdout:
             if line.startswith("SANDBOX http://127.0.0.1:"):
                 yield int(line.strip().rsplit(":",1)[1]),model
-                proc.communicate("stop\n",timeout=5)
+                output, _ = proc.communicate("stop\n",timeout=5)
                 if proc.returncode:raise RuntimeError("沙箱异常退出")
+                if receipts is not None:
+                    receipts.extend(json.loads(row[8:]) for row in output.splitlines() if row.startswith("RECEIPT "))
                 return
         raise RuntimeError("网关启动失败")
 

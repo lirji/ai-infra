@@ -29,6 +29,12 @@ func TestIsolatedSandbox(t *testing.T) {
 	if !snap.buildIndexes() {
 		t.Fatal("invalid sandbox bindings")
 	}
+	mockURL = "http://127.0.0.1:" + os.Getenv("NEXUS_MOCK_PORT") + "/v1/chat/completions"
+	serveSandbox()
+}
+
+// 两类沙箱只共用回环控制面和请求入口。
+func serveSandbox() {
 	current.Load().Until = time.Now().Add(10 * time.Minute).Unix()
 	// 在进程内验证重复请求。持久回执仍由隔离 PostgreSQL 测试覆盖。
 	var mu sync.Mutex
@@ -59,7 +65,6 @@ func TestIsolatedSandbox(t *testing.T) {
 	}))
 	defer fake.Close()
 	control = fake.URL + "/"
-	mockURL = "http://127.0.0.1:" + os.Getenv("NEXUS_MOCK_PORT") + "/v1/chat/completions"
 	mux := http.NewServeMux()
 	taskRoutes(mux)
 	mux.HandleFunc("GET /v1/models", infer)

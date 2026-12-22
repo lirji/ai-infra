@@ -51,5 +51,34 @@ def verify(port):
     assert send("chat/completions",body)["choices"][0]["finish_reason"]=="stop"
     print("PASS embeddings, rerank, vision, speech, transcription, tools, idempotency, isolation")
 
+def verify_replay_gateway():
+    """单仓 CI 也验证 GPT 请求在内存中处理，错配在产生计费回执前拒绝。"""
+    receipts = []
+    with sandbox(receipts=receipts) as (port, _):
+        def chat(project, model, status):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            guide = '<source id="nexus-customer-source.md#0">退款时限是11天。</source>'
+            body = dict(model=model, max_tokens=128, messages=[
+                dict(role="system", content=guide), dict(role="user", content="退款时限？")])
+            headers = {"Authorization": "Bearer test-oracle", "X-Expected-Project": str(project),
+                       "Content-Type": "application/json"}
+            conn.request("POST", "/v1/chat/completions", json.dumps(body), headers)
+            response = conn.getresponse()
+            data = json.load(response)
+            conn.close()
+            assert response.status == status, response.status
+            return data, response.getheader("X-Request-Id")
+
+        assert chat(12, "gpt-4.1", 403)[0]["error"]["code"] == "scope_denied"
+        assert chat(11, "gpt-4.1-mini", 403)[0]["error"]["code"] == "model_binding_mismatch"
+        answer, request = chat(11, "gpt-4.1", 200)
+        assert answer["choices"][0]["message"]["content"] == "11天 [doc=nexus-customer-source.md#0]"
+    row, = receipts
+    assert (row["id"], row["project"], row["revision"], row["outcome"]) == (request, 11, 2, "SUCCEEDED")
+    assert row["input_tokens"] + row["output_tokens"] == answer["usage"]["total_tokens"]
+    print("PASS 离线 GPT 协议、合成知识引用、独立终态回执与跨项目拒绝")
+
+
 if __name__=="__main__":
+    verify_replay_gateway()
     with sandbox() as (port,_):verify(port)

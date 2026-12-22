@@ -15,9 +15,10 @@ def require(value, reason):
 def measured(n):
     return type(n) is int and n >= 0
 
-def assess(report, evidence, minimum=5):
+def _observe(report, evidence, minimum):
+    """仅归集两侧证据。真实发布与隔离实验分别决定是否接受其来源及性能。"""
     gate = report["gate"]
-    require(report["mode"] == "live" and gate["passed"] is True and not gate["regressions"], "业务双跑未通过")
+    require(gate["passed"] is True and not gate["regressions"], "业务双跑未通过")
     require(minimum >= 1 and evidence["runId"] == report["runId"] and UUID.fullmatch(report["runId"]), "运行编号不符")
     observed, seen, ids = {}, set(), set()
     for name in ("oracle", "candidate"):
@@ -49,6 +50,7 @@ def assess(report, evidence, minimum=5):
                 request=event["inferenceRequest"]
                 require(UUID.fullmatch(request) and request not in seen, "推理请求重复")
                 seen.add(request)
+                require(request in ledger, "推理回执缺失或错配")
                 record=ledger.pop(request)
                 require(record["project"]==event["nexusProject"]==data["project"]
                         and record["revision"]==event["revision"]==data["revision"]
@@ -69,8 +71,14 @@ def assess(report, evidence, minimum=5):
             p95Ms=sorted(latencies)[math.ceil(.95*len(rows))-1],usdPerSuccess=str(total/len(rows)))
     require((evidence["candidate"]["project"],evidence["candidate"]["revision"]) !=
             (evidence["oracle"]["project"],evidence["oracle"]["revision"]), "基线与候选命中同一发布")
-    base,new=observed["oracle"],observed["candidate"]
     require(gate["candidate"]["averageScore"] >= gate["oracle"]["averageScore"], "业务质量分数退化")
+    return observed
+
+
+def assess(report, evidence, minimum=5):
+    require(report["mode"] == "live", "仅接受实际双跑报告")
+    observed = _observe(report, evidence, minimum)
+    base,new=observed["oracle"],observed["candidate"]
     require(new["firstP95Ms"]<=base["firstP95Ms"]*1.1,"首个内容帧 P95 退化超过 10%")
     require(new["p95Ms"]<=base["p95Ms"]*1.1,"P95 退化超过 10%")
     require(Decimal(new["usdPerSuccess"])<=Decimal(base["usdPerSuccess"]),"每成功任务估算费用上升")
@@ -127,6 +135,44 @@ def retrieval(report, evidence, directory):
                 "召回率或首条命中排名退化")
         observations[str(k)] = pair
     return observations
+
+
+def replay(report, receipts, directory):
+    """只供独立回放脚本使用。时间为实测，计量按测试字符和示例单价演算。"""
+    require(report["mode"] == "sandbox" and report["suiteName"] == "nexus-customer", "回放来源错误")
+    require(report["gate"]["agreement"] == 1, "回放回答不一致")
+    # 词频余弦不能发现语序变化，确定性回放再按题号逐字比对正文与引用。
+    answers = [{r["id"]: r["responseSnippet"] for r in report["gate"][name]["results"]}
+               for name in ("oracle", "candidate")]
+    require(answers[0] == answers[1] and all(isinstance(text, str) and text.strip() for text in answers[0].values()),
+            "回放正文或引用不一致")
+    evidence = {"runId": report["runId"]}
+    for i, name in enumerate(("oracle", "candidate")):
+        evidence[name] = dict(project=11+i, revision=2+i, model="gpt-4.1",
+                              allowedSources=["nexus-customer-source.md#0"], usage=[],
+                              events=json.loads((directory / name / "events.json").read_text()))
+    for row in receipts:
+        group = {11: "oracle", 12: "candidate"}.get(row["project"])
+        require(group, "非回放项目")
+        a, b = row["input_tokens"], row["output_tokens"]
+        require(measured(a) and measured(b) and min(a, b) > 0, "模拟计量缺失")
+        price = Decimal(2*a + 8*b) / 1000000
+        evidence[group]["usage"].append(dict(row, estimated_usd=str(price)))
+    observations = _observe(report, evidence, 5)
+    for name, item in observations.items():
+        rows = report["gate"][name]["results"]
+        item["passed"] = sum(r["passed"] for r in rows)
+        # 五个样本的 P95 就是最大值。单列首题，原始 P95 仍保留全部请求。
+        item["firstCaseMs"] = rows[0]["durationMs"]
+        item["remainingMaxMs"] = max(r["durationMs"] for r in rows[1:])
+        item["simulatedInputUnits"] = item.pop("inputTokens")
+        item["simulatedOutputUnits"] = item.pop("outputTokens")
+        require(item["calls"] == item["cases"] == 5, "预期每组五题各调用一次")
+        item["simulatedUsdPerSuccess"] = item.pop("usdPerSuccess")
+    require(Decimal(observations["candidate"]["simulatedUsdPerSuccess"]) <=
+            Decimal(observations["oracle"]["simulatedUsdPerSuccess"]), "模拟费用退化")
+    return dict(decision="SANDBOX", runId=report["runId"], agreement=report["gate"]["agreement"],
+                observations=observations, retrieval=retrieval(report, evidence, directory))
 
 
 def main():

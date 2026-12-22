@@ -2,7 +2,7 @@
 import pathlib,sys,uuid,copy
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"scripts"))
 import json, tempfile
-from business_gate import assess, assemble, retrieval
+from business_gate import assess, assemble, retrieval, replay
 
 def fixture():
     report=dict(runId=str(uuid.uuid4()),mode="live",gate=dict(passed=True,regressions=[]))
@@ -20,7 +20,68 @@ def fixture():
                 data["events"].append(dict(operation="MODEL",status=200,trace=trace,inferenceRequest=request,nexusProject=1,revision=revision,deployment=model,tokens=14))
                 data["usage"].append(dict(id=request,project=1,revision=revision,model=model,outcome="SUCCEEDED",first_ms=20,input_tokens=8,output_tokens=6,estimated_usd=.01/revision))
     return report,evidence
+def verify_replay():
+    """模拟结果只有独立回放可以读取，篡改来源、费用、答案或回执均拒绝。"""
+    report, evidence = fixture()
+    report.update(mode="sandbox", suiteName="nexus-customer")
+    report["gate"]["agreement"] = 1
+    try:
+        assess(report, evidence)
+    except ValueError as error:
+        assert "实际双跑" in str(error)
+    else:
+        raise AssertionError("模拟报告进入发布门禁")
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder)
+        receipts = []
+        for i, name in enumerate(("oracle", "candidate")):
+            target = path / name
+            target.mkdir()
+            data = evidence[name]
+            events = []
+            rows = []
+            for result in report["gate"][name]["results"]:
+                result["responseSnippet"] = "测试答案"
+                event = next(e for e in data["events"] if e["trace"] == result["workspaceTrace"])
+                event.update(deployment="gpt-4.1", nexusProject=11+i, revision=2+i)
+                events.append(event)
+                record = next(r for r in data["usage"] if r["id"] == event["inferenceRequest"])
+                record.update(project=11+i, revision=2+i, model="gpt-4.1")
+                receipts.append(record)
+                ids = ["nexus-customer-source.md#0"]
+                rows.append(dict(id=result["id"], question=result["id"], relevantIds=ids, retrievedIds=ids))
+            (target/"events.json").write_text(json.dumps(events))
+            for k in (3, 5, 8):
+                (target/f"retrieval-{k}.json").write_text(json.dumps(dict(cases=5, results=rows)))
+
+        report["gate"]["candidate"]["results"][0]["durationMs"] = 400
+        result = replay(report, receipts, path)
+        candidate = result["observations"]["candidate"]
+        assert candidate["firstCaseMs"] == candidate["p95Ms"] == 400 and candidate["remainingMaxMs"] == 100
+        assert result["decision"] == "SANDBOX"
+        assert result["observations"]["candidate"]["simulatedUsdPerSuccess"] == "0.000064"
+
+        def rejected(rows, reason):
+            try:
+                replay(report, rows, path)
+            except ValueError as error:
+                assert reason in str(error), error
+            else:
+                raise AssertionError(reason)
+
+        rejected(receipts[:-1], "条数")
+        rejected(receipts[:-1]+[receipts[-2]], "重复账单")
+        rejected(receipts[:-1]+[dict(receipts[-1], project=13)], "非回放")
+        rejected(receipts[:-1]+[dict(receipts[-1], input_tokens=None)], "模拟计量")
+        # 总量不变，输出计量增多仍应发现单价造成的费用上升。
+        rejected(receipts[:-1]+[dict(receipts[-1], input_tokens=7, output_tokens=7)], "模拟费用")
+        report["gate"]["candidate"]["results"][0]["responseSnippet"] = "不同答案"
+        rejected(receipts, "正文")
+
+
 if __name__=="__main__":
+    verify_replay()
     report,evidence=fixture()
     assert assess(report,evidence)["observations"]["candidate"]["calls"]==6
     with tempfile.TemporaryDirectory() as folder:

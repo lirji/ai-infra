@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""在本机跨仓双跑客服样本。只输出模拟汇总，不读取业务凭据，不生成发布凭证。"""
+import argparse
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+sys.dont_write_bytecode = True
+from business_gate import replay
+from sandbox import ROOT, sandbox
+
+JAVA = pathlib.Path(os.getenv("LANGCHAIN_PROJECT", ROOT.parent / "LLM/langchain4j-platform")).resolve()
+ENV = {k: os.environ[k] for k in ("HOME", "LANG", "PATH", "JAVA_HOME", "TMPDIR") if k in os.environ}
+
+
+def build(folder):
+    """沿用两份 Spring Boot 制品的依赖，避免引入第三套版本或读取个人 Maven 凭据下载依赖。"""
+    services = ("conversation-service", "eval-service")
+    subprocess.run(["mvn", "-o", "-B", "-q", "-pl", ",".join(services), "-am", "-DskipTests", "package"],
+                   cwd=JAVA, env=ENV, check=True, timeout=240, stdout=sys.stderr)
+    libs = folder / "libs"
+    libs.mkdir()
+    paths = [folder]
+    dependencies = {}
+    for service in services:
+        target = JAVA / service / "target"
+        paths.append(target / "classes")
+        jar, = target.glob(service + "-*.jar")
+        with zipfile.ZipFile(jar) as artifact:
+            for member in artifact.infolist():
+                if not (member.filename.startswith("BOOT-INF/lib/") and member.filename.endswith(".jar")):
+                    continue
+                path = libs / pathlib.Path(member.filename).name
+                if path in dependencies:
+                    if dependencies[path] != (member.file_size, member.CRC):
+                        raise ValueError("服务依赖内容不一致 " + path.name)
+                    continue
+                dependencies[path] = (member.file_size, member.CRC)
+                with artifact.open(member) as src, path.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+    cp = os.pathsep.join(map(str, [*paths, libs / "*"]))
+    subprocess.run(["javac", "-proc:none", "-cp", cp, "-d", str(folder),
+                    str(ROOT / "tests/business/OfflineDualRun.java")], cwd=folder, env=ENV, check=True, timeout=60)
+    return cp
+
+
+def run():
+    with tempfile.TemporaryDirectory() as temp:
+        folder = pathlib.Path(temp).resolve()
+        cp = build(folder)
+        receipts = []
+        with sandbox(receipts=receipts) as (port, _):
+            subprocess.run(["java", "-cp", cp, "com.lrj.platform.conversation.memory.profile.OfflineDualRun",
+                            str(port), str(JAVA / "eval-service/src/main/resources/eval")],
+                           cwd=folder, env=ENV, check=True, timeout=90, stdout=sys.stderr)
+        report = json.loads((folder / "report.json").read_text())
+        return replay(report, receipts, folder)
+
+
+if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    print(json.dumps(run(), ensure_ascii=False, indent=2))
