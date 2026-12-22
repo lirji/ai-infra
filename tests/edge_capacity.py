@@ -75,7 +75,9 @@ async def measure(host,n,headers,rounds,size,observe=None):
             counts.update(codes)
             print("edge",n,dict(codes),"ok/s",round(len(values)/elapsed,1),
                   "ms",metric(values) if values else "-",flush=True)
-            if observe is not None:await asyncio.to_thread(observe,n,index,rounds)
+            if observe is not None:
+                print("round end",n,index,round(time.time(),3),flush=True)
+                await asyncio.to_thread(observe,n,index,rounds)
     finally:
         for _,writer in clients:writer.close()
         await asyncio.gather(*(writer.wait_closed() for _,writer in clients),return_exceptions=True)

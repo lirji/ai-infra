@@ -47,6 +47,20 @@ unknown{label="private"} 10
         self.assertNotIn("private",str(report))
         self.assertNotIn("jvm_start",report)
 
+    def test_scheduling_and_rejections(self):
+        after=metrics.parse(HEADER+"""
+nexus_maintenance_delay_seconds_count{task="usage"} 2
+nexus_maintenance_delay_seconds_sum{task="usage"} 0.2
+http_server_requests_seconds_count{uri="/admin/v1/identity",status="503"} 3
+http_server_requests_seconds_sum{uri="/admin/v1/identity",status="503"} 3
+http_server_requests_seconds_count{uri="/admin/v1/projects/{p}",status="429"} 7
+http_server_requests_seconds_sum{uri="/admin/v1/projects/{p}",status="429"} 2
+""")
+        report=metrics.delta(metrics.parse(HEADER),after)
+        self.assertEqual(report["scheduler_delay_avg_ms"],100)
+        self.assertEqual(report["identity_errors"],3)
+        self.assertEqual(report["reports_limited"],7)
+
     def test_missing_counter_restart_and_invalid_data(self):
         for raw in ("",HEADER.replace("120.0","NaN"),HEADER.replace("1e9","-2")):
             self.assertRaises(ValueError,metrics.parse,raw)

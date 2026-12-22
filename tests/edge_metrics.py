@@ -24,6 +24,7 @@ TIMERS={
     "hikaricp_connections_acquire_seconds":"pool_wait",
     "hikaricp_connections_usage_seconds":"pool_hold",
     "nexus_admin_read_wait_seconds":"read_wait",
+    "nexus_maintenance_delay_seconds":"scheduler_delay",
     "reactor_netty_connection_provider_pending_connections_time_seconds":"identity_queue",
     "nexus_identity_verification_seconds":"verification",
     "spring_cloud_gateway_requests_seconds":"forward"
@@ -52,6 +53,10 @@ def parse(raw):
         reading=float(value)
         if not math.isfinite(reading) or reading<0:raise ValueError("诊断计数异常")
         result[key]+=reading*scale
+        if key in ("reports_count","identity_count"):
+            # 不输出 URI、身份或异常正文，保留限流与服务失败的阶段差异。
+            if 'status="429"' in labels:result[key[:-6]+"_limited"]+=reading
+            if 'status="5' in labels:result[key[:-6]+"_errors"]+=reading
     if not {"cpu_ms","jit_ms","jvm_start"}<=result.keys():
         raise ValueError("诊断缺少 JVM 计数")
     return result
