@@ -95,6 +95,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def local(*args,**kwargs):
         if args[0]=="logs":return ""
         if args[1]=="-i":
+            assert args[3:10]==("timeout","--foreground","-k","2","240","python","-c") and kwargs["timeout"]==245
             assert db.execute("select count(*) from scores").fetchone()[0]==0
             raise RuntimeError("模拟冷检索失败")
         assert args[-3]==CACHE

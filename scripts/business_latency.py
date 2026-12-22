@@ -1,7 +1,7 @@
 """比较同一批已发布文档的冷、热缓存。仅在常驻合成栈持有独占锁时执行。"""
-import json
 import uuid
 from business_ledger import require
+from business_suite import probe
 from sandbox import ROOT
 
 # 在模型容器内切换临时表，避免跨 Docker 文件系统共享 SQLite 锁。
@@ -53,7 +53,7 @@ def measure(docker,containers,home):
     script=(ROOT/"tests/business/latency.py").read_text()
     start=switch("start")
     try:
-        report=json.loads(docker("exec","-i",containers["index"],"python","-c",script,data=token,timeout=240))
+        report=probe(docker,containers["index"],"-c",script,data=token,seconds=240)
         cold,warm=report["cold"],report["warm"]
         require(cold["hits"]==0 and warm["hits"]==warm["requests"],"缓存状态不符")
         require(cold["requests"]==warm["requests"] and cold["rerankPairs"]>0 and warm["rerankPairs"]==0,

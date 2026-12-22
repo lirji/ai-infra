@@ -9,6 +9,12 @@ from business_operations import contract,operations,artifacts
 CASES=ROOT/"tests/business"
 
 
+def probe(docker,container,*args,data,seconds):
+    """Docker CLI 超时不会停止容器中的 Python。内部限时，外部只额外等待终止和回收。"""
+    return json.loads(docker("exec","-i",container,"timeout","--foreground","-k","2",str(seconds),"python",*args,
+                             data=data,timeout=seconds+5))
+
+
 def exercise(docker,containers,home,action):
     secret=next(line.split("=",1)[1] for line in (home/"chat.env").read_text().splitlines()
                 if line.startswith("INTERNAL_JWT_SECRET="))
@@ -70,14 +76,14 @@ for path in glob.glob(sys.argv[1]):
 def run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prior,tools,existing):
     tested=contract(CASES)
     secret=config["secret"]
-    metrics=json.loads(docker("exec","-i",containers["index"],"python","-c",(CASES/"index_cases.py").read_text(),
-                              data=json.dumps(config),timeout=420))
+    metrics=probe(docker,containers["index"],"-c",(CASES/"index_cases.py").read_text(),
+                  data=json.dumps(config),seconds=420)
     require(failures()==prior_failures,"重排发生降级，结果不计入评测")
-    cases=json.loads(docker("exec","-i",containers["mock"],"python","/cases.py",data=secret,timeout=180))
+    cases=probe(docker,containers["mock"],"/cases.py",data=secret,seconds=180)
     active=json.loads(docker("exec",containers["index"],"cat","/tmp/index.json"))["active"]
     payload=dict(secret=secret,linked=config["linked"],entry=metrics.pop("entry"),catalog=active["catalog"],ids=active["ids"])
-    portfolio=json.loads(docker("exec","-i",containers["mock"],"python","-c",(CASES/"portfolio.py").read_text(),
-                                data=json.dumps(payload),timeout=600))
+    portfolio=probe(docker,containers["mock"],"-c",(CASES/"portfolio.py").read_text(),
+                    data=json.dumps(payload),seconds=600)
     require(failures()==prior_failures,"扩展评测发生重排降级")
     events,ledger=snapshot()
     keys={e["key"] for e in old}
@@ -108,8 +114,8 @@ def drill(docker,index,config,original):
     rows=active["catalog"]
     rows[-1][0]+="-revised"
     def execute(action):
-        return json.loads(docker("exec","-i",index,"python","-c",(CASES/"index_cases.py").read_text(),
-                                 data=json.dumps(dict(config,catalog=rows,action=action)),timeout=420))
+        return probe(docker,index,"-c",(CASES/"index_cases.py").read_text(),
+                     data=json.dumps(dict(config,catalog=rows,action=action)),seconds=420)
     try:
         changed=execute("rebuild")
         require(changed["delta"]==dict(added=1,removed=1,reused=len(rows)-1,restored=0),"增量范围不符")
