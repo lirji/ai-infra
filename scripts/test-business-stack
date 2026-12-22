@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""在 Docker Desktop 独立网络命名空间中运行七个服务。无外网、端口发布和持久卷。"""
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+sys.dont_write_bytecode = True
+from business_profiles import ROLES
+from business_ledger import reconcile
+from decimal import Decimal
+from sandbox import ROOT
+
+JAVA = Path(os.getenv("LANGCHAIN_PROJECT", ROOT.parent / "LLM/langchain4j-platform")).resolve()
+AGENT = Path(os.getenv("AGENTSCOPE_PROJECT", ROOT.parent / "LLM/agentscope-platform")).resolve()
+PYTHON = os.getenv("NEXUS_TEST_AGENT_IMAGE", "agentscope-platform:memory-cf315f9")
+PREFIX = "nexus-check-" + uuid.uuid4().hex[:12]
+PORTS = {"chat": 9081, "agent": 18085, "analytics": 9083, "workflow": 9082,
+         "knowledge_text": 9084, "legacy": 9085, "eval": 9089, "order": 9093}
+
+
+def docker(*args, data=None, timeout=40):
+    return subprocess.check_output(["docker", *args], input=data, text=True, timeout=timeout).strip()
+
+
+def run(temp, cleanup):
+    if docker("context", "show") != "desktop-linux":
+        raise RuntimeError("仅允许本机 Docker Desktop")
+    arch = docker("version", "-f", "{{.Server.Arch}}")
+    env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR") if k in os.environ}
+    compiler = ROOT/".local/go/bin/go"
+    subprocess.run([compiler if compiler.is_file() else "go", "test", "-c", "-o", temp / "gateway", "."], cwd=ROOT/"gateway",
+                   env=dict(env, GOOS="linux", GOARCH=arch, CGO_ENABLED="0", GOPROXY="off"), check=True)
+    os.chmod(temp / "gateway", 0o755)
+    containers = {}
+    def start(name, image, cmd, values=None, mounts=None, options=()):
+        namespace = "container:" + containers["cache"] if containers else "none"
+        args = ["run", "-di", "--pull=never", "--network", namespace, "--name", PREFIX+"-"+name,
+                "--label", "nexus.test="+PREFIX, "--cap-drop=NET_RAW", "--log-opt", "max-size=3m"]
+        if values:
+            cfg = temp/(name+".env")
+            cfg.write_text("".join(f"{k}={v}\n" for k,v in values.items()))
+            args.extend(["--env-file", str(cfg)])
+        for path, dest in (mounts or {}).items():
+            args.extend(["-v", f"{path}:{dest}:ro"])
+        cid = docker(*args, *options, image, *cmd)
+        if not re.fullmatch("[0-9a-f]{64}", cid):
+            raise RuntimeError("容器标识异常")
+        containers[name] = cid
+        cleanup.callback(docker, "rm", "-fv", cid)
+        return cid
+
+    start("cache", "redis:7-alpine", ["redis-server", "--bind", "127.0.0.1", "--save", "", "--appendonly", "no"])
+    password = secrets.token_hex(20)
+    db = start("mysql", "mysql:8.4.11", ["--bind-address=127.0.0.1", "--performance-schema=OFF"],
+               {"MYSQL_ROOT_PASSWORD": password}, options=("--tmpfs", "/var/lib/mysql:rw,size=850m"))
+    pod = start("mock", PYTHON, ["python", "/stack_mock.py"], mounts={ROOT/"runtime/mock.py": "/mock.py",
+          ROOT/"tests/business/stack_mock.py":"/stack_mock.py",ROOT/"tests/business/stack_cases.py":"/cases.py"})
+    gateway = start("gateway", PYTHON, ["/gateway", "-test.run=^TestBusinessProfiles$", "-test.v",
+                    "-test.timeout=10m"], {"NEXUS_SANDBOX": "1", "NEXUS_STACK": "1", "NEXUS_MOCK_PORT": "19103"},
+                    {temp/"gateway": "/gateway"})
+    endpoint = None
+    for _ in range(30):
+        m = re.search(r"SANDBOX (http://127[.]0[.]0[.]1:[0-9]+)", docker("logs", gateway))
+        if m:
+            endpoint = m[1]+"/v1"
+            break
+        time.sleep(1)
+    if not endpoint:
+        raise RuntimeError("回环推理网关未启动")
+    for _ in range(60):
+        if docker("exec", db, "sh", "-c",
+                  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h127.0.0.1 -uroot -Nse "select 1" 2>/dev/null || true') == "1":
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("隔离 MySQL 未就绪")
+    docker("exec", "-i", db, "sh", "-ec", 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot', data=f"""
+CREATE DATABASE flowable;
+CREATE DATABASE nl2sql_demo;
+CREATE USER 'workflow_app'@'%' IDENTIFIED BY '{password}';
+GRANT ALL ON flowable.* TO 'workflow_app'@'%';
+CREATE USER 'nl2sql_ro'@'%' IDENTIFIED BY '{password}';
+GRANT SELECT ON nl2sql_demo.* TO 'nl2sql_ro'@'%';
+CREATE DATABASE order_service;
+CREATE USER 'order_app'@'%' IDENTIFIED BY '{password}';
+GRANT SELECT, INSERT ON order_service.* TO 'order_app'@'%';
+CREATE USER 'migration'@'%' IDENTIFIED BY '{password}';
+GRANT ALL ON order_service.* TO 'migration'@'%';
+GRANT ALL ON flowable.* TO 'migration'@'%';
+GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
+""")
+    migrator, = (JAVA/"database-migrations/target").glob("*-exec.jar")
+    for schema, database in (("workflow","flowable"),("order","order_service"),("analytics-demo","nl2sql_demo")):
+        cfg = temp/"migration.env"
+        cfg.write_text(f"MIGRATION_SCHEMA={schema}\nMIGRATION_DB_USER=migration\nMIGRATION_DB_PASSWORD={password}\n"
+                       f"MIGRATION_DB_URL=jdbc:mysql://127.0.0.1:3306/{database}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&nullCatalogMeansCurrent=true\n")
+        docker("run","--rm","--network","container:"+containers["cache"],"--pull=never","--env-file",str(cfg),
+               "-v",f"{migrator}:/migration.jar:ro","eclipse-temurin:21-jre","java","-XX:ActiveProcessorCount=2",
+               "-Xmx256m","-XX:TieredStopAtLevel=1","-jar","/migration.jar", timeout=100)
+    secret = secrets.token_hex(24)
+    budget = secrets.token_hex(24)
+    shared = dict(INTERNAL_JWT_SECRET=secret, INTERNAL_AUTH_REQUIRED="true",
+                  ASYNC_TASK_WORKER_JWT_SECRET=secrets.token_hex(24))
+    order, = (JAVA/"order-service/target").glob("order-service-*.jar")
+    start("order","eclipse-temurin:21-jre",["java","-XX:ActiveProcessorCount=2","-Xmx256m",
+          "-XX:TieredStopAtLevel=1","-jar","/service.jar"],dict(shared,SPRING_CLOUD_CONFIG_ENABLED="false",
+          ORDER_DB_PASSWORD=password, ORDER_SEED_DEMO="true"),{order:"/service.jar"},("--user","10001:10001"))
+    for project,(name,role,mode,prop) in enumerate(ROLES,21):
+        alias = {"eval":"chat-judge","agent":"chat-reasoning"}.get(role,"chat-default")
+        binding = temp / (role+".tsv")
+        binding.write_text(f"tenantA\t{project}\ttest-{role}\t{alias}\n")
+        binding.chmod(0o444)
+        mounts = {binding:"/binding.tsv"}
+        if role == "agent":
+            mounts[AGENT/"src"] = "/app/src"
+            start(role, PYTHON, ["uvicorn","agentscope_platform.main:app","--host","127.0.0.1","--port","18085"],
+                  dict(shared, NEXUS_BASE_URL=endpoint, NEXUS_BINDINGS="/binding.tsv",
+                       NEXUS_PINNED_MODEL="gpt-4.1", NEXUS_MAX_OUTPUT="48", GATEWAY_MODEL="chat-reasoning",
+                       AGENT_MODEL_MAX_RETRIES="0", AGENT_PLANNER_MAX_RETRIES="0", TOKEN_BUDGET_ENABLED="true",
+                       TOKEN_BUDGET_SERVICE_SECRET=budget,TOKEN_BUDGET_BASE_URL="http://127.0.0.1:8081",
+                       AGENT_SESSION_STORE="redis",AGENT_SESSION_REDIS_URL="redis://127.0.0.1:6379/2",
+                       MEMORY_CHAT_ENABLED="true",PYTHONDONTWRITEBYTECODE="1",NEXUS_EVENT_DIR="/tmp",ORDER_BASE_URL="http://127.0.0.1:8093"),mounts)
+            continue
+        jar, = (f for f in (JAVA/name/"target").glob(name+"-*.jar") if not f.name.endswith("-stubs.jar"))
+        # 锁定本次服务制品，后续 Maven 重新打包不能覆盖 JVM 正在按需加载的嵌套依赖。
+        snapshot = temp / jar.name
+        shutil.copyfile(jar,snapshot)
+        snapshot.chmod(0o444)
+        mounts[snapshot] = "/service.jar"
+        params = dict(shared, SPRING_CLOUD_CONFIG_ENABLED="false", SPRING_DATA_REDIS_HOST="127.0.0.1",
+                      GATEWAY_MODEL=alias, PLATFORM_GATEWAY_NEXUSBASEURL=endpoint,
+                      PLATFORM_GATEWAY_NEXUSBINDINGS="/binding.tsv", PLATFORM_GATEWAY_NEXUSMAXOUTPUT="48",
+                      PLATFORM_GATEWAY_NEXUSPINNEDMODEL="gpt-4.1", PLATFORM_GATEWAY_NEXUSAPPLICATION=name,
+                      PLATFORM_GATEWAY_NEXUSEVENTDIR="/tmp", APP_TOKEN_BUDGET_RESERVATIONS_ENABLED="true",
+                      APP_TOKEN_BUDGET_STORE="redis", APP_TOKEN_BUDGET_TIMEZONE="UTC",
+                      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED="true")
+        if role == "chat":
+            params.update(APP_TOKEN_BUDGET_RESERVATIONS_API_ENABLED="true",
+                          APP_TOKEN_BUDGET_RESERVATIONS_SERVICE_SECRET=budget,APP_WORKSPACE_LEDGER="true",
+                          CONVERSATION_MEMORY_PROFILE_STORE="in-memory",CONVERSATION_RAG_ENABLED="false",
+                          CONVERSATION_SEMANTIC_CACHE_ENABLED="false",CONVERSATION_MEMORY_STORE="in-memory")
+        if role == "knowledge_text":
+            params.update(RAG_VECTOR_STORE_PROVIDER="in-memory",RAG_GRAPH_ENABLED="false",RAG_GRAPH_STORE="memory",
+                          RAG_EMBEDDING_PROVIDER="hash",RAG_RERANK_ENABLED="false")
+        if role == "workflow":
+            params.update(WORKFLOW_DB_PASSWORD=password, WORKFLOW_OUTBOX_HMAC_SECRET=secrets.token_hex(24))
+        if role == "analytics":
+            params.update(NL2SQL_DB_READONLY_PASSWORD=password)
+        if role == "eval":
+            params.update(EVAL_JUDGE_MODEL=alias)
+        start(role, "eclipse-temurin:21-jre", ["java","-XX:ActiveProcessorCount=2","-Xmx320m",
+              "-XX:TieredStopAtLevel=1","-jar","/service.jar"],params,mounts,("--user","10001:10001"))
+    probe = """import urllib.request,json
+out={}
+for name,url in %r.items():
+    try:
+        with urllib.request.urlopen(url,timeout=1) as r:
+            out[name]=r.status
+    except Exception:out[name]=0
+print(json.dumps(out))""" % {role:f"http://127.0.0.1:{port}/"+("health" if role=="agent" else "actuator/health/readiness")
+                            for role,port in PORTS.items()}
+    for _ in range(60):
+        states = json.loads(docker("exec",pod,"python","-c",probe))
+        if all(status==200 for status in states.values()):
+            break
+        time.sleep(2)
+        if "false" in docker("inspect","-f","{{.State.Running}}", *containers.values()):
+            break
+    if not all(status==200 for status in states.values()):
+        for role,state in states.items():
+            if state:continue
+            logs = subprocess.run(["docker","logs","--tail","120",containers[role]],capture_output=True,text=True)
+            lines = [line.strip() for line in (logs.stdout+logs.stderr).splitlines()
+                     if re.search("Caused by:|Exception:|Error:|Value error|Description:|failed to start|^Parameter ",line)]
+            print(role,[re.sub("[a-f0-9]{24,}","...",line.split("[type=")[0][:210]) for line in lines[-4:]],file=sys.stderr)
+        raise RuntimeError("未就绪 "+str(states))
+    try:
+        cases = json.loads(docker("exec","-i",pod,"python","/cases.py",data=secret,timeout=140))
+    except subprocess.CalledProcessError:
+        for app in ("chat","analytics","agent","mock"):
+            logs = subprocess.run(["docker","logs","--tail","130",containers[app]],capture_output=True,text=True)
+            names = re.findall(r"[a-zA-Z0-9_.]*(?:Exception|Error)[: ]|HTTP/1.[01].? [45][0-9]{2}",logs.stdout+logs.stderr)
+            print(app, "Error:",names[-8:],file=sys.stderr)
+        raise
+    # 只读取本轮临时容器内应用写出的元数据，另从已停止的网关导出独立计量。
+    events=[]
+    for role in ("chat","agent","analytics"):
+        raw = docker("exec",containers[role],"sh","-ec",
+                     'for f in /tmp/????????-????-????-????-????????????.json; do cat "$f"; echo; done')
+        events.extend(json.loads(line) for line in raw.splitlines() if line.strip())
+    docker("exec",gateway,"touch","/tmp/stack-finished")
+    if docker("wait",gateway)!="0":
+        raise RuntimeError("隔离网关未完整导出回执")
+    logs = subprocess.check_output(["docker","logs",gateway],text=True,stderr=subprocess.DEVNULL)
+    ledger=[json.loads(line[8:]) for line in logs.splitlines() if line.startswith("RECEIPT ")]
+    for row in ledger:
+        row["estimated_usd"]=Decimal(2*row["input_tokens"]+8*row["output_tokens"])/1000000
+    proof = reconcile(events,ledger,sandbox=True)
+    if proof["undelivered"] or {r["project"] for r in ledger}!={21,22,25}:
+        raise RuntimeError("应用记录未交付或项目不符")
+    return dict(decision="SANDBOX", readiness=states, cases=cases, calls=proof["calls"],
+                tasks=len(proof["tasks"]), undelivered=proof["undelivered"])
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reuse",action="store_true",help="使用已构建的本机 JAR")
+    if not parser.parse_args().reuse:
+        modules = [name for name,role,*_ in ROLES if role!="agent"]+["order-service","database-migrations"]
+        subprocess.run(["mvn","-o","-B","-q","-pl",",".join(modules),"-am","-DskipTests","package"],
+                       cwd=JAVA,check=True,stdout=sys.stderr)
+    with tempfile.TemporaryDirectory(dir=ROOT/".local") as raw, contextlib.ExitStack() as cleanup:
+        result=run(Path(raw),cleanup)
+    print(json.dumps(result))

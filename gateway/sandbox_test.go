@@ -72,6 +72,16 @@ func serveSandbox() {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	fmt.Println("SANDBOX", server.URL)
+	// 无终端的隔离栈在收到结束标记后导出回执。临时容器拥有独立的 /tmp。
+	if os.Getenv("NEXUS_STACK") == "1" {
+		for i := 0; i < 2400; i++ {
+			if _, err := os.Stat("/tmp/stack-finished"); err == nil {
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		panic("隔离应用未完成")
+	}
 	var line string
 	fmt.Scanln(&line)
 }

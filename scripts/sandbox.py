@@ -11,8 +11,8 @@ from http.server import HTTPServer
 class ElasticModel(HTTPServer):
     """模拟上游按在途数调节真实服务线程。测试时钟放大 50 倍，不修改部署的冷却配置。"""
     request_queue_size=32
-    def __init__(self):
-        super().__init__(("127.0.0.1",0),Handler)
+    def __init__(self,handler=Handler):
+        super().__init__(("127.0.0.1",0),handler)
         self.jobs=queue.Queue(maxsize=24)
         self.condition=threading.Lock()
         self.active=self.peak=0
@@ -61,9 +61,7 @@ class ElasticModel(HTTPServer):
 
 
 @contextlib.contextmanager
-def sandbox(*, receipts=None, profiles=False):
-    if profiles and receipts is not None:
-        raise ValueError("配置检查与问答回放须独立运行")
+def sandbox(*, receipts=None, profiles=False, handler=Handler):
     env={"HOME":os.environ["HOME"],"PATH":str(ROOT/".local/go/bin")+":"+os.environ["PATH"],"GOMAXPROCS":"2","GOPROXY":"off"}
     with tempfile.TemporaryDirectory() as temp,contextlib.ExitStack() as cleanup:
         binary=temp+"/sandbox"
@@ -71,8 +69,8 @@ def sandbox(*, receipts=None, profiles=False):
         model = None
         port = ""
         # 客服双跑使用纯内存响应，不启动通用模拟模型监听器。
-        if receipts is None:
-            model=cleanup.enter_context(ElasticModel())
+        if receipts is None or profiles:
+            model=cleanup.enter_context(ElasticModel(handler))
             port=str(model.server_port)
             service=threading.Thread(target=model.serve_forever,args=(.025,),daemon=True)
             service.start()

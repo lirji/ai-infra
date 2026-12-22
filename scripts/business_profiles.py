@@ -7,6 +7,8 @@ import subprocess
 
 from sandbox import ROOT, sandbox
 from business_gate import UUID
+from business_ledger import read_events, reconcile
+from decimal import Decimal
 from mock import stats
 
 ROLES = (
@@ -26,7 +28,10 @@ def profiles(folder, java, cp, env):
     if not python.is_file():
         raise ValueError("缺少 AgentScope 本地开发环境")
     env = dict(env, NO_PROXY="127.0.0.1,localhost", PYTHONDONTWRITEBYTECODE="1")
-    with sandbox(profiles=True) as (port, _):
+    journal = folder / "journal"
+    journal.mkdir(mode=0o700)
+    ledger = []
+    with sandbox(profiles=True, receipts=ledger) as (port, _):
         url = f"http://127.0.0.1:{port}/v1"
         settings = dict(env, NEXUS_CHAT_URL=url, NEXUS_CHAT_OUTPUT="48", NEXUS_AGENT_OUTPUT="48")
         for project, (_, role, _, _) in enumerate(ROLES, 21):
@@ -59,8 +64,10 @@ def profiles(folder, java, cp, env):
                         raise ValueError(service + " 映射路径不匹配")
                     params[key] = binding
             if role == "agent":
+                params["NEXUS_EVENT_DIR"] = str(journal)
                 client = [python, ROOT / "tests/business/gpt_profile.py", url, str(project)]
             else:
+                params.update(PLATFORM_GATEWAY_NEXUSEVENTDIR=str(journal), PLATFORM_GATEWAY_NEXUSAPPLICATION=service)
                 client = ["java", "-cp", cp, "GptProfile", java / service / "src/main/resources/application.yml",
                           str(project), mode, url, prop]
             result = subprocess.run(client, cwd=folder, env={**env, **params}, capture_output=True,
@@ -72,4 +79,10 @@ def profiles(folder, java, cp, env):
             results[service] = dict(project=project, revision=project+100, mode=mode)
         if stats["calls"] - before != len(ROLES):
             raise ValueError("模拟上游请求数与应用数不符")
-        return dict(model="gpt-4.1", calls=len(receipts), services=results)
+    for row in ledger:
+        row["estimated_usd"] = Decimal(row["input_tokens"] * 2 + row["output_tokens"] * 8) / 1000000
+    journal_rows = read_events(journal)
+    if {event.get("request") for event in journal_rows} != receipts:
+        raise ValueError("应用记录与独立回执不匹配")
+    return dict(model="gpt-4.1", calls=len(receipts), services=results,
+                settlement=reconcile(journal_rows, ledger, sandbox=True))

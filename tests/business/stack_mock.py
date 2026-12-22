@@ -1,0 +1,57 @@
+"""隔离服务测试专用。只在收到真实历史或工具结果后提供对应答案。"""
+import json
+import time
+import uuid
+from http.server import ThreadingHTTPServer
+from mock import Handler
+
+
+class Scenario(Handler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = body["messages"]
+        history = json.dumps(messages, ensure_ascii=False)
+        last = messages[-1]
+        content = last.get("content") or ""
+        if isinstance(content,list):
+            content = "".join(block.get("text","") for block in content)
+        prior = json.dumps(messages[:-1],ensure_ascii=False)
+        # Python 会话将历史和当前消息放在同一条 JSON 中，Java 使用独立历史消息。
+        if content.startswith("{"):
+            try:
+                packed = json.loads(content)
+                if "history" in packed and "message" in packed:
+                    prior = json.dumps(packed["history"],ensure_ascii=False)
+                    content = packed["message"]
+            except ValueError:
+                pass
+        functions = {tool["function"]["name"] for tool in body.get("tools", [])}
+        answer = "没有依据"
+        call = None
+        if last["role"] == "tool":
+            if "order_query" in history and "已支付" in content and "101" in content:
+                answer = "订单101已支付"
+            elif "runSql" in history and "qty" in content and "9" in content:
+                answer = "共9笔订单"
+            else:
+                answer = "无法执行"
+        elif "测试查询订单101" in history and "order_query" in functions:
+            call = ("order_query", {"order_no":"101"})
+        elif "测试订单总数" in content and "runSql" in functions:
+            call = ("runSql", {"sql":"SELECT COUNT(*) AS qty FROM orders WHERE tenant_id = 'tenantA'"})
+        elif "测试只读拦截" in content and "runSql" in functions:
+            call = ("runSql", {"sql":"DELETE FROM orders WHERE 1=0"})
+        elif "代号是什么" in content and "青竹713" in prior:
+            answer = "青竹713"
+        elif "青竹713" in content:
+            answer = "已记录"
+        message = {"role":"assistant","content":answer}
+        if call:
+            message.update(content=None,tool_calls=[dict(id="call_"+uuid.uuid4().hex[:8],type="function",
+                function=dict(name=call[0],arguments=json.dumps(call[1])))])
+        self.reply(200,dict(id="chatcmpl-"+uuid.uuid4().hex,model=body["model"],created=int(time.time()),
+                  object="chat.completion",usage=dict(prompt_tokens=18,completion_tokens=8,total_tokens=26),
+                  choices=[dict(index=0,message=message,finish_reason="tool_calls" if call else "stop")]))
+
+
+ThreadingHTTPServer(("127.0.0.1",19103),Scenario).serve_forever()
