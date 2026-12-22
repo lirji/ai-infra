@@ -152,3 +152,25 @@ func TestCrossedPrices(t *testing.T) {
 		t.Fatal("反馈变更仍复用旧候选")
 	}
 }
+
+func TestBusinessRiskEscalation(t *testing.T) {
+	r := Route{Provider: "openai", Model: "gpt-4.1-mini", Stable: "gpt-4.1", Revision: 3, Baseline: 2, Price: Rate{400, 100, 1600}, BasePrice: Rate{2000, 500, 8000}}
+	v := strategy{Version: 2, Gap: 2, Scores: map[string]float64{"业务场景": 0, "日常问答": 0}}
+	for _, question := range []string{"取消订单", "核对账单", "发起退款", "查物流"} {
+		c := Chat{Messages: []Message{{"user", question}}}
+		if question == "查物流" {
+			c.Tools = []toolSpec{{}}
+		}
+		if out, d := plan(v, r, c, true); out.Model != r.Stable || d.Reason != "complex" {
+			t.Fatal(d)
+		}
+		if out, _ := plan(v, r, c, false); out.Model != r.Model {
+			t.Fatal("覆盖固定路由")
+		}
+		shadow := v
+		shadow.Shadow = true
+		if out, d := plan(shadow, r, c, true); out.Model != r.Model || d.Proposed != r.Stable {
+			t.Fatal(d)
+		}
+	}
+}

@@ -54,6 +54,9 @@ def parse(raw):
         reading=float(value)
         if not math.isfinite(reading) or reading<0:raise ValueError("诊断计数异常")
         result[key]+=reading*scale
+        if key.startswith("identity_queue_") and 'status="ERROR"' in labels:
+            # 连接池恢复时可能另有成功等待，保留总量并单独核对失败计时。
+            result[key.replace("queue_", "queue_error_")]+=reading*scale
         if key in ("reports_count","identity_count"):
             # 不输出 URI、身份或异常正文，保留限流与服务失败的阶段差异。
             if 'status="429"' in labels:result[key[:-6]+"_limited"]+=reading

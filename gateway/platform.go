@@ -127,6 +127,9 @@ type decision struct {
 	Policy, Prompt                       int
 }
 
+// 高风险业务动作仅提升到已获准的强模型。缺少质量样本时仍按原来的无证据路径处理。
+var consequential = regexp.MustCompile(`退款审批|发起退款|撤销付款|修改收件|取消订单|执行工作流|审批通过|跨表核对|多份凭证|冲突条款|核对账单`)
+
 func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 	d := decision{Category: classify(c), Policy: v.Version, Proposed: r.Model, Reason: "fixed"}
 	if !auto {
@@ -159,6 +162,9 @@ func plan(v strategy, r Route, c Chat, auto bool) (Route, decision) {
 	if gap, ok := v.Scores[d.Category]; ok && gap > float64(v.Gap) {
 		d.Proposed = strong
 		d.Reason = "quality"
+	} else if len(c.Tools) > 0 || consequential.MatchString(c.Messages[len(c.Messages)-1].Content) {
+		d.Proposed = strong
+		d.Reason = "complex"
 	} else if needsReasoning(c) {
 		d.Proposed = strong
 		d.Reason = "complex"

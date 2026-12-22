@@ -81,7 +81,7 @@ if __name__=="__main__":
                     rows=response.read().decode().splitlines()
                     counts={k:float(v) for row in rows if row.startswith("nexus_identity_") for k,v in [row.split()]}
                     queue=parse("\n".join(rows))
-                    assert queue["identity_queue_count"]==1 and queue["identity_queue_ms"]>0
+                    assert queue["identity_queue_error_count"]==1 and queue["identity_queue_error_ms"]>0,queue
                     assert queue["queue_timeouts"]==1
                     assert counts["nexus_identity_available"]==544
                     assert counts["nexus_identity_verification_seconds_count"]==39

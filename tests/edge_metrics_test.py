@@ -18,6 +18,18 @@ jvm_gc_pause_seconds_sum{cause="other"} 0.02
 
 
 class EdgeMetrics(unittest.TestCase):
+    def test_acquire_error_excludes_success_and_other_pools(self):
+        timer="reactor_netty_connection_provider_pending_connections_time_seconds"
+        sample=metrics.parse(HEADER+f"""
+{timer}_count{{name="other",status="ERROR"}} 2
+{timer}_count{{name="identity",status="ERROR"}} 1
+{timer}_sum{{name="identity",status="ERROR"}} 0.25
+{timer}_count{{name="identity",status="SUCCESS"}} 3
+""")
+        self.assertEqual(sample["identity_queue_count"],4)
+        self.assertEqual(sample["identity_queue_error_count"],1)
+        self.assertEqual(sample["identity_queue_error_ms"],250)
+
     def test_units_aggregation_and_allowlist(self):
         start=metrics.parse(HEADER)
         self.assertEqual(start["cpu_ms"],1000)
