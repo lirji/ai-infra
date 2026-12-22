@@ -21,7 +21,7 @@ def call(path, payload=None, tenant="tenantA", expected=(200,), extra=()):
     headers = {}
     if tenant:
         now = int(time.time())
-        claims = dict(sub=tenant,uid="synthetic",scopes=["chat","agent","analytics","order","order.read","eval","workflow",*extra],
+        claims = dict(sub=tenant,uid="synthetic",dept="lab",scopes=["chat","agent","analytics","order","order.read","eval","workflow",*extra],
                       token_use="internal_access",iss="langchain4j-platform",aud=["platform-internal"],
                       jti=str(uuid.uuid4()),iat=now,exp=now+120)
         headers["X-Internal-Token"] = jwt.encode(claims,secret,algorithm="HS256",headers={"kid":"platform-internal-v1"})

@@ -31,7 +31,7 @@ def require(value,reason):
 
 def call(path,data,tenant="tenantA",status=200):
     now=int(time.time())
-    token=jwt.encode(dict(sub=tenant,uid="synthetic",scopes=["chat","ingest"],token_use="internal_access",
+    token=jwt.encode(dict(sub=tenant,uid="synthetic",dept="lab",scopes=["chat","ingest"],token_use="internal_access",
                          iss="langchain4j-platform",aud=["platform-internal"],jti=str(uuid.uuid4()),iat=now,exp=now+90),
                      config["secret"],algorithm="HS256",headers={"kid":"platform-internal-v1"})
     start=time.monotonic()

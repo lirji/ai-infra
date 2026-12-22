@@ -1,4 +1,4 @@
-"""固定八类合成契约。全部请求留在隔离网络，问题、身份和原始回答不出容器。"""
+"""固定九类合成契约。全部请求留在隔离网络，问题、身份和原始回答不出容器。"""
 import collections
 import json
 import sys
@@ -27,7 +27,7 @@ def check(group,key,valid):
 def call(path,body=None,*,uid=0,tenant="tenantA",scopes=("chat","agent","analytics","order","order.read","workflow"),
          expected=(200,),bad=None):
     now=int(time.time())
-    claims=dict(sub=tenant,uid=f"regression{uid}",scopes=list(scopes),token_use="internal_access",
+    claims=dict(sub=tenant,uid=f"regression{uid}",dept=f"team{uid%4}",scopes=list(scopes),token_use="internal_access",
                 iss="langchain4j-platform",aud=["platform-internal"],jti=str(uuid.uuid4()),iat=now,exp=now+90)
     if bad=="expired":
         claims.update(iat=now-600,exp=now-300)

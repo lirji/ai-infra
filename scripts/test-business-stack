@@ -384,6 +384,9 @@ def manage(action):
     states=ready(containers)
     if action in ("status","up"):
         return dict(mode="SANDBOX",readiness=states,ports=dependencies(containers),ageHours=round((time.time()-state["created"])/3600,2))
+    if action=="latency":
+        from business_latency import compare
+        return compare(docker,containers,HOME)
     from business_suite import exercise
     return exercise(docker,containers,HOME,action)
 
@@ -393,7 +396,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reuse",action="store_true",help="使用已构建的本机 JAR")
     parser.add_argument("action",nargs="?",default="test",
-                        choices=("test","up","status","verify","rebuild","rollback","drill","recover","failover","down"))
+                        choices=("test","up","status","verify","rebuild","rollback","drill","recover","failover","latency","down"))
     args=parser.parse_args()
     os.chdir(ROOT)
     os.umask(0o077)

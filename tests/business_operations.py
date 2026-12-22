@@ -81,3 +81,27 @@ for status,allowed in [("exited running",True),("running exited",False),("paused
         except RuntimeError:assert not allowed
         assert starts==([("start","id-a")] if allowed else [])
 print("PASS 修复仅限归属明确的已退出无状态应用")
+
+import sqlite3
+from business_latency import compare,CACHE
+with tempfile.TemporaryDirectory() as tmp:
+    home=Path(tmp)
+    (home/"chat.env").write_text("INTERNAL_JWT_SECRET=test")
+    file=home/"synthetic.db"
+    db=sqlite3.connect(file)
+    with db:
+        db.execute("create table scores (digest blob primary key,payload text not null)")
+        db.execute("insert into scores values(?,?)",(b"original","before"))
+    def local(*args,**kwargs):
+        if args[1]=="-i":
+            assert db.execute("select count(*) from scores").fetchone()[0]==0
+            raise RuntimeError("模拟冷检索失败")
+        assert args[-3]==CACHE
+        with patch.object(sys,"argv",["local",*args[-2:]]):
+            exec(CACHE.replace("/memo/synthetic.db",str(file)),{})
+    try:compare(local,dict(rank="local",index="local"),home)
+    except RuntimeError as e:assert str(e)=="模拟冷检索失败"
+    else:raise AssertionError("缺少失败回报")
+    assert db.execute("select * from scores").fetchall()==[(b"original","before")]
+    db.close()
+print("PASS 冷检索异常时复原本机隔离缓存")

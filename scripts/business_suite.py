@@ -84,8 +84,12 @@ def run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prio
     proof=reconcile(events,ledger,sandbox=True)
     require(not proof["undelivered"] and {r["project"] for r in ledger}=={21,22,25},"项目或应用回执缺失")
     require(tested==contract(CASES),"评测期间契约变动")
+    breakdown=operations(events,ledger)
+    units=breakdown["distribution"]["department"]
+    require(units["count"]==5 and Decimal(units["total"])==Decimal(breakdown["usd"]),
+            "合成部门缺失或成本未完整归属")
     return dict(decision="SANDBOX",textCalls=proof["calls"],tasks=len(proof["tasks"]),
-                portfolio=portfolio,contract=tested,operations=operations(events,ledger),
+                portfolio=portfolio,contract=tested,operations=breakdown,
                 checks=cases,**metrics)
 
 def drill(docker,index,config,original):
