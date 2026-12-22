@@ -10,6 +10,16 @@
 2. 使用 [Java 联动配置](https://github.com/lirji/langchain4j-platform/blob/07fe271/docs/平台工程/nexus-integration.md) 依次叠加 docker-compose.yml、docker-compose.nexus.yml、docker-compose.nexus-gpt.yml，搭配 [AgentScope 固定型号](https://github.com/lirji/platform-agentscope/blob/6b5c7ec/docs/nexus.md) 并排空旧任务。保留原有项目密钥隔离，供应商凭据只交给网关。
 3. 指定型号时禁止 X-Nexus-Route=auto。实际发布不匹配返回 403 model_binding_mismatch。不要改发逻辑别名绕过错误。若后续有意切换到 gpt-4.1-mini，须同时匹配项目发布和应用配置。普通别名与原灰度流程保持兼容。
 
+### GPT 生成复验
+
+型号发现只验证密钥与项目发布的绑定。应用能否生成回答，还取决于供应商额度和请求权限。以下步骤适用于本机研发环境，所有生成请求只使用合成问题。
+
+1. 运行 `scripts/docker-openai verify-release --json`、`scripts/nexus cutover 30 --gate` 和 `scripts/nexus doctor --deep`。分别查看制品、可用性和账本差异。原生与 Docker 备用库独立记账。核实差异来源，保留原账和审计，禁止为通过检查而拷贝账本或切换预算归属。
+2. 确认供应商额度、已发生费用和本次授权的剩余预算。先给对话客户端签发一把短时项目密钥，设定单键费用上限，等待双节点确认。通过两个节点和入口核对型号。经入口发送一次固定型号的短流式请求，关闭重试和缓存。记录项目、请求号、版本、结束状态和用量。
+3. 若网关返回 `429 upstream_rate_limited`，先停发。此状态只说明上游返回了 429。供应商若报告 `insufficient_quota`，须先恢复额度。不要循环重试、替换出口或改走其他模型。没有用量的预留按待核处理，结算以供应商账单为准。
+4. 首笔成功后，再分应用验证工作流 JSON、知识问答、数据分析、评测、旧版 Agent 与 AgentScope 工具选择。每个应用使用独立密钥，所有密钥上限合计不得超过剩余预算。测试工具只核对名称和参数，禁止执行真实订单操作。
+5. 在撤销前用原密钥查询 `GET /v1/requests/{id}`，核对用量和状态，并验证另一把密钥无法读取。异常退出也要撤销全部本次签发的密钥。等待策略同步，逐节点确认旧密钥查询型号返回 401。重新检查预留、账本和账单，记录未确认项。完成真实应用双跑和质量门禁前保持现有业务流量不变。
+
 ## 1. 目标与边界
 
 以客服查询售后政策、查询订单、生成带来源的答复为贯穿场景。一次用户操作应能追到每笔推理、候选版本与费用。模型替换前用同一批业务问题对照，退化可回退，旧应用继续运行。既有 LiteLLM 路径保持默认。新增选择只在调用前生效，超时后绝不跨出口重发。
