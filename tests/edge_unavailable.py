@@ -69,7 +69,9 @@ with socket.socket() as offline:
             try:
                 for token in tokens:
                     cases=[(1,200,204,2,1),(3,200,503,2,0),(0,401,401,1,0),(0,503,503,1,0),
-                           (0,302,503,1,0),(0,429,429,1,0)]
+                           (0,302,503,1,0),(0,429,429,1,0),
+                           # 断连重订阅后沿用真实拒绝结果，不能继续重试或转发写入。
+                           (1,401,401,2,0),(1,429,429,2,0),(1,503,503,2,0)]
                     for drops,code,expected,reads,writes in cases:
                         srv.reads=srv.writes=0
                         srv.drops,srv.code=drops,code
@@ -149,8 +151,8 @@ with socket.socket() as offline:
                     accepted=len(tokens)*(1+len(cases))+1+2+4
                     assert counts["nexus_identity_verification_seconds_count"]==accepted
                     assert counts["nexus_identity_verification_seconds_sum"]>0
-                    for reason in ("upstream","capacity"):
-                        assert counts['nexus_identity_rejected_total{reason="'+reason+'"}']==len(tokens)
+                    for reason,multiplier in (("upstream",2),("capacity",1)):
+                        assert counts['nexus_identity_rejected_total{reason="'+reason+'"}']==multiplier*len(tokens)
                     assert counts['nexus_identity_rejected_total{reason="unavailable"}']>=len(tokens)
                 print("退出 401 定向清理配对 Cookie，普通请求和依赖故障保留 Cookie")
                 # 确认上游已收到写入后再终止 JVM。入口停止接入新连接时必须仍然保留本次响应。

@@ -20,7 +20,6 @@ import org.springframework.web.reactive.function.client.WebClientRequestExceptio
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 import reactor.netty.http.client.PrematureCloseException;
-import reactor.util.retry.Retry;
 
 /** 三类凭据共用等待上限、错误分类和重试策略。发往控制面的每一次请求仍独立核验。 */
 @Component
@@ -47,7 +46,8 @@ final class IdentityProbe {
         return Mono.using(()->{
             if(!slots.tryAcquire())throw limit(saturated,null);
             return System.nanoTime();
-        },start->Mono.defer(()->request.<Authentication>exchangeToMono(response->{
+        },start->{
+            Mono<Authentication> attempt=Mono.defer(()->request.<Authentication>exchangeToMono(response->{
                     var status=response.statusCode();
                     if(status.is2xxSuccessful())
                         return Mono.just(UsernamePasswordAuthenticationToken.authenticated(principal,null,List.of()));
@@ -55,11 +55,13 @@ final class IdentityProbe {
                     if(status.value()==429)
                         return Mono.error(limit(upstream,response.headers().asHttpHeaders().getFirst(HttpHeaders.RETRY_AFTER)));
                     return Mono.error(offline());
-                }))
-                .retryWhen(Retry.max(1).filter(e->e instanceof WebClientRequestException &&
-                                                    e.getCause() instanceof PrematureCloseException))
-                .timeout(Duration.ofSeconds(4))
-                .onErrorMap(this::classify),start->{
+                }));
+            // 仅首次响应前断连时重新订阅原始 GET。第二次失败直接分类，两次共用超时和名额。
+            return attempt.onErrorResume(e->e instanceof WebClientRequestException &&
+                        e.getCause() instanceof PrematureCloseException,e->attempt)
+                    .timeout(Duration.ofSeconds(4))
+                    .onErrorMap(this::classify);
+        },start->{
             long elapsed=System.nanoTime()-start;
             slots.release();
             verification.record(elapsed,TimeUnit.NANOSECONDS);
