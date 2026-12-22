@@ -1,5 +1,6 @@
 """仅供离线双代理试验。读取固定端口的累计指标，按负载阶段输出计数与时间差。"""
 from collections import Counter
+import csv
 import http.client
 import json
 import math
@@ -62,17 +63,42 @@ def parse(raw):
     return result
 
 
+PROXY_COUNTERS=("stot","econ","eresp","hrsp_5xx","chkdown","wretr","cli_abrt","srv_abrt")
+PROXY_MAXIMA=("qmax","smax","qtime_max","ctime_max","rtime_max","ttime_max")
+PROXIES=(19138,19139)
+
+
+def proxy_metrics(raw):
+    """只保留读取队列 BACKEND 数值，不汇总服务器行，避免重复计数。"""
+    rows=[row for row in csv.DictReader(raw.removeprefix("# ").splitlines())
+          if row.get("pxname")=="console_reads" and row.get("svname")=="BACKEND"]
+    if len(rows)!=1:raise ValueError("代理读队列缺失或重复")
+    data={}
+    for name in PROXY_COUNTERS+PROXY_MAXIMA:
+        token=rows[0].get(name)
+        if not token or not token.isascii() or not token.isdigit():raise ValueError("代理计数无效")
+        data[name]=int(token)
+    return data
+
+
+def proxy_delta(before,after):
+    """峰值从本轮启动累计，不把峰值差误认作本阶段峰值。"""
+    if any(after[k]<before[k] for k in before):raise RuntimeError("代理计数回退")
+    return dict(increments={k:after[k]-before[k] for k in PROXY_COUNTERS},
+                since_start={k:after[k] for k in PROXY_MAXIMA})
+
+
 def snapshot():
     result={}
-    for port in PORTS:
+    for port in PORTS+PROXIES:
         conn=http.client.HTTPConnection("127.0.0.1",port,timeout=5)
         try:
-            conn.request("GET","/actuator/prometheus")
+            conn.request("GET","/pool;csv" if port in PROXIES else "/actuator/prometheus")
             with conn.getresponse() as response:
                 if response.status!=200:raise RuntimeError("无法读取隔离实例指标")
                 body=response.read(1024*1024+1)
                 if len(body)>1024*1024:raise RuntimeError("隔离实例指标超过上限")
-                result[port]=parse(body.decode())
+                result[port]=(proxy_metrics if port in PROXIES else parse)(body.decode())
         finally:
             conn.close()
     return result
@@ -101,5 +127,6 @@ class PhaseMetrics:
         if index!=rounds and (n!=500 or index%4):return
         current=snapshot()
         values={port:delta(self.previous[port],current[port]) for port in PORTS}
+        values.update({port:proxy_delta(self.previous[port],current[port]) for port in PROXIES})
         print("phase",n,index,json.dumps(values,separators=(",",":")),flush=True)
         self.previous=current

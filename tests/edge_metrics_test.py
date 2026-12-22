@@ -69,8 +69,24 @@ http_server_requests_seconds_sum{uri="/admin/v1/projects/{p}",status="429"} 2
                       dict(before,forward_ms=60),{k:v for k,v in before.items() if k!="gc_ms"}):
             self.assertRaises(RuntimeError,metrics.delta,before,after)
 
+    def test_proxy_errors_and_high_water_marks(self):
+        cols=metrics.PROXY_COUNTERS+metrics.PROXY_MAXIMA
+        header="# pxname,svname,"+",".join(cols)+",private\n"
+        backend="console_reads,BACKEND,"+",".join("1" for _ in cols)+",private\n"
+        before=metrics.proxy_metrics(header+backend+backend.replace("BACKEND","first"))
+        report=metrics.proxy_delta(before,dict(before,qmax=6,hrsp_5xx=3))
+        self.assertEqual(report["increments"]["hrsp_5xx"],2)
+        self.assertEqual(report["since_start"]["qmax"],6)
+        self.assertNotIn("private",str(report))
+        for invalid in ("",backend*2,backend.replace(",1,",",-1,",1),backend.replace(",1,",",,",1)):
+            self.assertRaises(ValueError,metrics.proxy_metrics,header+invalid)
+        self.assertRaises(RuntimeError,metrics.proxy_delta,before,dict(before,stot=0))
+
     def test_end_of_level_and_four_round_segments(self):
         frames=[{port:dict(metrics.parse(HEADER),cpu_ms=i*12) for port in metrics.PORTS} for i in range(5)]
+        for frame in frames:
+            for port in metrics.PROXIES:
+                frame[port]=dict.fromkeys(metrics.PROXY_COUNTERS+metrics.PROXY_MAXIMA,0)
         with patch.object(metrics,"snapshot",side_effect=frames) as read,redirect_stdout(io.StringIO()) as lines:
             observe=metrics.PhaseMetrics()
             for n in (50,500):

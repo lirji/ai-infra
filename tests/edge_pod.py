@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import tempfile
 import time
 
 from capacity import refresh, seed
@@ -95,8 +96,21 @@ def run(size,levels,rounds,*,diagnose=False):
         seed(db,size,90)
         refresh(db)
         cfg=Path("deploy/docker/control.cfg").resolve(strict=True)
+        # 仅诊断轮在无外部网络的共享命名空间追加只读统计。原文件与常驻代理不变。
+        if diagnose:
+            folder=Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            original=cfg.read_text()
         routers=[]
         for port in (19136,19137):
+            if diagnose:
+                cfg=folder/f"proxy-{port}.cfg"
+                cfg.write_text(original+f"""
+listen edge_stats
+  bind 127.0.0.1:{port+2}
+  stats enable
+  stats uri /pool
+""")
+                cfg.chmod(0o644)
             cid=db.launch("nexus-local/state-proxy:16",opts=("-v",f"{cfg}:/etc/nexus.cfg:ro"),env=dict(CHECK_PORT=str(port)))
             routers.append(cid)
             db.wait(cid,"wget","-T","4","-qO-",f"http://127.0.0.1:{port}/ready")
