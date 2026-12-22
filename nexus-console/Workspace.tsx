@@ -1,6 +1,6 @@
 import {UsageTable, type Usage, stamp, num, usd} from "./UsageTable";
 import type {Scope} from "./Tenancy";
-import {http,brand,LoadingPage} from "./Shell";
+import {http,brand,LoadingPage,readFailure} from "./Shell";
 import {platformTabs} from "./PlatformTabs";
 import {ChartNoAxesCombined, Wallet, ListChecks} from "lucide-react";
 import React,{useEffect,useState} from "react";
@@ -62,6 +62,7 @@ const Evolution=React.lazy(()=>import("./Evolution"))
 const Studio=React.lazy(()=>import("./Studio"))
 const loadOperations=()=>import("./Operations")
 const Operations=React.lazy(loadOperations)
+const HomeHealth=React.lazy(()=>import("./HomeHealth"))
 const privateOps=["/billing","/incidents","/access"]
 const tabs = [
   ["/", "运行概览", Activity],
@@ -116,14 +117,21 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   const { message } = App.useApp();
   const base = "/admin/v1/projects/" + p;
   const headers = { Authorization: auth };
-  const [filter, setFilter] = useState("");
   const search=useLocation().search;
-  useEffect(()=>{
+  const route=path+search;
+  const traceFromRoute=()=>{
     const id=new URLSearchParams(search).get("trace")||"";
-    setFilter(/^[0-9a-f-]{36}$/.test(id)?id:"");
+    return /^[0-9a-f-]{36}$/.test(id)?id:"";
+  }
+  // 直链首次渲染就使用正确筛选条件，切换路由不会先请求上页游标。
+  const [filter,setFilter]=useState(traceFromRoute);
+  const [previousRoute,setRoute]=useState(route);
+  if(previousRoute!==route){
+    setRoute(route);
+    setFilter(traceFromRoute());
     setPage(1);
     setCursors({});
-  },[search,p,path,auth]);
+  }
   useEffect(()=>{setCursors({})},[filter]);
   const trace = path === "/usage" ? filter : "";
   const offset = path === "/usage" ? page - 1 : 0;
@@ -199,7 +207,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   if(denied||(!data&&q.isError))return <div className="center">
     <Alert type={denied?"error":"warning"}
       message={denied?"当前登录或项目授权已失效":"工作区数据暂时无法加载"}
-      description={denied?"请重新登录或联系管理员确认项目权限。":"检查管理服务后重试，无需重新登录。"}
+      description={denied?"请重新登录或联系管理员确认项目权限。":readFailure(q.error)}
       action={<Space>
         {!denied&&<Button type="primary" loading={q.isFetching} onClick={()=>q.refetch()}>重试</Button>}
         <Button onClick={logout}>{denied?"重新登录":"退出登录"}</Button>
@@ -322,7 +330,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
           {studioTabs.some(t=>t[0]===path)&&(visible(path,platform,data.live,canIssue,allowed("/billing"),canRelease)?
             <React.Suspense fallback={<Spin/>}><Studio key={base+path} path={path} base={base} auth={auth} project={data}/></React.Suspense>:
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
-          {data.live && (!platformTab||canViewPlatform) && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}><Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/></React.Suspense>}
+          {data.live && (!platformTab||canViewPlatform) && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}>{path==="/"?<HomeHealth base={base} auth={auth}/>:<Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/>}</React.Suspense>}
           {data.live && platformTab && (canViewPlatform?<React.Suspense fallback={<Spin/>}><Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/></React.Suspense>:
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
           {["/health","/cost","/eval"].includes(path) && <React.Suspense fallback={<Spin/>}><Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/></React.Suspense>}

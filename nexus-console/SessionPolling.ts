@@ -50,6 +50,8 @@ export function pollPermissions(refresh:()=>Promise<void>, cancel:()=>void,
       receiving=receiving && fromPeer
       return
     }
+    window.clearTimeout(wake)
+    wake=undefined
     const current=++generation
     receiving=fromPeer
     window.clearTimeout(timer)
@@ -96,10 +98,23 @@ export function pollPermissions(refresh:()=>Promise<void>, cancel:()=>void,
       channel.onmessage=onMessage
     }
   } catch { /* 保留本页轮询和聚焦核验 */ }
+  // 恢复前台时 visibilitychange、focus 和 pageshow 往往连发。只合并同一批唤醒，
+  // 权限变更通知仍独立取消旧请求并立即复核。
+  let wake:number|undefined
   const focus = () => {
-    if (active && !document.hidden) void check(false)
+    if (!active || document.hidden || wake!==undefined) return
+    window.clearTimeout(timer)
+    wake=window.setTimeout(()=>{
+      wake=undefined
+      if (active && !document.hidden) void check(false)
+    },32)
   }
-  const visibility = () => document.hidden ? schedule() : focus()
+  const visibility = () => {
+    if (!document.hidden) return focus()
+    window.clearTimeout(wake)
+    wake=undefined
+    schedule()
+  }
   window.addEventListener("focus",focus)
   document.addEventListener("visibilitychange",visibility)
   schedule()
@@ -111,6 +126,7 @@ export function pollPermissions(refresh:()=>Promise<void>, cancel:()=>void,
       active=false
       window.clearTimeout(timer)
       window.clearTimeout(recheckTimer)
+      window.clearTimeout(wake)
       channel?.close()
       window.removeEventListener("focus",focus)
       document.removeEventListener("visibilitychange",visibility)

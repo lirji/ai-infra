@@ -15,7 +15,16 @@ import "./style.css";
 
 const loadWorkspace=()=>import("./Workspace");
 const Workspace=React.lazy(loadWorkspace);
-const Account=React.lazy(()=>import("./Account"))
+const loadAccount=()=>import("./Account")
+const Account=React.lazy(loadAccount)
+const loadHome=()=>import("./HomeHealth")
+const HomeHealth=React.lazy(loadHome)
+function preloadRoute(){
+  // 刷新与新登录共用模块预加载。不提前发送任何含身份的业务请求。
+  void loadWorkspace().catch(()=>{})
+  void loadAccount().catch(()=>{})
+  if(["","#","#/"].includes(location.hash))void loadHome().catch(()=>{})
+}
 const Selector=React.lazy(async()=>({default:(await import("./Tenancy")).ProjectSelector}));
 const loadOperations=()=>import("./Operations")
 const Operations=React.lazy(loadOperations)
@@ -40,7 +49,15 @@ function outstanding(){
   return /^[a-f0-9]{48}$/.test(id)?"Nexus "+id:""
 }
 function restoreSession(){
-  if(outstanding()||new URLSearchParams(location.search).has("state"))return ""
+  // 崩溃恢复可能同时留下登录和撤销标识。只保留撤销依据，禁止恢复旧页面与项目。
+  const revoking=outstanding()
+  if(revoking){
+    clearConsole()
+    sessionStorage.setItem(revokeKey,revoking.slice(6))
+    history.replaceState(null,"","/?signedOut=1")
+    return ""
+  }
+  if(new URLSearchParams(location.search).has("state"))return ""
   const id=sessionStorage.getItem(sessionKey)||""
   if(id && staleSession(exitVersion())){
     clearConsole()
@@ -49,6 +66,7 @@ function restoreSession(){
     return ""
   }
   if(!/^[a-f0-9]{48}$/.test(id))return ""
+  preloadRoute()
   if(!sessionStorage.getItem("nexus.poll"))newPollScope()
   return "Nexus "+id
 }
@@ -238,8 +256,7 @@ function Root() {
       const started=exitVersion()
       if(method==="casdoor"&&pending(started))throw Error()
       // 主页组件下载与认证并行，不提前访问受保护的数据。
-      void loadWorkspace().catch(()=>{})
-      if(["","#","#/"].includes(location.hash))void loadOperations().catch(()=>{})
+      preloadRoute()
       const {data:{id,identity,expiresAt}}=await http.post<{id:string;identity?:Identity;expiresAt?:string}>(
         "/admin/v1/session?bootstrap=true",null,{headers:{Authorization:token}})
       if(!/^[a-f0-9]{48}$/.test(id))throw Error("会话创建失败")
@@ -364,7 +381,7 @@ function Root() {
   const key=p+"/"+current.platform+"/"+scope.role+"/"+scope.permissions.slice().sort().join(",")
   if(!scope.permissions.includes("WORKSPACE"))return <ScopedQueries key={key}><article>
     <Space wrap>{selector}<Button onClick={logout}>退出登录</Button></Space>
-    <React.Suspense fallback={<Spin/>}>{["MONITOR","BILLING"].filter(x=>scope.permissions.includes(x)).map(x=><Operations key={x} auth={auth} base={"/admin/v1/projects/"+p} path={x==="BILLING"?"/billing":"/"} restricted/>)}</React.Suspense>
+    <React.Suspense fallback={<Spin/>}>{["MONITOR","BILLING"].filter(x=>scope.permissions.includes(x)).map(x=>x==="MONITOR"?<HomeHealth key={x} auth={auth} base={"/admin/v1/projects/"+p}/>:<Operations key={x} auth={auth} base={"/admin/v1/projects/"+p} path="/billing" restricted/>)}</React.Suspense>
   </article></ScopedQueries>
   return <ScopedQueries key={key}><React.Suspense fallback={<LoadingPage label="正在加载控制台" logout={logout}/>}><Workspace refreshIdentity={membership.refetch} key={key} {...{auth,p,selector,scope,logout}} platform={current.platform} login={current.login}/></React.Suspense></ScopedQueries>
 }

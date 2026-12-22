@@ -70,6 +70,7 @@ export function Batch({
   const [urgent,prioritize]=useState(false);
   const idem = useRef({ body: "", key: "" });
   const seq = useRef(0);
+  const reading = useRef<AbortController | null>(null);
   const lines = prompts
     .split("\n")
     .map((x) => x.trim())
@@ -83,10 +84,15 @@ export function Batch({
     setBusy(false);
     return () => {
       seq.current++;
+      reading.current?.abort();
     };
   }, [token, p]);
   async function request(method: string, target = "", replay?:{index:number;attempt:string}) {
     const serial = ++seq.current;
+    // 导航或新查询只取消旧的 GET。取消任务、提交和重放由服务端确认。
+    reading.current?.abort();
+    const read = reading.current = method==="GET" ? new AbortController() : null;
+    const timeout = AbortSignal.timeout(12000);
     setBusy(true);
     setError("");
     const body = JSON.stringify(replay||{
@@ -108,7 +114,7 @@ export function Batch({
           "Idempotency-Key": idem.current.key,
         },
         body: method === "POST" ? body : undefined,
-        signal: AbortSignal.timeout(12000),
+        signal: read ? AbortSignal.any([read.signal,timeout]) : timeout,
       });
       const data = await res.json();
       if (serial !== seq.current) return;
@@ -130,8 +136,15 @@ export function Batch({
   }
   useEffect(() => {
     if (!batch || batch.done || busy || error || !token) return;
-    const timer = setTimeout(() => request("GET", batch.id), 900);
-    return () => clearTimeout(timer);
+    let timer:number|undefined;
+    const schedule=()=>{
+      window.clearTimeout(timer);
+      if (!document.hidden) timer=window.setTimeout(()=>request("GET",batch.id),900);
+    };
+    schedule();
+    document.addEventListener("visibilitychange",schedule);
+    return ()=>{window.clearTimeout(timer);document.removeEventListener("visibilitychange",schedule)};
+
   }, [batch, busy, error, token]);
   const tooLong = lines.findIndex(
     (line) => new TextEncoder().encode(line).length > (paid && !live ? 512 : 2048),

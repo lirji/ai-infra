@@ -1,3 +1,4 @@
+import {ReadError} from "./Shell";
 import {Workbench} from "./Workbench";
 import { Ballots, Charge, Advice } from "./Assurance";
 import { lazy, useState } from "react";
@@ -118,14 +119,7 @@ export default function Operations({
     }
   }
   const d = q.data;
-  if (q.isError)
-    return (
-      <Alert
-        type="warning"
-        message="运营数据读取失败"
-        action={<Button onClick={() => q.refetch()}>重试</Button>}
-      />
-    );
+  if(q.isError)return <ReadError error={q.error} retry={()=>q.refetch()}/>;
   if (!d) return <Spin />;
   const periods: Row[] = (d.periods || [])
     .filter((r: Row) => r.span === period)

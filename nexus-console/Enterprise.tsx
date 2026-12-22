@@ -51,7 +51,8 @@ export function Enterprise({
     // 在已配置统一登录的本机入口并行获取客户端代码，签发方仍须通过后端配置校验。
     const preload=callback||/^http:\/\/127\.0\.0\.1:19[12]04$/.test(location.origin)
       ? import("oidc-client-ts").catch(()=>null) : undefined;
-    axios.get("/admin/v1/sso", { timeout: 6000 }).then(async ({ data }) => {
+    const controller=new AbortController();
+    axios.get("/admin/v1/sso", { timeout: 6000, signal:controller.signal }).then(async ({ data }) => {
       if (typeof data.enabled !== "boolean") throw Error();
       const primary = data.enabled && data.primary === "casdoor";
       if (primary && (data.issuer !== issuer || data.client !== "nexus-console")) throw Error();
@@ -61,6 +62,7 @@ export function Enterprise({
         return;
       }
       const {OidcClient, WebStorageStateStore}=await preload ?? await import("oidc-client-ts");
+      if(controller.signal.aborted)return;
       const c = new OidcClient({
         authority: data.issuer,
         client_id: data.client,
@@ -75,6 +77,7 @@ export function Enterprise({
       if (callback) {
         lock(true);
         const result = await c.processSigninResponse(url);
+        if(controller.signal.aborted)return;
         if (!result.access_token || !result.id_token) throw Error();
         // 只恢复本标签页在授权前保存的站内路由，忽略地址栏中的外部跳转参数。
         const state = result.userState as {route?: string; version?: string} | undefined;
@@ -87,6 +90,7 @@ export function Enterprise({
         await begin(c);
       }
     }).catch((e) => {
+      if(controller.signal.aborted)return;
       const code=axios.isAxiosError(e)?e.response?.status:undefined;
       if(code===403)explain("此账号没有有效项目权限，可切换账号或联系管理员。");
       else if(code===503||code===429)explain("认证服务繁忙，请稍后重新登录。");
@@ -94,6 +98,7 @@ export function Enterprise({
       fail(true);
       lock(false);
     });
+    return ()=>controller.abort();
   }, []);
 
   if (mode === "waiting") return <Spin aria-label="正在检查登录方式" />;

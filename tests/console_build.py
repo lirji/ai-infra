@@ -1,5 +1,7 @@
 """检查与日常工作台共享源码，构建和浏览器回归只使用本次临时站点。"""
 import hashlib
+import gzip
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -27,6 +29,13 @@ def verify():
                            cwd=ROOT,env=env,check=True)
             if not (site/"index.html").is_file():
                 raise RuntimeError("未生成独立站点")
+            entry=re.findall(r'/(assets/[^"]+\.js)"',(site/"index.html").read_text())
+            assert entry and all("Operations-" not in name for name in entry)
+            size=sum(len(gzip.compress((site/name).read_bytes(),6)) for name in set(entry))
+            home,=site.glob("assets/HomeHealth-*.js")
+            health=len(gzip.compress(home.read_bytes(),6))
+            assert size<=265000 and health<=4500,(size,health)
+            print("gzip entry bytes",size,"home widget",health,flush=True)
             for script in ("local-session-cleanup-test.mjs","edge-test.mjs","account-test.mjs","tab-poll-test.mjs"):
                 subprocess.run(["node",script],cwd=WEB,env=env,check=True,timeout=150)
     finally:

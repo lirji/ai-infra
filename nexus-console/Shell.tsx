@@ -24,3 +24,21 @@ export function LoadingPage({label,logout}:{label:string;logout:()=>void}){
     {slow&&<Space><Button type="primary" onClick={()=>location.reload()}>重新加载</Button><Button onClick={logout}>退出登录</Button></Space>}
   </Space></main>
 }
+
+/** 查询错误只展示固定文案和合法等待秒数，不转发内部响应文本。 */
+export function readFailure(error:unknown){
+  const response=axios.isAxiosError(error)?error.response:undefined
+  if(response?.status===401)return "登录已失效，请重新登录。"
+  if(response?.status===403)return "当前账号没有查看权限，请切换项目或联系管理员。"
+  if(response?.status===429){
+    const delay=Number(response.headers["retry-after"])
+    return Number.isSafeInteger(delay)&&delay>0&&delay<=86400
+      ? "请求过于频繁，请在 "+delay+" 秒后重试。" : "请求过于频繁，请稍后重试。"
+  }
+  return navigator.onLine?"管理服务暂不可用，请稍后重试。":"网络已断开，请恢复连接后重试。"
+}
+export function ReadError({error,retry}:{error:unknown;retry:()=>void}){
+  const denied=axios.isAxiosError(error)&&[401,403].includes(error.response?.status??0)
+  return <Alert type="warning" message={readFailure(error)}
+    action={denied?undefined:<Button onClick={retry}>重试</Button>}/>
+}

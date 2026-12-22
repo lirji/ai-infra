@@ -105,8 +105,11 @@ try{
     delete document.visibilityState
     delete document.hidden
     document.dispatchEvent(new Event("visibilitychange",{bubbles:true}))
+    for(let i=0;i<5;i++)window.dispatchEvent(new Event("focus"))
   })
   await until(()=>count(tokens[0])>0,3000)
+  await delay(180)
+  assert.equal(count(tokens[0]),1)
   const stalled=await remaining.evaluate(()=>new Promise(resolve=>{
     navigator.locks.request("nexus.poll."+sessionStorage.getItem("nexus.poll"),()=>new Promise(release=>{
       window.releaseCheck=release

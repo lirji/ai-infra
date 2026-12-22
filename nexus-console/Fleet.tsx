@@ -1,3 +1,4 @@
+import {ReadError} from "./Shell";
 import { useState } from "react";
 import {
   App,
@@ -165,11 +166,7 @@ export function Fleet({
   }
   if (q.isError)
     return (
-      <Alert
-        type="error"
-        message="数据读取失败"
-        action={<Button onClick={() => q.refetch()}>重试</Button>}
-      />
+      <ReadError error={q.error} retry={()=>q.refetch()}/>
     );
   if (!q.data) return <Spin />;
   const { settings: s, nodes, admin, runs, cluster: c, metal } = q.data;

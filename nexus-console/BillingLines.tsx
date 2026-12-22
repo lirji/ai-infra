@@ -1,3 +1,4 @@
+import {ReadError} from "./Shell";
 import {usePageCursor} from "./usePageCursor";
 import {useState} from "react";
 import {Alert,Button,Modal,Select,Space,Spin} from "antd";
@@ -76,10 +77,7 @@ export default function BillingLines({
         </Button>
       </Space>
       {q.isError ? (
-        <Alert
-          message="明细读取失败"
-          action={<Button onClick={() => q.refetch()}>重试</Button>}
-        />
+        <ReadError error={q.error} retry={()=>q.refetch()}/>
       ) : q.data ? (
         grid(
           q.data.rows.map((r) => ({ ...r, invoice: r.usd })),

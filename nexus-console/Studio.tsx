@@ -1,3 +1,4 @@
+import {ReadError} from "./Shell";
 import {Knowledge,Retention,Playground} from "./Continuity";
 import {Intelligence} from "./Intelligence";
 import {ConfigProvider,theme} from "antd";
@@ -103,11 +104,7 @@ export default function Studio({
     if (path === "/developer") return <><Developer project={project}/><Playground/></>;
     if (q.isError)
       return (
-        <Alert
-          type="error"
-          message="项目数据读取失败"
-          action={<Button onClick={() => q.refetch()}>重试</Button>}
-        />
+        <ReadError error={q.error} retry={()=>q.refetch()}/>
       );
     if (!d) return <Spin />;
     switch (path) {

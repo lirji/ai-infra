@@ -1,3 +1,4 @@
+import {ReadError} from "./Shell";
 import axios from "axios";
 import { Quality } from "./Quality";
 import { Review } from "./Review";
@@ -69,11 +70,7 @@ export function Platform({ base, auth, path, version }: Props) {
   }
   if (!q.data)
     return q.isError ? (
-      <Alert
-        type="error"
-        message="读取平台数据失败"
-        action={<Button onClick={() => q.refetch()}>重试</Button>}
-      />
+      <ReadError error={q.error} retry={()=>q.refetch()}/>
     ) : (
       <Spin />
     );

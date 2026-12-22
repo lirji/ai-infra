@@ -1,3 +1,4 @@
+import {ReadError} from "./Shell";
 import { localEndpoint } from "./endpoints";
 import { useState } from "react";
 import { Alert, App, Button, Empty, Input, List, Segmented, Select, Spin, Table, Tag } from "antd";
@@ -201,7 +202,7 @@ export function Insights({base,auth,path,live}:{live:boolean;base:string;auth:st
     }catch{message.error("评测未完成，请检查模拟引擎和并发任务");}
     finally{setBusy(false);}
   }
-  if(q.isError)return <Alert type="error" message="分析数据暂不可用" action={<Button onClick={()=>q.refetch()}>重试</Button>}/>;
+  if(q.isError)return <ReadError error={q.error} retry={()=>q.refetch()}/>;
   if(!q.data)return <Spin/>;
   const data=q.data;
   if(path==="/cost")return <><CostView data={data} days={days} change={setDays}/>

@@ -36,6 +36,30 @@ try{
   assert.equal(new URL(entry.url()).origin+"/",standby)
   assert.equal(requests.length,2)
   console.log("PASS primary redirect, explicit maintenance, callback isolation")
+  // 浏览器崩溃后还原了中间状态。即使旧登录标识仍在，也只能恢复待撤销任务。
+  const restored=await browser.newPage()
+  const calls=[]
+  await restored.addInitScript(()=>{
+    sessionStorage.setItem("nexus.session","f".repeat(48))
+    sessionStorage.setItem("nexus.revoking","e".repeat(48))
+    sessionStorage.setItem("nexus.project","9")
+    localStorage.setItem("ops.dark","1")
+  })
+  await restored.route("**/admin/**",route=>{
+    const req=route.request()
+    calls.push([req.method(),new URL(req.url()).pathname,req.headers().authorization])
+    return route.fulfill(req.method()==="DELETE"?{status:401}:{json:{enabled:false}})
+  })
+  await restored.goto(root+"#/usage")
+  await restored.getByText("退出尚未完成").waitFor()
+  assert.deepEqual(calls,[])
+  assert(await restored.evaluate(()=>!sessionStorage.getItem("nexus.session")&&!sessionStorage.getItem("nexus.project")&&!localStorage.getItem("ops.dark")))
+  await restored.evaluate(()=>window.dispatchEvent(new Event("online")))
+  await restored.locator("#password").waitFor()
+  assert.deepEqual(calls,[["DELETE","/admin/v1/session","Nexus "+"e".repeat(48)],["GET","/admin/v1/sso",undefined]])
+  assert(await restored.evaluate(()=>!sessionStorage.getItem("nexus.revoking")))
+  await restored.close()
+  console.log("PASS crash-state recovery, no stale authorization and terminal 401 cleanup")
   await entry.close()
   const errors=[],views=[],sampleReads=[],lineReads=[]
   let legacyLogin=false,workspace=false,platform=false,platformReads=0,heartbeats=0,legacy=false
@@ -183,6 +207,26 @@ try{
   assert.deepEqual(forbidden,[])
   await page.goto(root+"#/usage")
   await page.getByText(/暂无请求/).first().waitFor()
+  const operations=root+"admin/v1/projects/2/ops/live"
+  await page.route(operations,route=>route.fulfill({status:429,headers:{"Retry-After":"3"}}),{times:1})
+  await page.evaluate(()=>location.hash="#/")
+  await page.getByText("请求过于频繁，请在 3 秒后重试。").waitFor()
+  await page.route(operations,route=>route.fulfill({status:503}),{times:1})
+  await page.getByRole("button",{name:/^重\s*试$/}).click()
+  await page.getByText("管理服务暂不可用，请稍后重试。").waitFor()
+  let release
+  const blocked=new Promise(resolve=>{release=resolve})
+  await page.route(operations,async route=>{await blocked;await route.fulfill({status:403})},{times:1})
+  const reading=page.waitForRequest(operations)
+  await page.getByRole("button",{name:/^重\s*试$/}).click()
+  const pending=await reading
+  const cancelled=page.waitForEvent("requestfailed",{predicate:req=>req===pending,timeout:3000})
+  try{
+    await page.evaluate(()=>location.hash="#/usage")
+    await cancelled
+  }finally{release()}
+  await page.getByText(/暂无请求/).first().waitFor()
+  console.log("PASS distinct 429 and 503 recovery and route GET cancellation")
   legacy=true
   await page.reload()
   await page.getByText(/当前为备用副本/).waitFor()

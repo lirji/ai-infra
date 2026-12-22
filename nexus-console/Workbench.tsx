@@ -304,41 +304,6 @@ export function Workbench({
       </section>
     );
   }
-  if (path === "/") {
-    const rows = d.points.slice(-16, -1),
-      sum = (k: string) =>
-        rows.reduce((a: number, x: Row) => a + Number(x[k] || 0), 0);
-    const offline = d.nodes.filter((x: Row) => !x.online).length;
-    const wait = Math.max(0, ...d.lanes.map((x: Row) => +x.age || 0));
-    return (
-      <section>
-        <h2>近 15 分钟运行健康度</h2>
-        <p>
-          {sum("calls")
-            ? Math.max(
-                0,
-                Math.round(
-                  100 * (1 - sum("errors") / sum("calls")) -
-                    20 * offline -
-                    Math.min(20, wait / 3),
-                ),
-              ) + " / 100"
-            : "无调用样本"}
-          　成功率计分，每个离线节点扣 20，排队每 3 秒扣 1（最多 20）。
-        </p>
-        <p>
-          每分钟 Token 峰值 {Math.max(0, ...rows.map((r: Row) => +r.tokens))} ·{" "}
-          {offline
-            ? "优先检查节点心跳"
-            : wait > 30
-              ? "优先检查工作池容量"
-              : sum("errors")
-                ? "存在失败，请按请求号核对上游响应"
-                : "未发现上述异常"}
-        </p>
-      </section>
-    );
-  }
   if (path === "/nodes")
     return (
       <section>
