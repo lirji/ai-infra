@@ -40,7 +40,7 @@ try{
       {run:"run2",mode:"SANDBOX",decision:"SANDBOX",created:new Date().toISOString(),baseline:1,summary:JSON.stringify({cases:50,passed:50,p95Ms:45,mrr:1,suite:{
         portfolio:{rag:50},quality:{recall3:1,mrr:1},delta:{reused:12},work:{reranks:10,embeddings:50},tasks:2,textCalls:2,
         operations:{distribution:{user:{count:2,total:"0.001",peak:"0.0006"}},apps:[{app:"客服",calls:2,tokens:30,p95Ms:40,usd:"0.001"}],usd:"0.001",usdPerTask:"0.0005",
-          traces:["客服应用","分析应用"].map((app,i)=>({app,ms:45,calls:1,spans:[{app,step:"推理-"+i,start:0,ms:45,queueMs:2,firstMs:6,tokens:30,usd:"0.001"}]}))}}})}
+          toolCalls:1,traces:["客服应用","分析应用"].map((app,i)=>({app,ms:45,calls:1,spans:[{app,step:"推理-"+i,start:0,ms:45,queueMs:2,firstMs:6,tokens:30,usd:"0.001"},...(i?[{app,step:"order_query",status:404,storeMs:1.25,start:10,ms:3,tokens:0,usd:"0"}]:[])]}))}}})}
     ]})
     if(path==="projects/1/pulse")return route.fulfill({json:{policy,billingActive:false}})
     return route.fulfill({status:404})
@@ -61,6 +61,7 @@ try{
   await page.setViewportSize({width:390,height:844})
   await button("分析应用").click()
   await page.getByText("推理-1",{exact:true}).waitFor()
+  await page.getByText(/HTTP 404.*数据库读取与映射 1[.]25 ms/).waitFor()
   await page.getByText(/排队 2 ms/).waitFor()
   await page.getByText("各维度模拟费用分布").click()
   await page.getByText(/单组最高/).waitFor()

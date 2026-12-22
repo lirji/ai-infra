@@ -13,7 +13,7 @@ def contract(folder):
     return digest.hexdigest()
 
 
-def operations(events,ledger):
+def operations(events,ledger,tools=()):
     receipts={r["id"]:r for r in ledger}
     tasks=defaultdict(list)
     apps={}
@@ -42,6 +42,16 @@ def operations(events,ledger):
     for app,data in apps.items():
         data["usd"]=str(data["usd"])
         data["p95Ms"]=sorted(times[app])[math.ceil(.95*data["calls"])-1]
+    # 关联必须命中同一租户、部门、用户、任务的模型回执，工具不重复计费。
+    for tool in tools:
+        key=tuple(tool.get(k) for k in ("tenant","department","user","run"))
+        duration=tool["durationUs"]
+        store=tool.get("storeUs")
+        require(key in tasks and tasks[key][0]["app"]=="agentscope" and tool["tool"]=="order_query"
+                and tool["status"] in (200,404) and type(duration) is int and type(tool["at"]) is int
+                and type(store) is int and 0<=store<=duration,"工具上下文或数据库耗时无效")
+        tasks[key].append(dict(app="agentscope",step="order_query",start=tool["at"],
+                              ms=duration/1000,storeMs=store/1000,status=tool["status"],tokens=0,usd="0"))
     # 每个应用保留最长的一次任务。时间从应用发起时算起，条长为网关计时，允许并行。
     slow={}
     for spans in tasks.values():
@@ -57,7 +67,7 @@ def operations(events,ledger):
     # 仅返回维度内分布，避免通过长期稳定标识关联用户。
     spread={name:dict(count=len(groups),total=str(sum(groups.values(),Decimal(0))),
                       peak=str(max(groups.values(),default=Decimal(0)))) for name,groups in dimensions.items()}
-    return dict(distribution=spread,apps=sorted(apps.values(),key=lambda a:-Decimal(a["usd"])),traces=list(slow.values()),
+    return dict(toolCalls=len(tools),distribution=spread,apps=sorted(apps.values(),key=lambda a:-Decimal(a["usd"])),traces=list(slow.values()),
                 usd=str(amount),usdPerTask=str(round(amount/len(tasks),8)))
 
 

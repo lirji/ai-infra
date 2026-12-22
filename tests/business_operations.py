@@ -105,3 +105,33 @@ with tempfile.TemporaryDirectory() as tmp:
     assert db.execute("select * from scores").fetchall()==[(b"original","before")]
     db.close()
 print("PASS 冷检索异常时复原本机隔离缓存")
+
+# 工具与订单读取嵌套，不能重复累计费用或串入别人的任务。
+events2=[dict(e,app="agentscope") for e in events]
+tool=dict(tenant="private-a",user="private-user",run="private-run",tool="order_query",
+          at=18,durationUs=5500,storeUs=250,status=404)
+timed=operations(events2,ledger,[tool])
+assert timed["usd"]==data["usd"] and timed["toolCalls"]==1
+assert timed["traces"][0]["spans"][-1]["storeMs"]==.25 and "private" not in json.dumps(timed)
+for invalid in [dict(user="other"),dict(tenant="other"),dict(storeUs=5501),dict(status=500)]:
+    try:operations(events2,ledger,[dict(tool,**invalid)])
+    except ValueError:pass
+    else:raise AssertionError("错误的工具跨度被采纳")
+print("PASS 工具与订单读取归属及时间约束")
+
+teardown=recover.__globals__["teardown"]
+first,second="a"*64,"b"*64
+for actual,existing,allowed in [({second},"",True),(set(),"",True),
+                                ({second},first,False),({second,"c"*64},second,False)]:
+    removes=[]
+    def engine(*args,**kwargs):
+        if args[0]=="ps":
+            assert "id="+first in args and (("id="+second in args)==(second not in actual))
+            return existing
+        removes.append(args)
+    with patch.dict(teardown.__globals__,docker=engine),patch("shutil.rmtree") as cleanup:
+        try:assert teardown({"one":first,"two":second},actual)==dict(stopped=True)
+        except RuntimeError:assert not allowed
+        assert cleanup.called==allowed
+        assert removes==([("rm","-fv",second)] if allowed and actual else [])
+print("PASS 隔离栈中断回收与归属异常拒绝")

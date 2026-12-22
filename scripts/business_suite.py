@@ -32,6 +32,11 @@ for path in glob.glob(sys.argv[1]):
         ledger=read("gateway",folder+"/*.ready")
         return events,ledger
 
+    def tools():
+        raw=docker("exec",containers["agent"],"sh","-ec",
+                   'find /tmp -maxdepth 1 -name "*.span" -exec awk "{print FILENAME,\\$0}" {} +')
+        return {line.split(" ",1)[0]:json.loads(line.split(" ",1)[1]) for line in raw.splitlines()}
+    existing=set(tools())
     old,prior=snapshot()
     def failures():
         return logs("knowledge_text").count("rerank failed; preserving initial retrieval order")
@@ -46,7 +51,7 @@ for path in glob.glob(sys.argv[1]):
         return drill(docker,containers["index"],config,prior_state)
     try:
         build=artifacts(home)
-        result=run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prior)
+        result=run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prior,tools,existing)
         require(build==artifacts(home),"运行时制品变更")
         result["artifactDigest"]=build
         state=docker("exec",containers["index"],"cat","/tmp/index.json")
@@ -62,7 +67,7 @@ for path in glob.glob(sys.argv[1]):
         raise
 
 
-def run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prior):
+def run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prior,tools,existing):
     tested=contract(CASES)
     secret=config["secret"]
     metrics=json.loads(docker("exec","-i",containers["index"],"python","-c",(CASES/"index_cases.py").read_text(),
@@ -84,7 +89,11 @@ def run_suite(docker,containers,config,failures,prior_failures,snapshot,old,prio
     proof=reconcile(events,ledger,sandbox=True)
     require(not proof["undelivered"] and {r["project"] for r in ledger}=={21,22,25},"项目或应用回执缺失")
     require(tested==contract(CASES),"评测期间契约变动")
-    breakdown=operations(events,ledger)
+    spans=[v for k,v in tools().items() if k not in existing]
+    # 1 次主链路和 15 组各 10 笔独立任务。避免重复回执掩盖缺失或查无数据分支未执行。
+    require(len(spans)==len({s["run"] for s in spans})==151
+            and sum(s["status"]==404 for s in spans)==15,"订单工具回执不完整或重复")
+    breakdown=operations(events,ledger,spans)
     units=breakdown["distribution"]["department"]
     require(units["count"]==5 and Decimal(units["total"])==Decimal(breakdown["usd"]),
             "合成部门缺失或成本未完整归属")
