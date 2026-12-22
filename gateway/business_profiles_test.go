@@ -10,7 +10,6 @@ import (
 	"os"
 	"strconv"
 	"testing"
-	"time"
 )
 
 // 只编进测试二进制。对 GPT 适配器的出站报文做校验，另建无凭据的回环请求。
@@ -49,10 +48,14 @@ func TestBusinessProfiles(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "offline")
 	t.Setenv("NEXUS_OPENAI_KEY_FILE", "")
 	dir = t.TempDir()
+	if os.Getenv("NEXUS_RESIDENT") == "1" {
+		// 只读导出本轮模拟计量，验收不再需要停掉网关。
+		fmt.Println("JOURNAL", dir)
+	}
 	s := &Snapshot{Version: 1}
 	for i, role := range []string{"chat", "agent", "workflow", "knowledge_text", "analytics", "eval", "legacy"} {
 		key, project := "test-"+role, 21+i
-		s.Keys = append(s.Keys, Key{ID: key, Project: project, Expires: time.Now().Add(10 * time.Minute), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key)))})
+		s.Keys = append(s.Keys, Key{ID: key, Project: project, Expires: sandboxExpiry(), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key)))})
 		s.Routes = append(s.Routes, Route{Project: project, Revision: project + 100, Provider: "openai", Model: "gpt-4.1"})
 		s.Rules = append(s.Rules, Rules{Project: project, Generation: 1, Strict: true, Parallel: 2})
 	}

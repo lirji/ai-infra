@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""在 Docker Desktop 独立网络命名空间中运行七个服务。无外网、端口发布和持久卷。"""
+"""在 Docker Desktop 独立网络命名空间中运行七个服务。无外网和端口发布，支持本机常驻与回收。"""
 import contextlib
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,10 +30,15 @@ PORTS = {"chat": 9081, "agent": 18085, "analytics": 9083, "workflow": 9082,
 
 
 def docker(*args, data=None, timeout=40):
-    return subprocess.check_output(["docker", *args], input=data, text=True, timeout=timeout).strip()
+    return subprocess.check_output(["docker", *args], input=data, text=True, timeout=timeout,
+                                   stderr=subprocess.DEVNULL if args[0]=="logs" else None).strip()
 
 
-def run(temp, cleanup):
+HOME = ROOT/".local/business-stack"
+MODELS = ROOT/".local/business-models"
+
+
+def run(temp, cleanup, resident=False):
     if docker("context", "show") != "desktop-linux":
         raise RuntimeError("仅允许本机 Docker Desktop")
     arch = docker("version", "-f", "{{.Server.Arch}}")
@@ -62,20 +69,37 @@ def run(temp, cleanup):
     password = secrets.token_hex(20)
     db = start("mysql", "mysql:8.4.11", ["--bind-address=127.0.0.1", "--performance-schema=OFF"],
                {"MYSQL_ROOT_PASSWORD": password}, options=("--tmpfs", "/var/lib/mysql:rw,size=850m"))
+    if resident:
+        for name,expected in (("embed","354763b9b1357bc9c44f62c6be2276321081ed2567773608c0d0785b61d5a026"),
+                              ("rank","ced967c45fd1902eb92716c9ceeca7c95a936770ea9db611f5a841b926e33fbd")):
+            digest = hashlib.sha256()
+            with (MODELS/name/"model.safetensors").open("rb") as weights:
+                for chunk in iter(lambda:weights.read(4*1024*1024),b""):
+                    digest.update(chunk)
+            if digest.hexdigest()!=expected:
+                raise RuntimeError("本地权重校验失败 "+name)
+        start("rank",PYTHON,["python","-S","/rank.py"],
+              dict(PYTHONPATH="/deps",PYTHONDONTWRITEBYTECODE="1",HF_HUB_OFFLINE="1",TOKENIZERS_PARALLELISM="false"),
+              {MODELS/"deps":"/deps",MODELS/"embed":"/embed",MODELS/"rank":"/rank",
+               ROOT/"tests/business/local_rank.py":"/rank.py"})
+        start("index",PYTHON,["python","/index_proxy.py"],mounts={ROOT/"tests/business/index_proxy.py":"/index_proxy.py"})
     pod = start("mock", PYTHON, ["python", "/stack_mock.py"], mounts={ROOT/"runtime/mock.py": "/mock.py",
           ROOT/"tests/business/stack_mock.py":"/stack_mock.py",ROOT/"tests/business/stack_cases.py":"/cases.py"})
-    gateway = start("gateway", PYTHON, ["/gateway", "-test.run=^TestBusinessProfiles$", "-test.v",
-                    "-test.timeout=10m"], {"NEXUS_SANDBOX": "1", "NEXUS_STACK": "1", "NEXUS_MOCK_PORT": "19103"},
-                    {temp/"gateway": "/gateway"})
-    endpoint = None
-    for _ in range(30):
-        m = re.search(r"SANDBOX (http://127[.]0[.]0[.]1:[0-9]+)", docker("logs", gateway))
-        if m:
-            endpoint = m[1]+"/v1"
-            break
-        time.sleep(1)
-    if not endpoint:
+    def start_gateway(name,test,port):
+        cid = start(name, PYTHON, ["/gateway", "-test.run=^"+test+"$", "-test.v",
+                    "-test.timeout="+("0" if resident else "10m")],
+                    dict(NEXUS_SANDBOX="1",NEXUS_STACK="1",NEXUS_MOCK_PORT=str(port),
+                         NEXUS_RESIDENT="1" if resident else "0"),{temp/"gateway": "/gateway"})
+        for _ in range(30):
+            m = re.search(r"SANDBOX (http://127[.]0[.]0[.]1:[0-9]+)",docker("logs",cid))
+            if m:
+                return m[1]+"/v1"
+            time.sleep(1)
         raise RuntimeError("回环推理网关未启动")
+    endpoint = start_gateway("gateway","TestBusinessProfiles",19103)
+    gateway = containers["gateway"]
+    if resident:
+        vectors = start_gateway("vectors","TestIsolatedSandbox",19109)
     for _ in range(60):
         if docker("exec", db, "sh", "-c",
                   'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h127.0.0.1 -uroot -Nse "select 1" 2>/dev/null || true') == "1":
@@ -111,6 +135,10 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
     shared = dict(INTERNAL_JWT_SECRET=secret, INTERNAL_AUTH_REQUIRED="true",
                   ASYNC_TASK_WORKER_JWT_SECRET=secrets.token_hex(24))
     order, = (JAVA/"order-service/target").glob("order-service-*.jar")
+    if resident:
+        shutil.copyfile(order,temp/"order.jar")
+        order=temp/"order.jar"
+        order.chmod(0o444)
     start("order","eclipse-temurin:21-jre",["java","-XX:ActiveProcessorCount=2","-Xmx256m",
           "-XX:TieredStopAtLevel=1","-jar","/service.jar"],dict(shared,SPRING_CLOUD_CONFIG_ENABLED="false",
           ORDER_DB_PASSWORD=password, ORDER_SEED_DEMO="true"),{order:"/service.jar"},("--user","10001:10001"))
@@ -121,7 +149,10 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
         binding.chmod(0o444)
         mounts = {binding:"/binding.tsv"}
         if role == "agent":
-            mounts[AGENT/"src"] = "/app/src"
+            src=AGENT/"src"
+            if resident:
+                src=shutil.copytree(src,temp/"src",ignore=shutil.ignore_patterns("__pycache__","*.pyc",".env*"))
+            mounts[src] = "/app/src"
             start(role, PYTHON, ["uvicorn","agentscope_platform.main:app","--host","127.0.0.1","--port","18085"],
                   dict(shared, NEXUS_BASE_URL=endpoint, NEXUS_BINDINGS="/binding.tsv",
                        NEXUS_PINNED_MODEL="gpt-4.1", NEXUS_MAX_OUTPUT="48", GATEWAY_MODEL="chat-reasoning",
@@ -151,6 +182,23 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
         if role == "knowledge_text":
             params.update(RAG_VECTOR_STORE_PROVIDER="in-memory",RAG_GRAPH_ENABLED="false",RAG_GRAPH_STORE="memory",
                           RAG_EMBEDDING_PROVIDER="hash",RAG_RERANK_ENABLED="false")
+            if resident:
+                routing=temp/"vector.tsv"
+                routing.write_text("tenantA\t2\ttest-embedding-default\tembedding-default\n"
+                                   "tenantA\t3\ttest-rerank-default\trerank-default\n")
+                routing.chmod(0o444)
+                mounts[routing]="/vector.tsv"
+                params.update(RAG_EMBEDDING_PROVIDER="openai",RAG_EMBEDDING_DIMENSIONS="512",
+                              NEXUS_EMBEDDING_BINDINGS="/vector.tsv",NEXUS_EMBEDDING_URL=vectors,
+                              RAG_CACHE_INVALIDATION_ENABLED="false",RAG_PUBLIC_ENABLED="false",RAG_ES_ENABLED="false",RAG_CONTEXTUAL_ENABLED="false",
+                              RAG_QUERY_EXPANSION_ENABLED="false",RAG_QUERY_ADAPTIVE="true",
+                              RAG_RERANK_ENABLED="true",RAG_RERANK_TYPE="bailian",
+                              RAG_RERANK_BAILIAN_MODEL="rerank-default",RAG_RERANK_BAILIAN_INSTRUCT="",
+                              NEXUS_RERANK_BINDINGS="/vector.tsv",NEXUS_RERANK_URL=vectors)
+        if resident and role=="chat":
+            params.update(CONVERSATION_RAG_ENABLED="true",CONVERSATION_HISTORY_AWARE_ENABLED="false",
+                          KNOWLEDGE_BASE_URL="http://127.0.0.1:18084",CONVERSATION_RAG_READ_TIMEOUT="15s",
+                          APP_CONVERSATION_RAG_DYNAMIC_BYTES="3072")
         if role == "workflow":
             params.update(WORKFLOW_DB_PASSWORD=password, WORKFLOW_OUTBOX_HMAC_SECRET=secrets.token_hex(24))
         if role == "analytics":
@@ -159,6 +207,24 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
             params.update(EVAL_JUDGE_MODEL=alias)
         start(role, "eclipse-temurin:21-jre", ["java","-XX:ActiveProcessorCount=2","-Xmx320m",
               "-XX:TieredStopAtLevel=1","-jar","/service.jar"],params,mounts,("--user","10001:10001"))
+    states = ready(containers)
+    if resident:
+        for _ in range(90):
+            if docker("exec",pod,"python","-c","import socket;print(socket.socket().connect_ex(('127.0.0.1',19109)))")=="0":
+                break
+            if docker("inspect","-f","{{.State.Running}}",containers["rank"])!="true":
+                raise RuntimeError("本地重排模型启动失败")
+            time.sleep(2)
+        else:
+            raise RuntimeError("本地模型未就绪")
+        (temp/"state.json").write_text(json.dumps(dict(prefix=PREFIX,containers=containers,created=time.time())))
+        cleanup.pop_all()
+        return dict(mode="SANDBOX",readiness=states)
+    return verify(containers,secret,states)
+
+
+def ready(containers):
+    pod=containers["mock"]
     probe = """import urllib.request,json
 out={}
 for name,url in %r.items():
@@ -183,6 +249,11 @@ print(json.dumps(out))""" % {role:f"http://127.0.0.1:{port}/"+("health" if role=
                      if re.search("Caused by:|Exception:|Error:|Value error|Description:|failed to start|^Parameter ",line)]
             print(role,[re.sub("[a-f0-9]{24,}","...",line.split("[type=")[0][:210]) for line in lines[-4:]],file=sys.stderr)
         raise RuntimeError("未就绪 "+str(states))
+    return states
+
+
+def verify(containers,secret,states):
+    pod,gateway=containers["mock"],containers["gateway"]
     try:
         cases = json.loads(docker("exec","-i",pod,"python","/cases.py",data=secret,timeout=140))
     except subprocess.CalledProcessError:
@@ -211,14 +282,54 @@ print(json.dumps(out))""" % {role:f"http://127.0.0.1:{port}/"+("health" if role=
                 tasks=len(proof["tasks"]), undelivered=proof["undelivered"])
 
 
+
+def manage(action):
+    if docker("context","show")!="desktop-linux":
+        raise RuntimeError("仅允许本机 Docker Desktop")
+    if action=="up" and not HOME.exists():
+        HOME.mkdir(mode=0o700)
+        with contextlib.ExitStack() as cleanup:
+            cleanup.callback(shutil.rmtree,HOME)
+            return run(HOME,cleanup,True)
+    state=json.loads((HOME/"state.json").read_text())
+    containers=state["containers"]
+    if not re.fullmatch(r"nexus-check-[0-9a-f]{12}",state["prefix"]):
+        raise RuntimeError("归属不明")
+    actual=set(docker("ps","-aq","--no-trunc","--filter","label=nexus.test="+state["prefix"]).splitlines())
+    if set(containers.values())!=actual:
+        raise RuntimeError("容器归属或数量发生变化，停止操作")
+    if action=="down":
+        docker("rm","-fv",*reversed(list(containers.values())),timeout=90)
+        shutil.rmtree(HOME)
+        return dict(stopped=True)
+    if "false" in docker("inspect","-f","{{.State.Running}}", *containers.values()):
+        raise RuntimeError("容器未全部运行")
+    states=ready(containers)
+    if action in ("status","up"):
+        return dict(mode="SANDBOX",readiness=states,ageHours=round((time.time()-state["created"])/3600,2))
+    from business_suite import exercise
+    return exercise(docker,containers,HOME,action)
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reuse",action="store_true",help="使用已构建的本机 JAR")
-    if not parser.parse_args().reuse:
-        modules = [name for name,role,*_ in ROLES if role!="agent"]+["order-service","database-migrations"]
-        subprocess.run(["mvn","-o","-B","-q","-pl",",".join(modules),"-am","-DskipTests","package"],
-                       cwd=JAVA,check=True,stdout=sys.stderr)
-    with tempfile.TemporaryDirectory(dir=ROOT/".local") as raw, contextlib.ExitStack() as cleanup:
-        result=run(Path(raw),cleanup)
-    print(json.dumps(result))
+    parser.add_argument("action",nargs="?",default="test",
+                        choices=("test","up","status","verify","rebuild","rollback","down"))
+    args=parser.parse_args()
+    os.chdir(ROOT)
+    os.umask(0o077)
+    (ROOT/".local").mkdir(exist_ok=True)
+    with (ROOT/".local/business-stack.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if not args.reuse and (args.action=="test" or args.action=="up" and not HOME.exists()):
+            modules = [name for name,role,*_ in ROLES if role!="agent"]+["order-service","database-migrations"]
+            subprocess.run(["mvn","-o","-B","-q","-pl",",".join(modules),"-am","-DskipTests","package"],
+                           cwd=JAVA,check=True,stdout=sys.stderr)
+        if args.action=="test":
+            with tempfile.TemporaryDirectory(dir=ROOT/".local") as raw, contextlib.ExitStack() as cleanup:
+                result=run(Path(raw),cleanup)
+        else:
+            result=manage(args.action)
+        print(json.dumps(result,ensure_ascii=False))

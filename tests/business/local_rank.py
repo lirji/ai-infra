@@ -1,0 +1,70 @@
+"""离线双模型，分开统计编码和交叉编码器的真实开销。"""
+import json
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import torch
+from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
+
+torch.set_num_threads(2)
+
+
+def load(path, factory):
+    tokenizer = AutoTokenizer.from_pretrained(path,local_files_only=True,trust_remote_code=False)
+    model = factory.from_pretrained(path,local_files_only=True,use_safetensors=True,trust_remote_code=False)
+    return tokenizer,model.eval()
+
+
+embed, encoder = load("/embed",AutoModel)
+rank, scorer = load("/rank",AutoModelForSequenceClassification)
+stats = dict(embeddings=0,reranks=0,tokens=0,embeddingMs=0,rerankMs=0)
+
+
+class Model(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
+    def reply(self,payload):
+        data=json.dumps(payload,allow_nan=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.reply(stats)
+
+    @torch.inference_mode()
+    def do_POST(self):
+        size=int(self.headers["Content-Length"])
+        if not 0<size<=131072:
+            return self.send_error(413)
+        body=json.loads(self.rfile.read(size))
+        start=time.monotonic()
+        if self.path=="/v1/embeddings":
+            texts=body["input"]
+            inputs=embed([texts] if isinstance(texts,str) else texts,padding=True,
+                         truncation=True,max_length=512,return_tensors="pt")
+            vectors=torch.nn.functional.normalize(encoder(**inputs).last_hidden_state[:,0],dim=1)
+            count=int(inputs.attention_mask.sum())
+            stats["embeddings"]+=1
+            stats["tokens"]+=count
+            stats["embeddingMs"]+=round(1000*(time.monotonic()-start))
+            return self.reply(dict(model=body["model"],object="list",usage=dict(prompt_tokens=count,total_tokens=count),
+                              data=[dict(index=i,embedding=v,object="embedding") for i,v in enumerate(vectors.tolist())]))
+        if self.path=="/v1/rerank":
+            # 每个问句与文档共同编码，限制峰值批大小。
+            docs=body["documents"]
+            scores=[]
+            for start_at in range(0,len(docs),8):
+                chunk=docs[start_at:start_at+8]
+                inputs=rank([body["query"]]*len(chunk),chunk,padding=True,truncation=True,max_length=512,return_tensors="pt")
+                scores.extend(scorer(**inputs).logits.flatten().sigmoid().tolist())
+            stats["reranks"]+=1
+            stats["rerankMs"]+=round(1000*(time.monotonic()-start))
+            indices=sorted(range(len(scores)),key=scores.__getitem__,reverse=True)
+            return self.reply(dict(results=[dict(index=i,relevance_score=scores[i]) for i in indices[:body["top_n"]]]))
+        self.send_error(404)
+
+
+HTTPServer(("127.0.0.1",19109),Model).serve_forever()

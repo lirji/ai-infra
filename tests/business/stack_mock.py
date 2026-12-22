@@ -41,6 +41,15 @@ class Scenario(Handler):
             call = ("runSql", {"sql":"SELECT COUNT(*) AS qty FROM orders WHERE tenant_id = 'tenantA'"})
         elif "测试只读拦截" in content and "runSql" in functions:
             call = ("runSql", {"sql":"DELETE FROM orders WHERE 1=0"})
+        elif "RAG faithfulness 判官" in content:
+            # 合成检索题按来源逐字核对事实，不能把判官请求当成普通客服提问。
+            sources,_,claim = content.rpartition("[答案]")
+            claim = claim.strip()
+            grounded = claim=="7天" and "退款时限是7天，原路退回" in sources
+            conversational = claim in ("已记录","没有依据","青竹713")
+            answer = "1.0" if grounded or conversational else "0.0"
+        elif "测试店退款时限几天" in content and "退款时限是7天，原路退回" in history:
+            answer = "7天"
         elif "代号是什么" in content and "青竹713" in prior:
             answer = "青竹713"
         elif "青竹713" in content:

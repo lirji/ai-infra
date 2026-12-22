@@ -19,12 +19,18 @@ func TestIsolatedSandbox(t *testing.T) {
 		t.Skip()
 	}
 	fixture(t, "mock", "mock-chat")
+	if os.Getenv("NEXUS_RESIDENT") == "1" {
+		// 常驻栈运行本地 CPU 模型，沿用已配置供应商的响应头时限。
+		transport := upstream.Transport.(*http.Transport).Clone()
+		transport.ResponseHeaderTimeout = 20 * time.Second
+		upstream = &http.Client{Transport: transport, CheckRedirect: noRedirect}
+	}
 	snap := current.Load()
 	for i, model := range []string{"embedding-default", "rerank-default", "vision-default", "asr-default", "tts-default"} {
 		project := i + 2
 		key := "test-" + model
 		snap.Routes = append(snap.Routes, Route{Project: project, Revision: 1, Provider: "mock", Model: "mock-" + model})
-		snap.Keys = append(snap.Keys, Key{ID: key, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Project: project, Expires: time.Now().Add(time.Hour)})
+		snap.Keys = append(snap.Keys, Key{ID: key, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Project: project, Expires: sandboxExpiry()})
 	}
 	if !snap.buildIndexes() {
 		t.Fatal("invalid sandbox bindings")
@@ -33,9 +39,17 @@ func TestIsolatedSandbox(t *testing.T) {
 	serveSandbox()
 }
 
-// 两类沙箱只共用回环控制面和请求入口。
+// 两类沙箱共用回环控制面和请求入口。
+func sandboxExpiry() time.Time {
+	// 常驻模式仅供断网测试容器，管理器在到期前轮换整个测试栈。
+	if os.Getenv("NEXUS_RESIDENT") == "1" && os.Getenv("NEXUS_STACK") == "1" {
+		return time.Now().Add(30 * 24 * time.Hour)
+	}
+	return time.Now().Add(10 * time.Minute)
+}
+
 func serveSandbox() {
-	current.Load().Until = time.Now().Add(10 * time.Minute).Unix()
+	current.Load().Until = sandboxExpiry().Unix()
 	// 在进程内验证重复请求。持久回执仍由隔离 PostgreSQL 测试覆盖。
 	var mu sync.Mutex
 	tickets := map[string]struct{ Request, Fingerprint string }{}
@@ -74,7 +88,7 @@ func serveSandbox() {
 	fmt.Println("SANDBOX", server.URL)
 	// 无终端的隔离栈在收到结束标记后导出回执。临时容器拥有独立的 /tmp。
 	if os.Getenv("NEXUS_STACK") == "1" {
-		for i := 0; i < 2400; i++ {
+		for i := 0; i < 2400 || os.Getenv("NEXUS_RESIDENT") == "1"; i++ {
 			if _, err := os.Stat("/tmp/stack-finished"); err == nil {
 				return
 			}
