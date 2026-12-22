@@ -60,7 +60,13 @@ def verify_usage(db):
     sql=db.sql
     dirty="select count(*) from usage_dirty"
     totals="select sum((coalesce(measures,measure_usage(project,billed))).requests) from usage_day where project=1"
+    from capacity import statements
+    pending=statements("Store","backlog")
     sql(usage(1))
+    sql("update usage_dirty set queued_at=now()-interval '90 seconds'")
+    sql("update usage_record set outcome=outcome")
+    rows={k:(int(n),int(age)) for k,n,age in (line.split("|") for line in sql(pending).splitlines())}
+    assert rows["usage"][0]==1 and rows["usage"][1]>=90 and rows["ledger"][0]>=1,rows
     with db.unfinished(usage(17)):
         sql(usage(2))
         assert sql(dirty)=="2"
@@ -87,6 +93,7 @@ def verify_usage(db):
     assert sql(totals)=="0"
     assert sql("select refresh_usage_days()")=="3"
     assert sql(dirty)=="0"
+    assert "usage|" not in sql(pending)
     print("PASS independent write buckets, skip locked, rollback, null dates and live fallback")
 
 

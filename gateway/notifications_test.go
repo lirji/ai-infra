@@ -80,5 +80,7 @@ func TestPolicyReplica(t *testing.T) {
 	control = base + "/internal/v1/"
 	t.Setenv("NEXUS_PROVIDER", "openai")
 	t.Setenv("NEXUS_LIVE", "1")
+	// 独立进程同时上报真实心跳，验证重启后的确认版本与在线版本收敛。
+	go pulse(conn)
 	syncSnapshots(ctx)
 }

@@ -113,6 +113,7 @@ def plan(db,name,query,*,setup_sql=""):
     top=result["Plan"]
     visit(top)
     out.update(rows=top["Actual Rows"],buffers=top["Shared Hit Blocks"]+top["Shared Read Blocks"])
+    out["spill"]=top.get("Temp Read Blocks",0)+top.get("Temp Written Blocks",0)
     print(name,out,"indexes",sorted(indices),flush=True)
     return out,indices
 
@@ -143,6 +144,12 @@ def verify_plans(db,size,days):
     first,used=plan(db,"home",statements("Store","home").replace("#{limit}","1"))
     assert "usage_seek" in used and first["scanned"]<=20 and first["seq"]==0,(first,used)
     report,_=plan(db,"billing",statements("OpsMapper","billing"))
+    # 固定天数的投影与首页不应随原始请求量放大或落盘。
+    backlog,_=plan(db,"backlog",statements("Store","backlog"))
+    assert backlog["rows"]==backlog["scanned"]==0,backlog
+    for stats in (workspace,first,fast,backlog):
+        assert stats["spill"]==0 and stats["buffers"]<=4096+days*32,stats
+    assert first["ms"]<100 and backlog["ms"]<100,(first,backlog)
     verify_cutoff_scan(db)
     recent,_=plan(db,"anomalies",statements("OpsMapper","anomalies"))
     plan(db,"digest","select ledger_fingerprint(false)")

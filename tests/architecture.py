@@ -25,6 +25,13 @@ def verify_compiled_boundaries(java):
         if len(parts)<3 or parts[1]!="->":continue
         owner,target=(item.split("$")[0] for item in (parts[0],parts[2]))
         checked.add(owner)
+        # 组装层不能在事务外重新取数，身份层不能反向调用报表或治理入口。
+        if owner=="ai.nexus.ReportFields" and (target.startswith("ai.nexus.") and target.endswith("Mapper") or target in
+                {"ai.nexus.Store","ai.nexus.ConsoleSessions","ai.nexus.AuthorizationService"}):
+            errors.append((owner,parts[2]))
+        if owner in {"ai.nexus.ConsoleSessions","ai.nexus.SessionStore","ai.nexus.AuthorizationService"} and target in {
+                "ai.nexus.ReportingService","ai.nexus.ReportFacade","ai.nexus.OpsMapper","ai.nexus.GovernanceApi"}:
+            errors.append((owner,parts[2]))
         if owner in domain and target in controllers:
             errors.append((owner,parts[2]))
     assert domain<=checked,domain-checked

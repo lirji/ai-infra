@@ -94,6 +94,17 @@
   <select id="refreshLedger" timeout="15" resultType="long" affectData="true" flushCache="true">
     select refresh_ledger_days()
   </select>
+  <select id="backlog" timeout="2" resultType="ai.nexus.Store$Backlog">
+    with pending(task,project,billed,queued_at) as (
+      select 'usage',project,billed,queued_at from usage_dirty
+      union all select 'usage',project,billed,queued_at from usage_day_store where measures is not distinct from null
+      union all select 'ledger',project,billed,queued_at from ledger_dirty
+      union all select 'ledger',project,billed,queued_at from ledger_day where refreshed is null
+    )
+    select task,count(distinct (project,billed)) as days,
+           greatest(0,floor(extract(epoch from now()-min(queued_at))))::bigint as seconds
+    from pending group by task
+  </select>
   <sql id="usageTotals">
     with days as materialized (
       select coalesce(measures,measure_usage(project,billed)) as m from usage_day where project=#{p}

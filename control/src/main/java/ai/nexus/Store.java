@@ -22,6 +22,9 @@ public interface Store extends BaseMapper<Store.Project> {
     long refreshDays();
     /** 多实例跳过其他控制面已领取的账期。 */
     long refreshLedger();
+    record Backlog(String task,long days,long seconds) {}
+    /** 仅查分桶和日期标记，监控抓取不直接访问数据库。 */
+    List<Backlog> backlog();
     List<Map<String,Object>> usage(int p,int offset,String trace,Long micros,String after,int limit);
     Map<String,Object> totals(int p);
     Map<String,Object> policy();

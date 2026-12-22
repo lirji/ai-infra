@@ -85,7 +85,7 @@ public class ConsoleSessions {
         if(!expires.isAfter(now))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         String id=nonce(),secret=nonce(),login=auth.getName();
         String version=subject==null?users.loadUserByUsername(login).getPassword():enterpriseVersion();
-        var entry=new SessionMapper.Entry(login,subject,binding(secret,login,subject,expires,version),expires,false);
+        var entry=new SessionMapper.Entry(login,subject,binding(secret,login,subject,expires,version),expires,false,null,null,null);
         byte[] fingerprint=hash(id+secret);
         SessionVault.Sealed proof=null;
         if(enterprise.vault!=null && auth instanceof JwtAuthenticationToken jwt){
@@ -170,7 +170,7 @@ public class ConsoleSessions {
             // 不在数据库事务内访问治理服务。签名失效、成员代际变化和依赖异常都不得回落本地权限。
             String member=null;
             if(entry.subject()!=null && enterprise.vault!=null){
-                var proof=sessions.proof(fingerprint);
+                var proof=entry.proof();
                 if(proof==null)return false;
                 var parts=enterprise.vault.open(fingerprint,entry.binding(),proof);
                 if(parts==null || parts.length!=2)return false;

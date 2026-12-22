@@ -25,7 +25,7 @@ public class ReportFacade {
         var kind=view==ReportingService.View.HOME && page==0 && trace==null && micros==null && after==null
             ?DashboardReads.View.HOME:DashboardReads.View.INDIVIDUAL;
         return reads.read(user.getName(),p,kind,()->{
-            var snapshot=kind==DashboardReads.View.HOME?reports.home(user,p):reports.snapshot(user,p,page,trace,view,micros,after);
+            var snapshot=kind==DashboardReads.View.HOME?ReportFields.home(reports.home(user,p)):reports.snapshot(user,p,page,trace,view,micros,after);
             return workspaceFields(user,view,snapshot);
         });
     }
@@ -47,7 +47,7 @@ public class ReportFacade {
     /** 费用页没有其他筛选条件。其余页面仍独立鉴权、独立查询。 */
     public byte[] report(Principal user,int p,String area){
         if("billing".equals(area))
-            return reads.read(user.getName(),p,DashboardReads.View.BILLING,()->reports.report(user,p,area));
+            return reads.read(user.getName(),p,DashboardReads.View.BILLING,()->ReportFields.billing(reports.billing(user,p)));
         return reads.encode(reports.report(user,p,area));
     }
 

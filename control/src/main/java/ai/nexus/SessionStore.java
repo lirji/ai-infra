@@ -14,11 +14,13 @@ public class SessionStore {
     static final String WORKSPACE=System.getenv().getOrDefault("NEXUS_WORKSPACE","local");
 
     private final AccountMapper accounts;
+    private final boolean withProof;
 
     private final ConcurrentRequests<ByteBuffer,SessionMapper.Entry> lookups;
     private static final Duration ARRIVALS=Duration.ofMillis(1);
 
-    public SessionStore(SessionMapper mapper,AccountMapper accounts,MeterRegistry meters){
+    public SessionStore(SessionMapper mapper,AccountMapper accounts,MeterRegistry meters,Enterprise enterprise){
+        withProof=enterprise.vault!=null;
         lookups=new ConcurrentRequests<>(meters.counter("nexus.session.coalesced")::increment,
                 ()->new QueryTimeoutException("会话查询超时"));
         this.mapper=mapper;
@@ -50,10 +52,8 @@ public class SessionStore {
     /** 仅相同联合摘要在查询开始前可同批读取，退出后新请求一定重新查库。后续身份绑定仍逐请求复核。 */
     public SessionMapper.Entry find(byte[] fingerprint){
         return lookups.read(ByteBuffer.wrap(fingerprint).asReadOnlyBuffer(),ARRIVALS,null,
-                ()->mapper.find(WORKSPACE,fingerprint));
+                ()->mapper.find(WORKSPACE,fingerprint,withProof));
     }
-
-    SessionVault.Sealed proof(byte[] fingerprint){return mapper.proof(WORKSPACE,fingerprint);}
 
     /** 重复撤销不产生副作用。 */
     public void revoke(byte[] fingerprint,String event){accounts.end(WORKSPACE,fingerprint,null,null,null,event);}

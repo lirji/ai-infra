@@ -17,10 +17,6 @@ public class ReportingService {
     private final OpsMapper ops;
     private final AuthorizationService authorization;
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON=new com.fasterxml.jackson.databind.ObjectMapper();
-    private static final com.fasterxml.jackson.databind.ObjectReader BILLING=JSON.readerFor(
-          new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {})
-          .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
-
     ReportingService(Store db,TenantMapper tenants,OpsMapper ops,AuthorizationService authorization){
         this.authorization=authorization;
         this.db=db;
@@ -37,52 +33,43 @@ public class ReportingService {
         }
     }
 
-    /** 各明细共用当前事务快照，账务只要求独立的财务权限。 */
+    /** 质量和治理明细共用当前事务快照。 */
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> report(Principal user,int p,String area){
-        if("billing".equals(area))authorization.permit(user,p,AuthorizationService.Action.BILLING,false);else authorization.access(user,p);
+        authorization.access(user,p);
         if("quality".equals(area))return Map.of("experiments",ops.experiments(p),"review",Enterprise.isPlatform(user.getName())?ops.review(p):List.of(),"result",Objects.toString(ops.report(p),"{}"),"routes",ops.routes(p),"versions",ops.feedback(p));
-        if (!"billing".equals(area))AccessChecks.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
+        AccessChecks.require(Enterprise.isPlatform(user.getName()),HttpStatus.FORBIDDEN);
         return switch(area){
-          case "billing" -> billing(p);
           case "access" -> Map.of("owners",ops.owners(p),"history",ops.history(p));
           case "incidents" -> Map.of("diagnostics",ops.diagnostics(p),"incidents",ops.incidents(p),"dead",ops.dead(p));
           default -> throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND);
         };
     }
-    /** 从同一个聚合结果提取全部账务区块，金额按十进制传递。 */
-    Map<String,Object> billing(int p){
-        try{
-            Map<String,Object> result=BILLING.readValue(ops.billing(p));
-            result.put("accepted",ops.accepted(p));
-            result.put("anomalies",ops.anomalies(p));
-            return result;
-        }catch(java.io.IOException invalid){
-            throw new IllegalStateException("账务汇总无法解析",invalid);
-        }
+    record BillingRows(String summary,List<Map<String,Object>> accepted,List<Map<String,Object>> anomalies) {}
+
+    /** 权限、金额和异常必须来自同一快照。仅把数据库读取留在事务里。 */
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public BillingRows billing(Principal user,int p){
+        authorization.permit(user,p,AuthorizationService.Action.BILLING,false);
+        return new BillingRows(ops.billing(p),ops.accepted(p),ops.anomalies(p));
     }
+
+    record HomeRows(boolean real,Map<String,Object> policy,Map<String,Object> route) {}
 
     /** 本地数据和未裁剪的项目范围同一快照读取，由门面在事务提交后完成中央权限计算。 */
     record WorkspaceSnapshot(List<Map<String,Object>> localProjects,Map<String,Object> fields) {}
 
     /** 固定首页先核对权限并读取策略，再一次取回发布与近期用量。保留原有时间精度和空字段。 */
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public WorkspaceSnapshot home(Principal user,int p){
+    public HomeRows home(Principal user,int p){
         boolean real="1".equals(System.getenv("NEXUS_LIVE"));
         var scope=tenants.pulse(user.getName(),p,real);
         require(scope!=null && AuthorizationService.permissions(scope).contains("WORKSPACE"),HttpStatus.FORBIDDEN);
         var policy=new HashMap<String,Object>();
         for(String field:List.of("version","ack","seen"))policy.put(field,scope.get(field));
         var route=db.home(p);
-        try{
-            var activity=JSON.readValue((String)route.remove("activity"),HomeActivity.class);
-            rollout(p,route);
-            return new WorkspaceSnapshot(List.of(),Map.of("live",real,"enabled",System.getenv().getOrDefault("NEXUS_PROVIDER","mock"),
-                "models",List.of(),"keys",List.of(),"history",List.of(route),"policy",policy,
-                "usage",activity.usage(),"totals",activity.totals()));
-        }catch(java.io.IOException invalid){
-            throw new IllegalStateException("工作区近期用量无法解析",invalid);
-        }
+        rollout(p,route);
+        return new HomeRows(real,policy,route);
     }
 
     private void rollout(int p,Map<String,Object> live){

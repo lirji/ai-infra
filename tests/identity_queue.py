@@ -15,12 +15,22 @@ class Server(ThreadingHTTPServer):
 
 
 class Control(BaseHTTPRequestHandler):
+    protocol_version="HTTP/1.1"
+    clients=set()
+
+    def handle(self):
+        try:super().handle()
+        except ConnectionResetError:
+            # 注入超时后入口主动断开连接。
+            if not full.is_set():raise
+
     def log_message(self,*args):
         pass
 
     def do_GET(self):
         assert self.path=="/admin/v1/identity"
         with lock:
+            self.clients.add(self.client_address)
             server.reads+=1
             if server.reads==32:full.set()
         release.wait(10)
@@ -53,8 +63,9 @@ if __name__=="__main__":
             with edge(f"http://127.0.0.1:{server.server_port}") as portal, ThreadPoolExecutor(33) as pool:
                 # 首次加载认证过滤器和连接池不计入注入故障的时差。同步发出 33 次，不能预设排队的是哪条。
                 release.set()
-                assert write()==(204,None)
-                assert (server.reads,server.writes)==(1,1)
+                for _ in range(5):assert write()==(204,None)
+                assert (server.reads,server.writes)==(5,5)
+                assert len(Control.clients)==1,Control.clients
                 release.clear()
                 server.reads=server.writes=0
                 barrier=Barrier(33)
@@ -73,7 +84,7 @@ if __name__=="__main__":
                     assert queue["identity_queue_count"]==1 and queue["identity_queue_ms"]>0
                     assert queue["queue_timeouts"]==1
                     assert counts["nexus_identity_available"]==544
-                    assert counts["nexus_identity_verification_seconds_count"]==35
+                    assert counts["nexus_identity_verification_seconds_count"]==39
                     assert counts["nexus_identity_queue_timeouts_total"]==1
                     assert counts['nexus_identity_rejected_total{reason="capacity"}']==1
                     assert counts['nexus_identity_rejected_total{reason="unavailable"}']==32

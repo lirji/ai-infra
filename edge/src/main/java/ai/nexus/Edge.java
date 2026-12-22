@@ -47,7 +47,8 @@ public class Edge {
     ConnectionProvider identityPool(){
         return ConnectionProvider.builder("identity").maxConnections(32).pendingAcquireMaxCount(IdentityProbe.CAPACITY)
             .pendingAcquireTimeout(Duration.ofSeconds(3)).metrics(true)
-            .maxIdleTime(Duration.ofSeconds(2)).build();
+            // 优先复用刚完成的热连接，空闲连接在后台释放，避免低负载循环唤醒整个池。
+            .lifo().maxIdleTime(Duration.ofSeconds(2)).evictInBackground(Duration.ofSeconds(1)).build();
     }
     /** Basic 和会话共用连接，不共享认证头或认证结果。 */
     @Bean WebClient identityClient(ConnectionProvider identityPool){

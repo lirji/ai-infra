@@ -43,6 +43,21 @@ def verify_replicas(base,private,execute):
             p95=sorted(values)[22]
             print(f"PASS independent gateways samples={len(values)} p95={p95:.1f}ms max={max(values):.1f}ms")
             assert 0<p95<500,values
+            # B 离线期间连续发布两版。过期确认不能覆盖 A，也不能让集群虚报已同步。
+            nodes[1].terminate()
+            nodes[1].wait(timeout=10)
+            previous=int(execute("select version from policy"))
+            for offset in (1,2):
+                execute("update policy set version=version+1")
+                check.wait(lambda:execute("select version from policy_receipt where node='A'")==str(previous+offset))
+            assert int(execute("select ack from cluster_policy_state"))<=previous
+            nodes[1]=subprocess.Popen([str(executable),"-test.run","^TestPolicyReplica$"],
+                                      env=dict(env,NEXUS_SECONDARY="1"))
+            check.wait(confirmed)
+            check.call(base+f"/internal/v1/snapshots/acks?node=B&version={previous+1}",{},budget.HEADERS,409)
+            check.wait(lambda:int(execute("select ack from cluster_policy_state"))==previous+2)
+            assert observed()==[27,28],observed()
+            print("PASS replica restart, skipped version and delayed acknowledgement")
         finally:
             for node in nodes:
                 if node.poll() is None:node.terminate()
@@ -87,7 +102,7 @@ def verify(base,private):
         with check.call(base+"/actuator/prometheus",raw=True) as response:
             rows=response.read().decode().splitlines()
         return {line.split()[0]:float(line.split()[-1]) for line in rows
-                if line.startswith(("nexus_maintenance_","nexus_relay_last_success_seconds"))}
+                if line.startswith(("nexus_summary_","nexus_maintenance_","nexus_relay_last_success_seconds"))}
     def task(name,field="last_success_seconds"):
         return f'nexus_maintenance_{field}{{task="{name}"}}'
     def failures(name):return task(name,"errors_total")
@@ -111,6 +126,9 @@ def verify(base,private):
     run_when_locked("usage_dirty","refresh_usage_days","usage","ledger")
     run_when_locked("gateway_ticket","delete from gateway_ticket","tickets","sessions")
     print("PASS bounded lock failures, ledger, session and relay progress, recovery after release")
+    check.wait(lambda:gauges().get('nexus_summary_refreshed_days_total{task="ledger"}',0)>0)
+    for label in ("usage","ledger"):
+        assert gauges()[f'nexus_summary_pending_days{{task="{label}"}}']>=0
     # 大量同一账号事件中查找陌生环境与最近告警，验证真实规划器选择和读取行数。
     import json
     execute("""insert into console_event(workspace,login,actor,event,client_ip,device,browser,warning)
