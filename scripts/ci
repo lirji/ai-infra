@@ -13,6 +13,7 @@ java -ea -cp control/target/classes:control/target/test-classes ai.nexus.Session
 javac -cp control/target/classes -d control/target/test-classes tests/ConcurrentRequestsTest.java
 java -ea -cp control/target/classes:control/target/test-classes ai.nexus.ConcurrentRequestsTest
 scripts/test-monitor-shadow
+scripts/test-identity-probe
 (cd gateway && go vet ./... && go test -race ./...)
 # 使用独立临时实例验证快照、权限与并发配额。GitHub 执行器缺少 PostgreSQL 时明确失败。
 pg_bin=${NEXUS_TEST_PG_BIN:-"$PWD/.local/private-pg/package/native/bin"}

@@ -43,11 +43,11 @@ final class IdentityProbe {
 
     /** 入口不阻塞事件线程。仅响应到达前的身份 GET 可以重试一次，原业务请求不在重试范围内。 */
     Mono<Authentication> verify(WebClient.RequestHeadersSpec<?> request,String principal){
-        return Mono.defer(()->{
-            if(!slots.tryAcquire())return Mono.error(limit(saturated,null));
-            // 从获准到核验结束只计一次，包含连接排队和允许的重连。容量外的请求只计拒绝。
-            long start=System.nanoTime();
-            return Mono.defer(()->request.<Authentication>exchangeToMono(response->{
+        // 核验完成后下游可能同步发起下一次核验。先归还名额再通知下游，取消时也只清理一次。
+        return Mono.using(()->{
+            if(!slots.tryAcquire())throw limit(saturated,null);
+            return System.nanoTime();
+        },start->Mono.defer(()->request.<Authentication>exchangeToMono(response->{
                     var status=response.statusCode();
                     if(status.is2xxSuccessful())
                         return Mono.just(UsernamePasswordAuthenticationToken.authenticated(principal,null,List.of()));
@@ -59,13 +59,11 @@ final class IdentityProbe {
                 .retryWhen(Retry.max(1).filter(e->e instanceof WebClientRequestException &&
                                                     e.getCause() instanceof PrematureCloseException))
                 .timeout(Duration.ofSeconds(4))
-                .onErrorMap(this::classify)
-                .doFinally(signal->{
-                    long elapsed=System.nanoTime()-start;
-                    slots.release();
-                    verification.record(elapsed,TimeUnit.NANOSECONDS);
-                });
-        });
+                .onErrorMap(this::classify),start->{
+            long elapsed=System.nanoTime()-start;
+            slots.release();
+            verification.record(elapsed,TimeUnit.NANOSECONDS);
+        },true);
     }
 
     /** 连接池的获取超时归入入口排队。建立连接、等待上游和总预算失败仍返回依赖不可用。 */

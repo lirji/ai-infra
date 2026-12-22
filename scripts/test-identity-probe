@@ -1,0 +1,11 @@
+#!/bin/bash
+# 复用网关制品的 Reactor 和 WebClient，验证终止信号与身份名额释放的先后顺序。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+testdir=$(mktemp -d)
+trap 'rm -rf "$testdir"' EXIT
+jarfile="$PWD/edge/target/edge-1.0-SNAPSHOT.jar"
+(cd "$testdir" && jar xf "$jarfile" BOOT-INF/lib)
+classpath="edge/target/classes:$testdir:$testdir/BOOT-INF/lib/*"
+javac -proc:none -cp "$classpath" -d "$testdir" tests/IdentityProbeTest.java
+java -ea -cp "$classpath" ai.nexus.IdentityProbeTest
