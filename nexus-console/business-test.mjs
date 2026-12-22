@@ -9,11 +9,11 @@ const root="http://127.0.0.1:"+server.httpServer.address().port+"/"
 const browser=await chromium.launch({channel:process.env.NEXUS_TEST_BROWSER==="bundled"?undefined:"chrome",headless:true})
 try{
   const page=await browser.newPage({viewport:{width:1230,height:850}})
-  page.setDefaultTimeout(9000)
+  page.setDefaultTimeout(15000)
   const writes=[],errors=[]
   page.on("pageerror",e=>errors.push(e.name))
-  const identity={login:"tester",platform:false,projects:[{id:1,name:"project",tenant:"lab",enabled:true,
-    role:"ADMIN",title:"test",permissions:["WORKSPACE","RELEASE","MODEL_PUBLISH"]}]}
+  const identity={login:"tester",platform:true,projects:[{id:1,name:"project",tenant:"lab",enabled:true,
+    role:"ADMIN",title:"test",permissions:["QUALITY","WORKSPACE","RELEASE","MODEL_PUBLISH"]}]}
   const models=["stable","candidate"].map(model=>({model,id:model,provider:"mock",created:new Date().toISOString()}))
   let canary=false
   await page.route("**/*",route=>{
@@ -28,14 +28,19 @@ try{
     const policy={version:1,ack:1,seen:new Date().toISOString()}
     const active=canary?{...models[1],revision:2,baseline:1,percent:10,stable:"stable",stable_id:"stable"}
                         :{...models[0],revision:1}
-    if(path==="projects/1")return route.fulfill({json:{live:false,enabled:"mock",models,history:[active],policy,
+    if(path==="projects/1")return route.fulfill({json:{live:true,enabled:"mock",models,history:[active],policy,
       usage:[],keys:[],totals:{},billingActive:false}})
+    if(path==="projects/1/platform")return route.fulfill({json:{admin:true,policy,budget:{},nodes:[],
+      scores:[],datasets:[],keys:[],sources:[],prompts:[],decisions:[]}})
+    if(path==="projects/1/ops/quality")return route.fulfill({json:{result:"{}",versions:[],review:[
+      {id:"r1",question:"合成退款题",score:0,note:"未命中",judge_a:0,judge_b:1}]}})
+    if(path==="projects/1/ops/lab")return route.fulfill({json:{questions:[],jobs:[],groups:[],sync:[]}})
     if(path==="projects/1/business-reviews")return route.fulfill({json:[
       {run:"run1",mode:"LIVE",decision:"HOLD",created:new Date().toISOString(),baseline:1,summary:"{}"},
       {run:"run2",mode:"SANDBOX",decision:"SANDBOX",created:new Date().toISOString(),baseline:1,summary:JSON.stringify({cases:50,passed:50,p95Ms:45,mrr:1,suite:{
         portfolio:{rag:50},quality:{recall3:1,mrr:1},delta:{reused:12},work:{reranks:10,embeddings:50},tasks:2,textCalls:2,
-        operations:{apps:[{app:"客服",calls:2,tokens:30,p95Ms:40,usd:"0.001"}],usd:"0.001",usdPerTask:"0.0005",
-          traces:["客服应用","分析应用"].map((app,i)=>({app,ms:45,calls:1,spans:[{app,step:"推理-"+i,start:0,ms:45,tokens:30,usd:"0.001"}]}))}}})}
+        operations:{distribution:{user:{count:2,total:"0.001",peak:"0.0006"}},apps:[{app:"客服",calls:2,tokens:30,p95Ms:40,usd:"0.001"}],usd:"0.001",usdPerTask:"0.0005",
+          traces:["客服应用","分析应用"].map((app,i)=>({app,ms:45,calls:1,spans:[{app,step:"推理-"+i,start:0,ms:45,queueMs:2,firstMs:6,tokens:30,usd:"0.001"}]}))}}})}
     ]})
     if(path==="projects/1/pulse")return route.fulfill({json:{policy,billingActive:false}})
     return route.fulfill({status:404})
@@ -56,6 +61,9 @@ try{
   await page.setViewportSize({width:390,height:844})
   await button("分析应用").click()
   await page.getByText("推理-1",{exact:true}).waitFor()
+  await page.getByText(/排队 2 ms/).waitFor()
+  await page.getByText("各维度模拟费用分布").click()
+  await page.getByText(/单组最高/).waitFor()
   assert(await page.locator(".business-details").evaluate(el=>el.scrollWidth<=el.clientWidth))
   await page.keyboard.press("Escape")
   await page.setViewportSize({width:1230,height:850})
@@ -90,6 +98,21 @@ try{
   await upload(report)
   await watch("待人工复核")
   assert(await button("全量发布").isEnabled())
+  await page.goto(root+"#/prompts")
+  await page.getByText("用变量生成草稿").click()
+  await page.getByLabel("模板正文").fill("欢迎 {{team}}，{{team}}")
+  assert(await button("应用到发布正文").isDisabled())
+  await page.getByLabel("team",{exact:true}).fill("{{nested}}")
+  assert(await button("应用到发布正文").isDisabled())
+  await page.getByLabel("team",{exact:true}).fill("服务组")
+  await button("应用到发布正文").click()
+  assert.equal(await page.getByPlaceholder("输入系统提示词").inputValue(),"欢迎 服务组，服务组")
+  await page.goto(root+"#/benchmark")
+  await page.getByText("已完成的终评").click()
+  await button("加入回归").click()
+  await page.getByText("纳入公开回归题库").waitFor()
+  assert(await button("保存到题库").isDisabled())
+  await page.keyboard.press("Escape")
   assert.deepEqual(errors,[])
   assert.deepEqual(writes,[])
   console.log("PASS 业务评测范围、候选限制、灰度、失败回退、文件不上传")

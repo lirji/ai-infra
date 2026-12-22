@@ -182,7 +182,7 @@ export default function Operations({
         </section>
       )}
       {path === "/benchmark" && admin && (
-        <Ballots rows={d.review || []} submit={review} busy={busy} />
+        <Ballots key={base} promote={base.endsWith("/1") ? ({id,...body})=>send("regression/"+id,body) : undefined} rows={d.review || []} submit={review} busy={busy} />
       )}
       {path==="/benchmark" && d.experiments && <section>
         <h2>质量门禁趋势</h2>

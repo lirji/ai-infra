@@ -1,17 +1,23 @@
 import { useState } from "react";
-import { Button, Input, Modal, Radio, Space, Tag } from "antd";
+import { Button, Input, Modal, Select, Radio, Space, Tag } from "antd";
 type Row = Record<string, any>;
+const causes: Record<string,string> = {RETRIEVAL:"检索", REASONING:"推理", TOOL:"工具", FORMAT:"格式"};
 type Submit = (r: Row) => Promise<boolean>;
 export function Ballots({
   rows,
+  promote,
   submit,
   busy,
 }: {
   rows: Row[];
+  promote?: Submit;
   submit: Submit;
   busy: boolean;
 }) {
   const [id, choose] = useState("");
+  const [source, select] = useState<Row>();
+  const [kind, classify] = useState<string>();
+  const [expected, edit] = useState("");
   const todo = rows.filter((r) => r.score == null);
   const r = todo.find((x) => x.id === id) || todo[0];
   if (!rows.length) return null;
@@ -43,9 +49,25 @@ export function Ballots({
             <p key={x.id}>
               {x.question} · 两位裁判 {x.judge_a} / {x.judge_b} · 终评 {x.score}{" "}
               · {x.note}
+              {x.attribution ? <Tag>已入库 · {causes[x.attribution]}</Tag> :
+                promote && x.score < 2 && <Button disabled={busy} type="link"
+                  onClick={() => { select(x); edit(""); classify(undefined); }}>加入回归</Button>}
             </p>
           ))}
       </details>
+      <Modal open={!!source} title="纳入公开回归题库" okText="保存到题库"
+        okButtonProps={{disabled: !kind || !expected.trim()}} confirmLoading={busy}
+        onCancel={() => select(undefined)}
+        onOk={async () => {
+          if (source && promote && await promote({id: source.id, expected, kind})) select(undefined);
+        }}>
+        <p>{source?.question}</p>
+        <Select style={{width:"100%", marginBottom:12}} value={kind} placeholder="确认失败原因"
+          onChange={classify} options={Object.entries(causes).map(([value,label])=>({value,label}))}/>
+        <Input.TextArea rows={3} maxLength={256} value={expected}
+          onChange={e=>edit(e.target.value)} placeholder="填写严格 JSON 参考答案" />
+        <p>仅保存人工核实的公开题。已有题保持原样，保存后不会自动发起推理。</p>
+      </Modal>
     </section>
   );
 }

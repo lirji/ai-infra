@@ -1,3 +1,4 @@
+import {PromptDraft} from "./PromptDraft";
 import {ReadError} from "./Shell";
 import axios from "axios";
 import { Quality } from "./Quality";
@@ -376,6 +377,7 @@ export function Platform({ base, auth, path, version }: Props) {
             时生效。按密钥分流，灰度期间须先全量发布才能再次灰度。回滚时载入旧版，按
             100% 重发。
           </p>
+          <PromptDraft key={base+"-"+latest} apply={body=>form.setFieldValue("body",body)} />
           <Form
             form={form}
             key={latest}
