@@ -329,3 +329,9 @@ python3 -B scripts/business_manifest.py frozen.json manifest.json --report repor
 `scripts/test-business-stack latency` 使用栈独占锁和当前已发布清单。临时将断网模型容器内的合成分数表换成空表，两遍顺序相同的请求结束后恢复原表。脚本在同一进程存活期间用 finally 恢复。若进程被强制终止，检测到残留 saved_ 表会停止下一轮测试，需先离线核查。不要在业务数据库运行。冷缓存指向量和重排结果未缓存，两个模型均已加载。热缓存要求所有向量和重排请求均命中。两次排名、清单与授权范围必须相同。targetMet 仅在两轮 P95 分别不超过 300 和 50 毫秒时成立。这是性能观测，不进入正式放量凭据。
 
 定时合成套件另外验证 4 个分组和 1 个实验部门的模拟文本费用合计等于全量回执。部门来自签名身份的 dept 声明。线上旧令牌可能没有此字段，统计中仍以未归属处理。
+
+### 10.5 并发巡检与模拟预算
+
+常驻断网栈使用独立 Redis 和每日 500000 模拟 Token 的租户上限。此前累计 80080 时，Agent 下一次预留已经超过默认 100000 的剩余额度。保留计量和上限，避免同日多轮验收共用生产默认值。此配置只由常驻栈启动器传给断网 Java 容器。用 `scripts/test-business-stack budget` 验证独立测试租户的整额预留、零消耗结算、重复结算，以及结算前后超额请求均被拒绝。
+
+栈命令争锁返回 75。定时检查顺延，手动检查返回 75，二者都保留上一份报告。只读就绪探测可重试两次，持续失联仍按失败处理。查看 `.local/business-watch.json` 的 reason 和 run 识别最近报告。若未恢复，先查 `scripts/test-business-stack status`，再单独运行 `scripts/test-business-stack verify` 定位失败步骤。避免并发执行评测和索引演练。

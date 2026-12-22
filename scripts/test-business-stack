@@ -242,8 +242,11 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
             params.update(NL2SQL_DB_READONLY_PASSWORD=password)
         if role == "eval":
             params.update(EVAL_JUDGE_MODEL=alias)
-        start(role, "eclipse-temurin:21-jre", ["java","-XX:ActiveProcessorCount=2","-Xmx320m",
-              "-XX:TieredStopAtLevel=1","-jar","/service.jar"],params,mounts,("--user","10001:10001"))
+        command=["java","-XX:ActiveProcessorCount=2","-Xmx320m","-XX:TieredStopAtLevel=1","-jar","/service.jar"]
+        if resident:
+            # 仅为断网常驻栈预留同日多轮回归和 Agent 单次预占空间，继续使用 Redis 强制计量。
+            command.append("--app.token-budget.daily-tokens.default=500000")
+        start(role, "eclipse-temurin:21-jre",command,params,mounts,("--user","10001:10001"))
     states = ready(containers)
     if resident:
         for _ in range(90):
@@ -271,13 +274,24 @@ for name,url in %r.items():
     except Exception:out[name]=0
 print(json.dumps(out))""" % {role:f"http://127.0.0.1:{port}/"+("health" if role=="agent" else "actuator/health/readiness")
                             for role,port in PORTS.items() if role in containers}
-    for _ in range(60):
-        states = json.loads(docker("exec",pod,"python","-c",probe))
-        if all(status==200 for status in states.values()):
+    failures=0
+    for attempt in range(60):
+        try:
+            states = json.loads(docker("exec",pod,"python","-c",probe))
+            if all(status==200 for status in states.values()):
+                break
+            stopped="false" in docker("inspect","-f","{{.State.Running}}", *containers.values())
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            # Docker Desktop 的本地套接字偶尔短暂不可用。仅重试只读就绪探测。
+            failures+=1
+            if failures>=3 or attempt==59:
+                raise
+            time.sleep(2)
+            continue
+        failures=0
+        if stopped:
             break
         time.sleep(2)
-        if "false" in docker("inspect","-f","{{.State.Running}}", *containers.values()):
-            break
     if not all(status==200 for status in states.values()):
         for role,state in states.items():
             if state:continue
@@ -387,6 +401,9 @@ def manage(action):
     if action=="latency":
         from business_latency import compare
         return compare(docker,containers,HOME)
+    if action=="budget":
+        probe=(ROOT/"tests/business/budget_probe.py").read_text()
+        return json.loads(docker("exec","-i",containers["agent"],"python","-",data=probe))
     from business_suite import exercise
     return exercise(docker,containers,HOME,action)
 
@@ -396,13 +413,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reuse",action="store_true",help="使用已构建的本机 JAR")
     parser.add_argument("action",nargs="?",default="test",
-                        choices=("test","up","status","verify","rebuild","rollback","drill","recover","failover","latency","down"))
+                        choices=("test","up","status","verify","rebuild","rollback","drill","recover","failover","latency","budget","down"))
     args=parser.parse_args()
     os.chdir(ROOT)
     os.umask(0o077)
     (ROOT/".local").mkdir(exist_ok=True)
     with (ROOT/".local/business-stack.lock").open("a") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("隔离栈正在执行其他操作，请稍后重试",file=sys.stderr)
+            raise SystemExit(os.EX_TEMPFAIL)
         if not args.reuse and (args.action=="test" or args.action=="up" and not HOME.exists()):
             modules = [name for name,role,*_ in ROLES if role!="agent"]+["order-service","database-migrations"]
             subprocess.run(["mvn","-o","-B","-q","-pl",",".join(modules),"-am","-DskipTests","package"],

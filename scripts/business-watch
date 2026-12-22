@@ -54,9 +54,18 @@ def schedule(action):
         PLIST.unlink()
 
 
+class StackBusy(Exception):
+    """栈锁由其他操作持有，本轮没有得到可判定的健康结果。"""
+
+
 def call(*args):
     # 后台任务只留阶段与结论，避免把逐次追踪和服务日志写入常驻日志。
-    return json.loads(subprocess.check_output(args,cwd=ROOT,text=True,timeout=900,stderr=subprocess.DEVNULL))
+    try:
+        return json.loads(subprocess.check_output(args,cwd=ROOT,text=True,timeout=900,stderr=subprocess.DEVNULL))
+    except subprocess.CalledProcessError as error:
+        if args[0]==STACK and error.returncode==os.EX_TEMPFAIL:
+            raise StackBusy from error
+        raise
 
 
 def evaluate(force,project):
@@ -83,7 +92,7 @@ def evaluate(force,project):
                     except subprocess.CalledProcessError:
                         age=24*28
                 if age>=24*28:
-                    subprocess.run([STACK,"down"],check=True,stdout=subprocess.DEVNULL)
+                    call(STACK,"down")
             if not (LOCAL/"business-stack").exists():
                 call(STACK,"up")
                 changed=True
@@ -159,15 +168,13 @@ if __name__=="__main__":
     else:
         with (LOCAL/"business-watch.lock").open("a") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            if action=="tick":
-                # 人工重建、回退或独立验收期间顺延，避免将锁冲突识别为服务故障。
-                with (LOCAL/"business-stack.lock").open("a") as stack:
-                    try:
-                        fcntl.flock(stack,fcntl.LOCK_EX|fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        raise SystemExit(0)
             try:
                 evaluate(action=="run",args.project)
+            except StackBusy:
+                # 按实际命令的加锁结果顺延，避免预检查与执行之间的争用触发恢复。
+                if action=="run":
+                    print("隔离栈忙，未生成评测记录",file=sys.stderr)
+                    raise SystemExit(os.EX_TEMPFAIL)
             finally:
                 if args.project==1:
                     from business_replica import check
