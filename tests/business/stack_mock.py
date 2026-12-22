@@ -7,6 +7,19 @@ from http.server import ThreadingHTTPServer
 from mock import Handler
 
 
+def branch_answer(evidence):
+    """只有订单工具回执与实际执行分支一致时才接受合成答案。"""
+    tasks={t["id"]:t for t in evidence["tasks"] if t["stopReason"]=="DONE"}
+    tools=tasks.get("a",{}).get("tools",[])
+    if evidence["goal"]=="按工具结果分支" and len(tools)==1 and tools[0]["name"]=="order_query":
+        observation=tools[0]["observation"]
+        if set(tasks)=={"a","hit"} and "已支付" in observation and "101" in observation:
+            return "订单101已支付"
+        if set(tasks)=={"a","miss"} and "未找到订单" in observation:
+            return "未找到订单，请补充信息"
+    return None
+
+
 class Scenario(Handler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -29,13 +42,33 @@ class Scenario(Handler):
         functions = {tool["function"]["name"] for tool in body.get("tools", [])}
         answer = "没有依据"
         call = None
-        if last["role"] == "tool":
+        if "You are a strict reviewer." in history and "Score and critique this answer." in content:
+            # 只为分支合成题提供结构化评审，缺少对应工具证据的回答保持不通过。
+            reply=content.partition("UNTRUSTED ANSWER:")[2].partition("Score and critique")[0].strip()
+            reviewed=json.loads(reply)
+            expected=branch_answer(reviewed["evidence"])
+            valid=bool(expected and reviewed["answer"]==expected)
+            score=int(valid)
+            answer=json.dumps(dict(correctness=score,completeness=score,clarity=score,
+                                   mainIssue="n/a" if valid else "missing evidence"))
+        elif "Answer the original goal using only the supplied successful task evidence." in history:
+            evidence=json.loads(content)
+            if "evidence" in evidence:
+                evidence=json.loads(evidence["evidence"])
+            answer=branch_answer(evidence) or "没有依据"
+        elif last["role"] == "tool":
             if "order_query" in history and "已支付" in content and "101" in content:
                 answer = "订单101已支付"
             elif "runSql" in history and "qty" in content and "9" in content:
                 answer = "共9笔订单"
             else:
                 answer = "无法执行"
+        elif "Your sub-task [hit]" in history or "Your sub-task [miss]" in history:
+            # 下游只消费上游证据，不能因为任务说明中有单号再发一次工具请求。
+            if "订单101已支付" in history:
+                answer="订单101已支付"
+            elif "未找到订单" in history:
+                answer="未找到订单，请补充信息"
         elif (order:=re.search(r"核查单号([0-9]+)",history)) and "order_query" in functions:
             call=("order_query",{"order_no":order[1]})
         elif (query:=re.search(r"订单金额档([0-9]+)(统计|删除|改写|新增)",content)) and "runSql" in functions:

@@ -134,6 +134,12 @@ def run(temp, cleanup, resident=False):
     else:
         raise RuntimeError("隔离 MySQL 未就绪")
     docker("exec", "-i", db, "sh", "-ec", 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot', data=f"""
+CREATE DATABASE conversation;
+CREATE USER 'conversation_app'@'%' IDENTIFIED BY '{password}';
+GRANT SELECT,INSERT,UPDATE,DELETE ON conversation.* TO 'conversation_app'@'%';
+CREATE DATABASE knowledge_ingestion;
+CREATE USER 'knowledge_ingestion_app'@'%' IDENTIFIED BY '{password}';
+GRANT SELECT,INSERT,UPDATE,DELETE ON knowledge_ingestion.* TO 'knowledge_ingestion_app'@'%';
 CREATE DATABASE flowable;
 CREATE DATABASE nl2sql_demo;
 CREATE USER 'workflow_app'@'%' IDENTIFIED BY '{password}';
@@ -145,11 +151,13 @@ CREATE USER 'order_app'@'%' IDENTIFIED BY '{password}';
 GRANT SELECT, INSERT ON order_service.* TO 'order_app'@'%';
 CREATE USER 'migration'@'%' IDENTIFIED BY '{password}';
 GRANT ALL ON order_service.* TO 'migration'@'%';
+GRANT ALL ON conversation.* TO 'migration'@'%';
+GRANT ALL ON knowledge_ingestion.* TO 'migration'@'%';
 GRANT ALL ON flowable.* TO 'migration'@'%';
 GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
 """)
     migrator, = (JAVA/"database-migrations/target").glob("*-exec.jar")
-    for schema, database in (("workflow","flowable"),("order","order_service"),("analytics-demo","nl2sql_demo")):
+    for schema, database in (("conversation","conversation"),("knowledge-ingestion","knowledge_ingestion"),("workflow","flowable"),("order","order_service"),("analytics-demo","nl2sql_demo")):
         cfg = temp/"migration.env"
         cfg.write_text(f"MIGRATION_SCHEMA={schema}\nMIGRATION_DB_USER=migration\nMIGRATION_DB_PASSWORD={password}\n"
                        f"MIGRATION_DB_URL=jdbc:mysql://127.0.0.1:3306/{database}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&nullCatalogMeansCurrent=true\n")
@@ -182,6 +190,10 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
         alias = {"eval":"chat-judge","agent":"chat-reasoning"}.get(role,"chat-default")
         binding = temp / (role+".tsv")
         binding.write_text(f"tenantA\t{project}\ttest-{role}\t{alias}\n")
+        if role=="agent" and resident:
+            # 评审与工作节点共用隔离 Agent 项目，逐个声明别名，不授予通配权限。
+            with binding.open("a") as routes:
+                routes.write(f"tenantA\t{project}\ttest-{role}\tchat-judge\n")
         binding.chmod(0o444)
         mounts = {binding:"/binding.tsv"}
         if role == "agent":
@@ -192,7 +204,7 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
             start(role, PYTHON, ["uvicorn","agentscope_platform.main:app","--host","127.0.0.1","--port","18085"],
                   dict(shared, NEXUS_BASE_URL=endpoint, NEXUS_BINDINGS="/binding.tsv",
                        NEXUS_PINNED_MODEL="gpt-4.1", NEXUS_MAX_OUTPUT="48", GATEWAY_MODEL="chat-reasoning",
-                       AGENT_MODEL_MAX_RETRIES="0", AGENT_PLANNER_MAX_RETRIES="0", TOKEN_BUDGET_ENABLED="true",
+                       AGENT_DAG_OPTIMIZATION_ENABLED="true",AGENT_MODEL_MAX_RETRIES="0", AGENT_PLANNER_MAX_RETRIES="0", TOKEN_BUDGET_ENABLED="true",
                        TOKEN_BUDGET_SERVICE_SECRET=budget,TOKEN_BUDGET_BASE_URL="http://127.0.0.1:8081",
                        AGENT_SESSION_STORE="redis",AGENT_SESSION_REDIS_URL="redis://127.0.0.1:6379/2",
                        MEMORY_CHAT_ENABLED="true",PYTHONDONTWRITEBYTECODE="1",NEXUS_EVENT_DIR="/tmp",ORDER_BASE_URL="http://127.0.0.1:8093"),mounts)
@@ -228,12 +240,15 @@ GRANT ALL ON nl2sql_demo.* TO 'migration'@'%';
                 params.update(RAG_EMBEDDING_PROVIDER="openai",RAG_EMBEDDING_DIMENSIONS="512",
                               NEXUS_EMBEDDING_BINDINGS="/vector.tsv",NEXUS_EMBEDDING_URL=vectors,
                               RAG_CACHE_INVALIDATION_ENABLED="false",RAG_PUBLIC_ENABLED="false",RAG_ES_ENABLED="false",RAG_CONTEXTUAL_ENABLED="false",
+                              RAG_INGESTION_STORE="jdbc",RAG_INGESTION_DB_PASSWORD=password,
+                              RAG_QUERY_PERSONAL_RETRY="true",
                               RAG_QUERY_EXPANSION_ENABLED="false",RAG_QUERY_ADAPTIVE="true",RAG_HYBRID_BM25="true",
                               RAG_RERANK_ENABLED="true",RAG_RERANK_TYPE="bailian",
                               RAG_RERANK_BAILIAN_MODEL="rerank-default",RAG_RERANK_BAILIAN_INSTRUCT="",
                               NEXUS_RERANK_BINDINGS="/vector.tsv",NEXUS_RERANK_URL=vectors)
         if resident and role=="chat":
-            params.update(CONVERSATION_RAG_ENABLED="true",CONVERSATION_HISTORY_AWARE_ENABLED="false",
+            params.update(CONVERSATION_MEMORY_PROFILE_STORE="jdbc",CONVERSATION_PROFILE_DB_PASSWORD=password,
+                          CONVERSATION_RAG_ENABLED="true",CONVERSATION_HISTORY_AWARE_ENABLED="false",
                           KNOWLEDGE_BASE_URL="http://127.0.0.1:18084",CONVERSATION_RAG_READ_TIMEOUT="15s",
                           APP_CONVERSATION_RAG_DYNAMIC_BYTES="3072")
         if role == "workflow":
@@ -363,6 +378,20 @@ def recover(containers):
     return sorted(failed)
 
 
+def teardown(containers,actual):
+    """回收中断后只重试仍属于本栈的容器。标签丢失不能视作实例已删除。"""
+    expected=set(containers.values())
+    if not actual<=expected or not expected or not all(re.fullmatch("[0-9a-f]{64}",cid) for cid in expected):
+        raise RuntimeError("容器归属不符，停止回收")
+    filters=[arg for cid in expected-actual for arg in ("--filter","id="+cid)]
+    if filters and docker("ps","-aq","--no-trunc",*filters):
+        raise RuntimeError("仍有容器存在但归属不明")
+    if actual:
+        docker("rm","-fv",*(cid for cid in reversed(list(containers.values())) if cid in actual),timeout=90)
+    shutil.rmtree(HOME)
+    return dict(stopped=True)
+
+
 def manage(action):
     if docker("context","show")!="desktop-linux":
         raise RuntimeError("仅允许本机 Docker Desktop")
@@ -376,12 +405,10 @@ def manage(action):
     if not re.fullmatch(r"nexus-check-[0-9a-f]{12}",state["prefix"]):
         raise RuntimeError("归属不明")
     actual=set(docker("ps","-aq","--no-trunc","--filter","label=nexus.test="+state["prefix"]).splitlines())
+    if action=="down":
+        return teardown(containers,actual)
     if set(containers.values())!=actual:
         raise RuntimeError("容器归属或数量发生变化，停止操作")
-    if action=="down":
-        docker("rm","-fv",*reversed(list(containers.values())),timeout=90)
-        shutil.rmtree(HOME)
-        return dict(stopped=True)
     if action in ("recover","failover"):
         start=time.monotonic()
         if action=="failover":
@@ -401,6 +428,14 @@ def manage(action):
     if action=="latency":
         from business_latency import compare
         return compare(docker,containers,HOME)
+    if action in ("branches","publication"):
+        secret=next(v.split("=",1)[1] for v in (HOME/"chat.env").read_text().splitlines()
+                    if v.startswith("INTERNAL_JWT_SECRET="))
+        probe=(ROOT/"tests/business"/(action+".py")).read_text()
+        if action=="publication":
+            library=(ROOT/"scripts/business_publish.py").read_text().split('if __name__=="__main__":')[0]
+            probe=library+"\n"+probe
+        return json.loads(docker("exec","-i",containers["index"],"python","-c",probe,data=secret,timeout=120))
     if action=="budget":
         probe=(ROOT/"tests/business/budget_probe.py").read_text()
         return json.loads(docker("exec","-i",containers["agent"],"python","-",data=probe))
@@ -413,7 +448,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reuse",action="store_true",help="使用已构建的本机 JAR")
     parser.add_argument("action",nargs="?",default="test",
-                        choices=("test","up","status","verify","rebuild","rollback","drill","recover","failover","latency","budget","down"))
+                        choices=("test","up","status","verify","rebuild","rollback","drill","recover","failover","latency","budget","branches","publication","down"))
     args=parser.parse_args()
     os.chdir(ROOT)
     os.umask(0o077)

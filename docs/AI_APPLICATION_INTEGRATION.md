@@ -334,4 +334,26 @@ python3 -B scripts/business_manifest.py frozen.json manifest.json --report repor
 
 常驻断网栈使用独立 Redis 和每日 500000 模拟 Token 的租户上限。此前累计 80080 时，Agent 下一次预留已经超过默认 100000 的剩余额度。保留计量和上限，避免同日多轮验收共用生产默认值。此配置只由常驻栈启动器传给断网 Java 容器。用 `scripts/test-business-stack budget` 验证独立测试租户的整额预留、零消耗结算、重复结算，以及结算前后超额请求均被拒绝。
 
-栈命令争锁返回 75。定时检查顺延，手动检查返回 75，二者都保留上一份报告。只读就绪探测可重试两次，持续失联仍按失败处理。查看 `.local/business-watch.json` 的 reason 和 run 识别最近报告。若未恢复，先查 `scripts/test-business-stack status`，再单独运行 `scripts/test-business-stack verify` 定位失败步骤。避免并发执行评测和索引演练。
+评测调度锁和栈命令锁分别防止重复调度和并发修改。栈命令争锁返回 75。定时检查顺延，手动检查返回 75，二者都保留上一份报告。只读就绪探测可重试两次，持续失联仍按失败处理。查看 `.local/business-watch.json` 的 reason 和 run 识别最近报告。若未恢复，先查 `scripts/test-business-stack status`，再单独运行 `scripts/test-business-stack verify` 定位失败步骤。避免并发执行评测和索引演练。回收中断时可重试 down。先确认缺失的完整容器编号已不存在，再回收仍带本栈标签的实例。标签异常或额外实例都会中止回收。
+
+### 10.6 联合发布工作台应用
+
+`scripts/business_publish.py` 只连接本机原生预算工作区和指定的回环工作台，使用已有 V54 审批和 Java 工作台的版本检查。仅支持完成真实双跑后直接切到稳定版的 OpenAI GPT 路由。工作台使用运行时目录内的逻辑别名。发布前后由工作台按当前可信租户，使用推理实例已经加载的项目映射核对项目编号和实际固定型号。仍在灰度、只有别名而未固定 GPT 型号、项目不符、有备用模型或缺少新鲜回执时停止。此命令不切模型、不创建密钥，也不代替既有发布授权。
+
+先在工作台保存应用草稿，用工作台的短期内部访问凭证设置 WORKSPACE_TOKEN，并在 WORKSPACE_PORT 指定本机 conversation-service 端口。计划文件只含标识、版本与摘要。核对应用、目标范围和项目归属后再执行写入。
+
+```bash
+python3 -B scripts/business_publish.py plan "$PROJECT" "$APP_UUID" TEAM .local/publish-plan.json
+python3 -B scripts/business_publish.py apply .local/publish-plan.json
+```
+
+控制器先读取原生 PostgreSQL 当前稳定部署、关联 LIVE 评测、知识与制品摘要，重查 business_ready。工作台按当前凭证核对应用、Agent、路由和可选知识库。写前再次校验计划，服务端只接受本人最新草稿与当前依赖精确匹配的版本。请求丢响应后只读取历史。同一草稿重复提交受期望版本和数据库唯一键限制。两套系统之间没有分布式事务。写后出现路由变化时，保留历史并阻止继续自动操作。按工作台历史核对应用版本，需要恢复时将旧配置保存为新草稿，重新校验发布。原有工作台独立发布路径仍可使用，联合门禁只约束上述控制器。
+
+### 10.7 断网联动验证
+
+常驻测试栈在独立 MySQL 临时卷内运行 conversation 和 knowledge-ingestion 的正式迁移，使用单独应用账号。仅合成栈开启个人重试与 AgentScope 优化模式。运行 `scripts/test-business-stack verify` 后可执行以下两个命令。
+
+- `scripts/test-business-stack branches` 选取一条正常不重排的合成问法。本人负反馈后触发全量召回，另一用户保持原策略，本人改为有帮助后恢复。查询只在原授权文档范围内运行。随后实际调用 AgentScope 的 DAG 接口，检查订单命中、缺失时仅对应节点执行，每次只有来源节点发出一次工具调用。评审阶段通过隔离 Agent 项目显式绑定 chat-judge，模拟模型按订单回执和已执行分支返回汇总与结构化评审，不能用于评判真实模型质量。
+- `scripts/test-business-stack publication` 使用合成批准信号与真实隔离工作台验证同型号跨项目拒绝、资源漂移和写后丢响应。真实 V54 数据库门禁单独由 tests/business_release.py 使用临时 PostgreSQL 校验。两者都不能生成真实发布资格。
+
+订单服务的 Server-Timing 使用 order-store 指标，覆盖按租户执行的订单读取与结果映射。AgentScope 通过 OpenTelemetry 记录工具调用，已配置回执目录时另外写入匿名 .span。业务评测按租户、部门、用户和任务核对 151 笔订单调用。控制台的应用时间线显示工具总时长和其中的订单读取时长，二者不重复计费。其他类型的工具仅有 HTTP 追踪，尚无全部 Mapper 的单条 SQL 耗时。回滚时先停用新评测任务，再回退执行器，保留数据库和既有回执。
