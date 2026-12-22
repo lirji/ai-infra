@@ -137,8 +137,21 @@ def verify(folder):
             raise AssertionError("恢复操作应在争锁时顺延")
 
 
+def verify_outer_lock(file):
+    acquire=scope["acquire"]
+    with file.open("a") as other:
+        with file.open("a") as owner:
+            acquire(owner,"run")
+            for action,code in (("tick",0),("run",os.EX_TEMPFAIL)):
+                try:acquire(other,action)
+                except SystemExit as error:assert error.code==code
+                else:raise AssertionError("不能并发启动两次评测")
+        acquire(other,"tick")
+
+
 if __name__=="__main__":
     verify_readiness()
     with tempfile.TemporaryDirectory() as folder,contextlib.redirect_stderr(io.StringIO()):
+        verify_outer_lock(Path(folder)/"watch.lock")
         verify(Path(folder))
     print("PASS 只读重试、争锁顺延、评测入库断连、原号查单、到期前去重、清单变化、质量退化和恢复")

@@ -152,6 +152,17 @@ def evaluate(force,project):
         raise SystemExit(1)
 
 
+def acquire(lock,action):
+    """评测本身正在运行时顺延定时任务，只有持锁者负责双库复核。"""
+    try:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:
+        if action=="tick":
+            raise SystemExit(0) from None
+        print("已有业务评测正在运行，未生成新记录",file=sys.stderr)
+        raise SystemExit(os.EX_TEMPFAIL) from None
+
+
 if __name__=="__main__":
     os.umask(0o077)
     parser=argparse.ArgumentParser(description=__doc__)
@@ -167,7 +178,7 @@ if __name__=="__main__":
         schedule(action)
     else:
         with (LOCAL/"business-watch.lock").open("a") as lock:
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            acquire(lock,action)
             try:
                 evaluate(action=="run",args.project)
             except StackBusy:
