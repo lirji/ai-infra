@@ -68,6 +68,7 @@ public final class OfflineDualRun {
                     tenant + "\t" + project + "\ttest-" + group + "\tchat-default\n").toAbsolutePath().toString());
             props.setNexusPinnedModel("gpt-4.1");
             props.setNexusMaxOutput(128);
+            if (group.equals("candidate")) props.setNexusContextWindow(8192);
             var journal = new UsageJournal(sink, JSON, Optional.empty());
             var factory = new GatewayChatModelFactory(props, List.of(journal),
                     () -> TenantContext.current().tenantId(), Map::of);
@@ -75,6 +76,7 @@ public final class OfflineDualRun {
                     .chatMemoryProvider(id -> MessageWindowChatMemory.withMaxMessages(8)).build();
             var rag = new RagPromptAugmenter(knowledge::lookup, true, 5, 0.0, "", 4000,
                     RagPromptAugmenter.Policy.STRICT_CITATION);
+            if (group.equals("candidate")) ReplayBudget.configure(rag);
             chat = new ConversationController(assistant, rag,
                     new SemanticCache(new HashSemanticCacheEmbedder(), new InMemorySemanticCacheStore(100), false, 0.95),
                     new ConversationGuardrail(false, "block", false), new NoopHistoryAwareQueryCompressor(),
@@ -95,7 +97,7 @@ public final class OfflineDualRun {
                 Object result;
                 if (exchange.getRequestURI().getPath().equals("/chat")) {
                     var input = JSON.readTree(body);
-                    result = chat.chat(exchange.getRequestURI().getQuery(), Map.of(
+                    result = chat.chat(trace, Map.of(
                             "message", input.path("message").asString(), "category", input.path("category").asString()));
                     exchange.getResponseHeaders().add("X-Workspace-Trace", trace);
                 } else {
@@ -153,12 +155,22 @@ public final class OfflineDualRun {
                 new EvalSnapshotLoader(JSON, props), props);
         var client = new HttpRetrievalClient(rest, props);
         var retrieval = new RetrievalEvaluator(client);
-        var report = runner.run(new EvalDualRunRequest("nexus-customer", url(Path.of("candidate")),
-                url(Path.of("oracle")), null, 1, 0.0, 0.0, 1.0));
-        // Java 的 live 只表示两个 HTTP 目标都被调用。导出时强制标记为沙箱。
-        ObjectNode output = JSON.valueToTree(report);
-        output.put("mode", "sandbox");
-        JSON.writeValue(Path.of("report.json").toFile(), output);
+        // 第一轮完整保留冷启动。后续交换调用顺序，单题使用独立会话，避免历史回答影响计量。
+        int rounds = "paired".equals(System.getenv("NEXUS_REPLAY_ORDER")) ? 7 : 1;
+        for (int round = 0; round < rounds; round++) {
+            boolean reverse = round % 2 == 1;
+            var report = runner.run(new EvalDualRunRequest("nexus-customer", url(Path.of(reverse ? "oracle" : "candidate")),
+                    url(Path.of(reverse ? "candidate" : "oracle")), null, 1, 0.0, 0.0, 1.0));
+            ObjectNode output = JSON.valueToTree(report);
+            output.put("mode", "sandbox");
+            if (reverse) {
+                var gate = (ObjectNode) output.path("gate");
+                var baseline = gate.path("candidate");
+                gate.set("candidate", gate.path("oracle"));
+                gate.set("oracle", baseline);
+            }
+            JSON.writeValue(Path.of("report-" + round + ".json").toFile(), output);
+        }
         for (var directory : List.of(Path.of("oracle"), Path.of("candidate"))) {
             var endpoint = url(directory);
             if (!client.retrieve(endpoint, "退款", 3, "private").isEmpty()) {

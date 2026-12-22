@@ -107,6 +107,10 @@ func TestBusinessReplay(t *testing.T) {
 	}
 	current.Store(s)
 	serveSandbox()
+	exportReceipts(t, s)
+}
+
+func exportReceipts(t *testing.T, s *Snapshot) {
 	// 服务已停止，读取网关自己的终态文件，与 Java 侧捕获的事件独立核对。
 	files, err := os.ReadDir(dir)
 	if err != nil {

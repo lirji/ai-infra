@@ -36,7 +36,7 @@ def verify():
             health=len(gzip.compress(home.read_bytes(),6))
             assert size<=265000 and health<=4500,(size,health)
             print("gzip entry bytes",size,"home widget",health,flush=True)
-            for script in ("local-session-cleanup-test.mjs","edge-test.mjs","account-test.mjs","tab-poll-test.mjs"):
+            for script in ("local-session-cleanup-test.mjs","edge-test.mjs","business-test.mjs","account-test.mjs","tab-poll-test.mjs"):
                 subprocess.run(["node",script],cwd=WEB,env=env,check=True,timeout=150)
     finally:
         if original!=published():

@@ -61,4 +61,5 @@ func TestBusinessProfiles(t *testing.T) {
 	}
 	current.Store(s)
 	serveSandbox()
+	exportReceipts(t, s)
 }

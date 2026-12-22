@@ -1,5 +1,7 @@
-"""将业务双跑的每次调用与项目用量逐笔核对。只给出复核结论，不发布或读取凭据。"""
+"""将业务双跑的每次调用与项目用量逐笔核对。只给出复核结论，不执行发布。"""
 import argparse
+import os
+import http.client
 import json
 import math
 import re
@@ -75,6 +77,23 @@ def _observe(report, evidence, minimum):
     return observed
 
 
+FACTS = dict(refund="7天", shipping="杭州", policy="发票", hours="周日", delivery="顺丰")
+
+
+def customer_facts(results, allowed):
+    """仅对自带的五道合成题核对独立事实，不能用两侧答案相同推断忠实度。"""
+    require(len(results)==len(FACTS) and {row["id"] for row in results}==FACTS.keys(), "客服题集不完整")
+    for row in results:
+        case = row["id"]
+        answer = row["responseSnippet"]
+        refs = re.findall(r"\[doc=([^\]]+)\]",answer)
+        require(len(refs)==1 and refs[0] in allowed and refs[0] in
+                (f"nexus-{case}.md#0","nexus-customer-source.md#0"),"客服引用不符")
+        claim = answer.replace(f"[doc={refs[0]}]","").strip(" 。.!！\n")
+        require(claim==FACTS[case], "客服短答与标注事实不符")
+    return 1.0
+
+
 def assess(report, evidence, minimum=5):
     require(report["mode"] == "live", "仅接受实际双跑报告")
     observed = _observe(report, evidence, minimum)
@@ -82,7 +101,47 @@ def assess(report, evidence, minimum=5):
     require(new["firstP95Ms"]<=base["firstP95Ms"]*1.1,"首个内容帧 P95 退化超过 10%")
     require(new["p95Ms"]<=base["p95Ms"]*1.1,"P95 退化超过 10%")
     require(Decimal(new["usdPerSuccess"])<=Decimal(base["usdPerSuccess"]),"每成功任务估算费用上升")
-    return dict(decision="REVIEW",runId=report["runId"],observations=observed)
+    targets = {side: {field:evidence[side][field] for field in ("project","model","revision")}
+               for side in ("oracle","candidate")}
+    for side, values in observed.items():
+        values["score"] = report["gate"][side]["averageScore"]
+        if report.get("suiteName")=="nexus-customer":
+            values["faithfulness"] = customer_facts(report["gate"][side]["results"],evidence[side]["allowedSources"])
+    return dict(decision="REVIEW",runId=report["runId"],observations=observed,targets=targets)
+
+
+def capture(report, manifest, control, reader=None):
+    """仅对预配置地址发送只读请求。报告和业务响应不能指定认证头或主机。"""
+    if reader is None:
+        from business_ledger import get as reader
+    require(report["mode"]=="live" and manifest["runId"]==report["runId"]
+            and UUID.fullmatch(report["runId"]), "需要同一次真实运行")
+    evidence = dict(runId=report["runId"])
+    for name in ("oracle","candidate"):
+        target = manifest[name]
+        project = target["project"]
+        require(measured(project) and project>0, "项目无效")
+        group = evidence[name] = dict(target, events=[],usage=[])
+        prefix = "NEXUS_" + name.upper()
+        for case in report["gate"][name]["results"]:
+            trace = case["workspaceTrace"]
+            require(UUID.fullmatch(trace), "业务追踪无效")
+            events = reader(os.environ[prefix+"_URL"], "/chat/workspace/traces/"+trace,
+                            {"Authorization":os.environ[prefix+"_AUTH"]})
+            require(isinstance(events,list) and events, "未采集到业务追踪")
+            for event in events:
+                require(event["trace"]==trace, "业务追踪错配")
+                if event["operation"]!="MODEL":
+                    continue
+                request = event["inferenceRequest"]
+                require(UUID.fullmatch(request) and event["nexusProject"]==project, "回执所属项目无效")
+                result = reader(control,f"/admin/v1/projects/{project}?view=USAGE&trace={request}",
+                                {"Authorization":os.environ["NEXUS_USAGE_AUTH"]})
+                line, = result["usage"]
+                require(line["id"]==request,"请求编号不符")
+                group["events"].append(event)
+                group["usage"].append(line)
+    return evidence
 
 def assemble(report, manifest, directory):
     """读取两个已授权界面的原始导出。只接受报告中的 UUID，不从报告解析外部地址。"""
@@ -153,6 +212,7 @@ def replay(report, receipts, directory):
     require(answers[0].keys() == sources.keys(), "回放题目不符")
     for case, source in sources.items():
         require(re.findall(r"\[doc=([^\]]+)\]", answers[0][case]) == [source], "回放引用错误")
+        require(answers[0][case] == f"{FACTS[case]} [doc={source}]", "答案与标注事实不符")
     allowed = [*sources.values(), "nexus-payment.md#0", "nexus-invoice.md#0", "nexus-address.md#0"]
     evidence = {"runId": report["runId"]}
     for i, name in enumerate(("oracle", "candidate")):
@@ -169,6 +229,7 @@ def replay(report, receipts, directory):
     observations = _observe(report, evidence, 5)
     for name, item in observations.items():
         rows = report["gate"][name]["results"]
+        item["faithfulness"] = 1.0
         item["passed"] = sum(r["passed"] for r in rows)
         # 五个样本的 P95 就是最大值。单列首题，原始 P95 仍保留全部请求。
         item["firstCaseMs"] = rows[0]["durationMs"]
@@ -188,18 +249,22 @@ def main():
     parser.add_argument("report",type=Path)
     parser.add_argument("evidence",type=Path)
     parser.add_argument("--minimum",type=int,default=5)
-    parser.add_argument("--exports", type=Path, help="按运行和组隔离的原始导出目录")
+    sources=parser.add_mutually_exclusive_group()
+    sources.add_argument("--capture",help="只读采集两侧追踪和用量，参数为控制面根地址")
+    sources.add_argument("--exports", type=Path, help="按运行和组隔离的原始导出目录")
     parser.add_argument("--rag", type=Path, help="检查两组 topK 3、5、8 检索报告和来源白名单")
     args=parser.parse_args()
     try:
         report = json.loads(args.report.read_text())
         evidence = json.loads(args.evidence.read_text())
+        if args.capture:
+            evidence = capture(report,evidence,args.capture)
         if args.exports:
             evidence = assemble(report, evidence, args.exports)
         result = assess(report, evidence, args.minimum)
         if args.rag:
             result["retrieval"] = retrieval(report, evidence, args.rag)
-    except (OSError,KeyError,TypeError,ValueError,ArithmeticError) as exc:
+    except (OSError,http.client.HTTPException,KeyError,TypeError,ValueError,ArithmeticError) as exc:
         reason=str(exc) if type(exc) is ValueError else "证据不完整或格式错误"
         print(json.dumps(dict(decision="HOLD",reason=reason),ensure_ascii=False))
         raise SystemExit(1) from None

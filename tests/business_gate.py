@@ -44,7 +44,7 @@ def verify_replay():
             events = []
             rows = []
             for index, result in enumerate(report["gate"][name]["results"]):
-                result.update(id=questions[index], responseSnippet=f"测试答案 [doc={sources[index]}]")
+                result.update(id=questions[index], responseSnippet=["7天","杭州","发票","周日","顺丰"][index]+f" [doc={sources[index]}]")
                 event = next(e for e in data["events"] if e["trace"] == result["workspaceTrace"])
                 event.update(deployment="gpt-4.1", nexusProject=11+i, revision=2+i)
                 events.append(event)
@@ -85,6 +85,9 @@ def verify_replay():
         rejected(receipts, "引用错误")
         for name in ("oracle", "candidate"):
             report["gate"][name]["results"][0]["responseSnippet"] = "测试答案 [doc=nexus-refund.md#0]"
+        rejected(receipts, "标注事实")
+        for name in ("oracle", "candidate"):
+            report["gate"][name]["results"][0]["responseSnippet"] = "7天 [doc=nexus-refund.md#0]"
         proof = path / "oracle" / "retrieval-8.json"
         rows[0]["retrievedIds"].pop()
         proof.write_text(json.dumps(dict(cases=5, results=rows)))
@@ -135,3 +138,36 @@ if __name__=="__main__":
     try:assess(report,evidence)
     except ValueError:print("PASS 业务门禁、跨项目拒绝、未知用量与成本退化")
     else:raise AssertionError("质量退化")
+
+if __name__=="__main__":
+    import os
+    from unittest.mock import patch
+    from business_gate import capture
+    report,evidence=fixture()
+    calls=[]
+    def query(base,path,headers):
+        calls.append((base,path))
+        if base=="control":
+            assert headers["Authorization"]=="readonly"
+            return dict(usage=[row for side in ("oracle","candidate") for row in evidence[side]["usage"]
+                               if path.endswith(row["id"])])
+        assert headers["Authorization"]==base
+        return [event for event in evidence[base]["events"] if path.endswith(event["trace"])]
+    with patch.dict(os.environ,NEXUS_ORACLE_URL="oracle",NEXUS_ORACLE_AUTH="oracle",
+                    NEXUS_CANDIDATE_URL="candidate",NEXUS_CANDIDATE_AUTH="candidate",NEXUS_USAGE_AUTH="readonly"):
+        assert assess(report,capture(report,evidence,"control",query))==assess(report,evidence)
+        assert len(calls)==22
+
+if __name__=="__main__":
+    from business_gate import customer_facts
+    allowed=["nexus-customer-source.md#0"]
+    rows=[dict(id=key,responseSnippet=value+" [doc=nexus-customer-source.md#0]") for key,value in
+          zip(("refund","shipping","policy","hours","delivery"),("7天","杭州","发票","周日","顺丰"))]
+    assert customer_facts(rows,allowed)==1
+    for answer in ("17天","无法回答","7天，不是7天","{}", "7天 [doc=nexus-policy.md#0]"):
+        try:
+            customer_facts([dict(rows[0],responseSnippet=answer+" [doc=nexus-customer-source.md#0]"),*rows[1:]],allowed)
+        except ValueError:
+            continue
+        raise AssertionError("错误、拒答或格式不符合约的回答被接受")
+    print("PASS 业务短答、独立事实、引用、拒答及非法格式")

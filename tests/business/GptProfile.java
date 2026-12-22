@@ -1,4 +1,5 @@
 import com.lrj.platform.gateway.*;
+import com.lrj.platform.security.TenantContext;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.response.*;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -12,6 +13,12 @@ import java.util.concurrent.*;
 final class GptProfile {
     /** 检查项目、版本和实际返回。只打印合成请求号。 */
     public static void main(String[] args) throws Exception {
+        TenantContext.set(new TenantContext.Tenant("nexus-gpt-test","synthetic",Set.of("chat")));
+        try { run(args); }
+        finally { TenantContext.clear(); }
+    }
+
+    private static void run(String[] args) throws Exception {
         var env = new StandardEnvironment();
         for (var source : new YamlPropertySourceLoader().load("service", new FileSystemResource(args[0]))) {
             env.getPropertySources().addLast(source);

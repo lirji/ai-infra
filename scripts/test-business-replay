@@ -49,7 +49,7 @@ def build(folder):
     cp = os.pathsep.join(map(str, [*paths, libs / "*"]))
     subprocess.run(["javac", "-proc:none", "-cp", cp, "-d", str(folder),
                     str(ROOT / "tests/business/OfflineDualRun.java"), str(ROOT / "tests/business/ReplayKnowledge.java"),
-                    str(ROOT / "tests/business/GptProfile.java")], cwd=folder, env=ENV, check=True, timeout=60)
+                    str(ROOT / "tests/business/ReplayBudget.java"), str(ROOT / "tests/business/GptProfile.java")], cwd=folder, env=ENV, check=True, timeout=60)
     return cp
 
 
@@ -78,7 +78,7 @@ def target(command, directory, port):
             raise RuntimeError(directory.name + " 未正常导出")
 
 
-def run(check_profiles):
+def run(check_profiles, paired=False):
     with tempfile.TemporaryDirectory() as temp:
         folder = pathlib.Path(temp).resolve()
         cp = build(folder)
@@ -88,9 +88,34 @@ def run(check_profiles):
             for group in ("oracle", "candidate"):
                 stack.enter_context(target(command, folder / group, port))
             subprocess.run([*command, str(JAVA / "eval-service/src/main/resources/eval")],
-                           cwd=folder, env=ENV, check=True, timeout=90, stdout=sys.stderr)
-        report = json.loads((folder / "report.json").read_text())
-        result = replay(report, receipts, folder)
+                           cwd=folder, env=dict(ENV,NEXUS_REPLAY_ORDER="paired" if paired else "single"), check=True, timeout=90, stdout=sys.stderr)
+        pending = {r["id"]:r for r in receipts}
+        if len(pending)!=len(receipts):
+            raise ValueError("网关重复回执")
+        sides=("oracle","candidate")
+        events = {side:json.loads((folder/side/"events.json").read_text()) for side in sides}
+        latency={side:[] for side in sides}
+        for index in range(7 if paired else 1):
+            report=json.loads((folder/f"report-{index}.json").read_text())
+            rows=[]
+            for side in sides:
+                cases=report["gate"][side]["results"]
+                traces={case["workspaceTrace"] for case in cases}
+                items=[e for e in events[side] if e["trace"] in traces]
+                events[side]=[e for e in events[side] if e["trace"] not in traces]
+                rows.extend(pending.pop(e["inferenceRequest"]) for e in items)
+                (folder/side/"events.json").write_text(json.dumps(items))
+                if index:
+                    latency[side].extend(case["durationMs"] for case in cases)
+            observed=replay(report,rows,folder)
+            if index==0:
+                result=observed
+        if pending or any(events.values()):
+            raise ValueError("未关联的回执或业务事件")
+        if paired:
+            import math
+            result["paired"]={side:dict(cases=len(ms),p95Ms=sorted(ms)[math.ceil(.95*len(ms))-1])
+                              for side,ms in latency.items()}
         if check_profiles:
             result["profiles"] = profiles(folder, JAVA, cp, ENV)
         return result
@@ -99,4 +124,6 @@ def run(check_profiles):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profiles", action="store_true", help="另测七份 Compose 配置和客户端，不启动容器")
-    print(json.dumps(run(parser.parse_args().profiles), ensure_ascii=False, indent=2))
+    parser.add_argument("--paired",action="store_true",help="冷启动后再交替顺序运行六轮")
+    args=parser.parse_args()
+    print(json.dumps(run(args.profiles,args.paired), ensure_ascii=False, indent=2))

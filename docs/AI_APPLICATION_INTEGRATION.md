@@ -174,3 +174,52 @@ HOLD 返回非零状态。检查双跑结果、逐笔费用、输入输出 Token
 - 六个 Java 客户端覆盖对话流式输出、工作流和评测的 JSON、知识文本、分析和旧版 Agent 的同步回答。AgentScope 只验证一次工具选择的名称和参数，不执行业务工具。
 - 使用七个独立测试项目 21 至 27，版本 121 至 127。检查实际请求使用 GPT-4.1、输出上限为 48、回执项目与版本匹配、请求号不重复。测试传输只将请求体发送至随机回环模拟服务，不转发授权头。另用 `python3 -B tests/business_gateway.py` 检查各项目的身份和型号错配被拒绝。
 - 两条命令均只输出 SANDBOX 结论。回放报告的 mode 固定为 sandbox，发布门禁拒绝该模式。临时文件和进程随命令结束回收。不验证完整部署、外部鉴权、真实模型、账单或生产性能，不改变工作区发布、授权和账本。
+
+### 8.5 独立服务、任务成本与迟到回执
+
+Java 使用 3d93920 或更新版本，Python 使用 19f033c 或更新版本。在原有三个 Compose 文件之后叠加 Java 仓库的 `deploy/docker-compose.nexus-ledger.yml`。将 NEXUS_EVENT_ROOT 指向预建的受限目录，每个服务名对应一个只允许该进程写入的子目录。NEXUS_CONTEXT_WINDOW 控制发送前的保守输入上限和输出预留，NEXUS_RAG_BYTES 在原检索上限内扣减问题并限制片段。两项默认 0。启用后保留完整当前轮和工具配对，空间不足拒绝请求。
+
+每个操作写一份事件，文件名为操作号。进程只保存必要元数据与身份指纹，按敏感数据设置访问控制和保留期。连接丢失、服务端异常或断流时使用原凭据和幂等键查询一次。已确认的成功用量可以结算原预留，原异常仍返回调用者。迟到回执不会补出正文或重新执行工具。查账进程只读，不会改动余额、补扣或释放历史预留。
+
+~~~sh
+python3 -B scripts/business_ledger.py "$NEXUS_EVENT_ROOT" --usage scoped-usage.json
+python3 -B scripts/business_ledger.py "$NEXUS_EVENT_ROOT" --control "$NEXUS_CONTROL_URL" --recover "$NEXUS_LOOKUP_FILE"
+~~~
+
+第一种方式对比限定本批次的完整 usage 数组，能发现多余账单。第二种方式按事件逐笔 GET，未出现在事件里的账单仍须通过完整导出核对。NEXUS_USAGE_AUTH 为受限的完整 Authorization 头值。NEXUS_LOOKUP_FILE 是操作员维护的 JSON 对象，每个应用名对应 url 和 bindings，分别是网关 /v1 地址和原始 TSV 路径。按租户指纹、步骤别名和项目严格匹配。应用的地址不从事件取得。自动查询只接受 HTTPS 或本机回环，不跟随重定向。密钥已轮换、终态不明、用量缺失、费用未知、请求重复和回答未交付均需复核。
+
+输出 groups 按出站 UTC 日期、租户、部门、用户、任务、服务、别名、项目和发布分组，tasks 按同一身份和任务跨服务、跨午夜汇总。跨服务需传播同一 W3C trace，缺少关联时保留独立调用。费用来自网关 estimated_usd，不能直接当作供应商结算。使用受控批次目录，避免归档期与在途操作混合。
+
+### 8.6 业务双跑与模型发布页
+
+~~~sh
+scripts/test-business-replay --profiles --paired
+python3 -B scripts/business_gate.py report.json manifest.json --capture "$NEXUS_CONTROL_URL" --rag proof >review.json
+~~~
+
+第一条是隔离回放。基线对文档原文编码，候选用业务分词重建独立哈希索引，采用 3000 字节动态检索预算和 8192 的保守窗口。相同合成知识快照、独立会话，检查各题事实与来源、三档召回、授权边界及模拟费用。首轮完整保留，之后交替顺序各跑六轮，另报连续请求 P95。每轮均逐项核验账单。七个 GPT 客户端再走独立项目，计量目录与网关终态须匹配。
+
+第二条沿用 8.2 的真实双跑结果、预期配置与独立检索证据。设置 NEXUS_ORACLE_URL、NEXUS_CANDIDATE_URL 为两个业务入口的根地址，NEXUS_ORACLE_AUTH、NEXUS_CANDIDATE_AUTH 为各自有 usage.read 权限的 Authorization 头值，另设 NEXUS_USAGE_AUTH。凭据由受限环境注入，不写入脚本、报告或命令行。工具仅采集追踪和用量，不代发生成。--capture 与 --exports 互斥，纯文本测试可省略 --rag。
+
+自带的 nexus-customer 合成套件需要五个独立事实短答和各自唯一的授权引用。调用前将测试租户的输出约定设为仅返回事实值及一个 [doc=来源]。额外陈述、拒答、格式错误或两侧同样答错一律暂停复核。其他题集继续使用各自的评分方案。
+
+在模型发布页导入 review.json。文件留在本页，切换身份、项目或离开页面清空。隔离报告仅展示模拟结果。挂载报告期间，HOLD、格式错误、错项目或过期基线不能用于放量，回退保留。跨项目结果只供对照，同一目标项目须重新验证稳定与候选版本。灰度期间须匹配当前两个版本。REVIEW 仍需发布者核查原始证据并显式确认。移除报告可返回原发布流程。本地复核不签名、不授予权限，也不能替代服务端强制审批。
+
+### 8.7 完整服务与专用能力实测
+
+~~~sh
+scripts/test-business-stack
+scripts/test-business-vectors "$LOCAL_BGE_SNAPSHOT"
+scripts/test-business-media
+python3 runtime/metal_lab.py --samples 40 --no-save
+~~~
+
+- 首条要求本机 Docker Desktop、离线 Maven 与 Go 缓存、Java 21、mysql:8.4.11、redis:7-alpine、eclipse-temurin:21-jre 和 AgentScope 依赖镜像。NEXUS_TEST_AGENT_IMAGE 可覆盖默认的本地镜像，应用代码以只读方式挂载。--reuse 只在已完成本次打包时使用。七个应用及订单服务共用独立的本机回环网络，无宿主端口和外网。执行三套正式迁移，签发本轮独立的测试身份，覆盖双端多轮、会话隔离、租户与匿名拒绝、订单、只读 SQL 标量和写入拦截。核对实际 Agent 步骤、工具结果与最终回答，再核对参与推理的应用事件和网关回执。其他服务通过就绪检查和 8.6 的客户端验证，尚需常驻业务验收。退出时只回收本轮容器与临时数据。
+- 向量实验使用本地 bge-small-zh-v1.5 的 safetensors 快照，拒绝外部权重下载和远程代码。在隔离 Python 3.12 环境实测 torch 2.16.0、transformers 4.57.6。经 Go 网关对八份文档和五道题做 512 维编码。反转文档次序，核对余弦排序与独立向量内积。该实验未验证独立交叉编码器。
+- 多媒体实验要求 macOS、Swift、Vision、Samantha 语音和 Python 3.12 的 pocketsphinx 5.0.4。内存生成合成标签、输出临时 WAV、回传文件做英文转写，报告词错误率。不使用麦克风、用户图像或云端模型。以上命令均不替代生产视觉问答、中文语音、供应商计费及 GPU 容量验收。
+
+### 8.8 专用 GPU 池复核
+
+在专用空闲节点运行 `python3 cluster/pool_telemetry.py --sample POOL`。同一池的快照、可信服务端负载与 `cluster/business_pool.py` 参数组成输入，通过标准输入交给 `python3 cluster/pool_telemetry.py`。格式及失败样本见 `cluster/test_plan.py` 的 test_pool_evidence。config 沿用原部署、内存与扩缩参数，nodes 和 active 由读数推导。hosts 是采样结果列表，节点名须与 Kubernetes 一致。sku 须与设备标签相符。workers 提供 id、pool、model、制品 digest、Unix 秒 at、ready、active、queued、oldest_ms，timeout_ms 是服务端排队上限。
+
+检查同规格卡、重复设备、最大副本加滚动预留、30 秒新鲜度和队列超时。断采时冻结缩容，载荷过高、同池同制品无可用副本或证据不足均 HOLD。eligible 只用于新请求选址建议，不重试在途请求。输出仅为建议清单，未写入集群。部署前另核对设备插件、资源配额、节点标签、物理故障域、引擎能力、权重和私有数据使用范围。不能从 macOS Metal 算子实验推断 CUDA 集群容量。

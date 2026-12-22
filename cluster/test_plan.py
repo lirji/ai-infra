@@ -72,6 +72,29 @@ class ResourcePlan(unittest.TestCase):
         for bad in (dict(nodes={"a":[12000]*3}),dict(model="bad"),dict(scaling={"min":1,"max":3,"target":4})):
             with self.assertRaises(ValueError):prepare(**dict(args,**bad))
 
+    def test_pool_evidence(self):
+        from pool_telemetry import advise
+        args=dict(workload="indexing",model="embedding-default",
+                  memory=dict(weights_mib=6000,workspace_mib=1000,layers=20,kv_heads=8,head_dim=128,
+                              element_bytes=2,context=4096,concurrency=3),
+                  deployment=dict(engine="vllm",image="test/image@sha256:"+"a"*64,pvc="weights",
+                                  model_digest="b"*64,tp=1,pp=1,quota=4,namespace="test",pool="gpu"),
+                  scaling={"min":1,"max":3,"target":2},current=2,elapsed=60)
+        hosts=[dict(node="a",pool="gpu",at=99,cards=[dict(id=str(i),sku="NVIDIA-L4",free=12000) for i in range(4)])]
+        worker=dict(id="a",ready=True,pool="gpu",model=args["model"],digest="b"*64,at=99,active=1,queued=0,oldest_ms=0)
+        def plan_with(peer):
+            return advise(args,hosts,[worker,peer],"NVIDIA-L4",200,100)
+        peer=dict(worker,id="b",active=2,queued=2)
+        self.assertEqual(plan_with(peer)["desired"],3)
+        self.assertEqual(plan_with(peer)["decision"],"REVIEW")
+        for override in (dict(at=0),dict(digest="x"),dict(ready=False),dict(pool="other"),dict(oldest_ms=201)):
+            result=plan_with(dict(peer,**override))
+            self.assertEqual(result["decision"],"HOLD")
+            self.assertEqual(result["eligible"],["a"])
+            self.assertGreaterEqual(result["desired"],2)
+        hosts[0]["cards"][1]["id"]="0"
+        with self.assertRaises(ValueError):plan_with(peer)
+
     def test_workers(self):
         from worker_pool import target,manifest
         self.assertEqual([target(2,2,0),target(0,2,5),target(0,2,6),target(120,1,0)],[2,2,1,12])

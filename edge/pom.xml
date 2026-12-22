@@ -1,6 +1,8 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
 <parent><groupId>ai.nexus</groupId><artifactId>platform</artifactId><version>1.0-SNAPSHOT</version></parent>
 <artifactId>edge</artifactId>
+<!-- 入口交接核对整包摘要。固定归档时间，避免相同源码经 CI 重打包后造成制品漂移。 -->
+<properties><project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp></properties>
 <dependencies>
 <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-security</artifactId></dependency>
 <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-actuator</artifactId></dependency>

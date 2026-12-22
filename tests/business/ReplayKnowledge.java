@@ -23,10 +23,20 @@ final class ReplayKnowledge implements AutoCloseable {
     private final KnowledgeQueryService queries;
     private final KnowledgeQueryController controller;
 
+    /** 新索引使用业务分词后再编码，查询也使用同一个编码器，文档原文和授权元数据保持不变。 */
+    static final class TokenizedHash extends KnowledgeEmbeddingConfig.HashEmbeddingModel {
+        private final SimpleKeywordTokenizer tokenizer = new SimpleKeywordTokenizer();
+        @Override public dev.langchain4j.model.output.Response<List<dev.langchain4j.data.embedding.Embedding>>
+        embedAll(List<TextSegment> segments) {
+            return super.embedAll(segments.stream().map(row -> TextSegment.from(
+                    String.join(" ", tokenizer.tokenize(row.text())))).toList());
+        }
+    }
+
     ReplayKnowledge(String tenant) {
         this.tenant = tenant;
         var store = new InMemoryEmbeddingStore<TextSegment>();
-        var model = new KnowledgeEmbeddingConfig.HashEmbeddingModel();
+        var model = tenant.equals("demo-candidate") ? new TokenizedHash() : new KnowledgeEmbeddingConfig.HashEmbeddingModel();
         var mirror = new DocumentMirror();
         var splitter = new DocumentSplitterFactory("recursive", "chars", 300, 0, 0, "gpt-4.1",
                 "recursive", 600, 0, 1, 95, 300, 0, model);

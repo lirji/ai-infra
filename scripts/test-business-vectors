@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""用已安装的中文 BGE 权重经沙箱网关核验向量与余弦排序。只读本地文件，无远程回退。"""
+import argparse
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import sys
+import time
+
+sys.dont_write_bytecode=True
+os.environ.update(HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",TOKENIZERS_PARALLELISM="false")
+from sandbox import ROOT, Handler, sandbox
+
+DOCS = dict(refund="测试店的退款时限是7天，原路退回。",shipping="测试店发货城市说明。所有商品从杭州发货。",
+            policy="测试店换货凭证说明。换货需要提供发票。",hours="测试店客服休息时间。客服每周日休息。",
+            delivery="测试店使用顺丰快递，配送进度以运单为准。",invoice="电子发票可以在个人订单中下载。",
+            payment="支付失败后请核实银行卡状态。",address="订单出库之前可以修改收件地址。")
+
+
+def engine(path):
+    import torch
+    from transformers import AutoModel, AutoTokenizer
+    torch.set_num_threads(2)
+    tokenizer=AutoTokenizer.from_pretrained(path,local_files_only=True,trust_remote_code=False)
+    model=AutoModel.from_pretrained(path,local_files_only=True,use_safetensors=True,trust_remote_code=False).eval()
+
+    @torch.inference_mode()
+    def encode(texts):
+        inputs=tokenizer(texts,padding=True,truncation=True,max_length=512,return_tensors="pt")
+        output=model(**inputs).last_hidden_state[:,0]
+        return torch.nn.functional.normalize(output,dim=1),int(inputs.attention_mask.sum().item())
+
+    class LocalVectors(Handler):
+        def do_POST(self):
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<=32768:
+                return self.reply(413,{})
+            data=json.loads(self.rfile.read(size))
+            if self.path=="/v1/embeddings":
+                vectors,tokens=encode(data["input"])
+                return self.reply(200,dict(model=data["model"],object="list",
+                                  data=[dict(index=i,embedding=v,object="embedding") for i,v in enumerate(vectors.tolist())],
+                                  usage=dict(prompt_tokens=tokens,total_tokens=tokens)))
+            if self.path=="/v1/rerank":
+                rows,_=encode([data["query"],*data["documents"]])
+                scores=rows[1:]@rows[0]
+                order=scores.argsort(descending=True).tolist()[:data["top_n"]]
+                return self.reply(200,dict(results=[dict(index=i,relevance_score=scores[i].item()) for i in order]))
+            self.reply(404,{})
+    return LocalVectors
+
+
+def run(path):
+    source=Path(os.getenv("LANGCHAIN_PROJECT",ROOT.parent/"LLM/langchain4j-platform"))
+    cases=json.loads((source/"eval-service/src/main/resources/eval/nexus-retrieval.json").read_text())["cases"]
+    if len(cases)!=5 or {r["id"] for r in cases}!=set(list(DOCS)[:5]):
+        raise ValueError("合成检索样本不匹配")
+    ids=set()
+    timings=[]
+    with sandbox(handler=engine(path)) as (port,_):
+        def task(api,model,project,**args):
+            start=time.perf_counter()
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=12)
+            try:
+                conn.request("POST","/v1/"+api,json.dumps(dict(model=model,**args)).encode(),
+                         {"Authorization":"Bearer test-"+model,"Content-Type":"application/json",
+                          "X-Expected-Project":str(project)})
+                response=conn.getresponse()
+                request=response.getheader("X-Request-Id")
+                if response.status!=200 or not request or request in ids or response.getheader("X-Route-Revision")!="1":
+                    raise RuntimeError(f"{api} 回执未确认 HTTP {response.status}")
+                ids.add(request)
+                result=json.loads(response.read())
+                timings.append(round((time.perf_counter()-start)*1000,2))
+                return result
+            finally:
+                conn.close()
+        docs=list(DOCS.values())
+        result=task("embeddings","embedding-default",2,input=docs+[r["question"] for r in cases],dimensions=512)
+        vectors=[r["embedding"] for r in result["data"]]
+        if len(vectors)!=13 or not all(len(v)==512 and math.isclose(math.hypot(*v),1,rel_tol=1e-4) for v in vectors):
+            raise ValueError("向量维度或范数不符")
+        ranks=[]
+        for i,case in enumerate(cases):
+            # 反转文档顺序，避免词表位置本身泄露标注。
+            rows=task("reranks","rerank-default",3,query=case["question"],documents=docs[::-1],top_n=8)["results"]
+            order=[7-r["index"] for r in rows]
+            scores=[sum(a*b for a,b in zip(v,vectors[8+i])) for v in vectors[:8]]
+            if set(order)!=set(range(8)) or any(abs(scores[idx]-r["relevance_score"])>1e-4 for idx,r in zip(order,rows)):
+                raise ValueError("排序端点与向量独立计算不一致")
+            if any(scores[a]+1e-5<scores[b] for a,b in zip(order,order[1:])):
+                raise ValueError("得分未按降序返回")
+            ranks.append(order.index(list(DOCS).index(case["id"]))+1)
+        proof=dict(decision="SANDBOX",dimension=512,ranking="cosine",requests=len(ids),latencyMs=timings,
+                   recall={k:sum(rank<=k for rank in ranks)/len(ranks) for k in (3,5,8)},
+                   mrr=sum(1/rank for rank in ranks)/len(ranks))
+        print(json.dumps(proof))
+        return int(max(ranks)>3)
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("weights",type=Path,help="本地 bge-small-zh-v1.5 快照目录")
+    args=parser.parse_args()
+    if not (args.weights/"model.safetensors").is_file():
+        parser.error("缺少本地 safetensors 权重")
+    raise SystemExit(run(args.weights.resolve()))

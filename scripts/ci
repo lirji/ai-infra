@@ -47,6 +47,7 @@ else
 fi
 python3 -B tests/business_gateway.py
 python3 -B tests/business_gate.py
+python3 -B tests/business_ledger.py
 python3 tests/pressure_budget.py
 python3 tests/edge_metrics_test.py
 python3 tests/test_holdout.py

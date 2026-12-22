@@ -1,3 +1,6 @@
+import type {Model, Route} from "./ModelRoute";
+export type {Route} from "./ModelRoute";
+import BusinessReview,{reviewTarget,type Evidence} from "./BusinessReview";
 import {UsageTable, type Usage, stamp, num, usd} from "./UsageTable";
 import type {Scope} from "./Tenancy";
 import {http,brand,LoadingPage,readFailure} from "./Shell";
@@ -12,16 +15,6 @@ import {Activity,Boxes,KeyRound,Terminal,Layers,LogOut,RefreshCw,ArrowUpRight,Ar
 
 const Platform=React.lazy(async()=>({default:(await import("./Platform")).Platform}));
 const Chat=React.lazy(()=>import("./Chat"));
-type Model = { id: string; model: string; provider: string; created: string };
-export type Route = Model & {
-  revision: number;
-  percent: number;
-  baseline: number | null;
-  stable: string | null;
-  stable_id: string | null;
-  automatic: boolean;
-  window?: {samples: number; failures: number}; recovery?:{required:number;threshold:number};
-};
 type Credential = {
   replaced_by?: string;
   prior_expiry?: string;
@@ -112,6 +105,8 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
     [secret, show] = useState(""),
     [dialog, open] = useState("");
   const [handoff,chooseKey]=useState<Credential>();
+  const [evidence,setEvidence]=useState<Evidence>()
+  useEffect(()=>{setEvidence(undefined);setRollout(null)},[auth,p,path])
   const [rollout, setRollout] = useState<{project:number;revision:number;target:string;percent:number} | null>(null);
   const [provider, setProvider] = useState("mock");
   const { message } = App.useApp();
@@ -224,6 +219,10 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
     synced = fresh && policy.ack === policy.version;
   const status = synced ? "网关已同步" : fresh ? "策略同步中" : "网关未连接";
   const candidates = models.filter((m) => m.provider === active.provider && m.id !== active.id && m.model !== "gpt-4.1-nano");
+  const reviewScope=JSON.stringify([login,p])
+  const attached=evidence?.scope===reviewScope?evidence:undefined
+  const target=reviewTarget(attached,p,active,candidates.map(m=>m.model))
+  const options=attached?candidates.filter(m=>m.model===target):candidates
   const rolloutEnabled = canPublish && ((!data.live && active.provider === "mock") || active.provider === data.enabled);
   const publish = (m: Model) => (
     <Popconfirm
@@ -240,7 +239,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
       <Button
         size="small"
         disabled={
-          !canPublish || busy ||
+          !canPublish || busy || !!attached ||
           ((data.live || m.provider !== "mock") && m.provider !== data.enabled) ||
           m.model === "gpt-4.1-nano" || m.id === active.id
         }
@@ -400,17 +399,18 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
               <section>
                 <h2>模型渠道
                   {canPublish && !active.baseline && <Button
-                    disabled={busy || !synced || !rolloutEnabled || !candidates.length}
-                    onClick={() => setRollout({project:p,revision:active.revision,target:candidates[0].id,percent:10})}
+                    disabled={busy || !synced || !rolloutEnabled || !options.length}
+                    onClick={() => setRollout({project:p,revision:active.revision,target:options[0].id,percent:10})}
                   >灰度发布</Button>}
                 </h2>
+                <BusinessReview scope={reviewScope} value={attached} onChange={setEvidence} target={target}/>
                 {active.baseline && <Alert type="info" showIcon
                   message={active.model + " · 灰度 " + active.percent + "%"}
                   description={<>
                     <div>稳定版本 v{active.baseline} · {active.stable} 占 {100-active.percent}% 密钥桶。</div>
                     <p>候选样本 {active.window?.samples ?? 0} / {active.recovery?.required??5}，失败 {active.window?.failures ?? 0} 次。失败达到 {active.recovery?.threshold??3} 次时自动回退。</p>
                     <Popconfirm title="将候选模型全量发布？" onConfirm={() => change("/revisions", {deployment:active.id,expected:active.revision,idem:crypto.randomUUID()})}>
-                      <Button disabled={busy || !rolloutEnabled || !synced} type="primary">全量发布</Button>
+                      <Button disabled={busy || !rolloutEnabled || !synced || target===null} type="primary">全量发布</Button>
                     </Popconfirm>{" "}
                     <Popconfirm title="退出灰度并恢复稳定版本？" onConfirm={() => change("/revisions",{deployment:active.stable_id,expected:active.revision,idem:crypto.randomUUID()})}>
                       <Button disabled={busy || !rolloutEnabled}>回退到稳定版</Button>
@@ -421,13 +421,13 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                 {!active.baseline && !candidates.length && <p>登记同渠道的第二个模型后可开始灰度。</p>}
                 {rollout && rollout.project===p && <Modal open title="按项目密钥灰度发布"
                   onCancel={()=>setRollout(null)} okText="开始灰度" cancelText="取消"
-                  confirmLoading={busy} okButtonProps={{disabled:active.revision!==rollout.revision || !synced || !rolloutEnabled}}
+                  confirmLoading={busy} okButtonProps={{disabled:active.revision!==rollout.revision || !synced || !rolloutEnabled || !options.some(m=>m.id===rollout.target)}}
                   onOk={()=>change("/revisions",{deployment:rollout.target,expected:rollout.revision,percent:rollout.percent,idem:crypto.randomUUID()})}>
                   <p>当前模型 {active.model}。同一密钥固定使用一个模型，实际请求占比取决于各密钥流量。</p>
                   <Form layout="vertical" component={false}>
                     <Form.Item label="候选模型">
                       <Select value={rollout.target} onChange={(target)=>setRollout({...rollout,target})}
-                        options={candidates.map(m=>({label:m.model,value:m.id}))} />
+                        options={options.map(m=>({label:m.model,value:m.id}))} />
                     </Form.Item>
                     <Form.Item label="候选密钥桶比例">
                       <Select value={rollout.percent} onChange={(percent)=>setRollout({...rollout,percent})}
