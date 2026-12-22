@@ -280,8 +280,35 @@ export function Developer({ project }: { project: Row }) {
    "503":"核对网关、策略租约、数据库和上游熔断状态。",
    "504":"先查询请求回执，确认上游是否完成，避免重复收费。"
   };
-  const sample =
-    language === "Python"
+  const active=project.history?.[0];
+  const sample = language === "Java 21"
+    ? String.raw`import java.net.URI;
+import java.net.http.*;
+import java.time.Duration;
+import java.util.UUID;
+
+class NexusExample {
+  public static void main(String[] args) throws Exception {
+    var key = System.getenv("NEXUS_KEY");
+    if (key == null || key.isBlank()) throw new IllegalStateException("缺少 NEXUS_KEY");
+    var operation = UUID.randomUUID().toString();
+    var body = """
+        {"model":"nexus-chat","messages":[{"role":"user","content":"你好"}],"max_tokens":32}
+        """;
+    var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:19120/v1/chat/completions"))
+        .timeout(Duration.ofSeconds(35))
+        .header("Content-Type", "application/json")
+        .header("Authorization", "Bearer " + key)
+        .header("Idempotency-Key", operation)
+        .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+    try (var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+      var res = client.send(req, HttpResponse.BodyHandlers.ofString());
+      var id = res.headers().firstValue("X-Request-Id").orElse("unknown");
+      System.out.println(res.statusCode() + " " + id);
+    }
+  }
+}`
+    : language === "Python"
       ? [
           "import os, uuid, requests",
           'response = requests.post("http://127.0.0.1:19120/v1/chat/completions",',
@@ -304,11 +331,12 @@ export function Developer({ project }: { project: Row }) {
   return (
     <section>
       <h2>调用统一入口</h2>
+      {active && <p>当前项目 · {active.model} · v{active.revision} · {active.baseline ? "灰度 "+active.percent+"%" : "稳定路由"}</p>}
       <p>只在服务端注入 NEXUS_KEY。真实渠道会产生费用。示例不会自动执行。</p>
       <Select
         value={language}
         onChange={set}
-        options={["Python", "Node.js"].map((value) => ({ value }))}
+        aria-label="示例语言" options={["Python", "Node.js", "Java 21"].map((value) => ({ value }))}
       />
       <pre>{project.live ? sample.replaceAll("http://127.0.0.1:19120",localEndpoint("20")) : sample.replace("19120", "19102")}</pre>
       <h3>错误码查询</h3>
