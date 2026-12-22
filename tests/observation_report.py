@@ -1,8 +1,8 @@
 """脱机验证逐轮核对、撤权及回收结果。不得占用真实试点端口或操作 Docker。"""
 import base64
 import contextlib
+import fcntl
 import hashlib
-from urllib.parse import parse_qs
 import io
 import json
 from pathlib import Path
@@ -11,10 +11,11 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock,patch
+from urllib.parse import parse_qs
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import observation
-from auth_platform import renew_business
+from auth_platform import renew_business, reserve_preflight
 import monitor_observation as sampler
 
 
@@ -33,6 +34,19 @@ class ObservationTest(unittest.TestCase):
 
     def write(self,rows):
         self.history.write_text("".join(json.dumps(item)+"\n" for item in rows))
+
+    def test_preflight_lock(self):
+        for name in ("business-watch.lock","business-stack.lock"):
+            with (self.root/name).open("a") as busy, contextlib.ExitStack() as owner:
+                fcntl.flock(busy,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                with patch("auth_platform.time.monotonic",side_effect=[0,901]), self.assertRaises(TimeoutError):
+                    with contextlib.ExitStack() as waiting:
+                        reserve_preflight(self.root,waiting)
+                fcntl.flock(busy,fcntl.LOCK_UN)
+                reserve_preflight(self.root,owner)
+                with self.assertRaises(BlockingIOError):fcntl.flock(busy,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                owner.close()
+                fcntl.flock(busy,fcntl.LOCK_EX|fcntl.LOCK_NB)
 
     def test_business_login(self):
         fixture=Mock(BASE="http://localhost:18090",REDIRECT="http://127.0.0.1:19258/")

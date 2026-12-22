@@ -1,6 +1,7 @@
 """使用 auth-platform 自带的专用 PostgreSQL、Casdoor 和治理启动器。禁止连接共享实例。"""
 import base64
 import contextlib
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -78,7 +79,22 @@ def observation_database(root, instance):
     return path, port
 
 
-def main(instance=None):
+def reserve_preflight(directory, stack):
+    """与手动栈操作及定时评测按同一顺序争锁。仅在采样开始前等待，释放由 ExitStack 兜底。"""
+    deadline = time.monotonic() + 900
+    for name in ("business-watch.lock", "business-stack.lock"):
+        lock = stack.enter_context((directory / name).open("a"))
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("业务评测仍在运行，未进入授权预检") from None
+                time.sleep(1)
+
+
+def main(instance=None, preflight=None):
     os.umask(0o077)
     source = Path(os.environ["AUTH_PLATFORM_SOURCE"]).resolve()
     root = Path(os.environ["NEXUS_PILOT_DIR"]).resolve()
@@ -290,6 +306,9 @@ def main(instance=None):
                 assert marker.exists(), "项目授权未就绪"
                 if observe:
                     from monitor_observation import sample
+                    # 放锁后才建立全天采样时钟，正式窗口不暂停、不跳过任何轮次。
+                    if observe == 86400:
+                        preflight.close()
                     sample(api, project, root, observe, lambda: renew_business(fixture, spec), probe)
                     return
                 before = call(api + "/tenancy", headers=local)
@@ -397,7 +416,9 @@ def main(instance=None):
 
 if __name__ == "__main__":
     if os.environ.get("NEXUS_OBSERVE_SECONDS"):
-        with temporary_database() as instance:
-            main(instance)
+        with contextlib.ExitStack() as preflight:
+            reserve_preflight(Path(__file__).resolve().parents[1] / ".local", preflight)
+            with temporary_database() as instance:
+                main(instance, preflight)
     else:
         main()
