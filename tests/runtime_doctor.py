@@ -242,18 +242,21 @@ class DiagnosticTest(unittest.TestCase):
         checks["docker.pulse"]["status"]="unsynced"
         self.assertEqual(doctor.billing("native",checks)["status"],"unverified")
 
-    def compare(self,*pairs):
+    def compare(self,*pairs,deep=False):
         # 按库分派响应，禁止依赖并发线程的调度顺序。
         snapshots={name:iter(sides) for name,sides in zip(("nexusai-db-1","nexus-openai-db-1"),zip(*pairs))}
         def read(name,deep):
             return dict(watermark=[1,[[1,"2026-01-02"]]*5],drift=0)|next(snapshots[name])
         with patch.object(doctor,"fingerprint",side_effect=read),patch.object(doctor.time,"sleep"):
-            return doctor.replicas()
+            return doctor.replicas(deep=deep)
 
     def test_replica_difference(self):
         a,b=dict(usage=[1,4]),dict(usage=[1,6])
         self.assertEqual(self.compare((a,b),(a,b)),dict(status="different",differences=["usage"],rechecked=True))
         self.assertEqual(self.compare((a,b),(b,b)),dict(status="ok",differences=[],rechecked=True))
+        detail=self.compare((a,b),(a,b),deep=True)["details"]["usage"]
+        self.assertEqual(detail,dict(native=1,docker=1,delta=0,cause="content",
+                                    nativeDay="2026-01-02",dockerDay="2026-01-02"))
         c=dict(usage=[1,7],watermark=[2,[[1,"2026-01-02"]]*5])
         result=self.compare((a,b),(b,c))
         self.assertEqual((result["status"],result["pending"]),("moving",["usage","watermark"]))

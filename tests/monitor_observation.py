@@ -2,11 +2,13 @@
 import json
 import time
 from check import call
+from monitor_diagnostics import snapshot,failure
 
 
 def sample(api, project, root, duration, renew, probe):
     period = 60 if duration == 86400 else 5
     expected = {"bootstrap", "tenancy", "overview", "live"}
+    previous = snapshot(api)
     started = time.time()
     refreshed = None
     audit = root / "control.log"
@@ -50,14 +52,25 @@ def sample(api, project, root, duration, renew, probe):
                 route = "live"
                 call(api + f"/projects/{project}/ops/live", headers=auth)
                 finish_stage()
-            except (AssertionError, OSError, ValueError, KeyError, TypeError, RuntimeError):
+            except (AssertionError, OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
                 finish_stage()
-                report.write(json.dumps({"timestamp": now, "index": index, "failed_request": route, "stage_us": spans}) + "\n")
+                diagnostic=failure(error,previous,snapshot(api))
+                if route!="renew":
+                    try:
+                        for entry in decisions(log):
+                            if entry["route"]==route and entry["result"] in {"match","busy","unavailable","local_only","central_only","mixed"}:
+                                diagnostic["decision"]=entry["result"]
+                                if entry.get("reason"):diagnostic["reason"]=entry["reason"]
+                    except (KeyError,ValueError,OSError):
+                        pass
+                report.write(json.dumps({"timestamp": now, "index": index, "failed_request": route,
+                                         "diagnostic":diagnostic,"stage_us": spans}) + "\n")
                 raise RuntimeError(f"对照请求未通过 {route}") from None
             rows = decisions(log)
             report.write(json.dumps({"timestamp": now, "index": index, "checks": rows, "stage_us": spans}) + "\n")
             if len(rows) != 4 or {r["route"] for r in rows if r["result"] == "match"} != expected:
                 raise RuntimeError("对照发现差异或缺少决定")
+            previous=snapshot(api)
             print("MONITOR", index, "elapsed", round(now-started), "seconds", flush=True)
         # 保持原来针对单次授权的撤权断言，长稳改用当前会话核对中央结果。
         probe.communicate(input=b"\x01", timeout=30)

@@ -30,6 +30,16 @@ class ObservationTest(unittest.TestCase):
     def write(self,rows):
         self.history.write_text("".join(json.dumps(item)+"\n" for item in rows))
 
+    def test_preflight(self):
+        path=self.root/"monitor-preflight.json"
+        path.write_text(json.dumps(dict(duration=86400,status=503,kind="http",text="private")))
+        report=observation.summarize(self.root,1100)
+        self.assertEqual(report["status"],"preflight_failed")
+        self.assertEqual(report["rounds"],0)
+        self.assertEqual(report["diagnostic"],dict(kind="http",status=503))
+        self.write([row(0)])
+        self.assertEqual(observation.summarize(self.root,1100)["status"],"invalid")
+
     def test_bad_window(self):
         for bad in (dict(index=3),dict(timestamp=1091),dict(timestamp=999)):
             self.write([row(0),dict(row(1),**bad)])
@@ -108,6 +118,15 @@ class ObservationTest(unittest.TestCase):
         self.assertFalse((self.root/"monitor-revoked.tmp").exists())
         self.write([dict(index=0,timestamp=2000,failed_request="private")])
         self.assertEqual(observation.summarize(self.root,2001)["status"],"invalid")
+
+    def test_request_evidence(self):
+        diag=sampler.failure(AssertionError(("private",503,200)),{"gc_us":1},{"gc_us":9,"busy_threads":7})
+        self.assertEqual(diag,dict(kind="http",status=503,gc_us=8,busy_threads=7))
+        self.write([dict(index=0,timestamp=1000,failed_request="tenancy",
+                         diagnostic=dict(diag,reason="private",decision="unavailable",headers="private"))])
+        out=observation.summarize(self.root,1001)
+        self.assertEqual(out["diagnostic"],dict(diag,decision="unavailable"))
+        self.assertEqual(sampler.failure(TimeoutError(),{},{}),dict(kind="timeout"))
 
     def test_full_window(self):
         self.write(map(row,range(1441)))

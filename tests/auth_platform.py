@@ -163,6 +163,20 @@ def main():
         print("PASS cross-node session, rotation, missing-key denial and recovery", flush=True)
 
     def verify_pilot(base):
+        if not observe:
+            return exercise(base)
+        from monitor_diagnostics import snapshot, failure
+        api = base + "/admin/v1"
+        start = snapshot(api)
+        try:
+            return exercise(base)
+        except Exception as error:
+            if not (root / "monitor-duration").exists():
+                with (root / "monitor-preflight.json").open("x") as out:
+                    json.dump(dict(failure(error, start, snapshot(api)), duration=observe), out)
+            raise
+
+    def exercise(base):
         api = base + "/admin/v1"
         admin_auth = base64.b64encode(("admin:" + os.environ["ADMIN_PASSWORD"]).encode()).decode()
         headers = {"Authorization": "Basic " + admin_auth, "X-Nexus": "console"}

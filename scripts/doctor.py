@@ -223,6 +223,25 @@ def replicas(deep=False):
         result["rechecked"]=True
         if result["status"]=="ok":return result
         stable=[k for k in result["differences"] if all(a[k]==b[k] for a,b in zip(before,after))]
+        # 只有两轮稳定的差异才给方向。输出行数和日期，不输出记录、令牌或内容摘要。
+        if deep and stable:
+            left,right=after
+            details={}
+            for key in stable:
+                if key=="watermark":
+                    details[key]=[name for i,name in enumerate(BILLING_SOURCES)
+                                  if left[key][1][i]!=right[key][1][i]]
+                elif key=="drift":
+                    details[key]=dict(native=left[key],docker=right[key])
+                else:
+                    a,b=left[key][0],right[key][0]
+                    details[key]=dict(native=a,docker=b,delta=a-b,
+                                      cause="count" if a!=b else "content")
+                    if key in BILLING_SOURCES:
+                        pos=BILLING_SOURCES.index(key)
+                        details[key].update(nativeDay=left["watermark"][1][pos][1],
+                                            dockerDay=right["watermark"][1][pos][1])
+            result["details"]=details
         moving=sorted(set(result["differences"])-set(stable))
         if moving:
             result["pending"]=moving
