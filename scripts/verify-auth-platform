@@ -117,7 +117,7 @@ cat > "$root/bin/docker" <<'SH'
 set -eu
 if [[ "$1" == run ]]; then
   shift
-  exec "$PILOT_DOCKER" run --log-driver=none "$@"
+  exec "$PILOT_DOCKER" run --cpu-shares 2048 --log-driver=none "$@"
 fi
 exec "$PILOT_DOCKER" "$@"
 SH

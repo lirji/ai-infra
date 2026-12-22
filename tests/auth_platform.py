@@ -15,10 +15,11 @@ import tempfile
 import uuid
 import time
 import signal
+from urllib.parse import urlencode
 
 from check import call
 from enterprise import ready
-from private_database import isolated
+from private_database import isolated, temporary_database
 
 
 def load(source, name):
@@ -28,18 +29,70 @@ def load(source, name):
     return module
 
 
-def main():
+def renew_business(fixture, spec):
+    """只重新登录当前业务成员。六组客户端的兼容性与负例已在预检验证。"""
+    if fixture.BASE != "http://localhost:18090" or fixture.REDIRECT != "http://127.0.0.1:19258/":
+        raise RuntimeError("续期只允许隔离试点")
+    client, user = spec["clients"]["business"]["name"], spec["users"]["internal"]
+    verifier, nonce = secrets.token_urlsafe(48), secrets.token_urlsafe(24)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    params = dict(clientId=client, responseType="code", redirectUri=fixture.REDIRECT, scope="openid",
+                  state=secrets.token_urlsafe(24), nonce=nonce, code_challenge_method="S256", code_challenge=challenge)
+    code = fixture.request("login?" + urlencode(params),
+                           dict(type="code", organization=spec["organization"], username=user["name"],
+                                password=user["password"], application=client, signinMethod="Password")).get("data")
+    if not isinstance(code, str) or not code:
+        raise RuntimeError("未取得业务授权码")
+    reply = fixture.request("login/oauth/access_token",
+                            dict(grant_type="authorization_code", client_id=client, code=code,
+                                 code_verifier=verifier, redirect_uri=fixture.REDIRECT), form=True)
+    # 与预检一样核对本次 nonce。实际身份、签名和权限仍由控制面和中央服务逐请求复核。
+    token = reply.get("access_token")
+    parts = str(reply.get("id_token")).split(".")
+    if not isinstance(token, str) or not token or token==reply.get("id_token") or len(parts)!=3:
+        raise RuntimeError("业务令牌字段无效")
+    claims = json.loads(base64.urlsafe_b64decode(parts[1]+"==="))
+    if not isinstance(claims, dict) or claims.get("nonce")!=nonce:
+        raise RuntimeError("业务登录 nonce 不匹配")
+    return {"Authorization": "Bearer " + token, "X-Nexus": "console"}
+
+
+def observation_database(root, instance):
+    """治理服务和专用库都在主机回环上，避免每条 SQL 经 Docker Desktop 转发。"""
+    port, admin_password = instance
+    suffix = secrets.token_hex(6)
+    database, role = "auth_gov_p1_test_" + suffix, "auth_gov_p1_" + suffix
+    password = secrets.token_urlsafe(36)
+    # 仅初始化刚启动的临时实例。治理进程只得到本库所有者，不能创建其他库或角色。
+    psql = shutil.which("psql") or "/opt/homebrew/opt/libpq/bin/psql"
+    subprocess.run([psql, "-Xq", "-h", "127.0.0.1", "-p", str(port), "-U", "nexus",
+                    "-d", "postgres", "-v", "ON_ERROR_STOP=1"],
+                   input=f"CREATE ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{password}';\n"
+                         f"CREATE DATABASE {database} OWNER {role};\n",
+                   text=True, capture_output=True, check=True, timeout=20,
+                   env=dict(PATH=os.environ["PATH"], PGPASSWORD=admin_password))
+    path = root / "governance.properties"
+    with path.open("x") as config:
+        config.write(f"jdbc.url=jdbc:postgresql://127.0.0.1:{port}/{database}\n"
+                     f"jdbc.username={role}\njdbc.password={password}\n")
+    return path, port
+
+
+def main(instance=None):
     os.umask(0o077)
     source = Path(os.environ["AUTH_PLATFORM_SOURCE"]).resolve()
     root = Path(os.environ["NEXUS_PILOT_DIR"]).resolve()
     smoke = load(source, "governance-context-smoke")
     fixture = load(source, "governance-casdoor-fixture")
     jar, = (source / "auth-platform-server/target").glob("auth-platform-server-*.jar")
-    db = smoke.read_private(root / "database.properties")
+    if instance:
+        db_path, port = observation_database(root, instance)
+    else:
+        db_path, port = root / "database.properties", int(os.environ["NEXUS_PILOT_DB_PORT"])
+    db = smoke.read_private(db_path)
     runtime = json.loads((root / "casdoor-isolated/runtime-result.json").read_text())
     assert runtime["base"] == smoke.ISSUER == "http://localhost:18090"
     assert runtime["version"] == "v4.11.0" and not runtime["shared_instance_modified"]
-    port = int(os.environ["NEXUS_PILOT_DB_PORT"])
     assert db.startswith(f"jdbc.url=jdbc:postgresql://127.0.0.1:{port}/auth_gov_p1_test_")
     patched = os.getenv("NEXUS_CASDOOR_CALLBACK_IMAGE")
     if patched:
@@ -96,7 +149,7 @@ def main():
                             "org.springframework.boot.loader.launch.PropertiesLauncher", action, str(config),
                             str(filename)], stdout=log, stderr=subprocess.STDOUT, check=True, timeout=40)
 
-    command("GovernanceCli", "bootstrap", root / "database.properties", {
+    command("GovernanceCli", "bootstrap", db_path, {
         "command.id": str(uuid.uuid4()), "operator.ref": "nexus-pilot", "tenant.id": tenant,
         "tenant.code": "nexus-" + tenant, "principal.id": str(uuid.uuid4()), "issuer": smoke.ISSUER,
         "subject": user["id"], "membership.id": member, "valid.from": "2020-01-01T00:00:00Z",
@@ -237,14 +290,7 @@ def main():
                 assert marker.exists(), "项目授权未就绪"
                 if observe:
                     from monitor_observation import sample
-                    def renew():
-                        # 使用同一隔离组织重新登录，不延长原令牌或会话。
-                        sys.argv[-1] = "tokens"
-                        with open(os.devnull,"w") as output, contextlib.redirect_stdout(output):
-                            fixture.main()
-                        token = json.loads(smoke.read_private(run / "tokens.json"))["business"]["access_token"]
-                        return {"Authorization": "Bearer " + token, "X-Nexus": "console"}
-                    sample(api, project, root, observe, renew, probe)
+                    sample(api, project, root, observe, lambda: renew_business(fixture, spec), probe)
                     return
                 before = call(api + "/tenancy", headers=local)
                 call(api + f"/projects/{project}/overview", headers=local)
@@ -350,4 +396,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if os.environ.get("NEXUS_OBSERVE_SECONDS"):
+        with temporary_database() as instance:
+            main(instance)
+    else:
+        main()

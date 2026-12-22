@@ -10,6 +10,14 @@ METRICS={"jvm_gc_pause_seconds_sum":"gc_us","hikaricp_connections_acquire_second
          "process_cpu_time_ns_total":"cpu_ns","nexus_auth_failures_total":"auth_errors"}
 
 
+def auth_counter(row):
+    """仅保留受控阶段和原因，忽略其他标签以及未识别的序列。"""
+    stage = re.search(r'(?:[{,])stage="(context|scope)"(?=[,}])', row)
+    reason = re.search(r'(?:[{,])reason="(connection|timeout|response|dependency|capacity|interrupted)"(?=[,}])', row)
+    if stage and reason:
+        return stage[1] + "_" + reason[1]
+
+
 def snapshot(api):
     port=re.fullmatch(r"http://127[.]0[.]0[.]1:([0-9]{1,5})/admin/v1",api)
     if not port:return {}
@@ -26,6 +34,8 @@ def snapshot(api):
             if not name:continue
             n=float(row.rpartition(" ")[2])
             if math.isfinite(n) and n>=0:
+                if name=="auth_errors" and (key:=auth_counter(row)):
+                    counters[key]+=round(n)
                 counters[name]+=round(n*(1000000 if name.endswith("_us") else 1))
         return dict(counters)
     except (OSError,ValueError,http.client.HTTPException,OverflowError):
@@ -46,6 +56,12 @@ def failure(error,previous,current):
             data.update(kind="http",status=item[1])
     # 累计计数只做相邻采样差值，瞬时读数直接保留。不能据此单独推断故障原因。
     for key,n in current.items():
+        if key.startswith(("context_","scope_")):continue
         if key in ("peak_threads","busy_threads","pool_pending"):data[key]=n
         elif key in previous and n>=previous[key]:data[key]=n-previous[key]
+    # Micrometer 在首次失败才注册对应时间序列，前次完整快照没有该序列等价于零。
+    if previous and current:
+        changes={key:n-previous.get(key,0) for key,n in current.items()
+                 if key.startswith(("context_","scope_")) and n>previous.get(key,0)}
+        if changes:data["auth_failures"]=changes
     return data

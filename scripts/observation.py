@@ -23,6 +23,11 @@ def diagnostic(diag):
     clean={"kind":diag["kind"]}
     for k in ("status","load_milli","gc_us","pool_us","pool_timeout","auth_errors","cpu_ns","peak_threads","busy_threads","pool_pending"):
         if type(diag.get(k)) is int and 0<=diag[k]<10**18:clean[k]=diag[k]
+    if isinstance(diag.get("auth_failures"),dict):
+        allowed={stage+"_"+reason for stage in ("context","scope")
+                 for reason in ("connection","timeout","response","dependency","capacity","interrupted")}
+        failures={k:v for k,v in diag["auth_failures"].items() if k in allowed and type(v) is int and 0<v<10**18}
+        if failures:clean["auth_failures"]=failures
     if diag.get("decision") in RESULTS:clean["decision"]=diag["decision"]
     if diag.get("reason") in ("connection","timeout","response","dependency","capacity","interrupted"):
         clean["reason"]=diag["reason"]
@@ -34,11 +39,15 @@ def summarize(root,now,smoke=False):
     expected=duration//period+1
     first=last=None
     times={route:[] for route in sorted(ROUTES)}
+    stages={route:[] for route in sorted(ROUTES|{"renew"})}
     count=0
+    def percentiles(samples,q):
+        return {k:sorted(v)[math.ceil(q*len(v))-1] for k,v in samples.items() if v}
     def result(status):
         return dict(status=status,run=root.name,duration=duration,rounds=count,expected=expected,
-                    matches=count*len(ROUTES),p95_us={k:sorted(v)[math.ceil(.95*len(v))-1]
-                                                    for k,v in times.items() if v})
+                    matches=count*len(ROUTES),p95_us=percentiles(times,.95),p99_us=percentiles(times,.99),
+                    max_us={k:max(v) for k,v in times.items() if v},stage_p95_us=percentiles(stages,.95),
+                    stage_samples={k:len(v) for k,v in stages.items() if v})
     preflight=root/"monitor-preflight.json"
     if preflight.exists():
         if preflight.stat().st_size>4096 or (root/"monitor.jsonl").exists():return result("invalid")
@@ -58,7 +67,7 @@ def summarize(root,now,smoke=False):
             if (type(row["index"]) is not int or row["index"]!=count or count>=expected or
                 (last is not None and stamp<=last) or abs(stamp-first-count*period)>grace):
                 return result("gap")
-            # 兼容旧版无阶段计时的窗口，缺少计时不推断为零。只透出白名单内的失败轮计时。
+            # 兼容旧版无阶段计时的窗口，缺少计时不推断为零。失败轮单列，不混入成功分位数。
             timing={}
             if "stage_us" in row:
                 spans=row["stage_us"]
@@ -101,6 +110,7 @@ def summarize(root,now,smoke=False):
                 if reasons-{"busy","unavailable"}:status="mismatch"
                 return dict(result(status),failed_round=count+1,failed_at=stamp,failures=failures,**timing)
             for item in checks:times[item["route"]].append(int(item["micros"]))
+            for k,v in timing.get("stage_us",{}).items():stages[k].append(v)
             last=stamp
             count+=1
     proof=root/"monitor-result.json"
@@ -168,6 +178,8 @@ def main():
         if "rounds" in report:
             print(f'{report["run"]} · {report["duration"]} 秒窗口 · {report["rounds"]}/{report["expected"]} 轮 · {report["matches"]} 次一致')
             print("各入口 P95（微秒）",report["p95_us"])
+            print("各入口最大判权耗时（微秒）",report["max_us"])
+            if report["stage_p95_us"]:print("业务请求及续期 P95（微秒）",report["stage_p95_us"])
             if "diagnostic" in report:print("失败诊断",report["diagnostic"])
             if "failed_round" in report:
                 print(f'第 {report["failed_round"]} 轮',report.get("route") or report["failures"])

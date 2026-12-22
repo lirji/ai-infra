@@ -1,5 +1,8 @@
 """脱机验证逐轮核对、撤权及回收结果。不得占用真实试点端口或操作 Docker。"""
+import base64
 import contextlib
+import hashlib
+from urllib.parse import parse_qs
 import io
 import json
 from pathlib import Path
@@ -11,6 +14,7 @@ from unittest.mock import Mock,patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import observation
+from auth_platform import renew_business
 import monitor_observation as sampler
 
 
@@ -29,6 +33,51 @@ class ObservationTest(unittest.TestCase):
 
     def write(self,rows):
         self.history.write_text("".join(json.dumps(item)+"\n" for item in rows))
+
+    def test_business_login(self):
+        fixture=Mock(BASE="http://localhost:18090",REDIRECT="http://127.0.0.1:19258/")
+        spec=dict(organization="test",clients=dict(business=dict(name="app")),
+                  users=dict(internal=dict(name="member",password="private")))
+        for bad in (None,"nonce","token","code"):
+            calls=[]
+            def request(path,body,form=False):
+                calls.append(path.split("?")[0])
+                if len(calls)==1:
+                    params=parse_qs(path.split("?")[1])
+                    self.assertEqual((params["clientId"],body["username"]),(["app"],"member"))
+                    self.assertEqual(params["code_challenge_method"],["S256"])
+                    fixture.params=params
+                    return dict(data="" if bad=="code" else "one-time")
+                self.assertEqual((form,body["client_id"],body["code"]),(True,"app","one-time"))
+                hashed=hashlib.sha256(body["code_verifier"].encode()).digest()
+                self.assertEqual(fixture.params["code_challenge"],[base64.urlsafe_b64encode(hashed).decode().rstrip("=")])
+                nonce="wrong" if bad=="nonce" else fixture.params["nonce"][0]
+                claims=base64.urlsafe_b64encode(json.dumps(dict(nonce=nonce)).encode()).decode()
+                identity="header."+claims+".signature"
+                return dict(id_token=identity,access_token=identity if bad=="token" else "access")
+            fixture.request=request
+            if bad:
+                with self.assertRaises(RuntimeError):renew_business(fixture,spec)
+            else:
+                self.assertEqual(renew_business(fixture,spec)["Authorization"],"Bearer access")
+            self.assertEqual(calls,["login"] if bad=="code" else ["login","login/oauth/access_token"])
+        fixture.BASE="http://example.invalid"
+        with self.assertRaises(RuntimeError):renew_business(fixture,spec)
+
+    def test_auth_failure_counts(self):
+        with patch("monitor_diagnostics.http.client.HTTPConnection") as conn:
+            reply=conn.return_value.getresponse.return_value
+            reply.status=200
+            reply.read.return_value=(b'nexus_auth_failures_total{reason="timeout",stage="context"} 1.0\n'
+                                     b'nexus_auth_failures_total{stage="scope",reason="dependency"} 5.0\n'
+                                     b'nexus_auth_failures_total{stage="scope",reason="private"} 1.0\n')
+            counters=sampler.snapshot("http://127.0.0.1:1234/admin/v1")
+        data=sampler.failure(TimeoutError(),{"scope_dependency":3},counters)
+        self.assertEqual(data["auth_failures"],dict(context_timeout=1,scope_dependency=2))
+        self.assertNotIn("private",json.dumps(data))
+        self.assertNotIn("auth_failures",sampler.failure(TimeoutError(),{},counters))
+        data["auth_failures"].update(private=1,scope_timeout=True,scope_connection=-1)
+        self.assertEqual(observation.diagnostic(data)["auth_failures"],dict(context_timeout=1,scope_dependency=2))
 
     def test_preflight(self):
         path=self.root/"monitor-preflight.json"
@@ -150,6 +199,9 @@ class ObservationTest(unittest.TestCase):
         report=observation.summarize(self.root,last+300)
         self.assertEqual((report["status"],report["rounds"],report["matches"]),("passed",1441,5764))
         self.assertEqual(report["p95_us"]["live"],1378)
+        self.assertEqual(report["p99_us"]["live"],1436)
+        self.assertEqual(report["max_us"]["live"],1450)
+        self.assertEqual(report["stage_samples"],{})
 
     def smoke(self,revoke="local_only"):
         # 让真实采样器读写临时目录。模拟的控制面只输出四个固定入口的决定。
@@ -182,7 +234,11 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(set(last["stage_us"]),observation.ROUTES)
         self.assertFalse(self.proof.exists())
         (self.root/"monitor-revoked.tmp").rename(self.proof)
-        self.assertEqual(observation.summarize(self.root,2010,True)["status"],"passed")
+        report=observation.summarize(self.root,2010,True)
+        self.assertEqual(report["status"],"passed")
+        self.assertEqual(report["stage_samples"]["renew"],1)
+        self.assertEqual(report["stage_p95_us"]["renew"],first["stage_us"]["renew"])
+        self.assertEqual(report["stage_samples"]["live"],2)
         self.assertNotEqual(observation.summarize(self.root,2010)["status"],"passed")
         self.assertNotIn("fixture",self.history.read_text())
 
