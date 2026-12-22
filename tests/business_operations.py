@@ -116,10 +116,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert not db.execute("select count(*) from scores").fetchone()[0]
                 with db:db.execute("insert into scores values(?,?)",(b"sample","cached"))
                 return next(reports)
-            return local(*args,**kwargs)
+            local(*args,**kwargs)
+            return "1000000 500000" if args[-1]=="start" else "4000000 6500000"
         return compare(engine,nodes,home,2)
     for slow in (trial(),trial(300.01),trial(warm=50.01)):
         pair=series(iter([slow,trial()]),iter([""]*3))
+        assert pair["rounds"][0]["modelThread"]==dict(cpuMs=3,runnableWaitMs=6)
         assert pair["targetMet"]==(slow==trial()) and len(pair["rounds"])==2
     for second,log in [(trial(signature="other"),""),(trial(),"rerank failed; preserving initial retrieval order")]:
         try:series(iter([trial(),second]),iter(["","",log]))

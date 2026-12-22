@@ -6,6 +6,13 @@ from sandbox import ROOT
 
 # 在模型容器内切换临时表，避免跨 Docker 文件系统共享 SQLite 锁。
 CACHE = """import sqlite3,sys
+# 在切表前采集，避免诊断失败影响已经提交的表切换。只读模型主线程的运行及排队时间。
+try:
+    with open("/proc/1/schedstat") as stats:
+        run,wait,_=map(int,stats.read().split())
+    print(run,wait,flush=True)
+except (OSError,ValueError):
+    pass
 db=sqlite3.connect("file:/memo/synthetic.db?mode=rw",uri=True)
 name=sys.argv[1]
 assert len(name)==38 and name.startswith("saved_") and name[6:].isalnum()
@@ -42,9 +49,9 @@ def measure(docker,containers,home):
                if v.startswith("INTERNAL_JWT_SECRET="))
     marker="saved_"+uuid.uuid4().hex
     def switch(action):
-        docker("exec",containers["rank"],"python","-S","-c",CACHE,marker,action)
+        return docker("exec",containers["rank"],"python","-S","-c",CACHE,marker,action)
     script=(ROOT/"tests/business/latency.py").read_text()
-    switch("start")
+    start=switch("start")
     try:
         report=json.loads(docker("exec","-i",containers["index"],"python","-c",script,data=token,timeout=240))
         cold,warm=report["cold"],report["warm"]
@@ -54,6 +61,13 @@ def measure(docker,containers,home):
         require(cold["cases"]==warm["cases"]>=48 and cold["mrr"]==warm["mrr"]>=.90
                 and cold["recall3"]==warm["recall3"]>=.95,"冷热质量不一致")
         report["targetMet"]=cold["p95Ms"]<=300 and warm["p95Ms"]<=50
-        return report
     finally:
-        switch("restore")
+        end=switch("restore")
+    # 旧内核或禁用调度统计时留空，不能把缺样解释成无竞争。
+    if start and end:
+        cpu,wait=map(int,start.split())
+        final_cpu,final_wait=map(int,end.split())
+        if final_cpu>cpu and final_wait>=wait and final_wait>0:
+            report["modelThread"]=dict(cpuMs=round((final_cpu-cpu)/1e6,2),
+                                       runnableWaitMs=round((final_wait-wait)/1e6,2))
+    return report
