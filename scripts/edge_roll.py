@@ -225,26 +225,38 @@ def idle(app):
     require(value=="0","当前工作区有有效密钥或在途任务")
 
 
-def check_slot(app,warm,headers):
+def check_path(native,slot,headers,version=None):
+    """两端分别核对自己的策略和预算，不对另一工作区的策略版本作相等假设。"""
+    check=probe("pulse",headers,native=native,detail=True,expected_edge=slot)
+    require(check["status"]=="ok" and check.get("billing") is native,"实际路由、策略或预算未通过")
+    if version is not None:
+        require(check.get("version")==version,"入口与已核验进程的策略版本不一致")
+    require(type(check.get("ms")) is int and 0<=check["ms"]<=1000,"管理心跳超过一秒预算")
+    gateway=probe("ready",{},native=native)
+    require(gateway["status"]=="ok","双网关未就绪")
+    require(type(gateway.get("ms")) is int and 0<=gateway["ms"]<=1000,"入口就绪超过一秒预算")
+
+
+def check_slot(app,warm,headers,version=None,peer=None):
     slot="warm" if warm else "main"
     for index in range(3):
         if index:time.sleep(.5)
-        check=probe("pulse",headers,native=app.native,detail=True,expected_edge=slot)
-        require(check["status"]=="ok" and check.get("billing") is app.native,"实际路由、策略或预算未通过")
-        require(type(check.get("ms")) is int and 0<=check["ms"]<=1000,"管理心跳超过一秒预算")
-        gateway=probe("ready",{},native=app.native)
-        require(gateway["status"]=="ok","双网关未就绪")
-        require(type(gateway.get("ms")) is int and 0<=gateway["ms"]<=1000,"入口就绪超过一秒预算")
+        check_path(app.native,slot,headers,version)
+        if peer is not None:
+            # 预热 JVM 可能挤占另一工作区资源。停旧进程前复核对端，拒绝时不再重复认证。
+            try:check_path(not app.native,"main",peer)
+            except Refused as exc:raise Refused("另一工作区检查失败，"+str(exc)) from None
 
 
-def handoff(app,expected,headers,resume):
+def handoff(app,expected,headers,resume,peer):
     """停止旧服务是分界点。此前失败退回原端口，此后失败保留预热进程，禁止盲目清理。"""
     if not resume:app.start()
     try:
         state=pulse_status(app.validate(True,expected,headers),True)
         require(state["status"]=="ok" and state["billing"] is app.native,"预热未通过")
         app.route(True)
-        check_slot(app,True,headers)
+        version=state["version"]
+        check_slot(app,True,headers,version,peer)
         idle(app)
         require(file_hash(BUILD)==expected,"换版期间构建包变化")
     except BaseException:
@@ -259,8 +271,9 @@ def handoff(app,expected,headers,resume):
         app.restart()
         state=pulse_status(app.validate(False,expected,headers),True)
         require(state["status"]=="ok" and state["billing"] is app.native,"正式进程未通过")
+        require(state["version"]==version,"交接期间本工作区策略版本发生变化")
         app.route(False)
-        check_slot(app,False,headers)
+        check_slot(app,False,headers,version)
     except BaseException:
         app.route(True)
         print("回切未确认，保留预热进程。排查后使用 --resume 继续",file=sys.stderr)
@@ -279,9 +292,11 @@ def execute(app,resume):
         # 进程可能在任一次换路的前后被打断，以实际入口为准，恢复也不得跳过归属和包版本检查。
         warm=resume and app.active()
         headers=pulse_header(app.site,expected_edge="warm" if warm else "main")
+        # 恢复模式只恢复已核验的同库交接，不能因另一工作区故障把预热长期留在主路由。
+        peer=None if resume else pulse_header(19204 if app.native else 19104,expected_edge="main")
         os.environ.pop(credential_name(),None)
         check_slot(app,warm,headers)
-        handoff(app,file_hash(BUILD),headers,resume)
+        handoff(app,file_hash(BUILD),headers,resume,peer)
 
 
 if __name__=="__main__":

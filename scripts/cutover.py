@@ -32,6 +32,11 @@ def measure(seconds,wait):
     counts={k:Counter() for k in tasks}
     latency={k:Counter() for k in tasks}
     gaps=rounds=0
+    # 仅保留最早的异常样本，便于按相对时刻与换版步骤对齐。长时间故障也不记录响应体。
+    incidents=[]
+    def incident(at,name,status,ms):
+        if len(incidents)<16:
+            incidents.append(dict(offset_ms=round((at-start)*1000),probe=name,status=status,ms=ms))
     start=last=time.monotonic()
     stop=None
     # 一轮最多四个请求。超时时计入真实采样间隙，认证拒绝、限流和预算改变后不再发起下一轮。
@@ -39,7 +44,9 @@ def measure(seconds,wait):
         while True:
             now=time.monotonic()
             if rounds and now-start>=seconds:break
-            if now-last>1.5:gaps+=1
+            if now-last>1.5:
+                gaps+=1
+                incident(last,"sampler","gap",round((now-last)*1000))
             last=now
             pending={k:pool.submit(probe,kind,headers[native] if kind=="pulse" else {},
                                    native=native,detail=True) for k,(native,kind) in tasks.items()}
@@ -51,6 +58,8 @@ def measure(seconds,wait):
                     status="owner_changed"
                 if status in AUTH_STOP or status=="owner_changed":
                     stop=name+" "+status
+                if status!="ok" or result["ms"]>1000:
+                    incident(now,name,status if status!="ok" else "slow",result["ms"])
                 counts[name][status]+=1
                 if status=="ok":latency[name][result["ms"]]+=1
             rounds+=1
@@ -59,9 +68,11 @@ def measure(seconds,wait):
                 print("双端采样已启动",file=sys.stderr,flush=True)
             if wait(max(0,min(start+seconds,now+1)-time.monotonic())):break
     duration=time.monotonic()-start
-    if start+duration-last>1.5:gaps+=1
+    if start+duration-last>1.5:
+        gaps+=1
+        incident(last,"sampler","gap",round((start+duration-last)*1000))
     return dict(ok=not stop and not gaps and all(v["ok"]==rounds for v in counts.values()),
-                rounds=rounds,seconds=round(duration,2),gaps=gaps,stopped=stop,counts=counts,
+                rounds=rounds,seconds=round(duration,2),gaps=gaps,stopped=stop,counts=counts,incidents=incidents,
                 success_p95_ms={k:percentile(v) for k,v in latency.items()})
 
 

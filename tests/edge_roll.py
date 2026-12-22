@@ -66,13 +66,15 @@ class RollTest(unittest.TestCase):
 
     def sample(self,kind,headers,*,native,expected_edge=None,detail=False):
         if kind=="ready":return {"status":"ok","ms":12}
-        self.assertEqual(native,self.app.native)
+        if native!=self.app.native:
+            self.assertEqual((headers,expected_edge),({"peer":True},"main"))
+            return dict(status="ok",billing=native,ms=20,version=3)
         self.assertEqual(expected_edge,"warm" if self.app.warm else "main")
         self.app.record("web_"+expected_edge)
-        return dict(status="ok",billing=native,ms=20)
+        return dict(status="ok",billing=native,ms=20,version=5)
 
     def execute(self,resume=False):
-        roll.handoff(self.app,"expected",{},resume)
+        roll.handoff(self.app,"expected",{},resume,None if resume else {"peer":True})
 
     def test_both_paths(self):
         for native in (True,False):
@@ -126,13 +128,42 @@ class RollTest(unittest.TestCase):
             self.app=Fixture()
             def slow(*args,**kwargs):
                 sample=self.sample(*args,**kwargs)
-                if kwargs.get("expected_edge")==slot:sample["ms"]=1001
+                if kwargs["native"] and kwargs.get("expected_edge")==slot:sample["ms"]=1001
                 return sample
             self.probe.side_effect=slow
             self.assertRaises(roll.Refused,self.execute)
             self.assertEqual(self.app.warm,slot=="main")
             self.assertEqual(self.app.running,slot=="main")
             self.assertEqual("restart" in self.app.history,slot=="main")
+
+    def test_peer_regression_during_warmup(self):
+        for kind,change in (("ready",dict(status="single")),("pulse",dict(status="http_401")),
+                            ("pulse",dict(ms=1001)),("pulse",dict(billing=True))):
+            self.app=Fixture()
+            failures=[]
+            def sample(which,headers,**kwargs):
+                row=self.sample(which,headers,**kwargs)
+                if not kwargs["native"] and which==kind:
+                    failures.append(which)
+                    row.update(change)
+                return row
+            self.probe.side_effect=sample
+            self.assertRaises(roll.Refused,self.execute)
+            self.assertEqual(failures,[kind])
+            self.assertNotIn("restart",self.app.history)
+            self.assertFalse(self.app.warm or self.app.running)
+
+    def test_old_policy_on_route(self):
+        for slot in ("warm","main"):
+            self.app=Fixture()
+            def sample(kind,headers,**kwargs):
+                row=self.sample(kind,headers,**kwargs)
+                if kwargs["native"] and kwargs.get("expected_edge")==slot:row["version"]=4
+                return row
+            self.probe.side_effect=sample
+            self.assertRaises(roll.Refused,self.execute)
+            self.assertEqual(self.app.warm,slot=="main")
+            self.assertEqual(self.app.running,slot=="main")
 
     def test_ownership(self):
         with tempfile.TemporaryDirectory() as tmp:

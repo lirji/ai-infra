@@ -59,6 +59,11 @@ class CutoverTest(unittest.TestCase):
         gap=self.measure(lambda k,row:None,step=2)
         self.assertFalse(gap["ok"])
         self.assertEqual(gap["gaps"],2)
+        self.assertEqual(gap["incidents"][0],dict(offset_ms=0,probe="sampler",status="gap",ms=2000))
+        self.assertEqual(report["incidents"][0],dict(offset_ms=1000,probe="docker_pulse",status="http_502",ms=999))
+        slow=self.measure(lambda k,row:row.update(ms=1001,body="private"))
+        self.assertFalse(cutover.performance(slow))
+        self.assertEqual(slow["incidents"][0]["status"],"slow")
 
     def test_stop_on_auth_or_budget_change(self):
         for code in ("http_401","http_403","http_429","owner_changed"):
