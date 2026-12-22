@@ -44,6 +44,12 @@ public class DeploymentService {
         return Map.of("id",target,"version",audit.record(p,user,"REGISTER",target));
     }
 
+    /** 返回该项目最近的评测趋势，不接受客户端写入审批结论。 */
+    public List<Map<String,Object>> reviews(Principal user,int p){
+        authorization.permit(user,p,AuthorizationService.Action.RELEASE,false);
+        return db.businessReviews(p);
+    }
+
     record Publish(UUID deployment,long expected,UUID idem,Integer percent){}
     /** 比较并交换。若部署不属于本项目，整个事务回滚。 */
     @Transactional
@@ -66,6 +72,9 @@ public class DeploymentService {
         // 历史记录可追溯，但当前账号不可用的模型不能再发布。
         require(!"openai".equals(selected.get("provider")) || OPENAI_MODELS.contains(selected.get("model")),HttpStatus.FORBIDDEN);
         require(db.cas(p,body.expected())==1,HttpStatus.CONFLICT);
+        // 在项目行锁内复核。仅初始模拟路由建档和灰度撤回可免评测，失败回滚 CAS。
+        if ("openai".equals(selected.get("provider")) && !db.businessReady(p,body.expected(),target,percent))
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,"需要有效的业务双跑评测");
         if(percent<100)require(db.canaryReady(p,PolicyService.ENV),HttpStatus.CONFLICT);
         require(db.publish(p,body.expected()+1,target,idem,percent,false)==1,HttpStatus.CONFLICT);
         audit.record(p,user,percent==100?"PUBLISH":"CANARY",target);

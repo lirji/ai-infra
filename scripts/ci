@@ -30,6 +30,7 @@ if [[ -x "$pg_bin/initdb" && -x "$pg_bin/postgres" ]]; then
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/rollup.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/reports.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/ledger.py
+    PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/business_release.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/capacity.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/capacity.py --mixed-users --rounds 2
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/edge_capacity.py

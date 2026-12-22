@@ -30,6 +30,10 @@ try{
                         :{...models[0],revision:1}
     if(path==="projects/1")return route.fulfill({json:{live:false,enabled:"mock",models,history:[active],policy,
       usage:[],keys:[],totals:{},billingActive:false}})
+    if(path==="projects/1/business-reviews")return route.fulfill({json:[
+      {run:"run1",mode:"LIVE",decision:"HOLD",created:new Date().toISOString(),baseline:1,summary:"{}"},
+      {run:"run2",mode:"SANDBOX",decision:"SANDBOX",created:new Date().toISOString(),baseline:1,summary:JSON.stringify({cases:50,passed:50,p95Ms:45,mrr:1})}
+    ]})
     if(path==="projects/1/pulse")return route.fulfill({json:{policy,billingActive:false}})
     return route.fulfill({status:404})
   })
@@ -41,6 +45,9 @@ try{
   await page.getByRole("button",{name:"个人中心"}).waitFor()
   await page.goto(root+"#/models")
   await button("导入业务评测").waitFor()
+  await page.getByText(/最近一次正式评测被拦截/).waitFor()
+  await page.getByText(/服务端评测历史/).click()
+  await page.getByText(/50\/50 例/).waitFor()
   const upload=async json=>page.locator('input[aria-label="业务评测 JSON"]').setInputFiles({
     name:"review.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(json))})
   const watch=text=>page.getByText(text,{exact:false}).first().waitFor()

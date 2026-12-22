@@ -41,6 +41,11 @@ public class Api {
         pulseQuery=meters.timer("nexus.pulse.query");
         pulseOwner=meters.timer("nexus.pulse.owner");
     }
+    /** 发布人员可读取历史指标和阻断原因。 */
+    @GetMapping("/admin/v1/projects/{p}/business-reviews")
+    public List<Map<String,Object>> reviews(Principal user,@PathVariable int p){
+        return deployments.reviews(user,p);
+    }
     private static String id(){return UUID.randomUUID().toString();}
 
     /** 仅展示策略同步状态及本地预算归属。权限每次重查，不复用历史工作区授权。 */

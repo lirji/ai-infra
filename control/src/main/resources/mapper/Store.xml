@@ -164,6 +164,20 @@
     where project=#{p} and id=#{oldId}::uuid and (select count(*) from pair)=2
   </update>
   <update id="revoke">update api_key set revoked=true where project=#{p} and id=#{id}::uuid and not revoked <if test="issuer!=null">and issued_by=#{issuer}</if></update>
+  <select id="businessReady" resultType="boolean">
+    select exists(select 1 from route_revision r join deployment old on old.id=r.deployment
+      left join route_revision stable on stable.project=r.project and stable.revision=r.baseline
+      where r.project=#{p} and r.revision=#{expected}
+        and ((r.revision=1 and old.provider='mock' and #{percent}=100)
+          or (stable.deployment=#{id}::uuid and #{percent}=100)
+          or business_ready(#{p},coalesce(r.baseline,r.revision),#{id}::uuid)))
+  </select>
+  <select id="businessReviews" resultType="map">
+    select b.run,b.created,b.baseline,b.mode,b.decision,d.model,b.summary::text as summary,
+      b.created &gt; now()-interval '24 hours' as fresh
+    from business_review b left join deployment d on d.id=b.deployment
+    where b.project=#{p} order by b.created desc limit 30
+  </select>
   <update id="cas">update project set revision=revision+1 where id=#{p} and revision=#{expected}</update>
   <insert id="publish">
     insert into route_revision(project,revision,deployment,idem,percent,baseline,automatic)

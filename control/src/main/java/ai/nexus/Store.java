@@ -34,6 +34,9 @@ public interface Store extends BaseMapper<Store.Project> {
     /** 同一签发人的两把有效密钥按固定顺序加锁，旧密钥到期时间只能缩短一次。 */
     int transition(int p,String oldId,String nextId,String actor);
     int revoke(int p,String id,String issuer);
+    /** 核对当前路由和最近一次正式业务评测。 */
+    boolean businessReady(int p,long expected,String id,int percent);
+    List<Map<String,Object>> businessReviews(int p);
     int cas(int p,long expected);
     int publish(int p,long rev,String id,String idem,int percent,boolean automatic);
     String lockCanary(int p,long revision);
