@@ -1,5 +1,6 @@
 """可信本机评测任务直接入库。无上传接口，客户端提供的结论不参与发布。"""
 import argparse
+import http.client
 import json
 from pathlib import Path
 import uuid
@@ -61,7 +62,7 @@ def live(args):
             for e in evidence[side]["events"]:
                 receipts.append(dict(side=side,sample=labels[e["trace"]],request_id=e["inferenceRequest"]))
         sql=statement(args.project,report["runId"],"REVIEW",result,target,receipts,evidence["oracle"]["revision"])
-    except (ValueError,TypeError,KeyError,OSError,ArithmeticError):
+    except (ValueError,TypeError,KeyError,OSError,ArithmeticError,http.client.HTTPException):
         sql=statement(args.project,uuid.uuid4(),"HOLD",dict(reason=reason),target)
     return record(sql)
 

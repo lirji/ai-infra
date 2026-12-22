@@ -223,3 +223,51 @@ python3 runtime/metal_lab.py --samples 40 --no-save
 在专用空闲节点运行 `python3 cluster/pool_telemetry.py --sample POOL`。同一池的快照、可信服务端负载与 `cluster/business_pool.py` 参数组成输入，通过标准输入交给 `python3 cluster/pool_telemetry.py`。格式及失败样本见 `cluster/test_plan.py` 的 test_pool_evidence。config 沿用原部署、内存与扩缩参数，nodes 和 active 由读数推导。hosts 是采样结果列表，节点名须与 Kubernetes 一致。sku 须与设备标签相符。workers 提供 id、pool、model、制品 digest、Unix 秒 at、ready、active、queued、oldest_ms，timeout_ms 是服务端排队上限。
 
 检查同规格卡、重复设备、最大副本加滚动预留、30 秒新鲜度和队列超时。断采时冻结缩容，载荷过高、同池同制品无可用副本或证据不足均 HOLD。eligible 只用于新请求选址建议，不重试在途请求。输出仅为建议清单，未写入集群。部署前另核对设备插件、资源配额、节点标签、物理故障域、引擎能力、权重和私有数据使用范围。不能从 macOS Metal 算子实验推断 CUDA 集群容量。
+
+## 9. 本机常驻联调与发布核验
+
+### 启动与隔离
+
+常驻环境只用于合成业务数据。沿用 8.7 节的工具和本地镜像，另需在 .local/business-models 下准备以下三个目录。目录及内容不进 Git。
+
+| 目录 | 内容 |
+| --- | --- |
+| embed | BAAI/bge-small-zh-v1.5 的 7999e1d3359715c523056ef9478215996d62a620 快照，复制实际文件，包含 tokenizer、config、词表和 model.safetensors |
+| rank | BAAI/bge-reranker-base 的 2cfc18c9415c912f9d8155881c133215df768a70 快照，包含 tokenizer、config 和 model.safetensors |
+| deps | 与镜像架构匹配的 Linux Python 3.12 包。Apple Silicon 可用下列命令准备 |
+
+~~~sh
+uv pip install --target .local/business-models/deps --python-version 3.12 \
+  --python-platform aarch64-manylinux_2_28 --only-binary :all: \
+  torch==2.8.0 transformers==4.57.6 'numpy<2.4'
+scripts/test-business-stack up
+scripts/test-business-stack verify
+scripts/test-business-stack status
+~~~
+
+启动时逐份核验权重摘要。七个服务和订单、Redis、MySQL、两个测试网关、文本替身、检索模型与索引入口共用 Docker Desktop 断网命名空间。没有发布端口。临时 JWT 密钥只存本轮私有目录和容器，不能用于工作区。项目 21 至 27 走 GPT-4.1 协议并在回环模拟文本响应。向量与重排走独立网关的 2、3 号测试项目。专用模型只读本机文件，禁止远程代码。模拟用量不进入实际扣费表。
+
+知识服务保留向量、关键词融合及权限过滤。RAG_QUERY_ADAPTIVE 控制简单问题是否省去扩写和重排，硬分数阈值优先。索引清单在 tests/business/catalog.json。verify 检测到摘要变化时在新类目重建，逐篇记录文档编号，按问题检查召回与范围，再原子切换查询入口。重建可用 rebuild 强制触发。rollback 复测并恢复前一快照，阻止同一失败清单自动重上。旧文档在断网栈回收时清理。模型、JAR 或密钥更新需重新启动整栈。此机制限合成环境，不能据此推断线上向量库已经迁移。
+
+### 定时评测与发布
+
+~~~sh
+scripts/business-watch run
+scripts/business-watch install
+# 其他明确绑定的本机项目可独立执行
+scripts/business-watch run --project 11
+~~~
+
+本机原生工作区为预算归属时才写入评测历史。macOS 用户级任务每 15 分钟检查常驻栈，每 24 小时、清单变化或上次失败时运行完整评测。连续健康失败或达到 28 天时回收并重建自有容器。仅从本机目录运行受信代码。核对 12 类 48 问的初排、独立交叉编码器和实际知识服务，另查文档授权、工作流审批、会话隔离、订单工具、SQL 只读拦截、评测输入和七组应用配置。保留召回率、MRR、P95、编码量、双跑对照和脱敏用量。退化时将 HOLD、原因与保留稳定版本建议写入数据库，告警写入 .local/business-watch.log。待交付结果保存在 .local/business-watch.json，先查原号再重试。停止时先运行 scripts/business-watch uninstall，再运行 scripts/test-business-stack down。down 仅在容器归属全部匹配时删除断网环境和测试数据。
+
+评测历史通过 GET /admin/v1/projects/{p}/business-reviews 提供给有发布权限的账号。服务端使用最近的隔离回归作否决条件，26 小时有效。它不能代替正式双跑。获得费用及授权后，在受信评测机上用 8.2 的真实客服报告与 8.6 的两侧追踪读取凭据执行下列命令。部署编号取自目标项目，基线使用该项目当前稳定路由，候选可以来自独立验证项目。
+
+~~~sh
+python3 -B scripts/business_history.py "$PROJECT" "$DEPLOYMENT" report.json manifest.json retrieval --control "$CONTROL"
+~~~
+
+正式任务直接采集业务追踪和网关用量，核验五项客服事实、引用和三档检索，再在同一事务写入脱敏报告及一次性回执。服务端在项目行锁下重新检查稳定版本、目标部署、最近正式结论、24 小时凭据、样本对应、原始用量、首帧与整体 P95、评分和总费用。缺证据返回 HTTP 412，发布版本不递增。首版模拟路由切换到首个完整配置和灰度撤回稳定版保留原有通道。现行故障自动回退不受阻断。禁止用本机文件、人工修改决策或模拟数据放行。项目未绑定、费用未确认、外部容量未验收时不可宣称已上线。
+
+### 已撤销记录补齐
+
+scripts/reconcile-revoked 只处理本机策略 833 至 854 的特定缺口。默认在事务中验证并回滚。对应授权下加 --apply 会备份并检查两库，在预算互斥、业务空闲和表锁下追加七条已撤销档案、二十一条审计及一笔失败调用关联记录，逐条推进策略。已有账本或路由不符时回滚。已一致时不写入。账单缺口须按原流程核对供应商账单，HTTP 429 不作为零费用凭据。

@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""本机隔离业务定时评测。只执行固定测试命令，不加载供应商账户。"""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import time
+import uuid
+
+sys.dont_write_bytecode=True
+from business_history import record,statement
+
+ROOT=Path(__file__).resolve().parents[1]
+LOCAL=ROOT/".local"
+STATE=LOCAL/"business-watch.json"
+LABEL="local.nexus.business-review"
+PLIST=Path.home()/"Library/LaunchAgents"/(LABEL+".plist")
+DOMAIN=f"gui/{os.getuid()}"
+STACK=ROOT/"scripts/test-business-stack"
+CATALOG=ROOT/"tests/business/catalog.json"
+
+
+def save(data):
+    temp=STATE.with_suffix(".next")
+    temp.write_text(json.dumps(data))
+    temp.replace(STATE)
+
+
+def schedule(action):
+    if action=="install":
+        settings=dict(Label=LABEL,ProgramArguments=[sys.executable,str(Path(__file__).resolve()),"tick"],
+                      WorkingDirectory=str(ROOT),StartInterval=900,RunAtLoad=True,
+                      StandardErrorPath=str(LOCAL/"business-watch.log"),Nice=10,
+                      EnvironmentVariables={k:os.environ[k] for k in ("PATH","JAVA_HOME","LANG") if k in os.environ})
+        PLIST.parent.mkdir(exist_ok=True)
+        if PLIST.exists():
+            if plistlib.loads(PLIST.read_bytes())!=settings:
+                raise RuntimeError("已有同名任务，禁止覆盖")
+        else:
+            with PLIST.open("xb") as out:
+                plistlib.dump(settings,out)
+        if subprocess.run(["launchctl","print",DOMAIN+"/"+LABEL],capture_output=True).returncode:
+            subprocess.run(["launchctl","bootstrap",DOMAIN,PLIST],check=True)
+    elif PLIST.exists():
+        if plistlib.loads(PLIST.read_bytes())["ProgramArguments"]!=[sys.executable,str(Path(__file__).resolve()),"tick"]:
+            raise RuntimeError("同名任务不属于当前目录")
+        subprocess.run(["launchctl","bootout",DOMAIN+"/"+LABEL],check=True)
+        PLIST.unlink()
+
+
+def call(*args):
+    # 后台任务只留阶段与结论，避免把逐次追踪和服务日志写入常驻日志。
+    return json.loads(subprocess.check_output(args,cwd=ROOT,text=True,timeout=900,stderr=subprocess.DEVNULL))
+
+
+def evaluate(force,project):
+    state=json.loads(STATE.read_text()) if STATE.exists() else {}
+    now=int(time.time())
+    version=CATALOG.stat().st_mtime_ns
+    changed=state.get("catalog")!=version
+    if state.get("pending"):
+        item=state["pending"]
+    else:
+        step="STACK_UNAVAILABLE"
+        try:
+            if (LOCAL/"business-stack").exists():
+                try:
+                    age=call(STACK,"status")["ageHours"]
+                except subprocess.CalledProcessError:
+                    # 异常首轮只告警，连续确认后才回收本任务标记的断网容器。
+                    if state.get("reason")!="STACK_UNAVAILABLE":
+                        raise
+                    age=24*28
+                if age>=24*28:
+                    subprocess.run([STACK,"down"],check=True,stdout=subprocess.DEVNULL)
+            if not (LOCAL/"business-stack").exists():
+                call(STACK,"up")
+                changed=True
+            if not force and not changed and now-state.get("last",0)<86400 and not state.get("reason"):
+                return
+            step="INDEX_OR_APPLICATION"
+            suite=call(STACK,"verify")
+            step="DUAL_RUN"
+            replay=call(ROOT/"scripts/test-business-replay","--paired","--profiles")
+            if suite["decision"]!="SANDBOX" or replay["decision"]!="SANDBOX" or replay["profiles"]["calls"]!=7:
+                raise ValueError("评测来源无效")
+            sample=suite["quality"]
+            cases=suite["cases"]+len(suite["checks"])
+            summary=dict(cases=cases,passed=cases,p95Ms=suite["p95Ms"],mrr=sample["mrr"],
+                         suite=suite,paired=replay["paired"],observed=replay["observations"],
+                         profiles=replay["profiles"]["calls"],agreement=replay["agreement"])
+            previous=state.get("metrics")
+            reason=None
+            if previous and (sample["mrr"]<previous["mrr"] or sample["recall3"]<previous["recall3"]):
+                reason="RETRIEVAL_REGRESSION"
+            if previous and suite["p95Ms"]>max(previous["p95Ms"]*1.5,previous["p95Ms"]+100):
+                reason="LATENCY_REGRESSION"
+            if replay["observations"]["candidate"]["simulatedInputUnits"]>replay["observations"]["oracle"]["simulatedInputUnits"]:
+                reason="INPUT_REGRESSION"
+        except (subprocess.SubprocessError,KeyError,ValueError,OSError):
+            reason=step
+            summary={}
+        if reason:
+            summary.update(reason=reason,advice="保留稳定路由，核对本轮检索和应用回执，必要时回退索引")
+        item=dict(run=str(uuid.uuid4()),catalog=version,decision="HOLD" if reason else "SANDBOX",summary=summary)
+        state["pending"]=item
+        save(state)
+    # 数据库暂不可用时保留本轮唯一编号，先查是否已提交再重试。
+    run=uuid.UUID(item["run"])
+    existing=record(f"select coalesce((select decision from business_review where run='{run}' and mode='SANDBOX' and project={project}),'NEW')")
+    if existing=="NEW":
+        existing=record(statement(project,run,item["decision"],item["summary"]))
+    if existing!=item["decision"]:
+        raise RuntimeError("评测写入状态不一致")
+    state.pop("pending")
+    reason=item["summary"].get("reason")
+    if not reason:
+        suite=item["summary"]["suite"]
+        state.update(metrics=dict(suite["quality"],p95Ms=suite["p95Ms"]),catalog=item["catalog"])
+    state.update(last=now,reason=reason,run=str(run))
+    save(state)
+    print(json.dumps(state))
+    if reason:
+        print("业务评测告警",reason,item["summary"]["advice"],file=sys.stderr)
+        raise SystemExit(1)
+
+
+if __name__=="__main__":
+    os.umask(0o077)
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action",choices=["install","uninstall","run","tick"])
+    parser.add_argument("--project",type=int,default=1,help="手动为指定本机项目验证业务回归")
+    args=parser.parse_args()
+    action=args.action
+    if args.project!=1:
+        if action!="run" or args.project<1:
+            parser.error("其他项目请显式 run")
+        STATE=LOCAL/f"business-watch-{args.project}.json"
+    if action in ("install","uninstall"):
+        schedule(action)
+    else:
+        with (LOCAL/"business-watch.lock").open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            if action=="tick":
+                # 人工重建、回退或独立验收期间顺延，避免将锁冲突识别为服务故障。
+                with (LOCAL/"business-stack.lock").open("a") as stack:
+                    try:
+                        fcntl.flock(stack,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        raise SystemExit(0)
+            evaluate(action=="run",args.project)
