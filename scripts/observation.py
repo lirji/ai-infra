@@ -37,10 +37,18 @@ def summarize(root,now,smoke=False):
             if (type(row["index"]) is not int or row["index"]!=count or count>=expected or
                 (last is not None and stamp<=last) or abs(stamp-first-count*period)>grace):
                 return result("gap")
+            # 兼容旧版无阶段计时的窗口，缺少计时不推断为零。只透出白名单内的失败轮计时。
+            timing={}
+            if "stage_us" in row:
+                spans=row["stage_us"]
+                if (not isinstance(spans,dict) or not set(spans)<=ROUTES|{"renew"}
+                    or any(type(v) is not int or not 0<=v<10**15 for v in spans.values())):
+                    return result("invalid")
+                timing["stage_us"]=spans
             if "failed_request" in row:
                 route=row["failed_request"]
                 if route not in ROUTES|{"renew"} or "checks" in row:return result("invalid")
-                return dict(result("request_failed"),failed_round=count+1,route=route)
+                return dict(result("request_failed"),failed_round=count+1,failed_at=stamp,route=route,**timing)
             checks=row["checks"]
             if (not isinstance(checks,list) or len(checks)!=len(ROUTES)
                 or {item["route"] for item in checks}!=ROUTES):
@@ -61,7 +69,7 @@ def summarize(root,now,smoke=False):
                 reasons={item["result"] for item in failures}
                 status="unavailable" if "unavailable" in reasons else "busy"
                 if reasons-{"busy","unavailable"}:status="mismatch"
-                return dict(result(status),failed_round=count+1,failures=failures)
+                return dict(result(status),failed_round=count+1,failed_at=stamp,failures=failures,**timing)
             for item in checks:times[item["route"]].append(int(item["micros"]))
             last=stamp
             count+=1

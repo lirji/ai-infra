@@ -19,28 +19,43 @@ def sample(api, project, root, duration, renew, probe):
             if abs(now - due) > (30 if duration == 86400 else 2) or probe.poll() is not None:
                 raise RuntimeError("持续对照缺样或授权进程中断")
             # 业务接口调用失败时也要留下本轮入口，避免下一分钟只看到缺样。
+            # 墙钟用于关联外部事件，单调钟仅测本轮各阶段。失败也不保留正文或异常字符串。
+            spans = {}
             route = "renew"
+            tick = time.monotonic_ns()
+            def finish_stage():
+                nonlocal tick
+                end = time.monotonic_ns()
+                spans[route] = (end - tick) // 1000
+                tick = end
             try:
                 if refreshed is None or now - refreshed >= 1800:
                     bearer = renew()
                     refreshed = now
+                    finish_stage()
                 log.seek(0, 2)
+                tick = time.monotonic_ns()
                 route = "bootstrap"
                 response = call(api + "/session?bootstrap=true", {}, bearer, raw=True)
                 auth = {"Authorization": "Nexus " + json.load(response)["id"],
                         "Cookie": response.headers["Set-Cookie"].split(";")[0], "X-Nexus": "console"}
+                finish_stage()
                 route = "tenancy"
                 projects = call(api + "/tenancy", headers=auth)["projects"]
                 assert [p["id"] for p in projects if "MONITOR" in p["permissions"]] == [project]
+                finish_stage()
                 route = "overview"
                 call(api + f"/projects/{project}/overview", headers=auth)
+                finish_stage()
                 route = "live"
                 call(api + f"/projects/{project}/ops/live", headers=auth)
+                finish_stage()
             except (AssertionError, OSError, ValueError, KeyError, TypeError, RuntimeError):
-                report.write(json.dumps({"timestamp": now, "index": index, "failed_request": route}) + "\n")
+                finish_stage()
+                report.write(json.dumps({"timestamp": now, "index": index, "failed_request": route, "stage_us": spans}) + "\n")
                 raise RuntimeError(f"对照请求未通过 {route}") from None
             rows = decisions(log)
-            report.write(json.dumps({"timestamp": now, "index": index, "checks": rows}) + "\n")
+            report.write(json.dumps({"timestamp": now, "index": index, "checks": rows, "stage_us": spans}) + "\n")
             if len(rows) != 4 or {r["route"] for r in rows if r["result"] == "match"} != expected:
                 raise RuntimeError("对照发现差异或缺少决定")
             print("MONITOR", index, "elapsed", round(now-started), "seconds", flush=True)

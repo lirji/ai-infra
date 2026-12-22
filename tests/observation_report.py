@@ -65,6 +65,21 @@ class ObservationTest(unittest.TestCase):
         self.write([changed | dict(index=0)])
         self.assertEqual(observation.summarize(self.root,1061)["status"],"invalid")
 
+    def test_failure_timing(self):
+        changed=row(0)
+        changed["checks"][0].update(result="unavailable")
+        self.write([changed])
+        legacy=observation.summarize(self.root,1001)
+        self.assertNotIn("stage_us",legacy)
+        self.assertEqual(legacy["failed_at"],1000)
+        self.write([dict(changed,stage_us={"bootstrap":1234})])
+        timed=observation.summarize(self.root,1001)
+        self.assertEqual(timed["stage_us"],{"bootstrap":1234})
+        self.assertEqual(timed["status"],"unavailable")
+        for spans in ({"private":20},{"live":True},{"live":-1},{"overview":"private"},None):
+            self.write([dict(changed,stage_us=spans)])
+            self.assertEqual(observation.summarize(self.root,1001)["status"],"invalid")
+
     def test_sanitized_reason(self):
         sample=row(0)
         for reason in ("timeout","private"):
@@ -84,6 +99,9 @@ class ObservationTest(unittest.TestCase):
              patch.object(sampler.time,"time",return_value=2000),self.assertRaisesRegex(RuntimeError,"bootstrap"):
             sampler.sample("fixture",1,self.root,86400,lambda:{},probe)
         request.assert_called_once()
+        timings=observation.summarize(self.root,2001)["stage_us"]
+        self.assertEqual(set(timings),{"renew","bootstrap"})
+        self.assertTrue(all(type(n) is int and n>=0 for n in timings.values()))
         report=observation.summarize(self.root,2001)
         self.assertEqual((report["status"],report["route"],report["failed_round"]),("request_failed","bootstrap",1))
         self.assertNotIn("private",self.history.read_text())
@@ -131,6 +149,9 @@ class ObservationTest(unittest.TestCase):
 
     def test_smoke(self):
         self.smoke()
+        first,last=map(json.loads,self.history.read_text().splitlines())
+        self.assertEqual(set(first["stage_us"]),observation.ROUTES|{"renew"})
+        self.assertEqual(set(last["stage_us"]),observation.ROUTES)
         self.assertFalse(self.proof.exists())
         (self.root/"monitor-revoked.tmp").rename(self.proof)
         self.assertEqual(observation.summarize(self.root,2010,True)["status"],"passed")
