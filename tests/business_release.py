@@ -7,18 +7,19 @@ from rollup import Database
 from private_database import temporary_database
 sys.path.insert(0,str(Path("scripts").resolve()))
 from business_history import statement
+from business_publish import evidence
 
 
 def recovery(private):
     """仅在本次随机端口的临时库制作逻辑备份，恢复到第二个全新实例再检查门禁。"""
     opts=["-h","127.0.0.1","-U","nexus","-d","postgres","-p"]
     tools=Path(db.cmd[0]).parent
-    evidence="""select (select count(*) from business_receipt),(select count(*) from business_review),
+    snapshot_sql="""select (select count(*) from business_receipt),(select count(*) from business_review),
           (select count(*) from quality_case where source_review is not null),
           (select count(*) from usage_record), (select max(revision) from route_revision where project=1),
           (select ledger_fingerprint(true)),
           (select business_ready(project,baseline,deployment) from business_review where decision='REVIEW' limit 1)"""
-    expected=db.sql(evidence)
+    expected=db.sql(snapshot_sql)
     assert expected.startswith("10|") and "|1|10|3|" in expected
     archive=subprocess.check_output([str(tools/"pg_dump"),"-Fc",*opts,str(private[0])],env=db.env,timeout=90)
     start=time.monotonic()
@@ -26,8 +27,19 @@ def recovery(private):
         restored=Database(other)
         subprocess.run([str(tools/"pg_restore"),"--exit-on-error","--single-transaction",*opts,str(other[0])],
                        input=archive,env=restored.env,timeout=90,check=True)
-        assert restored.sql(evidence)==expected
-        print("PASS isolated restore",len(archive),"bytes",round(time.monotonic()-start,2),"seconds")
+        assert restored.sql(snapshot_sql)==expected
+        seconds=round(time.monotonic()-start,2)
+        # 原控制面进程已退出。在另一套独立 PostgreSQL 上拉起控制面，验证权限、发布水位和回执。
+        def takeover(base):
+            check.admin=base+"/admin/v1/projects/"
+            check.manage("/business-reviews",p=1,user="viewer",status=403)
+            reports=check.manage("/business-reviews",p=1,user="admin")
+            approved=evidence(1,restored.sql)
+            assert approved["revision"]==3
+            assert any(item["run"]==approved["run"] and item["decision"]=="REVIEW" for item in reports)
+            assert restored.sql(snapshot_sql)==expected
+        run(takeover,extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"},private=other)
+        print("PASS isolated restore",len(archive),"bytes",seconds,"seconds, API",round(time.monotonic()-start,2),"seconds")
 
 
 def verify(base):
@@ -107,7 +119,12 @@ def verify(base):
     db.sql("insert into prompt_revision(project,version,body,percent,actor) values(2,1,'changed',100,'test')")
     admin("/revisions",body,412)
     db.sql("delete from prompt_revision where project=2 and version=1")
+    try:evidence(1,db.sql)
+    except ValueError:pass
+    else:raise AssertionError("尚未切换的路由不得发布应用")
     assert admin("/revisions",body)["revision"]==3
+    proof=evidence(1,db.sql)
+    assert proof["revision"]==3 and proof["deployment"]==models[1]
     assert admin("/revisions",body)["revision"]==3
     admin("/revisions",check.publish(models[0],3),412)
     print("business release OK")

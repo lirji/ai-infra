@@ -49,6 +49,7 @@ fi
 python3 -B tests/business_gateway.py
 python3 -B tests/business_gate.py
 python3 -B tests/business_watch.py
+python3 -B tests/business_publish.py
 python3 -B tests/business_operations.py
 python3 -B tests/business_ledger.py
 python3 tests/pressure_budget.py
