@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""仅补齐本机备用库已核实的撤销审计区间。默认完整演练后回滚。"""
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+from doctor import compare_replicas, fingerprint
+
+ROOT = Path(__file__).resolve().parents[1]
+PRIMARY, STANDBY = "nexusai-db-1", "nexus-openai-db-1"
+DOCKER = ["docker", "--context", "desktop-linux", "exec", "-i"]
+TABLES = ("api_key", "audit", "reservation", "usage_record", "gateway_ticket")
+IDLE = (ROOT / "scripts/release-idle.sql").read_text().strip().rstrip(";")
+LOCK = """begin;
+set local lock_timeout='2s';
+set local statement_timeout='20s';
+set local idle_in_transaction_session_timeout='30s';
+set local time zone 'UTC';
+lock table policy,api_key,audit,reservation,usage_record,gateway_ticket,project,route_revision,
+deployment,quality_job,batch_cipher,charge_review,invoice_line,embedding_day in share row exclusive mode;
+"""
+# 部署编号、历史审计的本地时间和操作者可以不同。任何旧账、密钥或路由漂移都阻止合并。
+CHECK = f"""select jsonb_build_object('idle',({IDLE}), 'version',(select version from policy),
+'ledger', ledger_fingerprint(true),
+'audit',(select md5(string_agg((version,project,action)::text,',' order by version)) from audit),
+'route',(select md5(string_agg((r.project,r.revision,d.provider,d.model,r.percent,r.baseline,r.automatic)::text,
+',' order by r.project,r.revision)) from route_revision r join deployment d on r.deployment=d.id),
+""" + ",".join(f"'{table}',(select md5(string_agg(md5(t::text),'' order by t.{key})) from {table} t)"
+    for table,key in (("api_key","id"),("usage_record","id"),("reservation","id"),("gateway_ticket","request_id"))) + ");"
+
+
+def ensure(value):
+    if not value:
+        raise RuntimeError("核验失败，禁止写入或切换，请重新检查基线")
+
+
+@contextlib.contextmanager
+def session(name):
+    cmd = DOCKER + [name,"psql","-XqAt","-U","nexus","-d","nexus","-v","ON_ERROR_STOP=1"]
+    with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True) as proc:
+        def query(statement):
+            proc.stdin.write(statement+"\n")
+            proc.stdin.flush()
+            value = proc.stdout.readline()
+            ensure(value)
+            return value.strip()
+        try:
+            yield query
+        finally:
+            # psql 断开时 PostgreSQL 自动回滚任何未提交的事务。
+            proc.stdin.close()
+
+
+def backup():
+    folder = Path(tempfile.mkdtemp(prefix="before-reconcile-",dir=ROOT/".local"))
+    for name in (PRIMARY, STANDBY):
+        file = folder/(name+".dump")
+        with file.open("xb") as out:
+            subprocess.run(DOCKER+[name,"pg_dump","-Fc","-U","nexus","nexus"],stdout=out,check=True)
+        with file.open("rb") as data:
+            subprocess.run(DOCKER+[name,"pg_restore","-f","/dev/null"],stdin=data,check=True)
+    print("已验证本机备份",folder.name,flush=True)
+
+
+def reconcile(apply):
+    ensure(Path(".local/budget/owner").read_text().strip()=="native")
+    comparison = compare_replicas(fingerprint(PRIMARY,True),fingerprint(STANDBY,True))
+    if comparison["status"]=="ok":
+        print("账务和水位已一致，无需补齐")
+        return
+    ensure(set(comparison["differences"])=={"holds","policy","usage","watermark"})
+    if apply:
+        backup()
+    with session(PRIMARY) as source, session(STANDBY) as dest:
+        before = json.loads(source(LOCK+CHECK))
+        current = json.loads(dest(LOCK+CHECK))
+        first,last = current["version"],before["version"]
+        ensure(first==833 and last==854 and before["idle"]==current["idle"]==0)
+        ensure(before["ledger"]["drift"]==current["ledger"]["drift"]==0)
+        keys = "select target from audit where version>833"
+        conditions = [f"id in ({keys})","version>833",f"owner_key in ({keys})",f"key_id in ({keys})",f"owner_key in ({keys})"]
+        values = {}
+        for table,where in zip(TABLES,conditions):
+            # 保留 numeric 的原始十进制文本，禁止通过浮点序列化金额。
+            values[table] = source(f"select jsonb_agg(t) from {table} t where {where};")
+        keys,audit,holds,usage,tickets = (json.loads(values[t]) for t in TABLES)
+        ensure(len(keys)==7 and len(audit)==21 and len(holds)==len(usage)==len(tickets)==1)
+        ensure(all(r["project"]==1 for r in keys+audit+holds+usage+tickets))
+        for key in keys:
+            actions = sorted((r["version"],r["action"]) for r in audit if r["target"]==key["id"])
+            ensure(key["revoked"] and [a for _,a in actions]==["ISSUE","KEY_BUDGET","REVOKE"])
+        h,u,t = holds[0],usage[0],tickets[0]
+        ensure(h["id"]==u["id"]==t["request_id"] and h["owner_key"]==u["key_id"]==t["owner_key"])
+        ensure(h["closed"] and h["used"] is None and h["held_usd"]>0 and u["outcome"]=="FAILED" and u["upstream_status"]==429)
+        statements = []
+        for table in TABLES:
+            # 固定表名和十六进制数据，不允许审计字段构造 SQL。
+            encoded = values[table].encode().hex()
+            rows = f"jsonb_populate_recordset(null::{table},convert_from(decode('{encoded}','hex'),'UTF8')::jsonb)"
+            if table=="audit":
+                statements.append(f"""do $$ declare item audit; begin
+                  for item in select * from {rows} order by version loop
+                    update policy set version=version+1 where version=item.version-1;
+                    if not found then raise exception 'version changed';end if;
+                    insert into audit select item.*;
+                  end loop; end $$;""")
+            else:
+                statements.append(f"insert into {table} select * from {rows};")
+        after = json.loads(dest("\n".join(statements)+CHECK))
+        ensure(after==before)
+        ensure(Path(".local/budget/owner").read_text().strip()=="native")
+        ensure(dest(("commit;" if apply else "rollback;")+"select 1;")=="1")
+        print("已提交" if apply else "演练已回滚",first,last,"保留未定价预留",h["held_usd"])
+    if apply:
+        result = compare_replicas(fingerprint(PRIMARY,True),fingerprint(STANDBY,True))
+        print(result)
+        ensure(result["status"]=="ok")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply",action="store_true")
+    os.chdir(ROOT)
+    os.umask(0o077)
+    with open(".local/budget/switch.lock","a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        reconcile(parser.parse_args().apply)
