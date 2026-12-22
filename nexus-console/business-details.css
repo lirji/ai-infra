@@ -1,0 +1,13 @@
+.business-details {font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.business-details h3 {margin:24px 0 10px;font-size:16px}
+.business-details p {margin:6px 0;color:#526078}
+.business-details .coverage {display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:6px}
+.business-details .coverage>div {display:flex;justify-content:space-between;padding:7px 10px;background:#f3f6fa;border-radius:5px}
+.business-details .costs {overflow:auto}
+.business-details table {border-collapse:collapse;width:100%;white-space:nowrap}
+.business-details :is(td,th) {padding:8px 6px;text-align:right;border-bottom:1px solid #e5e9f0}
+.business-details :is(td,th):first-child {text-align:left}
+.business-details .trace-actions {display:flex;flex-wrap:wrap;gap:6px}
+.business-details .trace-span {margin:14px 0}
+.business-details .trace-track {margin:6px 0;background:#edf1f8;overflow:hidden;border-radius:3px}
+.business-details .trace-track>div {background:#2466c4;min-width:2px;height:8px;border-radius:3px}

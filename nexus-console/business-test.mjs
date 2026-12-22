@@ -32,7 +32,10 @@ try{
       usage:[],keys:[],totals:{},billingActive:false}})
     if(path==="projects/1/business-reviews")return route.fulfill({json:[
       {run:"run1",mode:"LIVE",decision:"HOLD",created:new Date().toISOString(),baseline:1,summary:"{}"},
-      {run:"run2",mode:"SANDBOX",decision:"SANDBOX",created:new Date().toISOString(),baseline:1,summary:JSON.stringify({cases:50,passed:50,p95Ms:45,mrr:1})}
+      {run:"run2",mode:"SANDBOX",decision:"SANDBOX",created:new Date().toISOString(),baseline:1,summary:JSON.stringify({cases:50,passed:50,p95Ms:45,mrr:1,suite:{
+        portfolio:{rag:50},quality:{recall3:1,mrr:1},delta:{reused:12},work:{reranks:10,embeddings:50},tasks:2,textCalls:2,
+        operations:{apps:[{app:"客服",calls:2,tokens:30,p95Ms:40,usd:"0.001"}],usd:"0.001",usdPerTask:"0.0005",
+          traces:["客服应用","分析应用"].map((app,i)=>({app,ms:45,calls:1,spans:[{app,step:"推理-"+i,start:0,ms:45,tokens:30,usd:"0.001"}]}))}}})}
     ]})
     if(path==="projects/1/pulse")return route.fulfill({json:{policy,billingActive:false}})
     return route.fulfill({status:404})
@@ -45,9 +48,17 @@ try{
   await page.getByRole("button",{name:"个人中心"}).waitFor()
   await page.goto(root+"#/models")
   await button("导入业务评测").waitFor()
-  await page.getByText(/最近一次正式评测被拦截/).waitFor()
+  await page.getByText(/最近一次评测被拦截/).waitFor()
   await page.getByText(/服务端评测历史/).click()
   await page.getByText(/50\/50 例/).waitFor()
+  await button("查看明细").click()
+  await page.getByText("推理-0",{exact:true}).waitFor()
+  await page.setViewportSize({width:390,height:844})
+  await button("分析应用").click()
+  await page.getByText("推理-1",{exact:true}).waitFor()
+  assert(await page.locator(".business-details").evaluate(el=>el.scrollWidth<=el.clientWidth))
+  await page.keyboard.press("Escape")
+  await page.setViewportSize({width:1230,height:850})
   const upload=async json=>page.locator('input[aria-label="业务评测 JSON"]').setInputFiles({
     name:"review.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(json))})
   const watch=text=>page.getByText(text,{exact:false}).first().waitFor()
