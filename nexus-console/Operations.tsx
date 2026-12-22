@@ -17,7 +17,7 @@ import {
 } from "antd";
 import { Link } from "react-router-dom";
 import axios from "axios";
-import "./operations.css";
+import "./operations-dashboard.css";
 import {grid,money,type Row} from "./OperationsTable";
 import {Pulse,Diagnostics} from "./OperationsLive";
 

@@ -57,6 +57,24 @@ class SiteTest(unittest.TestCase):
         self.assertFalse((r.live/GRAPH).exists())
         self.assertFalse((r.live/"control.jar").exists())
 
+    def test_case_alias_stops_before_jar_or_entry_change(self):
+        r=self.release
+        old=self.stage("a")
+        r.prepare()
+        self.package.write_bytes(b"other backend")
+        new=self.build("b")
+        before="assets/layout-shared01.css"
+        after="assets/Layout-shared01.css"
+        (new/before).rename(new/after)
+        manifest=new/GRAPH
+        manifest.write_text(manifest.read_text().replace(before,after))
+        r.stage(new,self.package)
+        for operation in (r.install,r.publish):
+            with self.assertRaisesRegex(ValueError,"大小写冲突"):operation()
+        self.assertEqual(r.jar.read_bytes(),b"new backend")
+        self.assertEqual((r.live/ENTRY).read_bytes(),(old/ENTRY).read_bytes())
+        self.assertRaises(ValueError,r.check_names,{"assets/X-12345678.js":1,"assets/x-12345678.js":1})
+
     def test_failed_build_and_mixed_candidates(self):
         r=self.release
         site=self.stage("a")

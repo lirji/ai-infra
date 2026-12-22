@@ -137,9 +137,27 @@ class Release:
         validate(files)
         return digest(data),files
 
+    def check_names(self,files):
+        """预览服务器区分路径大小写。文件系统即使能读出相同字节也不能认为两条 URL 等价。"""
+        assets=self.live/"assets"
+        if self.live.is_symlink() or assets.is_symlink():
+            raise ValueError("发布目录异常")
+        names={}
+        if assets.exists():
+            for path in assets.iterdir():
+                names.setdefault(path.name.casefold(),set()).add(path.name)
+        for item in files:
+            if not item.startswith("assets/"):continue
+            name=Path(item).name
+            variants=names.setdefault(name.casefold(),set())
+            if variants-{name}:
+                raise ValueError("静态资源大小写冲突 "+item)
+            variants.add(name)
+
     def install(self):
         """显式换包时才更新下次启动使用的 JAR。返回本次候选标识，滚动期间更换候选则终止切页。"""
         token,files=self.bundle()
+        self.check_names(files)
         if self.docker:
             if files and (not self.jar.exists() or read_file(self.jar)!=files[JAR]):
                 replace(self.jar,files[JAR],0o444)
@@ -160,6 +178,7 @@ class Release:
             raise ValueError("滚动过程中候选已变化，保留当前入口")
         if not files:
             return
+        self.check_names(files)
         if self.docker and read_file(self.jar)!=files.pop(JAR):
             raise ValueError("候选与当前身份包不一致，保留当前入口")
         files.pop(GRAPH)
@@ -210,7 +229,9 @@ class Release:
                     target.unlink()
             raise
         # 只回收本流程创建且内容未变的文件，旧目录中的未知资源保持原状。
+        retained={name.casefold() for name in keep}
         for name in owned.keys()-keep:
+            if name.casefold() in retained:continue
             path=self.live/name
             if path.is_file() and not path.is_symlink() and digest(read_file(path))==owned[name]:
                 path.unlink()

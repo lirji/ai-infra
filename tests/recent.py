@@ -48,7 +48,9 @@ with patch.object(accept.time,"time",return_value=3600),patch.object(accept,"rea
     assert not accept.summary(False)
 latencies={k:20 for k in ("native_ready","native_pulse","docker_ready","docker_pulse")}
 report=dict(ok=True,rounds=10,gaps=0,success_p95_ms=latencies)
-assert accept.performance(report)
+assert accept.cutover.performance(report)
+for changes in (dict(rounds=9),dict(gaps=1),dict(ok=False),dict(success_p95_ms={})):
+    assert not accept.cutover.performance(dict(report,**changes))
 latencies["docker_ready"]=1001
-assert not accept.performance(report)
+assert not accept.cutover.performance(report)
 print("PASS historical gaps, restart, counters, slow scrapes, missing peer and acceptance gates")

@@ -65,6 +65,12 @@ def measure(seconds,wait):
                 success_p95_ms={k:percentile(v) for k,v in latency.items()})
 
 
+def performance(report):
+    return (report["ok"] and report["rounds"]>=10 and report["gaps"]==0
+            and set(report["success_p95_ms"])=={"native_ready","native_pulse","docker_ready","docker_pulse"}
+            and all(type(v) is int and 0<=v<=1000 for v in report["success_p95_ms"].values()))
+
+
 def pause(seconds):
     if sys.stdin.isatty():
         return bool(select.select([sys.stdin],[],[],seconds)[0])
@@ -75,9 +81,12 @@ def pause(seconds):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("seconds",type=int,help="最长观察秒数，交互终端按回车提前收尾")
+    parser.add_argument("--gate",action="store_true",help="换版前强制连续至少十轮且各入口 P95 不超过一秒")
     args=parser.parse_args()
+    if args.gate and args.seconds<10:parser.error("联合检查至少需要十秒")
     try:
-        result=measure(args.seconds,pause)
+        result=measure(args.seconds,(lambda seconds:time.sleep(seconds)) if args.gate else pause)
+        if args.gate:result["ok"]=performance(result)
     except (ValueError,RuntimeError,OSError) as exc:
         sys.exit("双端采样未能完成。请检查本机入口、时长和预算归属。错误类型 "+type(exc).__name__)
     print(json.dumps(result,ensure_ascii=False))

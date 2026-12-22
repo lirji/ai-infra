@@ -5,4 +5,8 @@ cd "$(dirname "$0")/.."
 test -f .local/openai-profile
 . .local/env
 if [[ -f .local/nexus-sso/enabled ]]; then export ADMIN_PASSWORD; else export TEAM_PASSWORD; fi
+# 正常轮换前复核两个工作区。已中断的交接仍走原版归属和恢复检查。
+if [[ $# == 1 && ( $1 == docker || $1 == native ) ]];then
+  python3 scripts/cutover.py 10 --gate
+fi
 exec python3 scripts/edge_roll.py "$@"

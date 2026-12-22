@@ -34,7 +34,7 @@ ready(){
   python3 scripts/process.py check "$1" && python3 scripts/control_health.py native "$1"
 }
 # 预热可能耗时数秒。接流前再次检查，在切路前失败只回收本次启动的进程。
-if ! ready standby-control || ! idle;then python3 scripts/process.py stop standby-control; exit 1;fi
+if ! ready standby-control || ! python3 scripts/cutover.py 10 --gate || ! idle;then python3 scripts/process.py stop standby-control; exit 1;fi
 # 首次切入失败时旧主进程尚在。重新切回正式端口后失败则恢复已验证的同库预热进程。
 route_warm(){
   cp .local/standby-control.pid .local/roll.lock/marker

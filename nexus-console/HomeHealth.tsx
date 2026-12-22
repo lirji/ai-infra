@@ -3,7 +3,7 @@ import {Spin} from "antd"
 import {Pulse} from "./OperationsLive"
 import type {Row} from "./OperationsTable"
 import {ReadError,http} from "./Shell"
-import "./operations.css"
+import "./operations-dashboard.css"
 
 // 首页和只读监控共用同一份授权查询，避免为健康摘要加载审批、题库和账务模块。
 export default function HomeHealth({base,auth}:{base:string;auth:string}){

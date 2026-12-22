@@ -38,6 +38,8 @@ case ${1:-status} in
   fi
   idle=$(cat scripts/release-idle.sql)
   for node in "${nodes[@]}"; do
+    # 全部链路共同判定，上一节点的短时异常不能被下一节点独立就绪掩盖。
+    scripts/nexus cutover 10 --gate
     activity=$(compose exec -T db psql -U nexus -XAtq -v ON_ERROR_STOP=1 -c "$idle")
     [[ $activity == 0 ]] || { echo "Docker 工作区未空闲，停止换版" >&2; exit 1; }
     for port in 19134 19135 19101;do

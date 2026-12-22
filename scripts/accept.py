@@ -36,12 +36,6 @@ def summary(native):
     return raw["status"]=="success" and not raw.get("warnings")
 
 
-def performance(report):
-    return (report["ok"] and report["rounds"]>=10 and report["gaps"]==0
-            and set(report["success_p95_ms"])=={"native_ready","native_pulse","docker_ready","docker_pulse"}
-            and all(type(v) is int and 0<=v<=1000 for v in report["success_p95_ms"].values()))
-
-
 class GateFailure(Exception):
     """只回显内部固定验收阶段，不透传上游正文。"""
 
@@ -65,7 +59,7 @@ def verify(expected):
     if not all(summary(side) for side in (True,False)):raise GateFailure("汇总积压或采样未就绪")
     sample=cutover.measure(10,lambda seconds:time.sleep(seconds))
     print(json.dumps(sample),flush=True)
-    if not performance(sample):raise GateFailure("连续性或心跳延迟未通过")
+    if not cutover.performance(sample):raise GateFailure("连续性或心跳延迟未通过")
     # 只允许脚本默认的登录、权限、退出和旧会话拒绝。不透传写入选项与管理密码。
     env={k:os.environ[k] for k in ("HOME","PATH","TMPDIR","LANG") if k in os.environ}
     command_result=subprocess.run(["node","tests/casdoor_admin.mjs"],env=env,timeout=180,
