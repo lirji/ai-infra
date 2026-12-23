@@ -7,7 +7,7 @@
 <p align="center">
   <a href="README.md">English</a> · 简体中文
   <br>
-  <a href="#快速开始">快速开始</a> · <a href="#控制台">控制台</a> · <a href="#系统架构">架构</a> · <a href="docs/README.md">文档</a> · <a href="#参与贡献">贡献</a>
+  <a href="#快速开始">快速开始</a> · <a href="#控制台">控制台</a> · <a href="#系统架构">架构</a> · <a href="docs/API.html">API 速查</a> · <a href="docs/README.md">文档</a> · <a href="#参与贡献">贡献</a>
 </p>
 
 NexusAI 是面向模型接入和评测团队的多租户推理网关与管理控制台，可在本机运行。应用用项目密钥调用 `nexus-chat`，运维人员可以逐步将流量切到新模型、比较质量与费用，并在需要时回退。应用无需跟着修改模型名。

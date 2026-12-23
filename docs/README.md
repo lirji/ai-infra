@@ -2,7 +2,7 @@
 
 [企业 AI 应用联动方案与详细设计](AI_APPLICATION_INTEGRATION.md)
 
-[English home](../README.md) · [中文首页](../README_CN.md) · [首次运行](../README_CN.md#快速开始) · [API 定义](openapi.yaml)
+[English home](../README.md) · [中文首页](../README_CN.md) · [首次运行](../README_CN.md#快速开始) · [API 速查（用浏览器打开本地 HTML）](API.html) · [API 定义](openapi.yaml)
 
 **English guides** · [API contracts](CONTRACTS_EN.md) · [Local runbook](RUNBOOK_EN.md) · [Docker deployment](../deploy/docker/README_EN.md)
 
