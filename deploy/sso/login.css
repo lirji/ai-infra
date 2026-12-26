@@ -1,0 +1,89 @@
+/* Casdoor 仅向 nexus-console 登录页下发此样式。保留原生表单与主题切换。 */
+.login-background {
+  --nx-card: #fff;
+  --nx-ink: #152b29;
+  --nx-note: #536967;
+  --nx-line: #ccd8d5;
+  --nx-focus: #00856b;
+  background: radial-gradient(ellipse at 70% 80%,#00755b77,transparent 60%),
+              radial-gradient(#94ffda35 1px,transparent 1.5px) 0 0/22px 22px,#102524;
+  font-family: Inter,-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+}
+.dark .login-background {
+  --nx-card: #172f2c;
+  --nx-ink: #f4fffc;
+  --nx-note: #c1d6d1;
+  --nx-line: #55736d;
+  --nx-focus: #78efc7;
+}
+.login-background > div:not(.login-content) button,
+.login-background #footer { color: #c1ded7; }
+.login-background > div:not(.login-content) button:hover { background: #32524c; color: white; }
+.login-background .login-content { align-items: center; padding: 16px 18px 36px; }
+.login-background .login-content > div { max-width: 440px; margin-block: auto; }
+.login-background .login-panel {
+  background: var(--nx-card) !important;
+  color: var(--nx-ink);
+  padding: clamp(22px,5vw,40px) !important;
+  border: 1px solid #a1d4c52b;
+  border-radius: 16px !important;
+  box-shadow: 0 20px 90px #00161355;
+}
+.login-background .login-form { padding-bottom: 0; }
+.login-background .login-logo-box {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 32px;
+}
+.login-background .login-logo-box img { width: 34px; height: 34px; }
+.login-background .login-logo-box::after {
+  content: "NexusAI";
+  font-size: 23px;
+  font-weight: 750;
+  letter-spacing: -.8px;
+}
+.login-background .login-username::before {
+  content: "Sign in to the console";
+  display: block;
+  font-size: 24px;
+  letter-spacing: -.03em;
+  font-weight: 650;
+  margin-bottom: 24px;
+  line-height: 1.35;
+}
+:lang(zh) .login-username::before { content: "登录推理控制台"; }
+.login-background .login-form input:is(#username,#password) {
+  height: 44px;
+  background: var(--nx-card) !important;
+  color: var(--nx-ink);
+  border-color: var(--nx-line);
+  border-radius: 8px;
+  box-shadow: none;
+  font-size: 16px;
+}
+.login-background .login-form input::placeholder,
+.login-background .login-auto-signin,
+.login-background .login-password button { color: var(--nx-note); }
+.login-background .login-form :is(input,button,a):focus-visible {
+  outline: 3px solid var(--nx-focus);
+  outline-offset: 2px;
+}
+.login-background .login-forget-password { width: 100%; margin-bottom: 8px; }
+.login-background .login-forget-password a { color: var(--nx-focus); }
+.login-background #autoSignin { border-color: var(--nx-focus); }
+.login-background #autoSignin[data-state=checked],
+.login-background .login-button { background: #006c58; color: white; }
+.login-background .login-button {
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 600;
+  border-radius: 8px;
+  box-shadow: none;
+}
+.login-background .login-button:not(:disabled):hover { background: #005444; }
+@media(max-height:620px) {
+  .login-background .login-logo-box { margin-bottom: 14px; }
+  .login-background .login-content { padding-block: 4px; }
+}

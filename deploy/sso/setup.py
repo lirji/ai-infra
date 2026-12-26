@@ -1,4 +1,5 @@
 """仅为本机 Ai-Infra 日常实例开通独立身份域。重复运行不得覆盖现有账号或重新授予已撤销的权限。"""
+from branding import appearance
 import argparse, base64, hashlib, json, os, secrets, shutil, subprocess, time, uuid
 from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler
@@ -140,7 +141,7 @@ create('application','admin',app,displayName='Ai-Infra 控制台',organization=o
        redirectUris=[f'http://127.0.0.1:{port}/' for port in (19104,19204)],
        signinMethods=[dict(name='Password',displayName='Password',rule='All')],providers=[],
        expireInHours=1,refreshExpireInHours=2,tokenFormat='JWT-Custom',tokenSigningMethod='RS256',
-       tokenFields=['Owner','Name','DisplayName'])
+       tokenFields=['Owner','Name','DisplayName'], **appearance())
 create('user',org,'nexus-viewer',id=uid('subject'),displayName='项目观察员',type='normal-user',
        password=secret('viewer.password'),isAdmin=False,signupApplication=app)
 print('Casdoor application ready')
