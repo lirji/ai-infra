@@ -8,7 +8,7 @@ export const money = (n: number) =>
         .toFixed(9)
         .replace(/0{1,6}$/, "");
 export const time = (s: string) =>
-  new Date(s).toLocaleString("zh-CN", { hour12: false });
+  new Date(s).toLocaleString("zh-CN", { hour12: false, timeZone:"Asia/Shanghai" });
 const labels: Row = {
   unit_cost:"每次成功成本", open_count:"同日同模型待核", check_reason:"核对依据",
   upstream_status:"上游 HTTP", duration:"耗时 ms", diagnosis:"排查方向",
@@ -167,7 +167,7 @@ export function grid(
             ),
         })),
         ...(action
-          ? [{ title: "操作", render: (_: any, r: Row) => action(r) }]
+          ? [{ title: "操作", fixed:"right" as const, width:130, className:"rowTools", render: (_: any, r: Row) => action(r) }]
           : []),
       ]}
     />

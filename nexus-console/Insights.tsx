@@ -58,7 +58,7 @@ function CostView({data,days,change}:{data:Data;days:number;change:(n:number)=>v
       {calls ? <div className={css.chart}>
         {points.map((p,i)=><div className={css.point} key={p.day} title={p.day+" · "+(p.active?usd(p.amount):"无请求")}>
           {p.amount===peak && peak>0 && days===7 && <small>{usd(peak)}</small>}
-          <div className={css.bar} style={{height:peak && p.amount?Math.max(2,100*p.amount/peak)+"%":2,background:p.amount?"#315adb":"#dfe6f6",borderTop:p.missing?"4px solid #d97706":undefined}}/>
+          <div className={css.bar} style={{height:peak && p.amount?Math.max(2,100*p.amount/peak)+"%":2,background:p.amount?"var(--accent)":"var(--line)",borderTop:p.missing?"4px solid #d97706":undefined}}/>
           <span>{days===7 || i%6===0 || i===days-1 ? p.day.slice(5):""}</span>
         </div>)}
       </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="所选期间暂无 OpenAI 请求"/>}

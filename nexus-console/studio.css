@@ -14,10 +14,10 @@
 }
 .studio p {
   line-height: 1.7;
-  color: #50637b;
+  color: var(--muted);
 }
 .studio a {
-  color: #205ac2;
+  color: var(--accent);
 }
 .studio .line,
 .studio .split,
@@ -58,16 +58,16 @@
   color: #445674;
 }
 .studio .flow {
-  background: #f4f8ff;
+  background: #eff7f4;
   padding: 16px;
   border-radius: 9px;
-  color: #194eae;
+  color: var(--accent);
 }
 .studio pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.7;
-  background: #f2f6fb;
+  background: #f2f6f5;
   color: #243b5b;
   padding: 16px;
   border-radius: 8px;
@@ -107,25 +107,25 @@
   display: grid;
   gap: 8px;
   padding: 14px;
-  border: 1px solid #dce5f0;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: #f8faff;
+  background: #f6faf8;
 }
 .studio .runtime-nodes meter { width: 100%; height: 10px; }
 .studio .runtime-nodes .ant-tag { margin: 0; }
 .studio .runtime-health small,
-.studio .sample-time { color: #50637b; font-size: 13px; }
+.studio .sample-time { color: var(--muted); font-size: 13px; }
 .studio .sample-time { display: flex; align-items: center; gap: 12px; }
 .studio .cockpit strong { font-size: 25px; color: #184da2; font-variant-numeric: tabular-nums; }
 .studio .cockpit strong.fault { color: #b42318; }
-.studio .cockpit article, .studio .cockpit small { color: #50637b; }
-.studio .evidence details { border-top: 1px solid #dce5f0; padding-top: 12px; overflow-wrap: anywhere; }
+.studio .cockpit article, .studio .cockpit small { color: var(--muted); }
+.studio .evidence details { border-top: 1px solid var(--line); padding-top: 12px; overflow-wrap: anywhere; }
 .studio .evidence summary { cursor: pointer; line-height: 1.8; }
 .studio .trend-stamp { margin: 20px 0 12px; color: #526881; font-size: 13px; }
-.studio .trend-summary { display: flex; gap: 10px 24px; flex-wrap: wrap; color: #50637b; }
+.studio .trend-summary { display: flex; gap: 10px 24px; flex-wrap: wrap; color: var(--muted); }
 .studio .trend-summary b { color: #152f54; font-size: 18px; }
 .studio .history-panel, .studio .breakdowns, .studio .spending { font-variant-numeric: tabular-nums; }
-.studio .history-panel small, .studio .spending small { color: #50637b; }
+.studio .history-panel small, .studio .spending small { color: var(--muted); }
 .studio .hour-bars {
   display: grid; grid-template-columns: repeat(24,minmax(0,1fr)); height: 150px;
   margin: 12px 0 6px; border-bottom: 1px solid #cbd9ea;
@@ -173,7 +173,7 @@
 .studio .patrol-strip .outage { background: #c63535; }
 .studio .plan-controls { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr)); gap: 22px; }
 .studio .plan-controls label { display: grid; gap: 10px; }
-.studio .plan-controls input { width: 100%; accent-color: #275dcb; }
+.studio .plan-controls input { width: 100%; accent-color: var(--accent); }
 .studio select { max-width: 100%; background: white; padding: 7px; border: 1px solid #bbc9db; border-radius: 6px; }
 @media(max-width:600px) { .studio .patrol-strip { grid-template-columns: repeat(30,1fr); } }
 
@@ -248,7 +248,7 @@
 .studio .model-radar {display:block;width:min(100%,330px);margin:12px auto}
 .studio .heat-week>div {display:grid;grid-template-columns:46px repeat(24,minmax(0,1fr));gap:3px;margin:4px 0;align-items:center;font-size:12px;font-variant-numeric:tabular-nums}
 .studio .heat-week button {padding:0;min-width:0;cursor:pointer;background:#dde6ed;border:0;border-radius:3px;height:22px}
-.studio .heat-week button:is(:hover,:focus-visible,[aria-pressed=true]) {outline:2px solid #227de4;outline-offset:1px}
+.studio .heat-week button:is(:hover,:focus-visible,[aria-pressed=true]) {outline:2px solid var(--accent);outline-offset:1px}
 @media(max-width:1040px){.studio .insight-charts{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.studio .heat-week>div{grid-template-columns:repeat(12,minmax(0,1fr));gap:2px;margin-bottom:7px}.studio .heat-week>div>span{grid-column:1/-1}.studio .heat-week>div:first-child{display:none}.studio .heat-week button{height:16px}}
 .studio.night[data-studio="/cockpit"] {background:#091829;color:#dae9f8;padding:14px;border-radius:12px;color-scheme:dark}

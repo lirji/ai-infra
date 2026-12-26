@@ -1,14 +1,15 @@
 import React, {useEffect,useState} from "react";
 import axios from "axios";
 import {Alert,Button,Space,Spin} from "antd";
-import {Command} from "lucide-react";
+
 
 export const http = axios.create({ timeout: 6000, headers: { "X-Nexus": "console" } });
 export const brand = (
   <div className="brand">
-    <span>
-      <Command size={23} />
-    </span>
+    <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="currentColor" d="M2 31V5h8l16 18V5h8v26h-8L10 13v18z"/>
+      <path fill="#17ba91" d="M10 13v10l-8 8V5zM26 23V13l8-8v26z"/>
+    </svg>
     NexusAI
   </div>
 );

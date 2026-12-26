@@ -1,18 +1,19 @@
+import {Navigation, pageContext} from "./Navigation";
 import type {Model, Route} from "./ModelRoute";
 export type {Route} from "./ModelRoute";
 import BusinessHistory from "./BusinessHistory";
 import BusinessReview,{reviewTarget,type Evidence} from "./BusinessReview";
 import {UsageTable, type Usage, stamp, num, usd} from "./UsageTable";
 import type {Scope} from "./Tenancy";
-import {http,brand,LoadingPage,readFailure} from "./Shell";
+import {http,LoadingPage,readFailure} from "./Shell";
 import {platformTabs} from "./PlatformTabs";
-import {ChartNoAxesCombined, Wallet, ListChecks} from "lucide-react";
+
 import React,{useEffect,useState} from "react";
 import {NavLink,useLocation} from "react-router-dom";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import axios from "axios";
 import {Alert,App,Button,Space,Form,Input,Modal,Pagination,Popconfirm,Select,Spin,Table,Tag,Typography} from "antd";
-import {Activity,Boxes,KeyRound,Terminal,Layers,LogOut,RefreshCw,ArrowUpRight,ArrowRight,Plus} from "lucide-react";
+import {Boxes,Terminal,Layers,RefreshCw,ArrowUpRight,ArrowRight,Plus} from "lucide-react";
 
 const Platform=React.lazy(async()=>({default:(await import("./Platform")).Platform}));
 const Chat=React.lazy(()=>import("./Chat"));
@@ -49,7 +50,7 @@ type Data = {
     ttft: number | null;
   };
 };
-import {centers,studioTabs,evolutionTabs,visible} from "./Catalog";
+import {studioTabs,evolutionTabs,visible} from "./Catalog";
 const Insights=React.lazy(async()=>({default:(await import("./Insights")).Insights}))
 const Fleet=React.lazy(async()=>({default:(await import("./Fleet")).Fleet}))
 const Evolution=React.lazy(()=>import("./Evolution"))
@@ -58,25 +59,7 @@ const loadOperations=()=>import("./Operations")
 const Operations=React.lazy(loadOperations)
 const HomeHealth=React.lazy(()=>import("./HomeHealth"))
 const privateOps=["/billing","/incidents","/access"]
-const tabs = [
-  ["/", "运行概览", Activity],
-  ["/models", "模型发布", Boxes],
-  ["/keys", "访问密钥", KeyRound],
-  ["/chat", "在线调试", Terminal],
-  ["/usage", "请求记录", Layers],
-  ["/fleet", "流量管理", Activity],
-  ["/lab", "性能实验", Boxes],
-  ["/cluster", "算力中心", Layers],
-  ["/health", "服务目标", ChartNoAxesCombined],
-  ["/cost", "成本分析", Wallet],
-  ["/eval", "模型评测", ListChecks],
-  ...platformTabs,
-  ...studioTabs,
-  ...evolutionTabs,
-  ["/billing","费用对账",Wallet],
-  ["/incidents","告警处置",Activity],
-  ["/access","组织与审计",KeyRound],
-] as const;
+
 export default function Workspace({auth,p,selector,scope,platform,login,logout,refreshIdentity}:{
   auth:string;p:number;selector:React.ReactNode;scope:Scope;platform:boolean;login:string;logout:()=>void;refreshIdentity:()=>void
 }) {
@@ -90,16 +73,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   // 直链与导航共用页面可见性判断，后台仍对每个接口单独鉴权。
   const platformTab=platformTabs.some(t=>t[0]===path);
   const canViewPlatform=visible(path,platform,true,canIssue,allowed("/billing"),canRelease);
-  const [expanded,expand]=useState(false)
-  useEffect(()=>{
-    expand(false)
-    const frame=requestAnimationFrame(()=>{
-      const active=document.querySelector<HTMLElement>("nav a.active")
-      if(active&&window.innerWidth>900)active.scrollIntoView({block:"nearest"})
-      if(active&&window.innerWidth<=900)active.parentElement?.scrollTo({left:Math.max(0,active.offsetLeft-window.innerWidth/3)})
-    })
-    return ()=>cancelAnimationFrame(frame)
-  },[path])
+  const {group,title}=pageContext(path)
   const [page, setPage] = useState(1),
     [cursors, setCursors] = useState<Record<number,{micros:number;after:string}>>({}),
     [busy, setBusy] = useState(false),
@@ -255,33 +229,15 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   );
   return (
     <div className="shell">
-      <aside>
-        {brand}
-        <div className="caption">推理平台</div>
-        <button className="expandNav" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?"收起":"全部功能"}</button>
-        <nav className={expanded?"expanded":""}>
-          {centers.map(([group,paths])=>{
-            const entries=paths.flatMap(url=>tabs.filter(([to])=>to===url&&visible(to,platform,data.live,canIssue,allowed("/billing"),canRelease)))
-            return entries.length?<React.Fragment key={group}>
-              <span className="navGroup">{group}</span>
-              {entries.map(([to,label,Icon])=><NavLink key={to} to={to}><Icon size={18}/>{label}</NavLink>)}
-            </React.Fragment>:null
-          })}
-        </nav>
-        <div className="bottom">
-          <span>LOCAL · LAB</span>
-          <Button type="text" onClick={logout} icon={<LogOut size={16} />}>
-            退出登录
-          </Button>
-        </div>
-      </aside>
+      <Navigation path={path} platform={platform} live={data.live} issue={canIssue}
+        billing={allowed("/billing")} release={canRelease} logout={logout}/>
       <main>
         <header>
           {selector}
           <div className="spacer" />
-          <span className={synced ? "good" : "wait"}>●　{status}</span>
+          <span className={synced ? "good" : "wait"}>{status}</span>
           <Button
-            aria-label="刷新"
+            aria-label="刷新" title="刷新项目状态"
             onClick={() => q.refetch()}
             icon={<RefreshCw size={15} />}
           />
@@ -289,7 +245,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
         <article>
           {billingActive === false && <Alert showIcon type="warning" message="当前为备用副本，付费推理与评测已暂停。" action={location.origin==="http://127.0.0.1:19204"?<a href="http://127.0.0.1:19104/" rel="noreferrer">返回主控制台</a>:undefined}/>}
           <div className="title">
-            <h1>{tabs.find((a) => a[0] === path)?.[1] || "运行概览"}</h1>
+            <div>{group && <div className="pageGroup">{group}</div>}<h1>{title}</h1></div>
             {path === "/" && (
               <Button
                 href="#/chat"
@@ -330,13 +286,13 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
           {studioTabs.some(t=>t[0]===path)&&(visible(path,platform,data.live,canIssue,allowed("/billing"),canRelease)?
             <React.Suspense fallback={<Spin/>}><Studio key={base+path} path={path} base={base} auth={auth} project={data}/></React.Suspense>:
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
-          {data.live && (!platformTab||canViewPlatform) && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}>{path==="/"?<HomeHealth base={base} auth={auth}/>:<Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/>}</React.Suspense>}
+          {data.live && (!platformTab||canViewPlatform) && (["/","/nodes","/cache","/routing","/benchmark","/prompts"].includes(path)||privateOps.includes(path)&&allowed(path))&&<React.Suspense fallback={<Spin/>}>{path==="/"?<HomeHealth workspace platform={platform} base={base} auth={auth}/>:<Operations key={base+path} base={base} auth={auth} path={path} admin={platform} restricted={!platform}/>}</React.Suspense>}
           {data.live && platformTab && (canViewPlatform?<React.Suspense fallback={<Spin/>}><Platform key={base+path} base={base} auth={auth} path={path} version={policy.version}/></React.Suspense>:
             <Alert type="warning" message="当前账号没有此页面的项目权限"/>)}
           {["/health","/cost","/eval"].includes(path) && <React.Suspense fallback={<Spin/>}><Insights live={data.live} key={base+path} base={base} auth={auth} path={path}/></React.Suspense>}
           {path === "/" && (
             <>
-              <section className="stats">
+              <section className="stats" aria-label="项目累计指标">
                 {[
                   ["累计请求", num(t.requests)],
                   [
@@ -354,7 +310,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                   </div>
                 ))}
               </section>
-              <section>
+              <section className="routeMap">
                 <h2>
                   推理路径{" "}
                   <NavLink to="/models">
@@ -462,7 +418,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                       dataIndex: "created",
                       render: stamp,
                     },
-                    { title: "操作", render: (_, r) => publish(r) },
+                    { title: "操作", width:124, fixed:"right", render: (_, r) => publish(r) },
                   ]}
                 />
               </section>
@@ -480,7 +436,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                       dataIndex: "created",
                       render: stamp,
                     },
-                    { title: "重新发布", render: (_, r) => publish(r) },
+                    { title: "重新发布", width:124, fixed:"right", render: (_, r) => publish(r) },
                   ]}
                 />
               </section>
@@ -496,10 +452,13 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
               </p>
               <Table
                 rowKey="id"
-                scroll={{ x: 540 }}
+                scroll={{ x: 1050 }}
                 dataSource={keys}
                 columns={[
-                  { title: "名称", render:(_,k)=><>{k.label} · {k.id.slice(0,8)}{k.replaced_by&&<div>已交接至 {k.replaced_by.slice(0,8)}，原到期 {stamp(k.prior_expiry!)}</div>}</> },
+                  { title:"名称",dataIndex:"label" },
+                  { title:"密钥 ID 前缀",render:(_,k)=>k.id.slice(0,8) },
+                  { title:"交接目标 ID 前缀",render:(_,k)=>k.replaced_by?.slice(0,8)??"—" },
+                  { title:"原到期时间 · 北京",render:(_,k)=>k.prior_expiry?stamp(k.prior_expiry):"—" },
                   {
                     title: "到期时间 · 北京",
                     dataIndex: "expires",
@@ -508,10 +467,10 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                   {
                     title: "状态",
                     render: (_, k) =>
-                      k.active ? "可用" : k.revoked ? "已撤销" : "已过期",
+                      <Tag color={k.active?"green":k.revoked?"red":"default"}>{k.active ? "可用" : k.revoked ? "已撤销" : "已过期"}</Tag>,
                   },
                   {
-                    title: "操作",
+                    title: "操作", fixed:"right", width:146,
                     render: (_, k) =>
                       k.active && ((!scope.role.startsWith("C_")&&scope.role!=="OPERATOR") || k.issued_by===login) ? (
                         <Space wrap>
@@ -539,29 +498,18 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
           )}
           {path === "/usage" && (
             <>
-            <section className="cost">
-              <h2>OpenAI 用量与费用</h2>
-              <div className="stats">
-                <div>预估费用 · USD<strong>{usd(t.estimated_usd)}</strong></div>
-                <div>缓存输入 Token<strong>{num(t.cached_tokens)}</strong></div>
-                <div>缓存占输入比例<strong>{t.priced_input && t.cached_tokens != null
-                  ? (100 * t.cached_tokens / t.priced_input).toFixed(1) + "%" : "—"}</strong></div>
-                <div>已估算 / 总请求<strong>{num(t.priced_requests)} / {num(t.openai_requests)}</strong></div>
-              </div>
-              <footer>本项目累计 · 按 GPT-4.1 mini / GPT-4.1 标准文本价估算，仅统计明细完整的请求。
-                {t.openai_requests - t.priced_requests} 条未估算。实际费用以 OpenAI 账单为准。</footer>
-            </section>
-            <section>
-              <h2>请求明细</h2>
+            <section className="requestLog">
+              <div className="queryBar">
+              <div><h2>请求明细</h2>
               <p>
                 项目共 {t.requests} 条，未知用量 {t.unknown} 条。展开查看路由和分段耗时。
-              </p>
+              </p></div>
               <Input.Search
                 key={filter}
                 defaultValue={filter}
-                placeholder="请求编号或链路编号"
+                aria-label="请求编号或链路编号" placeholder="请求编号或链路编号"
                 allowClear enterButton="查询"
-                style={{maxWidth:480,marginBottom:16}}
+                style={{maxWidth:420}}
                 onSearch={(raw) => {
                   const value=raw.trim().toLowerCase();
                   if (value && !/^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(value)) {
@@ -572,6 +520,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                   setFilter(value);
                 }}
               />
+              </div>
               {trace && <Tag closable onClose={() => { setFilter(""); setPage(1); }}>匹配 {usage[0]?.matches ?? 0} 条</Tag>}
               <UsageTable rows={usage} path={path} trace={trace} platform={platform}/>
               <Pagination
@@ -590,6 +539,18 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                   setPage(next);
                 }}
               />
+            </section>
+            <section className="cost">
+              <h2>OpenAI 用量与费用</h2>
+              <div className="stats">
+                <div>预估费用 · USD<strong>{usd(t.estimated_usd)}</strong></div>
+                <div>缓存输入 Token<strong>{num(t.cached_tokens)}</strong></div>
+                <div>缓存占输入比例<strong>{t.priced_input && t.cached_tokens != null
+                  ? (100 * t.cached_tokens / t.priced_input).toFixed(1) + "%" : "—"}</strong></div>
+                <div>已估算 / 总请求<strong>{num(t.priced_requests)} / {num(t.openai_requests)}</strong></div>
+              </div>
+              <footer>本项目累计 · 按 GPT-4.1 mini / GPT-4.1 标准文本价估算，仅统计明细完整的请求。
+                {t.openai_requests - t.priced_requests} 条未估算。实际费用以 OpenAI 账单为准。</footer>
             </section>
             </>
           )}

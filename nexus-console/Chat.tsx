@@ -148,9 +148,12 @@ export default function Chat({
     }
   }
   return (
-    <section>
-      <h2>nexus-chat　/　{route.model}</h2>
-      <p>
+    <section className="playground">
+      <div className="modelBar">
+        <h2>nexus-chat <span>→</span> {route.model}</h2>
+        <span>v{route.revision}</span>
+      </div>
+      <p id="sendScope" className={live?"chargeNotice":""}>
         输入当前项目的推理密钥。
         {live ? "消息将发送至 OpenAI 并计费。输入最多 16 KiB，本页最多输出 1024 Token。" : route.provider === "mock"
           ? "模拟渠道将返回固定文本，输入 !slow 可测试取消。"
@@ -160,14 +163,20 @@ export default function Chat({
               route.provider +
               "，提交将外发并可能计费。限单条消息 512 字节，最多输出 32 Token。"}
       </p>
-      <Input.Password
+      <div className="debugInputs">
+      <div><label htmlFor="debugKey">项目密钥</label>
+      <Input.Password id="debugKey" aria-describedby="sendScope"
         placeholder="项目密钥 nx_…"
         value={key}
         disabled={busy}
         onChange={(e) => {reset(n=>n+1);nameSession(crypto.randomUUID());enableRecall(false);setPin("");setTurns([]);showCompression("");output("");setInfo("");setEndUser("");setKey(e.target.value)}}
         autoComplete="off"
       />
-      <Space wrap style={{ marginTop: 16 }}>
+      </div>
+      {live&&mode!=="批量"&&<div><label htmlFor="debugUser">终端用户代号（可选）</label><Input id="debugUser" placeholder="终端用户代号（可选，仅用于成本归属）" maxLength={64} value={endUser} disabled={busy} onChange={e=>setEndUser(e.target.value.replace(/[^a-zA-Z0-9_.-]/g,""))}/></div>}
+      </div>
+      <div className="debugModes">
+      <Space wrap size={[16,10]}>
         <Segmented
           disabled={busy}
           options={[
@@ -207,9 +216,10 @@ export default function Chat({
         )}
         {mode==="单次"&&cache&&<Checkbox checked={vector} disabled={busy} onChange={e=>setVector(e.target.checked)}>向量匹配</Checkbox>}
       </Space>
+      </div>
       {mode==="单次"&&cache&&vector&&<p>试发“什么是连续批处理？”和“连续批处理是什么？”。启用在线嵌入时，符合条件的定义问句会发往 OpenAI 并单独计费。</p>}
       {scalar&&<p>只输入预期返回一个整数的公开 PostgreSQL 查询。文本会发往 OpenAI，最多输出 384 Token。此模式不执行 SQL，只检查整数格式。请用数据库核对数值。</p>}
-      {live&&mode!=="批量"&&<div><Input style={{maxWidth:280,marginTop:12}} placeholder="终端用户代号（可选，仅用于成本归属）" maxLength={64} value={endUser} disabled={busy} onChange={e=>setEndUser(e.target.value.replace(/[^a-zA-Z0-9_.-]/g,""))}/></div>}
+
       {live&&p===1&&multi&&!template&&<p><Checkbox checked={compress} disabled={busy} onChange={e=>enableCompress(e.target.checked)}>超限自动摘要</Checkbox>输入预算 <Select disabled={busy} value={budget} options={[512,1024,2048,4096,8192].map(value=>({value,label:value+" Token"}))} onChange={setBudget}/> 启用后按密钥和会话保存明确声明的偏好。超出预算或 32 条消息时调用 OpenAI 摘要，单独计费。{adaptive&&compression}</p>}
       {adaptive&&<><Checkbox disabled={busy} checked={recall} onChange={e=>enableRecall(e.target.checked)}>自动关联同密钥已保存的向量记忆（另计嵌入费用）</Checkbox>
       {!busy&&<SessionPanel key={session} token={key} name={sessionName} setName={x=>{nameSession(x);setTurns([]);showCompression("");setPin("")}}/>}</>}
@@ -238,13 +248,16 @@ export default function Chat({
       ) : (
         <>
           {tooLong && <p role="alert">消息超过 16 KiB，请缩短后发送。</p>}
-          <Input.TextArea
-            style={{ margin: "16px 0" }}
+          <label htmlFor="debugMessage">{scalar?"SQL 查询":"用户消息"}</label>
+          <Input.TextArea id="debugMessage"
+            style={{ marginBottom:16 }}
             rows={4}
             value={text}
             onChange={(e) => input(e.target.value)}
           />
           {live&&p===1&&!scalar&&<React.Suspense fallback={<Spin/>}><AssistantTools key={session} pin={pin} setPin={setPin} token={key} turns={turns} text={text} disabled={busy||!ready}/></React.Suspense>}
+          <div className="sendBar">
+          <small>{!ready?"当前路由尚不可用":!key?"请填写项目密钥":!text.trim()?"请输入消息":null}</small>
           {busy ? (
             <Button onClick={() => ref.current?.abort()}>停止生成</Button>
           ) : (
@@ -257,6 +270,7 @@ export default function Chat({
               发送请求
             </Button>
           )}
+          </div>
           <div className="result" aria-live="polite">
             <small>{info || "等待请求"}</small>
             <p>{out}</p>

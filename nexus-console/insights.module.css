@@ -12,8 +12,8 @@
 .check p {margin:6px 0 0}
 .check strong {font-size:22px; font-variant-numeric:tabular-nums}
 .compare {margin:20px 0}
-.compare div {background:#f3f6fd; padding:18px; border-radius:12px; flex:1}
-.compare strong {display:block; font-size:24px; margin:10px 0; color:#1f48bc}
+.compare div {background:#eff7f4; padding:18px; border-radius:12px; flex:1}
+.compare strong {display:block; font-size:24px; margin:10px 0; color:var(--accent)}
 @media(max-width:700px){
  .stats div {padding:0 8px}
  .point small {display:none}

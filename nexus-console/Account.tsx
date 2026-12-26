@@ -16,7 +16,7 @@ const titles:Record<string,string>={
   LOGIN:"登录成功",LOGOUT:"退出登录",TERMINATE:"本人下线设备",ADMIN_TERMINATE:"管理员下线设备",
   INVALID:"身份已失效",PASSWORD:"账号或密码错误",LOCKED:"连续失败，已临时锁定",IDENTITY:"统一身份核验失败",DENIED:"无访问权限",
 }
-const date=(time?:string)=>time?new Date(time).toLocaleString("zh-CN",{hour12:false}):"未知"
+const date=(time?:string)=>time?new Date(time).toLocaleString("zh-CN",{hour12:false,timeZone:"Asia/Shanghai"}):"未知"
 const device=(x:Client)=>[x.device,x.browser,x.client_ip].filter(Boolean).join(" · ")
 function History({events}:{events:Event[]}){
   return <List dataSource={events} pagination={{pageSize:8,simple:true}} renderItem={e=>

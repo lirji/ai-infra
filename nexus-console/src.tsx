@@ -397,7 +397,19 @@ if(dockerEntry&&!localFlow){
   <ConfigProvider
     locale={zhCN}
     theme={{
-      token: { colorPrimary: "#2856d8", borderRadius: 8, controlHeight: 36 },
+      token: {
+        colorPrimary:"#006c58",colorLink:"#006c58",colorInfo:"#006c58",
+        colorText:"#152b29",colorTextSecondary:"#536967",colorBorder:"#ccd8d5",
+        colorBorderSecondary:"#e1e8e6",colorBgLayout:"#f3f6f5",
+        fontFamily:'Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
+        borderRadius:8,controlHeight:38,
+      },
+      components:{
+        Button:{primaryShadow:"none",defaultShadow:"none",fontWeight:550},
+        Table:{headerBg:"#f1f5f4",headerColor:"#425c58",headerSplitColor:"transparent",
+          rowHoverBg:"#f0faf6",rowExpandedBg:"#f5faf8",cellPaddingBlockMD:14},
+        Modal:{titleFontSize:19},Tag:{defaultBg:"#f2f6f5"},
+      },
     }}
   >
     <QueryClientProvider client={client}>

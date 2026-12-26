@@ -31,35 +31,48 @@
   flex-wrap: wrap;
   margin: 18px 0;
 }
+.healthSummary,.traffic {padding-block:20px}
+.healthSummary .opline,.traffic .opline {margin:0;gap:8px}
+.healthSummary summary,.traffic summary {cursor:pointer}
+.healthSummary dl {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;margin:20px 0}
+.healthSummary dt {font-size:var(--note);color:var(--muted)}
+.healthSummary dd {font-weight:620;font-size:var(--metric);letter-spacing:-.03em;margin-top:4px}
+.healthSummary dd small {font-weight:500;letter-spacing:0}
+.score {display:flex;align-items:center;gap:5px}
+.score svg {margin-right:3px;fill:none;stroke:#dfe9e6;stroke-width:5;transform:rotate(-90deg)}
+.score circle+circle {stroke:#00a87c}
+.healthHint {border-top:1px solid var(--line);padding-top:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--muted);font-size:var(--note)}
+.healthHint a {flex-shrink:0;font-weight:600}
+.healthSummary .attention {color:#a44713;font-weight:600}
+.traffic {background:#112b29;color:white;border-color:#112b29}
+.traffic .opline,.traffic p,.traffic details {color:#b5cec8;font-size:var(--note)}
+.traffic .opline h2 {color:white;gap:9px}
+.traffic .opline h2:before {content:"";width:8px;height:8px;background:var(--mint);border-radius:50%;box-shadow:0 0 0 4px #78efc71c}
+.traffic details,.traffic p {margin:12px 0 0}
+.operations .traffic summary {color:var(--mint)}
+.traffic input {accent-color:var(--mint)}
+.pulse {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .pulse button {
-  flex: 1 1 110px;
-  border: 0;
-  border-bottom: 2px solid #e6edf6;
-  background: white;
-  padding: 10px;
-  text-align: left;
-  color: #546882;
-  cursor: pointer;
+  background:transparent;cursor:pointer;border:1px solid transparent;border-radius:9px;
+  padding:10px 14px;text-align:left;color:#c3d7d1;font-size:var(--note);
 }
-.pulse button[aria-pressed="true"] {
-  color: #135ec9;
-  border-color: #246ee3;
-  background: #f2f7ff;
-}
-.pulse strong {
-  display: block;
-  font-size: 23px;
-  margin-top: 6px;
-}
+.pulse button:hover {background:#213f3a}
+.pulse button[aria-pressed=true] {color:var(--mint);background:#20463e;border-color:#387665}
+.pulse strong {display:block;color:white;font-size:var(--metric);letter-spacing:-.03em;margin-top:5px;font-variant-numeric:tabular-nums}
+.pulse button[aria-pressed=true] strong {color:var(--mint)}
 .minute {
-  height: 108px;
-  align-items: stretch;
-  gap: 2px;
-  background: repeating-linear-gradient(
-    to top,
-    #eef2f8 0 1px,
-    transparent 1px 33.33%
-  );
+  height:125px;align-items:stretch;gap:4px;margin:10px 0;
+  background:repeating-linear-gradient(to top,#ffffff1f 0 1px,transparent 1px 25%);
+}
+.minute button:hover,.minute button:focus-visible {background:#ffffff18}
+@media(max-width:1150px){
+  .healthSummary dl {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:650px){
+  .healthSummary dl {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pulse {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .pulse button {padding:8px 5px;font-size:12px}
+  .traffic .opline {font-size:12px}
 }
 .minute button {
   height: 100%;
@@ -80,14 +93,14 @@
 }
 .gatewayMap > b {
   align-self: center;
-  color: #285fa2;
+  color: var(--accent);
   line-height: 1.7;
 }
 .gatewayMap > div,
 .pairs > div {
   flex: 1 1 260px;
   min-width: 0;
-  border-left: 3px solid #d6e4f9;
+  border-left: 3px solid #b0d9cd;
   padding: 8px 14px;
   overflow-wrap: anywhere;
 }
@@ -122,19 +135,17 @@
   background: transparent;
 }
 .operations summary {
-  color: #175bad;
+  color: var(--accent);
   cursor: pointer;
 }
 .operations small {
-  color: #51637b;
+  color: var(--muted);
 }
 @media (max-width: 650px) {
   .pulse {
     gap: 5px;
   }
-  .pulse button {
-    flex-basis: 90px;
-  }
+
   .pulse strong {
     font-size: 18px;
   }

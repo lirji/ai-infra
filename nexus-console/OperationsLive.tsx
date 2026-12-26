@@ -40,11 +40,12 @@ export function Diagnostics({rows}:{rows:Row[]}) {
   </section>
 }
 
-export function Pulse({ d, path }: { d: Row; path: string }) {
+export function Pulse({ d, path, showNodes=true }: { d: Row; path: string; showNodes?:boolean }) {
   const [metric, set] = useState("calls"),
     [hover, focus] = useState<number>();
   const points: Row[] = d.points;
-  const current = points[hover ?? points.length - 2];
+  const selected = hover ?? points.length - 2;
+  const current = points[selected];
   const metrics = [
     ["calls", "QPS"],
     ["tokens", "Token / min"],
@@ -52,15 +53,18 @@ export function Pulse({ d, path }: { d: Row; path: string }) {
     ["ttft", "首字中位 · ms"],
     ["errors", "失败数"],
   ];
-  const top = Math.max(1, ...points.map((p) => p[metric] || 0));
+  const samples = points.flatMap(p=>p[metric]==null?[]:[Number(p[metric])]);
+  const peak = samples.length ? Math.max(...samples) : null;
+  const top = Math.max(1, peak??0);
+  const display = (value:number|null) => value==null?"—":metric==="calls"?(value/60).toFixed(2):value.toLocaleString();
   const clock = (r: Row) => time(r.bucket).slice(-8, -3);
   return (
     <>
       {path === "/" && (
-        <section>
+        <section className="traffic">
           <div className="opline">
             <h2>实时流量</h2>
-            <span>近 60 分钟 · 每 5 秒刷新</span>
+            <span>近 60 分钟 · 北京时间 · 每 5 秒刷新</span>
           </div>
           <div className="pulse">
             {metrics.map(([k, title]) => (
@@ -83,21 +87,30 @@ export function Pulse({ d, path }: { d: Row; path: string }) {
           <div className="opline">
             <span>
               {clock(current)} · {current.calls} 次请求{" "}
-              {hover === 59 ? "（当前分钟未结束）" : ""}
+              {selected === points.length-1 ? "（当前分钟未结束）" : ""}
             </span>
             <span>
               峰值{" "}
-              {metric === "calls"
-                ? (top / 60).toFixed(2)
-                : Math.max(...points.map((p) => p[metric] || 0))}
+              {display(peak)}
             </span>
           </div>
-          <div className="minute" onMouseLeave={() => focus(undefined)}>
+          <div className="minute" onKeyDown={e=>{
+            if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return
+            e.preventDefault()
+            const next=selected+(e.key==="ArrowLeft"?-1:1)
+            e.currentTarget.querySelectorAll("button")[next]?.focus()
+          }} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))focus(undefined)}}
+            onMouseLeave={e=>{
+              const buttons=Array.from(e.currentTarget.querySelectorAll("button"))
+              const index=buttons.findIndex(b=>b===document.activeElement)
+              focus(index<0?undefined:index)
+            }}>
             {points.map((r, i) => (
               <button
                 key={i}
-                aria-label={clock(r)}
-                title={clock(r) + " · " + (r[metric] ?? "—")}
+                tabIndex={i===selected?0:-1}
+                aria-label={clock(r)+" "+metrics.find(([key])=>key===metric)?.[1]+" "+display(r[metric])}
+                title={clock(r) + " · " + display(r[metric])}
                 onFocus={() => focus(i)}
                 onClick={() => focus(i)}
                 onMouseEnter={() => focus(i)}
@@ -105,14 +118,7 @@ export function Pulse({ d, path }: { d: Row; path: string }) {
                 <i
                   style={{
                     height: Math.max(2, (100 * (r[metric] || 0)) / top) + "%",
-                    background:
-                      i === (hover ?? 58)
-                        ? "#045058"
-                        : !r[metric]
-                          ? "#cad6e2"
-                          : metric === "errors"
-                            ? "#cc6247"
-                            : "#3780e8",
+                    background:i===selected?"#fff":!r[metric]?"#708c87":metric==="errors"?"#ff967d":"#6deec3",
                   }}
                 />
               </button>
@@ -130,7 +136,7 @@ export function Pulse({ d, path }: { d: Row; path: string }) {
         <section>
           <div className="opline">
             <h2>入口与网关</h2>
-            <Link to="/nodes">集群详情 →</Link>
+            {showNodes&&<Link to="/nodes">集群详情 →</Link>}
           </div>
           <div className="gatewayMap">
             <b>

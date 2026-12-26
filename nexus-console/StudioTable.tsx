@@ -101,7 +101,7 @@ export function grid(rows: Row[], keys: string, action?: (r: Row) => React.React
         ),
     }));
   if (action)
-    columns.unshift({ title: "操作", render: (_: any, r: Row) => action(r) });
+    columns.unshift({ title: "操作", fixed:"left", width:130, className:"rowTools", render: (_: any, r: Row) => action(r) });
   return (
     <Table
       size="small"
