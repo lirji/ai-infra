@@ -7,7 +7,7 @@ import {Alert,App,Button,ConfigProvider,Form,Input,Space,Spin} from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {ArrowRight} from "lucide-react";
 import {Enterprise} from "./Enterprise";
-import {beginExit,clearConsole,endCasdoor,exitVersion,pending,revoke,sharedSession,staleSession,watchExit,type Method} from "./SignOut";
+import {beginExit,clearConsole,consoleHome,dockerEntry,endCasdoor,exitVersion,pending,revoke,sharedSession,staleSession,watchExit,type Method} from "./SignOut";
 import {newPollScope,pollPermissions,type SessionPoller} from "./SessionPolling";
 import type {Identity} from "./Tenancy";
 import {brand,http,LoadingPage} from "./Shell";
@@ -280,7 +280,7 @@ function Root() {
           throw Error()
         }
         const route=previous&&/^#\/[a-z0-9-]*$/i.test(back.route)?back.route:location.hash
-        history.replaceState(null,"",(dockerEntry?"/?standby=1":"/")+route)
+        history.replaceState(null,"",consoleHome+route)
         // replaceState 不会主动通知 HashRouter，重新认证后同步路由和地址栏。
         window.dispatchEvent(new PopStateEvent("popstate"))
         sessionStorage.removeItem(returnKey)
@@ -386,7 +386,6 @@ function Root() {
   return <ScopedQueries key={key}><React.Suspense fallback={<LoadingPage label="正在加载控制台" logout={logout}/>}><Workspace refreshIdentity={membership.refetch} key={key} {...{auth,p,selector,scope,logout}} platform={current.platform} login={current.login}/></React.Suspense></ScopedQueries>
 }
 // 旧书签默认去原生主站。回调、撤销和显式运维入口留在原域，绝不跨端转发查询、票据或任意片段。
-const dockerEntry=location.origin==="http://127.0.0.1:19204"
 const entry=new URLSearchParams(location.search)
 const localFlow=entry.get("standby")==="1"||entry.get("emergency")==="1"||entry.has("signedOut")
   || (entry.has("state")&&(entry.has("code")||entry.has("error")))||!!outstanding()

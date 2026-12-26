@@ -1,6 +1,8 @@
 // 只有本机双控制台共用这个独立的 Casdoor。其他 OIDC 及本地密码会话不参与联动。
 export const issuer = "http://127.0.0.1:18190";
-const daily = ["http://127.0.0.1:19104", "http://127.0.0.1:19204"].includes(location.origin);
+export const dockerEntry = location.origin === "http://127.0.0.1:19204";
+export const consoleHome = dockerEntry ? "/?standby=1" : "/";
+const daily = dockerEntry || location.origin === "http://127.0.0.1:19104";
 const marker = "nexus_sso_exit";
 export type Method = "casdoor" | "local" | "oidc";
 

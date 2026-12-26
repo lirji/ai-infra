@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Alert, Spin } from "antd";
 import axios from "axios";
-import { exitVersion, issuer, pending, type Method } from "./SignOut";
+import { consoleHome, exitVersion, issuer, pending, type Method } from "./SignOut";
 import type { OidcClient } from "oidc-client-ts";
 
 export function Enterprise({
@@ -23,6 +23,7 @@ export function Enterprise({
   async function begin(c: OidcClient) {
     lock(true);
     fail(false);
+    explain("");
     try {
       const version = exitVersion();
       if (pending(version)) throw Error();
@@ -43,7 +44,9 @@ export function Enterprise({
     const query = new URLSearchParams(location.search);
     const callback = query.has("state") && (query.has("code") || query.has("error"));
     const url = location.href;
-    if (callback) history.replaceState(null, "", location.pathname);
+    // 立即移除授权参数。即使后续请求失败，刷新也应留在发起登录的站点。
+    if (callback) history.replaceState(null, "", consoleHome);
+    let establishing = false;
     if (!callback && query.get("emergency") === "1") {
       setMode("emergency");
       return;
@@ -83,7 +86,8 @@ export function Enterprise({
         const state = result.userState as {route?: string; version?: string} | undefined;
         if (primary && (pending(exitVersion()) || (state?.version ?? "") !== exitVersion())) throw Error();
         if (typeof state?.route === "string" && state.route.startsWith("#/"))
-          history.replaceState(null, "", "/" + state.route);
+          history.replaceState(null, "", consoleHome + state.route);
+        establishing = true;
         await accept("Bearer " + result.access_token, primary ? "casdoor" : "oidc");
         lock(false);
       } else if (primary && !signedOut) {
@@ -93,6 +97,7 @@ export function Enterprise({
       if(controller.signal.aborted)return;
       const code=axios.isAxiosError(e)?e.response?.status:undefined;
       if(code===403)explain("此账号没有有效项目权限，可切换账号或联系管理员。");
+      else if(establishing && code===503)explain("控制台暂时无法建立会话，请稍后重新登录。");
       else if(code===503||code===429)explain("认证服务繁忙，请稍后重新登录。");
       setMode(m => m === "waiting" ? "offline" : m);
       fail(true);
@@ -106,7 +111,7 @@ export function Enterprise({
     <h1>应急管理员登录</h1>
     <p>仅限本机管理员在统一登录不可用时使用。</p>
     {localForm(true)}
-    <small><a href="/">返回统一登录</a></small>
+    <small><a href={consoleHome}>返回统一登录</a></small>
   </>;
   const primary = mode !== "local";
   return <>

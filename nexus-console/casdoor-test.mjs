@@ -139,11 +139,22 @@ try {
   await retry.click();
   await login(page).waitFor();
   await page.reload();
+  // 授权码已成功交换，但控制台尚未建立会话。只能由用户发起新授权，不能重放令牌。
+  const bootstrap=roots[1]+"admin/v1/session?bootstrap=true";
+  let attempts=0;
+  await page.route(bootstrap,r=>++attempts===1?r.fulfill({status:503}):r.continue());
   await login(page).click();
   await signIn("nexus-viewer","viewer.password");
+  await page.getByText(/控制台暂时无法建立会话/).waitFor();
+  assert.equal(attempts,1);
+  assert(await page.evaluate(()=>location.search==="?standby=1"&&!sessionStorage.getItem("nexus.session")));
+  await login(page).click();
   await live(page).waitFor();
   assert.equal(await page.getByText("平台管理员",{exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"租户与权限"}).count(),0);
+  assert.equal(attempts,2);
+  await page.unroute(bootstrap);
+  console.log("PASS Docker callback 503, clean standby URL and manual sign-in");
   const viewer=await session(page,roots[1]);
   await page.route(viewer.api+"session",r=>r.fulfill({status:503}),{times:1});
   await logout(page).click();
