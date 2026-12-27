@@ -81,12 +81,20 @@ try{
   const copy=await duplicate(first,1)
   const other=await login()
   const fallback=await login(true)
+  // 独立会话的定时复核失败时，既不能宣布验证通过，也不能让复制页立即集中请求。
+  const otherName=await other.evaluate(()=>"nexus.poll."+sessionStorage.getItem("nexus.poll"))
+  await other.route(root+"admin/v1/tenancy",route=>{
+    seen.push({tab:other,auth:tokens[1]})
+    return route.fulfill({status:503,headers:{"Retry-After":"2"}})
+  },{times:1})
   const count=auth=>seen.filter(s=>s.auth===auth).length
   seen.length=0
   await until(()=>tokens.every(t=>count(t)>0))
   // 时间窗大于定时器抖动。两个复制页总共一次，独立会话和降级浏览器各自复核。
   await delay(1400)
   assert.deepEqual(tokens.map(count),[1,1,1])
+  await other.getByText(/暂时无法验证登录状态/).waitFor({timeout:3000})
+  assert(!messages.some(([name])=>name===otherName))
   const active=seen.find(s=>s.auth===tokens[0]).tab
   const remaining=active===first?copy:first
   await active.close()
@@ -94,6 +102,8 @@ try{
   await until(()=>count(tokens[0])>0)
   assert.equal(seen.find(s=>s.auth===tokens[0]).tab,remaining)
   await remaining.waitForLoadState("networkidle")
+  await shown(other,3)
+  console.log("PASS failed poll does not broadcast, independent session recovers")
   // 持锁页长时间不回信时，另一页在一个轮询周期后独立核验。测试前先模拟后台唤醒。
   await remaining.evaluate(()=>{
     Object.defineProperty(document,"visibilityState",{configurable:true,value:"hidden"})

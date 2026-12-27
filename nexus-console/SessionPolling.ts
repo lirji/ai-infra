@@ -39,7 +39,8 @@ export function pollPermissions(refresh:()=>Promise<void>, cancel:()=>void,
     await refresh()
     // 已作废的请求不能再发出“刚刚验证过”的提示，也不能重置新一轮计时器。
     if (!active || current!==generation) return
-    if (share) send(verifiedAt()?"checked":"refresh")
+    // 临时故障既不代表已验证，也不代表权限变化。让其他页沿用自己的复核时限。
+    if (share && verifiedAt()) send("checked")
     schedule()
   }
   // 降权信号可能抵达正在等待旧快照的页面。先取消此前的查询，再合并同批信号。

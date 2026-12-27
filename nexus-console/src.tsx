@@ -148,6 +148,7 @@ function Root() {
     client.clear()
     seed(undefined)
     project(1)
+    setWaitingUntil(0)
     setAuth("")
     void finish(auth,shared?beginExit():"").then(()=>{
       if(renew&&!outstanding())location.replace(method==="local"&&current?.platform?"/?emergency=1":"/")
@@ -172,14 +173,40 @@ function Root() {
       window.removeEventListener("pageshow",restore)
     }
   },[auth])
+  // 等待期只属于本次登录。聚焦、权限通知和手动复核也走同一个请求入口。
+  const backoff=React.useMemo(()=>({until:0}),[auth])
+  const [waitingUntil,setWaitingUntil]=useState(0)
+  useEffect(()=>{
+    if(!waitingUntil)return
+    const timer=window.setTimeout(()=>setWaitingUntil(0),Math.max(0,waitingUntil-performance.now()))
+    return ()=>window.clearTimeout(timer)
+  },[waitingUntil])
   const membership=useQuery({
     queryKey:["identity",auth],enabled:!!auth&&!stale,
     // 首次登录刚获取过相同身份。刷新后内存种子消失，必须重新核验。
     initialData:auth?initialIdentity:undefined,staleTime:5000,refetchOnMount:false,refetchOnWindowFocus:false,
-    retryDelay:attempt=>500*(attempt+1)+Math.random()*500,
-    retry:(attempt,e)=>attempt<2&&axios.isAxiosError(e)&&![401,403].includes(e.response?.status||0),
+    // 仅无退避指令的短暂故障允许一次带抖动的快速恢复。后续由常规轮询接管。
+    retryDelay:()=>1000+Math.random()*500,
+    retry:(attempt,e)=>attempt===0&&axios.isAxiosError(e)&&!axios.isCancel(e)
+      &&[0,502,503,504].includes(e.response?.status??0),
     queryFn:async({signal})=>{
-      const response=await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:auth},signal})
+      if(performance.now()<backoff.until)throw Error("等待身份服务恢复")
+      const response=await http.get<Identity>("/admin/v1/tenancy",{headers:{Authorization:auth},signal}).catch(error=>{
+        if(!signal.aborted&&axios.isAxiosError(error)){
+          const status=error.response?.status
+          if(status===401||status===403)poller.current?.changed()
+          if(status===429||status===503){
+            const raw=error.response?.headers["retry-after"]
+            const seconds=typeof raw==="string"&&/^[1-9]\d{0,4}$/.test(raw)?Number(raw):0
+            if(seconds||status===429){
+              backoff.until=performance.now()+1000*(seconds||1)
+              setWaitingUntil(backoff.until)
+              throw Error("等待身份服务恢复")
+            }
+          }
+        }
+        throw error
+      })
       if(!signal.aborted){
         expiration(response.headers["x-nexus-expires"])
         // 收到的提示不能替换本页权限。实际发生变更时，让复制页各自重新核验。
@@ -365,8 +392,9 @@ function Root() {
       </main>
     );
   if(membership.isError&&!denied)return <main className="login"><section>
-    <Alert type="warning" message="暂时无法验证登录状态，正在自动重试"/>
-    <Space><Button onClick={()=>membership.refetch()} loading={membership.isFetching}>重试</Button>
+    <Alert type="warning" message="暂时无法验证登录状态"
+      description={waitingUntil?"服务繁忙，等待结束后将自动重试。你也可以退出登录。":"系统会自动重试，也可以手动重试。"}/>
+    <Space><Button disabled={!!waitingUntil} onClick={()=>membership.refetch()} loading={membership.isFetching}>重试</Button>
       <Button onClick={logout}>退出登录</Button></Space>
   </section></main>
   if(current&&!denied&&target&&(!scope?.permissions.includes("WORKSPACE")||String(p)!==target))

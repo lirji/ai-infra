@@ -67,6 +67,34 @@ try{
   await restored.close()
   console.log("PASS crash-state recovery, no stale authorization and terminal 401 cleanup")
   await entry.close()
+  // 恢复标签页时，聚焦、主动复核及定时轮询都不能绕过服务端退避。
+  await Promise.all([429,503].map(async status=>{
+    const tab=await browser.newPage()
+    const url=root+"admin/v1/tenancy"
+    await tab.addInitScript(()=>sessionStorage.setItem("nexus.session","a".repeat(48)))
+    const times=[]
+    await tab.route(root+"admin/v1/**",route=>{
+      if(route.request().url()!==url)return route.abort()
+      times.push(Date.now())
+      return route.fulfill({status,headers:{"Retry-After":"3"}})
+    })
+    await tab.goto(root)
+    await tab.getByText(/暂时无法验证登录状态/).waitFor()
+    const button=tab.getByRole("button",{name:/^重\s*试$/})
+    assert(await button.isDisabled())
+    assert(await tab.getByRole("button",{name:"退出登录"}).isEnabled())
+    await tab.evaluate(()=>{
+      window.dispatchEvent(new Event("focus"))
+      const channel=new BroadcastChannel("nexus.permissions")
+      channel.postMessage("refresh")
+      channel.close()
+    })
+    await Promise.all([tab.waitForResponse(url,{timeout:7000}),button.click({timeout:6500})])
+    assert.equal(times.length,2)
+    assert(times[1]-times[0]>=3000)
+    await tab.close()
+  }))
+  console.log("PASS identity 429 and 503 respect Retry-After across focus, permission hints and manual retry")
   const errors=[],views=[],sampleReads=[],lineReads=[]
   let legacyLogin=false,workspace=false,platform=false,platformReads=0,heartbeats=0,legacy=false
   page.on("pageerror",e=>errors.push(e.message))
