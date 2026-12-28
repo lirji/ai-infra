@@ -106,8 +106,8 @@ with tempfile.TemporaryDirectory() as tmp:
     else:raise AssertionError("缺少失败回报")
     assert db.execute("select * from scores").fetchall()==[(b"original","before")]
     nodes=dict(rank="local",index="local",knowledge_text="app")
-    def trial(cold=300,warm=50,signature="same"):
-        common=dict(cases=48,requests=51,mrr=.98958,recall3=1)
+    def trial(cold=300,warm=50,signature="same",evidence=.98958):
+        common=dict(cases=48,requests=51,mrr=.98958,recall3=1,evidenceMRR=evidence,evidenceRecall3=1)
         return json.dumps(dict(cold=dict(common,hits=0,p95Ms=cold,rerankPairs=12),
                                warm=dict(common,hits=51,p95Ms=warm,rerankPairs=0),rankingDigest=signature))
     def series(reports,logs):
@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory() as tmp:
         pair=series(iter([slow,trial()]),iter([""]*3))
         assert pair["rounds"][0]["modelThread"]==dict(cpuMs=3,runnableWaitMs=6)
         assert pair["targetMet"]==(slow==trial()) and len(pair["rounds"])==2
-    for second,log in [(trial(signature="other"),""),(trial(),"rerank failed; preserving initial retrieval order")]:
+    for second,log in [(trial(evidence=.75),""),(trial(signature="other"),""),(trial(),"rerank failed; preserving initial retrieval order")]:
         try:series(iter([trial(),second]),iter(["","",log]))
         except ValueError:pass
         else:raise AssertionError("排序漂移或重排降级应拒绝")
