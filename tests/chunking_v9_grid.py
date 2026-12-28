@@ -17,12 +17,16 @@ for page, text, fields in (
     for value in fields:
         start = text.index(value, cursor)
         cursor = start + len(value)
-        labels.append(dict(unit=str(page-1), page=page, text=value, **{"from": start, "to": cursor}))
+        # 第三页只有一行表体，续表说明位于网格外，不伪造其行列。
+        column = fields.index(value) + (1 if page == 1 else 0)
+        cell = dict(table=1, row=1, column=column) if column else {}
+        labels.append(dict(unit=str(page-1), page=page, text=value, **cell, **{"from": start, "to": cursor}))
 
 if len(sys.argv) == 2:
     archive = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 elif len(sys.argv) == 1:
-    entries = [dict(unit=int(s["unit"]), location=dict(page=s["page"]), text=s["text"],
+    entries = [dict(unit=int(s["unit"]), location=dict(page=s["page"], table=s.get("table")),
+                    row=s.get("row"), column=s.get("column"), text=s["text"],
                     **{"from": s["from"], "to": s["to"]}) for s in labels]
     archive = dict(identity=dict(partition="org", generation="grid-v1", document="series", version=1,
                                  revision="r1", profile="4"*64, artifact="fixture"),
