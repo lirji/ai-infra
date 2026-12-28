@@ -1,0 +1,7 @@
+{
+  "v1Resources": [
+    {"kind": "document", "tenant": "unit", "localId": "a_manual"},
+    {"kind": "document", "tenant": "unit_a", "localId": "manual"},
+    {"kind": "space", "tenant": "unit", "localId": "a_manual"}
+  ]
+}

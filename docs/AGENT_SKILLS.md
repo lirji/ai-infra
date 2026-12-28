@@ -30,7 +30,7 @@ scripts/agent-skills run procurement-match < .agents/skills/procurement-match/re
 | [rag-evidence-evaluation](../.agents/skills/rag-evidence-evaluation/SKILL.md) | 每条主张与有序命中 | 沿用 [证据排名](../scripts/retrieval_evidence.py)。每条提供授权集合、独立金标、实际引用序号。越权时该条召回计零。未引用单列，不能证明答案语义正确 |
 | [document-fidelity](../.agents/skills/document-fidelity/SKILL.md) | 原件块、解析块、边界样本 | 对比金额、否定词、原文、顺序和关联上下文。参见[切片调查](CHUNKING_AUDIT.md) |
 | [trace-diagnosis](../.agents/skills/trace-diagnosis/SKILL.md) | 单条同步树 | 计算子调用区间并集，同一等待只扣一次。拒绝多根、环、缺失父节点和超出父区间 |
-| [knowledge-permission-audit](../.agents/skills/knowledge-permission-audit/SKILL.md) | 主体、租户、资源、动作 | 区分误拒、误放行和撤权残留。verifiedRevocations 只统计撤权前确实可访问且撤权后不可访问的配对 |
+| [knowledge-permission-audit](../.agents/skills/knowledge-permission-audit/SKILL.md) | 主体、租户、资源、动作 | 检查 v1 授权对象重名、误拒、误放行和撤权残留。verifiedRevocations 只统计撤权前确实可访问且撤权后不可访问的配对 |
 | [capacity-benchmark](../.agents/skills/capacity-benchmark/SKILL.md) | 每轮并发 | 最近秩 P95、P99、成功吞吐、失败、样本不足、同档基线回退。仅在已测档位上计算连续通过上限 |
 | [policy-conflict](../.agents/skills/policy-conflict/SKILL.md) | 统一主题和适用范围 | 对照有效期闭区间内的标准化结论。先拆例外和适用人群，再由制度负责人判断优先级 |
 | [procurement-match](../.agents/skills/procurement-match/SKILL.md) | 采购行和关联单据行 | 累计验收和开票，重复行只计一次且报错。未税金额逐行比较，未收货或未开票可能仍在途 |
@@ -38,6 +38,16 @@ scripts/agent-skills run procurement-match < .agents/skills/procurement-match/re
 | [quality-trace](../.agents/skills/quality-trace/SKILL.md) | 批次有向图 | 追溯上游和受影响下游，区分已出货和未验收的处理措施。共享祖先不表示所有分支都受影响 |
 | [knowledge-gaps](../.agents/skills/knowledge-gaps/SKILL.md) | 去重工单和已归类主题 | 依缺证据、未解决、升级和严重度排序，排除权限或服务失败后决定是否补文档 |
 | [ai-task-cost](../.agents/skills/ai-task-cost/SKILL.md) | 任务与唯一调用费用 | 全部成本除以解决数，重试和未解决费用可能重叠。要求每个任务有费用依据，无解决时分母为零，结果为空 |
+
+## 知识权限升级前核对
+
+`knowledge-permission-audit` 支持原来的 `probes`，也可单独传入 `v1Resources`，或同时传入两者。独立登记保留资源类型、租户和局部编号，不含令牌、正文、客户端地址或凭据。仅在受控本地环境核对。脱敏后须保留原有分隔符边界和相等关系。交叉核对时，`ownerTenant` 和 `document` 必须能定位同一份登记中的文档。
+
+```bash
+scripts/agent-skills run knowledge-permission-audit < .agents/skills/knowledge-permission-audit/references/v1-resources.json
+```
+
+样例故意包含两种不同拆分，返回 1。`invalidTenantPrefixes` 统计含下划线或边界空白的租户记录数，`ambiguousResourceKeys` 统计同一类型中由多个对象共用的历史键数。报告只给出一基序号。每批最多 2,000 个资源和 2,000 条观测，仍受总输入大小限制。按资源类型与完整历史拼接键分组后分批，同组不能拆开。只交清单时 `probes=0`，访问控制仍未验证。发现歧义先隔离所有涉及的读写路径，再由权限负责人逐件确认。工具没有修改或删除权限的能力。
 
 ## 本地 MCP
 

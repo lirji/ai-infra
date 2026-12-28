@@ -5,7 +5,7 @@ import re
 from collections import Counter, defaultdict
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 from retrieval_evidence import evidence_rank
 
 from .core import Audit, Count, Input, Key, Positive, Rows, Text, index
@@ -246,15 +246,53 @@ class Probe(Input):
     afterRevoke: bool = False
 
 
-class Permission(Input):
-    """逐项核对预期授权、实际访问、跨租户及撤权结果。"""
+class V1Resource(Input):
+    """只取可信登记中的两个独立分量，禁止从历史授权键反推。"""
 
-    probes: list[Probe] = Rows
+    kind: Literal["document", "department", "space"]
+    tenant: str = Field(min_length=1, max_length=128)
+    localId: str = Field(min_length=1, max_length=256, pattern=r"\S")
+
+
+def check_v1_resources(rows, audit):
+    # 资源类型属于 IAM 命名空间，同一对象的多次授权不能当作多个独立资源。
+    identities = set()
+    first = {}
+    conflicts = set()
+    invalid = 0
+    for i, row in enumerate(rows, 1):
+        identity = (row.kind, row.tenant, row.localId)
+        if identity in identities:
+            raise ValueError("duplicate_id")
+        identities.add(identity)
+        if "_" in row.tenant or row.tenant != row.tenant.strip():
+            audit.flag("invalid_tenant_prefix", resource=i)
+            invalid += 1
+        legacy = (row.kind, row.tenant + "_" + row.localId)
+        if legacy in first:
+            audit.flag("ambiguous_resource", resource=i, first=first[legacy])
+            conflicts.add(legacy)
+        else:
+            first[legacy] = i
+    return identities, invalid, len(conflicts)
+
+
+class Permission(Input):
+    """核对授权、跨租户及撤权结果，或单独检查 v1 资源登记的租户前缀与对象重名。"""
+
+    model_config = ConfigDict(json_schema_extra={"anyOf": [{"required": ["probes"]}, {"required": ["v1Resources"]}]})
+    probes: list[Probe] = Field(default_factory=list, min_length=1, max_length=2000)
+    v1Resources: list[V1Resource] = Field(default_factory=list, min_length=1, max_length=2000)
 
     def run(self):
         a = Audit()
+        if not self.probes and not self.v1Resources:
+            raise ValueError("invalid_plan")
+        identities, invalid, collisions = check_v1_resources(self.v1Resources, a)
         seen = {}
         for i, p in enumerate(self.probes, 1):
+            if identities and ("document", p.ownerTenant, p.document) not in identities:
+                a.flag("resource_not_in_inventory", probe=i)
             key = (p.tenant, p.subject, p.ownerTenant, p.document, p.action, p.afterRevoke)
             if key in seen or (p.expected and (p.tenant != p.ownerTenant or p.afterRevoke)):
                 raise ValueError("invalid_plan")
@@ -281,7 +319,17 @@ class Permission(Input):
                 a.flag("unproven_grant", probe=i, baseline=prior[0])
             elif not p.observed:
                 verified += 1
+        inventory = {}
+        if self.v1Resources:
+            inventory = dict(
+                resources=len(identities),
+                invalidTenantPrefixes=invalid,
+                ambiguousResourceKeys=collisions,
+                expectedAllows=sum(p.expected for p in self.probes),
+                expectedDenials=sum(not p.expected for p in self.probes),
+            )
         return a.report(
+            **inventory,
             probes=len(seen),
             verifiedRevocations=verified,
             crossTenant=sum(p.tenant != p.ownerTenant for p in self.probes),

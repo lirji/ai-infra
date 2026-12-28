@@ -59,6 +59,12 @@ class Contracts(unittest.TestCase):
                         result = await session.call_tool(name, sample(name))
                         self.assertFalse(result.isError, name)
                         self.assertEqual(result.structuredContent, execute(name, sample(name)))
+                    name = "knowledge-permission-audit"
+                    inventory = json.loads((ROOT / name / "references/v1-resources.json").read_text())
+                    result = await session.call_tool(name, inventory)
+                    self.assertFalse(result.isError)
+                    self.assertEqual(result.structuredContent, execute(name, inventory))
+                    self.assertNotIn("manual", str(result))
             async with stdio_client(
                 StdioServerParameters(command=CLI, args=["serve", "quality-trace"])
             ) as streams:
@@ -172,6 +178,61 @@ class Contracts(unittest.TestCase):
         self.assertEqual(codes(execute(name, x)), {"missing_baseline"})
         after.update(afterRevoke=False, observed=True, tenant="B")
         self.assertEqual(codes(execute(name, x)), {"cross_tenant"})
+
+    def test_permission_resource_inventory(self):
+        name = "knowledge-permission-audit"
+        x = json.loads((ROOT / name / "references/v1-resources.json").read_text())
+        schema = Draft202012Validator(TOOLS[name].model_json_schema())
+        schema.validate(x)
+        self.assertFalse(schema.is_valid({}))
+        result = cli(["run", name], json.dumps(x))
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["findings"], [
+            dict(code="invalid_tenant_prefix", resource=2),
+            dict(code="ambiguous_resource", first=1, resource=2),
+        ])
+        self.assertEqual(report["metrics"]["ambiguousResourceKeys"], 1)
+        self.assertEqual(report["metrics"]["probes"], 0)
+        self.assertNotIn("manual", result.stdout + result.stderr)
+        first, second, space = x["v1Resources"]
+        resources = [first, space, dict(first, tenant="Unit"), dict(first, tenant="unit-2")]
+        self.assertEqual(execute(name, dict(v1Resources=resources))["status"], "pass")
+        split = [dict(first, tenant=tenant, localId=local) for tenant, local in
+                 [("a", "b_c_d"), ("a_b", "c_d"), ("a_b_c", "d")]]
+        report = execute(name, dict(v1Resources=split))
+        self.assertEqual(report["metrics"]["ambiguousResourceKeys"], 1)
+        self.assertEqual(report["metrics"]["invalidTenantPrefixes"], 2)
+        self.assertEqual(report["findingCount"], 4)
+        for rows in [[], [first, first], [dict(first, kind="unknown")], [dict(first, token="SECRET")],
+                     [dict(first, localId=" ")], [first] * 2001]:
+            err = execute(name, dict(v1Resources=rows))
+            self.assertEqual(err["status"], "invalid")
+            self.assertNotIn("SECRET", str(err))
+        x["v1Resources"] = [dict(first, tenant=" SECRET "), first]
+        report = execute(name, x)
+        self.assertEqual(codes(report), {"invalid_tenant_prefix"})
+        self.assertNotIn("SECRET", str(report))
+
+    def test_permission_resource_coverage_and_limits(self):
+        name = "knowledge-permission-audit"
+        payload = sample(name)
+        payload["probes"][1]["observed"] = False
+        row = dict(kind="document", tenant="A", localId="D")
+        payload["v1Resources"] = [row]
+        report = execute(name, payload)
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["metrics"]["expectedAllows"], 1)
+        self.assertEqual(report["metrics"]["expectedDenials"], 1)
+        self.assertEqual(report["metrics"]["verifiedRevocations"], 1)
+        payload["v1Resources"] = [dict(row, kind="space")]
+        self.assertEqual(codes(execute(name, payload)), {"resource_not_in_inventory"})
+        payload["v1Resources"] = [dict(row, tenant="bad_prefix", localId=f"d{i}") for i in range(2000)]
+        report = execute(name, payload)
+        self.assertTrue(report["truncated"])
+        self.assertEqual(len(report["findings"]), 100)
+        self.assertEqual(report["findingCount"], 2002)
+        self.assertNotIn("bad_prefix", str(report))
 
     def test_capacity(self):
         name = "capacity-benchmark"
