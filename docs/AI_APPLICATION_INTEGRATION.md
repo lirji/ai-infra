@@ -368,7 +368,7 @@ python3 -B scripts/business_publish.py apply .local/publish-plan.json
 
 切片调整前先核对[两轮调查和未决问题](CHUNKING_AUDIT.md)，再按 [Chunking 重构方案](CHUNKING_REFACTOR.md)分阶段对照。[v8 离线复验](results/chunking-v8.md)已覆盖首批修复。启用 `parent-child` 入库后，主查询可传 `includeContext=true`。检查可选的 `contextText`，`text` 保留子块原文。验证规则与例外是否同时返回时，应检查回答环节实际拿到的内容。复现实验见[组件级样本](results/chunking-15a6068.md)。
 
-[v9 技术设计](CHUNKING_V9.md)规划逐句证据、复合键、续表、代次隔离和[迁移演练](chunking-v9/MIGRATION.md)。新增协议与命令尚未实现。下方对照工具按现有命中级协议验收，不能用它证明句级定位正确，也不能代替代次切换的授权和恢复证据。
+[v9 技术设计](CHUNKING_V9.md)规划逐句证据、复合键、续表、代次隔离和[迁移演练](chunking-v9/MIGRATION.md)。[逐句证据归档](results/chunking-v9-evidence.md)已完成隔离联验，新增在线协议与迁移命令尚未实现。下方对照工具按现有命中级协议验收，不能用它证明句级定位正确，也不能代替代次切换的授权和恢复证据。
 
 ### 不依赖模型的来源对照
 
