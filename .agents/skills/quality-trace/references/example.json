@@ -1,0 +1,23 @@
+{
+  "lots": [
+    {
+      "id": "A",
+      "parents": [],
+      "shipped": false
+    },
+    {
+      "id": "B",
+      "parents": [
+        "A"
+      ],
+      "shipped": true
+    }
+  ],
+  "defects": [
+    {
+      "id": "D",
+      "lot": "A",
+      "disposition": "contained"
+    }
+  ]
+}

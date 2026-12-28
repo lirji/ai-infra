@@ -1,0 +1,18 @@
+{
+  "spans": [
+    {
+      "id": "edge",
+      "startUs": 1,
+      "durationUs": 100,
+      "error": false
+    },
+    {
+      "id": "query",
+      "parent": "edge",
+      "startUs": 10,
+      "durationUs": 80,
+      "error": false
+    }
+  ],
+  "budgetUs": 90
+}

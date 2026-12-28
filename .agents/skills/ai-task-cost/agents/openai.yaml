@@ -1,0 +1,4 @@
+interface:
+  display_name: "每个解决任务的推理成本"
+  short_description: "按独立任务归集推理费用，分离重试及未解决任务开销，检查单个解决任务预算。仅核验授权数据。"
+  default_prompt: "使用 $ai-task-cost 做每个解决任务的推理成本，列出证据位置和待复核项。"

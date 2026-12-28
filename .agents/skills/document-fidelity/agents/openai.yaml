@@ -1,0 +1,4 @@
+interface:
+  display_name: "文档解析保真检查"
+  short_description: "比较同一文件的独立基准块和解析块，定位顺序、金额、否定词与原文差异。仅核验授权数据。"
+  default_prompt: "使用 $document-fidelity 做文档解析保真检查，列出证据位置和待复核项。"

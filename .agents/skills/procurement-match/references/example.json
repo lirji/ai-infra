@@ -1,0 +1,43 @@
+{
+  "orders": [
+    {
+      "id": "P",
+      "quantity": 3,
+      "unitPrice": "2.30",
+      "currency": "CNY",
+      "supplier": "S",
+      "sku": "001",
+      "unit": "件"
+    }
+  ],
+  "receipts": [
+    {
+      "id": "R1",
+      "line": "P",
+      "quantity": 1,
+      "supplier": "S",
+      "sku": "001",
+      "unit": "件"
+    },
+    {
+      "id": "R2",
+      "line": "P",
+      "quantity": 2,
+      "supplier": "S",
+      "sku": "001",
+      "unit": "件"
+    }
+  ],
+  "invoices": [
+    {
+      "id": "I",
+      "line": "P",
+      "quantity": 3,
+      "amount": "6.90",
+      "currency": "CNY",
+      "supplier": "S",
+      "sku": "001",
+      "unit": "件"
+    }
+  ]
+}

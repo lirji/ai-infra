@@ -1,0 +1,21 @@
+{
+  "tasks": [
+    {
+      "id": "T",
+      "solved": true
+    }
+  ],
+  "charges": [
+    {
+      "id": "C",
+      "task": "T",
+      "currency": "USD",
+      "amount": "0.003",
+      "inputTokens": 50,
+      "outputTokens": 20,
+      "retry": false
+    }
+  ],
+  "currency": "USD",
+  "budgetPerSolved": "0.01"
+}

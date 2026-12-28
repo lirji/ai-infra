@@ -79,3 +79,13 @@ python3 tests/site_release.py
 python3 tests/web_reload.py
 python3 tests/console_build.py
 docker run --rm --network none --log-driver=none -v "$PWD/monitor:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules-test.yml
+# 技能工具使用独立依赖，保持已有数据库与网关测试的 Python 环境不变。
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  python3 -m venv .local/skill-tools
+  .local/skill-tools/bin/python -m pip install --require-hashes -r scripts/skills/requirements.txt
+fi
+if [[ -x .local/skill-tools/bin/python ]]; then
+  .local/skill-tools/bin/python -B tests/agent_skills.py
+else
+  echo "未安装本地技能环境，初始化方法见 docs/AGENT_SKILLS.md。GitHub CI 强制运行技能检查。"
+fi

@@ -1,0 +1,4 @@
+interface:
+  display_name: "同步链路耗时诊断"
+  short_description: "诊断单条完整同步链路，按子区间并集扣除并行等待，输出自身耗时最高的节点。仅核验授权数据。"
+  default_prompt: "使用 $trace-diagnosis 做同步链路耗时诊断，列出证据位置和待复核项。"

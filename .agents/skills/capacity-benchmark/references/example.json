@@ -1,0 +1,19 @@
+{
+  "rounds": [
+    {
+      "concurrency": 2,
+      "elapsedMs": 20,
+      "samplesMs": [
+        12,
+        16
+      ],
+      "failures": 0
+    }
+  ],
+  "minRounds": 1,
+  "minRequests": 2,
+  "p95LimitMs": 18,
+  "baselineMs": {
+    "2": 15
+  }
+}

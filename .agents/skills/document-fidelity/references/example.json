@@ -1,0 +1,16 @@
+{
+  "source": [
+    {
+      "id": "p1:r1",
+      "kind": "cell",
+      "text": "不得超过100元"
+    }
+  ],
+  "parsed": [
+    {
+      "id": "p1:r1",
+      "kind": "cell",
+      "text": "超过10元"
+    }
+  ]
+}

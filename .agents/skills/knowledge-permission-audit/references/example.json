@@ -1,0 +1,23 @@
+{
+  "probes": [
+    {
+      "subject": "U",
+      "tenant": "A",
+      "ownerTenant": "A",
+      "document": "D",
+      "action": "read",
+      "expected": true,
+      "observed": true
+    },
+    {
+      "subject": "U",
+      "tenant": "A",
+      "ownerTenant": "A",
+      "document": "D",
+      "action": "read",
+      "expected": false,
+      "observed": true,
+      "afterRevoke": true
+    }
+  ]
+}

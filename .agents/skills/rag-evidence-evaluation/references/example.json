@@ -1,0 +1,29 @@
+{
+  "cases": [
+    {
+      "allowed": [
+        "D"
+      ],
+      "gold": {
+        "docId": "D",
+        "version": "2",
+        "row": 5,
+        "contains": "7天"
+      },
+      "hits": [
+        {
+          "docId": "D",
+          "version": "2",
+          "text": "7天",
+          "sourceMetadata": {
+            "source_row_start": "4",
+            "source_row_end": "6"
+          }
+        }
+      ],
+      "citations": [
+        1
+      ]
+    }
+  ]
+}

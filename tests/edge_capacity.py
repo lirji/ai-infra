@@ -56,7 +56,7 @@ def check_latency(values,round_number):
         raise AssertionError(f"500 并发第 {round_number} 轮未满足全成功且 P95 ≤ 1500 ms")
 
 
-async def measure(host,n,headers,rounds,size,observe=None,check_slo=False):
+async def measure(host,n,headers,rounds,size,observe=None,check_slo=False,export=False):
     clients=[]
     h=urlsplit(host)
     assert h.hostname=="127.0.0.1" and h.scheme=="http"
@@ -67,6 +67,7 @@ async def measure(host,n,headers,rounds,size,observe=None,check_slo=False):
                                                    for _ in range(min(25,n-i)))))
         items=[(label,request(h.netloc,path,headers)) for label,path in (("home",WORKSPACE),("billing",BILLING))]
         packets=[items[int(i%5==0)] for i in range(n)]
+        samples=[]
         for index in range(1,rounds+1):
             elapsed,batch=await asyncio.wait_for(burst(clients,packets),20)
             codes=Counter()
@@ -82,17 +83,25 @@ async def measure(host,n,headers,rounds,size,observe=None,check_slo=False):
             print("edge",n,dict(codes),"ok/s",round(len(values)/elapsed,1),
                   "ms",metric(values) if values else "-",flush=True)
             if check_slo and n==500:
-                check_latency(values,index)
+                if export:
+                    samples.append(dict(concurrency=n,elapsedMs=elapsed*1000,samplesMs=values,failures=n-len(values)))
+                else:
+                    check_latency(values,index)
             if observe is not None:
                 print("round end",n,index,round(time.time(),3),flush=True)
                 await asyncio.to_thread(observe,n,index,rounds)
+        if samples:
+            # 原始毫秒仅在显式导出时写出。先交付失败轮证据，再执行同一门禁。
+            print("skill-samples",json.dumps(dict(rounds=samples,p95LimitMs=1500,minRounds=8,minRequests=500)),flush=True)
+            for i,sample in enumerate(samples,1):
+                check_latency(sample["samplesMs"],i)
     finally:
         for _,writer in clients:writer.close()
         await asyncio.gather(*(writer.wait_closed() for _,writer in clients),return_exceptions=True)
     return counts
 
 
-def trial(portal,size,levels,rounds,*,diagnose=False,check_slo=False):
+def trial(portal,size,levels,rounds,*,diagnose=False,check_slo=False,export=False):
     headers=login(portal)
     def read_both():
         for label,path in (("home",WORKSPACE),("billing",BILLING)):
@@ -104,7 +113,7 @@ def trial(portal,size,levels,rounds,*,diagnose=False,check_slo=False):
         observe=PhaseMetrics()
     counts=Counter()
     for n in levels:
-        observed=asyncio.run(asyncio.wait_for(measure(portal,n,headers,rounds,size,observe,check_slo),30*rounds+20))
+        observed=asyncio.run(asyncio.wait_for(measure(portal,n,headers,rounds,size,observe,check_slo,export),30*rounds+20))
         counts.update(observed)
         read_both()
         assert observed[200]>0,observed
@@ -129,7 +138,10 @@ def main():
     parser.add_argument("--rounds",type=int,choices=range(1,31))
     parser.add_argument("--diagnose",action="store_true",help="仅在隔离双代理中分段采集 JVM、身份和报表计数")
     parser.add_argument("--check-slo",action="store_true",help="双代理 500 并发每轮全成功且 P95 ≤ 1500 ms")
+    parser.add_argument("--skill-samples",action="store_true",help="导出 500 并发原始延迟供容量技能复核")
     args=parser.parse_args()
+    if args.skill_samples and not args.check_slo:
+        parser.error("导出依赖 --check-slo")
     if args.check_slo:
         if args.diagnose or (args.rounds is not None and args.rounds<8):
             parser.error("正式延迟检查须至少八轮且关闭诊断")
@@ -142,7 +154,7 @@ def main():
     rounds=args.rounds or (3 if args.burst else 1)
     if args.proxy:
         from edge_pod import run
-        return run(size,levels,rounds,diagnose=args.diagnose,check_slo=args.check_slo)
+        return run(size,levels,rounds,diagnose=args.diagnose,check_slo=args.check_slo,export=args.skill_samples)
     def experiment(base):
         with edge(base) as portal:
             trial(portal,size,levels,rounds)

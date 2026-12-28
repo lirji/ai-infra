@@ -1,0 +1,4 @@
+interface:
+  display_name: "招投标响应矩阵"
+  short_description: "按招标条款及子项生成响应矩阵，识别缺项、偏离及证据冲突。仅核验授权数据。"
+  default_prompt: "使用 $bid-response 做招投标响应矩阵，列出证据位置和待复核项。"

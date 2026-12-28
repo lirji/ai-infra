@@ -103,7 +103,7 @@ listen edge_stats
                      env=dict(CHECK_PORT=str(port)))
 
 
-def run(size,levels,rounds,*,diagnose=False,check_slo=False):
+def run(size,levels,rounds,*,diagnose=False,check_slo=False,export=False):
     with ExitStack() as stack:
         db=Fixture(stack)
         db.wait(db.pg,"pg_isready","-h","127.0.0.1","-p","19432","-U","nexus")
@@ -127,7 +127,7 @@ def run(size,levels,rounds,*,diagnose=False,check_slo=False):
         edge=db.java("edge",19100)
         db.wait(edge,"curl","-fsS","--max-time","4","http://127.0.0.1:19100/actuator/health")
         def benchmark(levels,rounds,sample=False):
-            code=f"from edge_capacity import trial; trial('http://127.0.0.1:19100',{size},{levels},{rounds},diagnose={sample},check_slo={check_slo})"
+            code=f"from edge_capacity import trial; trial('http://127.0.0.1:19100',{size},{levels},{rounds},diagnose={sample},check_slo={check_slo},export={export})"
             db.launch("nexus-local/jobs:current","-B","-c",code,
                       opts=("--entrypoint","python3","-v",f"{Path('tests').resolve()}:/tests:ro","-w","/tests"),
                       env={k:db.auth[k] for k in ("ADMIN_PASSWORD","VIEWER_PASSWORD")})

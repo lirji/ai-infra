@@ -1,0 +1,4 @@
+interface:
+  display_name: "知识库权限与撤权审计"
+  short_description: "逐项核对预期授权、实际访问、跨租户及撤权结果。仅核验授权数据。"
+  default_prompt: "使用 $knowledge-permission-audit 做知识库权限与撤权审计，列出证据位置和待复核项。"

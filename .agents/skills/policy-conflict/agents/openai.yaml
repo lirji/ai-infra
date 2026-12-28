@@ -1,0 +1,4 @@
+interface:
+  display_name: "制度版本冲突检查"
+  short_description: "识别同主题同范围制度在有效期内的不同结论，定位冲突起止日期。仅核验授权数据。"
+  default_prompt: "使用 $policy-conflict 做制度版本冲突检查，列出证据位置和待复核项。"

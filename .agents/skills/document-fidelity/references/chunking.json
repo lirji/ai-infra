@@ -1,0 +1,17 @@
+{
+  "source": [{"id":"rule","kind":"text","text":"七天内。但定制品除外。"}],
+  "parsed": [{"id":"rule","kind":"text","text":"七天内。但定制品除外。"}],
+  "boundaries": [
+    {
+      "together": ["七天内", "定制品除外"],
+      "chunks": [{"text":"七天内。"}, {"text":"但定制品除外。"}]
+    },
+    {
+      "repeat": ["A001"],
+      "chunks": [{"text":"A001,长期"}, {"text":"有效"}]
+    },
+    {
+      "chunks": [{"text":"首段摘录", "lines":[1,94], "expectedLines":[1,31]}]
+    }
+  ]
+}

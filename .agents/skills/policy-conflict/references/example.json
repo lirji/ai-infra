@@ -1,0 +1,21 @@
+{
+  "rules": [
+    {
+      "id": "r1",
+      "topic": "退款",
+      "scope": "总部",
+      "version": "1",
+      "start": "2026-01-01",
+      "end": "2026-05-01",
+      "decision": "7天"
+    },
+    {
+      "id": "r2",
+      "topic": "退款",
+      "scope": "总部",
+      "version": "2",
+      "start": "2026-05-01",
+      "decision": "14天"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "检索与引用回归"
+  short_description: "按独立标注检查版本、位置、原文、召回和答案引用的命中序号。仅核验授权数据。"
+  default_prompt: "使用 $rag-evidence-evaluation 做检索与引用回归，列出证据位置和待复核项。"

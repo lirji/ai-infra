@@ -1,0 +1,4 @@
+interface:
+  display_name: "容量与性能回归"
+  short_description: "按每轮成功样本、失败数和真实窗口评估 P95、P99、吞吐、基线回退及稳定并发。仅核验授权数据。"
+  default_prompt: "使用 $capacity-benchmark 做容量与性能回归，列出证据位置和待复核项。"

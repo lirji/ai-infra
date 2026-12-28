@@ -1,0 +1,12 @@
+{
+  "tickets": [
+    {
+      "id": "T1",
+      "topic": "物流",
+      "resolved": false,
+      "evidenceFound": false,
+      "escalated": true,
+      "severity": 4
+    }
+  ]
+}

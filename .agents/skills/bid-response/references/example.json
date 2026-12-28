@@ -1,0 +1,21 @@
+{
+  "requirements": [
+    {
+      "id": "R",
+      "mandatory": true,
+      "points": [
+        "加密",
+        "审计"
+      ]
+    }
+  ],
+  "responses": [
+    {
+      "requirement": "R",
+      "point": "加密",
+      "document": "D",
+      "page": 3,
+      "verdict": "meets"
+    }
+  ]
+}
