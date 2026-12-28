@@ -34,10 +34,12 @@ def manifest(report):
             or "GenerationRollbackV9Test.redis" not in cases["F11"]):
         raise SystemExit("故障矩阵缺失或演练范围不一致")
     # 旧批次只能重放原有证据，不能把新批次缺少的导出降为旧版验收。
-    new_evidence = ("PhysicalDrillV9Test.", "ManagedRetirementV9Test.", "PhysicalGcV9Test.", "GenerationGraphV9Test.")
+    v3_evidence = ("EmergencyRebuildV9Test.", "ManagedWithdrawalV9Test.")
+    new_evidence = ("PhysicalDrillV9Test.", "ManagedRetirementV9Test.", "PhysicalGcV9Test.",
+                    "GenerationGraphV9Test.", *v3_evidence)
     if "schema" not in report and not any(row.startswith(new_evidence) for rows in cases.values() for row in rows):
         return FILES
-    if (report.get("schema") != "isolated-component-drill/2"
+    if (report.get("schema") not in ("isolated-component-drill/2", "isolated-component-drill/3")
             or any(PHYSICAL not in cases[key] for key in ("F05", "F06", "F07", "F08", "F09", "F11", "F12", "F14"))
             or any("GenerationGraphV9Test.mysqlEvidence" not in cases[key] for key in ("F04", "F05", "F09", "F14"))
             or "PhysicalGcV9Test.exactDeletionAndLostReplies" not in cases["F10"]
@@ -45,7 +47,21 @@ def manifest(report):
             or "ManagedRetirementV9Test.failedRevocationBlocksSealingAndCannotBeStolen" not in cases["F05"]
             or "ManagedRetirementV9Test.lostCatalogReplyIsRecoveredWithoutSecondEvent" not in cases["F08"]):
         raise SystemExit("缺少非空回切、灾备、图谱、清理或并发验证")
-    return {**FILES, **V2}
+    if report["schema"] == "isolated-component-drill/2":
+        if any(row.startswith(v3_evidence) for rows in cases.values() for row in rows):
+            raise SystemExit("停读授权或请求核销演练不能降级到旧版回执")
+        return {**FILES, **V2}
+    if ("GenerationGcV9Test.revocationBetweenScanAndDeleteLeavesEveryItemIntact" not in cases["F10"]
+            or "EmergencyRebuildV9Test.revocationAfterExternalWritePreventsPublication" not in cases["F06"]
+            or "EmergencyRebuildV9Test.revokedSealCannotBeActivated" not in cases["F11"]
+            or "EmergencyRebuildV9Test.emergencyForwardRemainsStoppedUntilFreshReview" not in cases["F11"]):
+        raise SystemExit("缺少停读维护、撤销与恢复读权限的独立验证")
+    if (not {"ManagedWithdrawalV9Test.mysqlRedisRecovery",
+             "ManagedWithdrawalV9Test.requestLockSelectsExactlyOneWinner",
+             "ManagedWithdrawalV9Test.acceptedJobWinsEvenIfSqlResponseWasLost"}.issubset(cases["F01"])
+            or "ManagedWithdrawalV9Test.replayAfterLostDirectoryResponseDecrementsOnlyItsOwnCounters" not in cases["F08"]):
+        raise SystemExit("缺少孤立预留的核销或响应丢失验证")
+    return {**FILES, **V2, "emergency": "_emergency", "withdrawal": "_withdrawal"}
 
 
 def main():
@@ -56,8 +72,10 @@ def main():
     index = source / "v9-migration.json"
     if index.is_symlink() or not index.is_file():
         raise SystemExit("缺少本次隔离演练索引")
+    if index.stat().st_size > 131072:
+        raise SystemExit("索引超出限制")
     raw = index.read_bytes()
-    if len(raw)>131072:
+    if len(raw) > 131072:
         raise SystemExit("索引超出限制")
     report = json.loads(raw, object_pairs_hook=unique)
     if report["production"] != "HOLD" or report["scope"] != "isolated-component-drill":
@@ -71,7 +89,10 @@ def main():
             path = source / f"v9-{name}.json"
             if path.is_symlink() or not path.is_file() or path.stat().st_mtime_ns > index.stat().st_mtime_ns:
                 raise SystemExit(f"缺少或晚于演练索引的导出 {path.name}")
+            if path.stat().st_size > 1048576:
+                raise SystemExit(f"导出超出限制 {path.name}")
             data = path.read_bytes()
+            json.loads(data, object_pairs_hook=unique)
             if hashlib.sha256(data).hexdigest() != report["exports"][path.name]:
                 raise SystemExit(f"导出摘要不一致 {path.name}")
             digest.update(path.name.encode())
