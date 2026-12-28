@@ -450,7 +450,10 @@ if __name__ == "__main__":
     parser.add_argument("action",nargs="?",default="test",
                         choices=("test","up","status","verify","rebuild","rollback","drill","recover","failover","latency","budget","branches","publication","down"))
     parser.add_argument("--rounds",type=int,choices=range(1,11),help="连续冷热缓存对照次数，仅用于 latency")
+    parser.add_argument("--check-slo",action="store_true",help="冷热专项任意一轮超标则失败")
     args=parser.parse_args()
+    if args.check_slo and args.action!="latency":
+        parser.error("--check-slo 仅用于 latency")
     if args.rounds is not None and args.action!="latency":
         parser.error("--rounds 仅用于 latency")
     os.chdir(ROOT)
@@ -472,3 +475,5 @@ if __name__ == "__main__":
         else:
             result=manage(args.action,args.rounds or 1)
         print(json.dumps(result,ensure_ascii=False))
+        if args.check_slo and not result["targetMet"]:
+            raise SystemExit(1)

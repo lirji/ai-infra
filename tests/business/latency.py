@@ -24,6 +24,7 @@ def stats():
 def sweep():
     times=[]
     ranks=[]
+    evidence=[]
     orders=[]
     samples=[]
     before=last=stats()
@@ -49,7 +50,8 @@ def sweep():
                 raise RuntimeError("单题模型请求次数异常")
             samples.append(dict(case=len(times),totalMs=round(times[-1],2),
                                 embeddingMs=work["embeddingMs"],rerankMs=work["rerankMs"]))
-            orders.append((order,work["reranks"]))
+            orders.append((evidence_order(matches,ids),work["reranks"]))
+            evidence.append(evidence_rank(matches,dict(docId=gold,exact=row[1])))
             ranks.append(order.index(gold)+1 if gold in order else math.inf)
     delta={k:v-before[k] for k,v in last.items()}
     n=len(ranks)
@@ -61,6 +63,7 @@ def sweep():
                 rerankPairs=delta["rerankPairs"],reranks=delta["reranks"],
                 slowest=sorted(samples,key=lambda sample:sample["totalMs"],reverse=True)[:3],
                 requests=n+delta["reranks"],hits=delta["embeddingHits"]+delta["rerankHits"],
+                evidenceMRR=round(sum(1/r for r in evidence)/n,5),evidenceRecall3=sum(r<=3 for r in evidence)/n,
                 mrr=round(sum(1/r for r in ranks)/n,5),recall3=sum(r<=3 for r in ranks)/n,
                 embeddingMs=delta["embeddingMs"],rerankMs=delta["rerankMs"]),orders
 

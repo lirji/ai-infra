@@ -50,7 +50,8 @@ def measure(docker,containers,home):
     marker="saved_"+uuid.uuid4().hex
     def switch(action):
         return docker("exec",containers["rank"],"python","-S","-c",CACHE,marker,action)
-    script=(ROOT/"tests/business/latency.py").read_text()
+    helpers=(ROOT/"scripts/retrieval_evidence.py").read_text()
+    script=helpers+"\n"+(ROOT/"tests/business/latency.py").read_text()
     start=switch("start")
     try:
         report=probe(docker,containers["index"],"-c",script,data=token,seconds=240)
@@ -60,6 +61,8 @@ def measure(docker,containers,home):
                 "冷热重排工作量异常")
         require(cold["cases"]==warm["cases"]>=48 and cold["mrr"]==warm["mrr"]>=.90
                 and cold["recall3"]==warm["recall3"]>=.95,"冷热质量不一致")
+        require(cold["evidenceMRR"]==warm["evidenceMRR"]==cold["mrr"]
+                and cold["evidenceRecall3"]==warm["evidenceRecall3"]==cold["recall3"],"文档命中与原文证据不一致")
         report["targetMet"]=cold["p95Ms"]<=300 and warm["p95Ms"]<=50
     finally:
         end=switch("restore")

@@ -50,7 +50,13 @@ def verify(label,body,size):
         assert body["invoices"] and all(row["status"]=="MATCH" for row in body["invoices"])
 
 
-async def measure(host,n,headers,rounds,size,observe=None):
+def check_latency(values,round_number):
+    """每轮独立判定，按原始毫秒计算，避免聚合或四舍五入掩盖超标。"""
+    if len(values)!=500 or sorted(values)[474]>1500:
+        raise AssertionError(f"500 并发第 {round_number} 轮未满足全成功且 P95 ≤ 1500 ms")
+
+
+async def measure(host,n,headers,rounds,size,observe=None,check_slo=False):
     clients=[]
     h=urlsplit(host)
     assert h.hostname=="127.0.0.1" and h.scheme=="http"
@@ -75,6 +81,8 @@ async def measure(host,n,headers,rounds,size,observe=None):
             counts.update(codes)
             print("edge",n,dict(codes),"ok/s",round(len(values)/elapsed,1),
                   "ms",metric(values) if values else "-",flush=True)
+            if check_slo and n==500:
+                check_latency(values,index)
             if observe is not None:
                 print("round end",n,index,round(time.time(),3),flush=True)
                 await asyncio.to_thread(observe,n,index,rounds)
@@ -84,7 +92,7 @@ async def measure(host,n,headers,rounds,size,observe=None):
     return counts
 
 
-def trial(portal,size,levels,rounds,*,diagnose=False):
+def trial(portal,size,levels,rounds,*,diagnose=False,check_slo=False):
     headers=login(portal)
     def read_both():
         for label,path in (("home",WORKSPACE),("billing",BILLING)):
@@ -96,7 +104,7 @@ def trial(portal,size,levels,rounds,*,diagnose=False):
         observe=PhaseMetrics()
     counts=Counter()
     for n in levels:
-        observed=asyncio.run(asyncio.wait_for(measure(portal,n,headers,rounds,size,observe),30*rounds+20))
+        observed=asyncio.run(asyncio.wait_for(measure(portal,n,headers,rounds,size,observe,check_slo),30*rounds+20))
         counts.update(observed)
         read_both()
         assert observed[200]>0,observed
@@ -120,7 +128,13 @@ def main():
     parser.add_argument("--proxy",action="store_true",help="使用本机临时离线 Docker 双代理和双控制面")
     parser.add_argument("--rounds",type=int,choices=range(1,31))
     parser.add_argument("--diagnose",action="store_true",help="仅在隔离双代理中分段采集 JVM、身份和报表计数")
+    parser.add_argument("--check-slo",action="store_true",help="双代理 500 并发每轮全成功且 P95 ≤ 1500 ms")
     args=parser.parse_args()
+    if args.check_slo:
+        if args.diagnose or (args.rounds is not None and args.rounds<8):
+            parser.error("正式延迟检查须至少八轮且关闭诊断")
+        args.proxy=args.burst=True
+        args.rounds=args.rounds or 8
     if args.diagnose and not args.proxy:
         parser.error("--diagnose 只能和 --proxy 一起使用")
     size=20000 if args.burst else 2000
@@ -128,7 +142,7 @@ def main():
     rounds=args.rounds or (3 if args.burst else 1)
     if args.proxy:
         from edge_pod import run
-        return run(size,levels,rounds,diagnose=args.diagnose)
+        return run(size,levels,rounds,diagnose=args.diagnose,check_slo=args.check_slo)
     def experiment(base):
         with edge(base) as portal:
             trial(portal,size,levels,rounds)
