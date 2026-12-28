@@ -26,7 +26,7 @@ def report(version):
 
 class DrillGate(unittest.TestCase):
     def test_all_cases_must_be_present_exactly_once(self):
-        for version, count in enumerate((13, 18, 21, 22), start=1):
+        for version, count in enumerate((13, 18, 21, 22, 23), start=1):
             index = report(version)
             actual, files = GATE["manifest"](index)
             self.assertEqual(actual, version)
@@ -47,18 +47,18 @@ class DrillGate(unittest.TestCase):
                 GATE["manifest"](missing)
 
     def test_no_downgrade_extra_fields_or_production_approval(self):
-        for version in range(1, 4):
+        for version in range(1, GATE["CURRENT"]):
             with self.assertRaises(SystemExit):
                 GATE["manifest"](report(version), current=True)
             downgraded = report(version)
-            downgraded["cases"] = report(4)["cases"]
+            downgraded["cases"] = report(GATE["CURRENT"])["cases"]
             with self.assertRaises(SystemExit):
                 GATE["manifest"](downgraded)
-        GATE["manifest"](report(4), current=True)
+        GATE["manifest"](report(GATE["CURRENT"]), current=True)
         for change in (dict(schema=None), dict(production="GO"), dict(scope="production"),
-                       dict(schema="isolated-component-drill/5"), dict(exports=[]), dict(rawDocId="x")):
+                       dict(schema="isolated-component-drill/6"), dict(exports=[]), dict(rawDocId="x")):
             with self.assertRaises(SystemExit):
-                GATE["manifest"]({**report(4), **change})
+                GATE["manifest"]({**report(GATE["CURRENT"]), **change})
 
     def test_json_and_file_rejections(self):
         for bad in (b'{"cases":{},"cases":{}}', b'{"n":NaN}', b'{"outer":{"n":1,"n":1}}', b'{"n":Infinity}'):
@@ -77,7 +77,7 @@ class DrillGate(unittest.TestCase):
     def test_missing_overwritten_or_newer_export_fails_before_individual_checks(self):
         with tempfile.TemporaryDirectory() as root, patch.object(sys, "argv", [str(SCRIPT), "--require-current", root]):
             index = Path(root) / "v9-migration.json"
-            index.write_text(json.dumps(report(4)))
+            index.write_text(json.dumps(report(GATE["CURRENT"])))
             path = Path(root) / "v9-synthetic-selection.json"
             with self.assertRaisesRegex(SystemExit, "缺少本轮"):
                 GATE["main"]()

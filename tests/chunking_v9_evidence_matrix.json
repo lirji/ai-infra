@@ -154,5 +154,19 @@
     "F14": [
       "ManagedWithdrawalV9Test.missingFenceBlocksManagedWiringBeforeAnyReservation"
     ]
+  },
+  "5": {
+    "F04": [
+      "ColdRestoreDrillIT.restoreAfterSourceShutdown"
+    ],
+    "F05": [
+      "ColdRestoreDrillIT.restoreAfterSourceShutdown"
+    ],
+    "F11": [
+      "ColdRestoreDrillIT.restoreAfterSourceShutdown"
+    ],
+    "F12": [
+      "ColdRestoreDrillIT.restoreAfterSourceShutdown"
+    ]
   }
 }

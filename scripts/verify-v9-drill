@@ -21,6 +21,7 @@ EXTRA = {
     2: {"physical": "_physical", "hybrid": "_hybrid", "recovery": "_recovery", "graph": "_graph", "cleanup": "_cleanup"},
     3: {"emergency": "_emergency", "withdrawal": "_withdrawal", "paging": "_paging"},
     4: {"held": "_held"},
+    5: {"cold": "_cold"},
 }
 CURRENT = max(EXTRA)
 VERSIONS = {f"isolated-component-drill/{version}": version for version in EXTRA}
