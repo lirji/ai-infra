@@ -2,7 +2,7 @@
 
 [统一身份](../CHUNKING_V9.md#数据流与身份) · [目录与写入协议](GENERATIONS.md) · [实施清单](IMPLEMENTATION.md) · 关联 C05、C13–C19
 
-**待实现、待演练。** 本文规定在隔离环境中怎样证明“能切、能退、不会复活旧数据”。现有 `deploy/migrate-qdrant-embeddings.sh` 以现成切片更换向量，不能完成原件重切、全目标核对或联动回切。不得将它的 `--activate` 用作本流程。
+**[第十批](../results/chunking-v9-routing.md)已交付 status 与 inventory 只读命令和已注册目标的自动路由。以下动作表仍包含设计目标。** 本文规定在隔离环境中怎样证明“能切、能退、不会复活旧数据”。现有 `deploy/migrate-qdrant-embeddings.sh` 以现成切片更换向量，不能完成原件重切、全目标核对或联动回切。不得将它的 `--activate` 用作本流程。
 
 ## 1 控制面和职责
 

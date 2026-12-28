@@ -4,6 +4,8 @@
 
 **当前范围**　[首批实现](../results/chunking-v9.md)、[第二批证据联验](../results/chunking-v9-evidence.md)、[第三批表格复验](../results/chunking-v9-tables.md)、[第四批表区复验](../results/chunking-v9-boundaries.md)、[第五批网格复验](../results/chunking-v9-grids.md)、[第六批合并格复验](../results/chunking-v9-spans.md)、[第七批模板审批与任务绑定](../results/chunking-v9-templates.md)和[第八批逐句回执与严格摘录](../results/chunking-v9-stream.md)覆盖早期契约和算法。[第九批隔离联验](../results/chunking-v9-runtime.md)覆盖内部接口、异步发布和目录往返，生产切换保持 HOLD。本文列出目标，实时进度见 [Ai-Infra 的 CODEX_PROGRESS.md](../../CODEX_PROGRESS.md)。不要从文档中的建议测试名推断代码已经存在。
 
+[第十批自动路由与接管预检](../results/chunking-v9-routing.md)推进 V9-10、11、13、17，覆盖已绑定的双目标、只读盘点和空目录保护。非空存量导入和可恢复重建仍需单独验收。
+
 ## 给下一模型的入口
 
 > 按 Ai-Infra 的 `docs/CHUNKING_V9.md` 和本清单实施五项 v9 能力。从进度记录与实际代码确认首个缺口，先建失败样本，按依赖实现和复验，逐项留下提交、命令、结果和未覆盖范围。平台 Java 改动进入 `lirji/langchain4j-platform`，Ai-Infra 只接评测、观测与文档。模型与硬件未就绪，先用本地替身和获授权的隔离组件完成 V9-00 至 V9-17 中可验证的工作。真实资源项目按 V9-18 单列，不调用收费模型、不替换常驻栈、不执行生产变更。
