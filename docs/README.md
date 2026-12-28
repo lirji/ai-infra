@@ -21,7 +21,7 @@
 
 | 任务 | 指南 |
 | --- | --- |
-| 实施知识库切片 v9 | [技术设计](CHUNKING_V9.md) · [首批复验](results/chunking-v9.md) · [逐句证据联验](results/chunking-v9-evidence.md) · [表格复验](results/chunking-v9-tables.md) · [跨页复验](results/chunking-v9-boundaries.md) · [PDF 网格](results/chunking-v9-grids.md) · [合并格与多段引用](results/chunking-v9-spans.md) · [模板审批与任务绑定](results/chunking-v9-templates.md) · [分步实施清单](chunking-v9/IMPLEMENTATION.md) · [迁移与回滚演练](chunking-v9/MIGRATION.md) |
+| 实施知识库切片 v9 | [技术设计](CHUNKING_V9.md) · [首批复验](results/chunking-v9.md) · [逐句证据联验](results/chunking-v9-evidence.md) · [表格复验](results/chunking-v9-tables.md) · [跨页复验](results/chunking-v9-boundaries.md) · [PDF 网格](results/chunking-v9-grids.md) · [合并格与多段引用](results/chunking-v9-spans.md) · [模板审批与任务绑定](results/chunking-v9-templates.md) · [逐句回执与严格摘录](results/chunking-v9-stream.md) · [分步实施清单](chunking-v9/IMPLEMENTATION.md) · [迁移与回滚演练](chunking-v9/MIGRATION.md) |
 | 复查切片基线 | [Chunking 重构方案](CHUNKING_REFACTOR.md) · [v8 离线结果](results/chunking-v8.md) · [问题与验收清单](CHUNKING_AUDIT.md) · [Java 离线复验](results/chunking-15a6068.md) |
 | 理解请求、授权与失败语义 | [接口和数据契约](CONTRACTS.md) · [租户与权限](TENANCY.md) · [供应商接入](PROVIDERS.md) |
 | 调试生成和批处理 | [缓存、路由与异步推理](INFERENCE.md) · [向量匹配与任务接管](ADVANCED.md) |

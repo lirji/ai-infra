@@ -4,6 +4,8 @@
 
 目标是回答“被引用的这句话来自哪一页、哪一段或哪几个单元格”。命中第十条并展开第十一条时，引用第十一条必须返回它自己的位置。只核对编号存在无法证明回答的语义正确，事实支持度另测。
 
+[第八批逐句回执与严格摘录复验](../results/chunking-v9-stream.md)记录当前受控实现范围。下文的在线协议与模型自由回答仍为设计目标。
+
 ## 1 原件到子片
 
 v8 的 `ParsedDocument.Block` 只有一个 `Location`。`SourceWindows` 的区间可能相对一次局部切分，`joinParents` 用空行连接短段。`KnowledgeQueryController.toReply` 用包含关系决定是否展开，`GroundingRules` 用展示名和序号核对。两个页上都写“定制品除外”时，任何 `indexOf` 反查都会丢失身份。
