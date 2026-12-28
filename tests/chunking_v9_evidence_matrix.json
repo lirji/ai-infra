@@ -1,0 +1,158 @@
+{
+  "1": {
+    "F01": [
+      "JdbcIngestionContentDedupTest.failedInsertRollsBackGuardAndCandidateReadIsBoundedAndIgnoresDeletedJobs",
+      "JdbcIngestionContentDedupTest.snapshotRaceRejectsStaleCheckAndIdempotentReplayDoesNotAdvanceGeneration"
+    ],
+    "F02": [
+      "ObjectStorageIngestionPreparedStoreTest.rejectsReplayAcrossEmbeddingModels",
+      "ObjectStorageIngestionPreparedStoreTest.rejectsWrongJobSchemaHashTruncationAndMissingObjects",
+      "PreparedIngestionRecoveryTest.lostLeaseAfterObjectWriteCannotBindOrStartAnySink"
+    ],
+    "F03": [
+      "DefaultIngestionSinkProcessorTest.partialBatchReplayUsesGlobalStableIdsAndNeverPublishesEarly",
+      "ManagedStoresV9Test.submitIndexRetrieveAndRevoke"
+    ],
+    "F04": [
+      "EvidenceArchiveV9Test.damagedOrForeignRootNeverResolves",
+      "ProjectionCatalogV9Test.redis"
+    ],
+    "F05": [
+      "DefaultIngestionSinkProcessorTest.revokedEditPermissionStopsPublicationAfterIndexing",
+      "EvidenceAdminV9Test.twoPersonBootstrap",
+      "PublishedEvidenceV9Test.redisAndObjects"
+    ],
+    "F06": [
+      "IngestionRecoveryTest.expiredWorkerCannotStartSinkAfterReplacementWorkerFinishes",
+      "ManagedEvidenceWorkerV9Test.snapshotLeaseAndApproval"
+    ],
+    "F07": [
+      "ProjectionCatalogV9Test.memory",
+      "ProjectionCatalogV9Test.redis"
+    ],
+    "F08": [
+      "PreparedIngestionRecoveryTest.lostCasResponseKeepsCommittedReferenceAndLaterWorkerLoadsIt",
+      "ProjectionCatalogV9Test.redis"
+    ],
+    "F09": [
+      "GenerationRoutingV9Test.linkedRecallPinsBothHopsAndRechecksAnchor",
+      "PublishedEvidenceV9Test.redisAndObjects",
+      "SentenceChatV9Test.finalDenialNeverFallsBack",
+      "VerifiedCitationStreamV9Test.revocationBeforeEachFrameAndUnusedGroup"
+    ],
+    "F10": [
+      "GenerationGcV9Test.keepActiveAndRollbackTargetsAndRecoverAfterLostDelete",
+      "KnowledgeVersionGarbageCollectorTest.oneSinkFailureIsReportedWithoutBlockingOtherSinkCleanup",
+      "KnowledgeVersionGarbageCollectorTest.purgesOnlyVersionsOutsideRollbackWindowAndNeverCrossesTenant"
+    ],
+    "F11": [
+      "GenerationRollbackV9Test.expiredProofCannotActivateOrBlockExplicitUnseal",
+      "GenerationRollbackV9Test.redis",
+      "GenerationRoutingV9Test.stoppedRouteCannotReopenWithOldApproval",
+      "GenerationV9Test.stopCannotBeClearedBySwitch",
+      "ProjectionCatalogV9Test.redis"
+    ],
+    "F12": [
+      "LegacyBootstrapV9Test.partialPublicationCannotServeAndRequiresIndependentCurrentApproval",
+      "LegacyInventoryV9Test.corruptedSourceAndConcurrentRetirementNeverProduceCleanManifest",
+      "LegacyInventoryV9Test.tombstonesMissingTasksAndInFlightWorkBlockEmptyBootstrap",
+      "ObjectStorageIngestionPreparedStoreTest.workerWithVisibilityPolicyRejectsUnmarkedSnapshots",
+      "ProjectionCatalogV9Test.redis"
+    ],
+    "F13": [
+      "IngestionAdmissionTest.coldTenantIsNotHiddenBehindHotBacklogAndTurnSurvivesNewStore",
+      "IngestionRecoveryTest.retryBackoffIsDurableBoundedAndKeepsFailureStage"
+    ],
+    "F14": [
+      "GenerationRoutingV9Test.noAliasingWrongPartitionOrOldFence",
+      "GenerationV9Test.rollbackFencesOldWorker",
+      "KnowledgeRoleRequestFilterTest.combinedCanDisableAllSynchronousUploadEntrypointsWithoutHidingReadsOrShare",
+      "KnowledgeRoleRequestFilterTest.workerHasNoBusinessHttpSurfaceButKeepsProbes"
+    ]
+  },
+  "2": {
+    "F01": [
+      "ManagedRetirementV9Test.concurrentVersionBlocksRetirementAndDuplicateReservation"
+    ],
+    "F04": [
+      "GenerationGraphV9Test.mysqlEvidence"
+    ],
+    "F05": [
+      "GenerationGraphV9Test.mysqlEvidence",
+      "ManagedRetirementV9Test.failedRevocationBlocksSealingAndCannotBeStolen",
+      "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
+    ],
+    "F06": [
+      "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
+    ],
+    "F07": [
+      "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
+    ],
+    "F08": [
+      "ManagedRetirementV9Test.lostCatalogReplyIsRecoveredWithoutSecondEvent",
+      "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
+    ],
+    "F09": [
+      "GenerationGraphV9Test.mysqlEvidence",
+      "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
+    ],
+    "F10": [
+      "PhysicalGcV9Test.exactDeletionAndLostReplies"
+    ],
+    "F11": [
+      "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
+    ],
+    "F12": [
+      "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
+    ],
+    "F14": [
+      "GenerationGraphV9Test.mysqlEvidence",
+      "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
+    ]
+  },
+  "3": {
+    "F01": [
+      "ManagedWithdrawalV9Test.acceptedJobWinsEvenIfSqlResponseWasLost",
+      "ManagedWithdrawalV9Test.mysqlRedisRecovery",
+      "ManagedWithdrawalV9Test.requestLockSelectsExactlyOneWinner"
+    ],
+    "F06": [
+      "EmergencyRebuildV9Test.revocationAfterExternalWritePreventsPublication"
+    ],
+    "F07": [
+      "ProjectionResumeV9Test.postBaselineChangesNeedTheirOwnDeltasEvenBeforeFirstScan",
+      "ProjectionResumeV9Test.scanOnceAcrossPagesAndCatchNewTailByDelta",
+      "ProjectionWindowV9Test.cancelledAndInterruptedScansPublishNothing",
+      "ProjectionWindowV9Test.overlappingBatchesAndDifferentRunsCannotSkipAKey",
+      "ProjectionWindowV9Test.redisBoundedScan"
+    ],
+    "F08": [
+      "ManagedWithdrawalV9Test.replayAfterLostDirectoryResponseDecrementsOnlyItsOwnCounters"
+    ],
+    "F10": [
+      "GenerationGcV9Test.revocationBetweenScanAndDeleteLeavesEveryItemIntact"
+    ],
+    "F11": [
+      "EmergencyRebuildV9Test.emergencyForwardRemainsStoppedUntilFreshReview",
+      "EmergencyRebuildV9Test.revokedSealCannotBeActivated"
+    ],
+    "F13": [
+      "IngestionWorkerLoopTest.rebuildBackoffCapsDelayResetsAndHandlesNanoTimeOverflow",
+      "IngestionWorkerLoopTest.repeatedDependencyFailuresBackOffWithoutStarvingOnlineJobs",
+      "IngestionWorkerLoopTest.saturatedRebuildCannotQueueOrBlockOnlineWorker"
+    ],
+    "F14": [
+      "IngestionAdmissionTest.databaseCollationMustNotAliasManagedIdentifiers"
+    ]
+  },
+  "4": {
+    "F11": [
+      "ManagedWithdrawalV9Test.alreadyClaimedOrUnknownCannotBeCountedAsHeld",
+      "ManagedWithdrawalV9Test.changedQueueAfterReviewCannotResume",
+      "ManagedWithdrawalV9Test.mysqlRedisHeldQueue"
+    ],
+    "F14": [
+      "ManagedWithdrawalV9Test.missingFenceBlocksManagedWiringBeforeAnyReservation"
+    ]
+  }
+}

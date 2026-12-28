@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """从同一隔离构建目录重放全部独立校验，禁止把自测样例当成演练结果。"""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -15,108 +16,111 @@ FILES = {
 }
 
 
-PHYSICAL = "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
-V2 = {"physical": "_physical", "hybrid": "_hybrid", "recovery": "_recovery", "graph": "_graph", "cleanup": "_cleanup"}
+TESTS = Path(__file__).resolve().parents[1] / "tests"
+EXTRA = {
+    2: {"physical": "_physical", "hybrid": "_hybrid", "recovery": "_recovery", "graph": "_graph", "cleanup": "_cleanup"},
+    3: {"emergency": "_emergency", "withdrawal": "_withdrawal", "paging": "_paging"},
+    4: {"held": "_held"},
+}
+CURRENT = max(EXTRA)
+VERSIONS = {f"isolated-component-drill/{version}": version for version in EXTRA}
 
 
 def unique(entries):
     if len(dict(entries)) != len(entries):
-        raise ValueError("索引字段重复")
+        raise ValueError("演练字段重复")
     return dict(entries)
 
 
-def manifest(report):
+def finite(_):
+    raise ValueError("演练数值必须有限")
+
+
+def read(path, limit):
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit(f"缺少本轮演练文件 {path.name}")
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise SystemExit(f"演练文件超出限制 {path.name}")
+    return data
+
+
+def parse(data):
+    return json.loads(data, object_pairs_hook=unique, parse_constant=finite)
+
+
+def expected(version):
+    # 固定验收的完整用例集，不能从被检查报告自身推断哪些用例应当出现。
+    matrix = parse((TESTS / "chunking_v9_evidence_matrix.json").read_bytes())
+    cases = {f"F{i:02}": [] for i in range(1, 15)}
+    files = dict(FILES)
+    for number in range(1, version + 1):
+        for scenario, rows in matrix[str(number)].items():
+            cases[scenario].extend(rows)
+        files.update(EXTRA.get(number, {}))
+    return cases, files
+
+
+def manifest(report, *, current=False):
+    if not isinstance(report, dict):
+        raise SystemExit("演练索引必须为对象")
+    version = 1 if "schema" not in report else VERSIONS.get(str(report["schema"]))
+    if version is None or current and version != CURRENT:
+        raise SystemExit("演练索引版本不符合要求")
+    fields = {"scope", "production", "cases", "exports"}
+    if version > 1:
+        fields.add("schema")
+    if (set(report) != fields or report["production"] != "HOLD" or report["scope"] != "isolated-component-drill"):
+        raise SystemExit("演练范围或发布状态不一致")
+    required, files = expected(version)
     cases = report["cases"]
-    if (set(cases) != {f"F{i:02}" for i in range(1, 15)}
-            or not all(isinstance(rows, list) and rows and all(type(row) is str and row for row in rows)
-                       and len(rows) == len(set(rows)) for rows in cases.values())
-            or "ManagedStoresV9Test.submitIndexRetrieveAndRevoke" not in cases["F03"]
-            or "GenerationRollbackV9Test.redis" not in cases["F11"]):
-        raise SystemExit("故障矩阵缺失或演练范围不一致")
-    # 旧批次只能重放原有证据，不能把新批次缺少的导出降为旧版验收。
-    v3_evidence = ("EmergencyRebuildV9Test.", "ManagedWithdrawalV9Test.", "ProjectionWindowV9Test.")
-    new_evidence = ("PhysicalDrillV9Test.", "ManagedRetirementV9Test.", "PhysicalGcV9Test.",
-                    "GenerationGraphV9Test.", *v3_evidence)
-    if "schema" not in report and not any(row.startswith(new_evidence) for rows in cases.values() for row in rows):
-        return FILES
-    if (report.get("schema") not in ("isolated-component-drill/2", "isolated-component-drill/3")
-            or any(PHYSICAL not in cases[key] for key in ("F05", "F06", "F07", "F08", "F09", "F11", "F12", "F14"))
-            or any("GenerationGraphV9Test.mysqlEvidence" not in cases[key] for key in ("F04", "F05", "F09", "F14"))
-            or "PhysicalGcV9Test.exactDeletionAndLostReplies" not in cases["F10"]
-            or "ManagedRetirementV9Test.concurrentVersionBlocksRetirementAndDuplicateReservation" not in cases["F01"]
-            or "ManagedRetirementV9Test.failedRevocationBlocksSealingAndCannotBeStolen" not in cases["F05"]
-            or "ManagedRetirementV9Test.lostCatalogReplyIsRecoveredWithoutSecondEvent" not in cases["F08"]):
-        raise SystemExit("缺少非空回切、灾备、图谱、清理或并发验证")
-    if report["schema"] == "isolated-component-drill/2":
-        if any(row.startswith(v3_evidence) for rows in cases.values() for row in rows):
-            raise SystemExit("停读授权或请求核销演练不能降级到旧版回执")
-        return {**FILES, **V2}
-    if ("GenerationGcV9Test.revocationBetweenScanAndDeleteLeavesEveryItemIntact" not in cases["F10"]
-            or "EmergencyRebuildV9Test.revocationAfterExternalWritePreventsPublication" not in cases["F06"]
-            or "EmergencyRebuildV9Test.revokedSealCannotBeActivated" not in cases["F11"]
-            or "EmergencyRebuildV9Test.emergencyForwardRemainsStoppedUntilFreshReview" not in cases["F11"]):
-        raise SystemExit("缺少停读维护、撤销与恢复读权限的独立验证")
-    if (not {"ManagedWithdrawalV9Test.mysqlRedisRecovery",
-             "ManagedWithdrawalV9Test.requestLockSelectsExactlyOneWinner",
-             "ManagedWithdrawalV9Test.acceptedJobWinsEvenIfSqlResponseWasLost"}.issubset(cases["F01"])
-            or "ManagedWithdrawalV9Test.replayAfterLostDirectoryResponseDecrementsOnlyItsOwnCounters" not in cases["F08"]):
-        raise SystemExit("缺少孤立预留的核销或响应丢失验证")
-    if "IngestionAdmissionTest.databaseCollationMustNotAliasManagedIdentifiers" not in cases["F14"]:
-        raise SystemExit("缺少 MySQL 租户、请求和任务标识精确隔离验证")
-    if not {"IngestionWorkerLoopTest.rebuildBackoffCapsDelayResetsAndHandlesNanoTimeOverflow",
-            "IngestionWorkerLoopTest.repeatedDependencyFailuresBackOffWithoutStarvingOnlineJobs",
-            "IngestionWorkerLoopTest.saturatedRebuildCannotQueueOrBlockOnlineWorker"}.issubset(cases["F13"]):
-        raise SystemExit("缺少重建退避、饱和与在线入库并行验证")
-    if not {"ProjectionWindowV9Test.redisBoundedScan",
-            "ProjectionWindowV9Test.overlappingBatchesAndDifferentRunsCannotSkipAKey",
-            "ProjectionWindowV9Test.cancelledAndInterruptedScansPublishNothing",
-            "ProjectionResumeV9Test.scanOnceAcrossPagesAndCatchNewTailByDelta",
-            "ProjectionResumeV9Test.postBaselineChangesNeedTheirOwnDeltasEvenBeforeFirstScan"}.issubset(cases["F07"]):
-        raise SystemExit("缺少扫描窗口、持续增量或游标丢失验证")
-    return {**FILES, **V2, "emergency": "_emergency", "withdrawal": "_withdrawal", "paging": "_paging"}
+    if not isinstance(cases, dict) or set(cases) != set(required):
+        raise SystemExit("故障矩阵缺失")
+    for scenario, rows in cases.items():
+        if (not isinstance(rows, list) or not rows or not all(type(row) is str for row in rows)
+                or len(rows) != len(set(rows)) or sorted(rows) != sorted(required[scenario])):
+            raise SystemExit(f"{scenario} 用例缺失、重复或与验收版本不一致")
+    exports = report["exports"]
+    if not isinstance(exports, dict) or set(exports) != {f"v9-{name}.json" for name in files}:
+        raise SystemExit("缺少本次演练的完整导出清单")
+    return version, files
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("用法  scripts/verify-v9-drill <knowledge-service/target>")
-    source = Path(sys.argv[1]).resolve(strict=True)
-    tests = Path(__file__).resolve().parents[1] / "tests"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-current", action="store_true", help="禁止用历史集替代当前验收")
+    parser.add_argument("source", type=Path, help="隔离演练的 knowledge-service/target 或该批次存档")
+    args = parser.parse_args()
+    source = args.source.resolve(strict=True)
     index = source / "v9-migration.json"
-    if index.is_symlink() or not index.is_file():
-        raise SystemExit("缺少本次隔离演练索引")
-    if index.stat().st_size > 131072:
-        raise SystemExit("索引超出限制")
-    raw = index.read_bytes()
-    if len(raw) > 131072:
-        raise SystemExit("索引超出限制")
-    report = json.loads(raw, object_pairs_hook=unique)
-    if report["production"] != "HOLD" or report["scope"] != "isolated-component-drill":
-        raise SystemExit("演练范围或发布状态不一致")
-    files = manifest(report)
-    if set(report.get("exports", {})) != {f"v9-{name}.json" for name in files}:
-        raise SystemExit("缺少本次演练的完整导出清单")
+    raw = read(index, 131072)
+    report = parse(raw)
+    version, files = manifest(report, current=args.require_current)
     digest = hashlib.sha256(raw)
     with tempfile.TemporaryDirectory() as tmp:
         for name in files:
             path = source / f"v9-{name}.json"
-            if path.is_symlink() or not path.is_file() or path.stat().st_mtime_ns > index.stat().st_mtime_ns:
-                raise SystemExit(f"缺少或晚于演练索引的导出 {path.name}")
-            if path.stat().st_size > 1048576:
-                raise SystemExit(f"导出超出限制 {path.name}")
-            data = path.read_bytes()
-            json.loads(data, object_pairs_hook=unique)
+            data = read(path, 1048576)
+            if path.stat().st_mtime_ns > index.stat().st_mtime_ns:
+                raise SystemExit(f"晚于演练索引的导出 {path.name}")
             if hashlib.sha256(data).hexdigest() != report["exports"][path.name]:
                 raise SystemExit(f"导出摘要不一致 {path.name}")
+            parse(data)
             digest.update(path.name.encode())
             digest.update(hashlib.sha256(data).digest())
             (Path(tmp) / path.name).write_bytes(data)
-        if raw != index.read_bytes():
+        if raw != read(index, 131072):
             raise SystemExit("复制期间演练索引变化")
         for name, suffix in files.items():
-            subprocess.run([sys.executable, "-B", tests / f"chunking_v9{suffix}.py",
+            subprocess.run([sys.executable, "-B", TESTS / f"chunking_v9{suffix}.py",
                             Path(tmp) / f"v9-{name}.json"], check=True)
-    print(f"PASS 隔离演练 {len(files)} 组导出，生产 HOLD，快照摘要 {digest.hexdigest()}")
+    batch = "当前版本" if version == CURRENT else "历史版本"
+    print(f"PASS 隔离演练 {len(files)} 组导出，{batch} v{version}，生产 HOLD，快照摘要 {digest.hexdigest()}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError, RecursionError) as exc:
+        raise SystemExit("演练 JSON 或文件无效") from exc
