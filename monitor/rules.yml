@@ -206,3 +206,23 @@ groups:
         for: 30s
         labels: {severity: critical}
         annotations: {summary: "JetStream 副本不足，检查主节点、路由及副本追赶进度"}
+  - name: nexus-rag-generation
+    interval: 15s
+    rules:
+      - alert: NexusGenerationStalled
+        expr: rag_generation_stalled_seconds > 300
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "重建未推进，检查租户额度、原件、租约与连续日志"
+      - alert: NexusGenerationPending
+        expr: rag_generation_pending{direction="forward"} > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "写入保留持续未清，封存前核对任务和外部结果"
+      - alert: NexusGenerationFailures
+        expr: increase(rag_projection_stage_seconds_count{purpose="rebuild",outcome="failed"}[10m]) >= 3
+        labels: {severity: warning}
+        annotations:
+          summary: "重建页反复失败，检查写入与目录冲突"

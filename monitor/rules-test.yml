@@ -334,3 +334,39 @@ tests:
       - eval_time: 6m
         alertname: NexusJavaScrapeSlow
         exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'rag_generation_stalled_seconds{instance="worker"}'
+        values: '300 315 330 345 360 375 0'
+      - series: 'rag_generation_pending{instance="worker",direction="forward"}'
+        values: '1x40 0'
+      - series: 'rag_projection_stage_seconds_count{instance="worker",purpose="rebuild",sink="page",outcome="failed"}'
+        values: '0 1 2 3 3x45'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: NexusGenerationStalled
+        exp_alerts: []
+      - eval_time: 1m15s
+        alertname: NexusGenerationStalled
+        exp_alerts:
+          - exp_labels: {instance: worker, severity: warning}
+            exp_annotations: {summary: "重建未推进，检查租户额度、原件、租约与连续日志"}
+      - eval_time: 1m30s
+        alertname: NexusGenerationStalled
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: NexusGenerationPending
+        exp_alerts:
+          - exp_labels: {instance: worker, direction: forward, severity: warning}
+            exp_annotations: {summary: "写入保留持续未清，封存前核对任务和外部结果"}
+      - eval_time: 10m15s
+        alertname: NexusGenerationPending
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: NexusGenerationFailures
+        exp_alerts:
+          - exp_labels: {instance: worker, purpose: rebuild, sink: page, outcome: failed, severity: warning}
+            exp_annotations: {summary: "重建页反复失败，检查写入与目录冲突"}
+      - eval_time: 11m
+        alertname: NexusGenerationFailures
+        exp_alerts: []
