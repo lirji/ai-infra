@@ -125,6 +125,8 @@ atomic publish:
 
 ## 观测与放行
 
+[第十三批报告](../results/chunking-v9-shadow.md)记录向量影子对照、独立范围评测和已接入的后台指标。下列目标还包括未实现的图谱、全链路与实测放行条件。
+
 保留 `rag.ingestion.stage`、`rag.chunk.actual`、`rag.query.stage`、`rag.query.parent`、`knowledge.ingestion.stage.duration` 和 READY 计时。新增以下指标，标签值走固定枚举，来源原文、模板值、租户、用户、文档、实际代次号、作业号和回执都不作指标标签。审计记录用操作号和 TraceId 关联，日志不携带授权清单、原件键、原文片段或密钥。
 
 | 拟增指标 | 标签或维度 | 用于决策 |
