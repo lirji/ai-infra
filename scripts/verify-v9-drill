@@ -15,6 +15,36 @@ FILES = {
 }
 
 
+PHYSICAL = "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
+V2 = {"physical": "_physical", "hybrid": "_hybrid"}
+
+
+def unique(entries):
+    if len(dict(entries)) != len(entries):
+        raise ValueError("索引字段重复")
+    return dict(entries)
+
+
+def manifest(report):
+    cases = report["cases"]
+    if (set(cases) != {f"F{i:02}" for i in range(1, 15)}
+            or not all(isinstance(rows, list) and rows and all(type(row) is str and row for row in rows)
+                       and len(rows) == len(set(rows)) for rows in cases.values())
+            or "ManagedStoresV9Test.submitIndexRetrieveAndRevoke" not in cases["F03"]
+            or "GenerationRollbackV9Test.redis" not in cases["F11"]):
+        raise SystemExit("故障矩阵缺失或演练范围不一致")
+    # 旧批次只能重放原有证据，不能把新批次缺少的导出降为旧版验收。
+    if "schema" not in report and all(PHYSICAL not in rows for rows in cases.values()):
+        return FILES
+    if (report.get("schema") != "isolated-component-drill/2"
+            or any(PHYSICAL not in cases[key] for key in ("F05", "F06", "F07", "F08", "F09", "F11", "F14"))
+            or "ManagedRetirementV9Test.concurrentVersionBlocksRetirementAndDuplicateReservation" not in cases["F01"]
+            or "ManagedRetirementV9Test.failedRevocationBlocksSealingAndCannotBeStolen" not in cases["F05"]
+            or "ManagedRetirementV9Test.lostCatalogReplyIsRecoveredWithoutSecondEvent" not in cases["F08"]):
+        raise SystemExit("缺少非空回切、删除恢复或并发验证")
+    return {**FILES, **V2}
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("用法  scripts/verify-v9-drill <knowledge-service/target>")
@@ -24,19 +54,17 @@ def main():
     if index.is_symlink() or not index.is_file():
         raise SystemExit("缺少本次隔离演练索引")
     raw = index.read_bytes()
-    report = json.loads(raw)
-    cases = report["cases"]
-    if (report["production"] != "HOLD" or report["scope"] != "isolated-component-drill"
-            or set(cases) != {f"F{i:02}" for i in range(1, 15)}
-            or not all(isinstance(rows, list) and rows for rows in cases.values())
-            or "ManagedStoresV9Test.submitIndexRetrieveAndRevoke" not in cases["F03"]
-            or "GenerationRollbackV9Test.redis" not in cases["F11"]):
-        raise SystemExit("故障矩阵缺失或演练范围不一致")
-    if set(report.get("exports", {})) != {f"v9-{name}.json" for name in FILES}:
+    if len(raw)>131072:
+        raise SystemExit("索引超出限制")
+    report = json.loads(raw, object_pairs_hook=unique)
+    if report["production"] != "HOLD" or report["scope"] != "isolated-component-drill":
+        raise SystemExit("演练范围或发布状态不一致")
+    files = manifest(report)
+    if set(report.get("exports", {})) != {f"v9-{name}.json" for name in files}:
         raise SystemExit("缺少本次演练的完整导出清单")
     digest = hashlib.sha256(raw)
     with tempfile.TemporaryDirectory() as tmp:
-        for name in FILES:
+        for name in files:
             path = source / f"v9-{name}.json"
             if path.is_symlink() or not path.is_file() or path.stat().st_mtime_ns > index.stat().st_mtime_ns:
                 raise SystemExit(f"缺少或晚于演练索引的导出 {path.name}")
@@ -48,10 +76,10 @@ def main():
             (Path(tmp) / path.name).write_bytes(data)
         if raw != index.read_bytes():
             raise SystemExit("复制期间演练索引变化")
-        for name, suffix in FILES.items():
+        for name, suffix in files.items():
             subprocess.run([sys.executable, "-B", tests / f"chunking_v9{suffix}.py",
                             Path(tmp) / f"v9-{name}.json"], check=True)
-    print(f"PASS 隔离演练 13 组导出，生产 HOLD，快照摘要 {digest.hexdigest()}")
+    print(f"PASS 隔离演练 {len(files)} 组导出，生产 HOLD，快照摘要 {digest.hexdigest()}")
 
 
 if __name__ == "__main__":
