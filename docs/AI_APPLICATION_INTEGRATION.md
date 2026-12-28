@@ -366,6 +366,8 @@ python3 -B scripts/business_publish.py apply .local/publish-plan.json
 
 知识服务处理版本 `knowledge-structured-v7` 的[文档支持矩阵](https://github.com/lirji/langchain4j-platform/blob/683739b/docs/对话与检索/知识库文档支持范围.md)区分了结构化定位、正文提取和待验证场景。新处理版本只影响新准备的文档。旧版本索引先离线重建和核验，不覆盖现行快照。
 
+切片调整前先核对[两轮调查和未决问题](CHUNKING_AUDIT.md)，再按 [Chunking 重构方案](CHUNKING_REFACTOR.md)分阶段对照。该方案尚未实施。特别注意，`parent-child` 入库能生成父块信息，现有主查询返回的仍是子块证据。验证规则与例外是否同时返回时，应检查回答环节实际拿到的内容。复现实验见[组件级样本](results/chunking-15a6068.md)。
+
 ### 不依赖模型的来源对照
 
 在仓库根目录执行 `python3 -B tests/retrieval_evidence.py --stdin < cases.json`。输入为独立标注和已有脱敏命中。以下样例的文档命中排名是 1，正确证据排名是 2，evidenceMRR 得 0.5。
