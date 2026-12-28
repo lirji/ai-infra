@@ -254,31 +254,44 @@ class V1Resource(Input):
     localId: str = Field(min_length=1, max_length=256, pattern=r"\S")
 
 
+def invalid_identity(value: str) -> bool:
+    """与知识服务同样拒绝首尾 Unicode 空白、ISO 控制字符和孤立代理码元，不改写原值。"""
+    return value != value.strip() or re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", value) is not None
+
+
 def check_v1_resources(rows, audit):
     # 资源类型属于 IAM 命名空间，同一对象的多次授权不能当作多个独立资源。
     identities = set()
     first = {}
     conflicts = set()
-    invalid = 0
+    invalid_tenants = invalid_departments = 0
     for i, row in enumerate(rows, 1):
         identity = (row.kind, row.tenant, row.localId)
         if identity in identities:
             raise ValueError("duplicate_id")
         identities.add(identity)
-        if "_" in row.tenant or row.tenant != row.tenant.strip():
+        if "_" in row.tenant or invalid_identity(row.tenant):
             audit.flag("invalid_tenant_prefix", resource=i)
-            invalid += 1
+            invalid_tenants += 1
+        if row.kind == "department" and invalid_identity(row.localId):
+            audit.flag("invalid_department_id", resource=i)
+            invalid_departments += 1
         legacy = (row.kind, row.tenant + "_" + row.localId)
         if legacy in first:
             audit.flag("ambiguous_resource", resource=i, first=first[legacy])
             conflicts.add(legacy)
         else:
             first[legacy] = i
-    return identities, invalid, len(conflicts)
+    return identities, dict(
+        resources=len(identities),
+        invalidTenantPrefixes=invalid_tenants,
+        invalidDepartmentIds=invalid_departments,
+        ambiguousResourceKeys=len(conflicts),
+    )
 
 
 class Permission(Input):
-    """核对授权、跨租户及撤权结果，或单独检查 v1 资源登记的租户前缀与对象重名。"""
+    """核对授权、跨租户及撤权结果，或单独检查 v1 资源登记的租户前缀、部门编号与对象重名。"""
 
     model_config = ConfigDict(json_schema_extra={"anyOf": [{"required": ["probes"]}, {"required": ["v1Resources"]}]})
     probes: list[Probe] = Field(default_factory=list, min_length=1, max_length=2000)
@@ -288,7 +301,7 @@ class Permission(Input):
         a = Audit()
         if not self.probes and not self.v1Resources:
             raise ValueError("invalid_plan")
-        identities, invalid, collisions = check_v1_resources(self.v1Resources, a)
+        identities, inventory = check_v1_resources(self.v1Resources, a) if self.v1Resources else (set(), {})
         seen = {}
         for i, p in enumerate(self.probes, 1):
             if identities and ("document", p.ownerTenant, p.document) not in identities:
@@ -319,12 +332,8 @@ class Permission(Input):
                 a.flag("unproven_grant", probe=i, baseline=prior[0])
             elif not p.observed:
                 verified += 1
-        inventory = {}
         if self.v1Resources:
-            inventory = dict(
-                resources=len(identities),
-                invalidTenantPrefixes=invalid,
-                ambiguousResourceKeys=collisions,
+            inventory.update(
                 expectedAllows=sum(p.expected for p in self.probes),
                 expectedDenials=sum(not p.expected for p in self.probes),
             )

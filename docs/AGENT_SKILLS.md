@@ -47,7 +47,9 @@ scripts/agent-skills run procurement-match < .agents/skills/procurement-match/re
 scripts/agent-skills run knowledge-permission-audit < .agents/skills/knowledge-permission-audit/references/v1-resources.json
 ```
 
-样例故意包含两种不同拆分，返回 1。`invalidTenantPrefixes` 统计含下划线或边界空白的租户记录数，`ambiguousResourceKeys` 统计同一类型中由多个对象共用的历史键数。报告只给出一基序号。每批最多 2,000 个资源和 2,000 条观测，仍受总输入大小限制。按资源类型与完整历史拼接键分组后分批，同组不能拆开。只交清单时 `probes=0`，访问控制仍未验证。发现歧义先隔离所有涉及的读写路径，再由权限负责人逐件确认。工具没有修改或删除权限的能力。
+样例故意包含两种不同拆分，返回 1。`invalidTenantPrefixes` 统计含下划线、首尾 Unicode 空白或 ISO 控制字符的租户记录数，`invalidDepartmentIds` 统计含首尾 Unicode 空白或 ISO 控制字符的部门编号数。部门、文档编号中的下划线可保留。`ambiguousResourceKeys` 统计同一类型中由多个对象共用的历史键数。报告只给出一基序号。每批最多 2,000 个资源和 2,000 条观测，仍受总输入大小限制。按资源类型与完整历史拼接键分组后分批，同组不能拆开。只交清单时 `probes=0`，访问控制仍未验证。发现歧义先隔离所有涉及的读写路径，再由权限负责人逐件确认。工具没有修改或删除权限的能力。
+
+若输入包含孤立的 UTF-16 代理码元，校验器将拒绝整批输入并返回 2。有效代理对表示的扩展汉字可正常保留。检查历史部门时使用独立原始登记，脱敏保留空白及控制字符的位置。旧任务已修剪的部门值不能单独证明原归属，须由负责人比对来源、未完成任务和现在的部门授权。核对结果不代表在线组织目录或后台作业已重新鉴权。
 
 ## 本地 MCP
 

@@ -214,6 +214,43 @@ class Contracts(unittest.TestCase):
         self.assertEqual(codes(report), {"invalid_tenant_prefix"})
         self.assertNotIn("SECRET", str(report))
 
+    def test_permission_identity_boundaries(self):
+        name = "knowledge-permission-audit"
+        whitespace = ["\u00a0", "\u2007", "\u202f", "\u0085", "\x00", "\x7f", "\x9f", "\u3000", " "]
+        ids = [value for char in whitespace for value in (char + "PRIVATE", "PRIVATE" + char)] + ["PR\x00IVATE"]
+        rows = [dict(tenant=value, localId="d", kind="document") for value in ids]
+        rows += [dict(tenant="unit", localId=value, kind="department") for value in ids]
+        rows += [dict(tenant="Unit-2", localId="sales_east", kind="department"),
+                 dict(tenant="Unit-2", localId="report_v3", kind="document")]
+        result = cli(["run", name], json.dumps(dict(v1Resources=rows)))
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("PRIVATE", result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["metrics"]["invalidTenantPrefixes"], len(ids))
+        self.assertEqual(report["metrics"]["invalidDepartmentIds"], len(ids))
+        self.assertEqual(report["findingCount"], 2 * len(ids))
+        self.assertEqual(codes(report), {"invalid_tenant_prefix", "invalid_department_id"})
+        self.assertEqual(report["findings"][-1]["resource"], 2 * len(ids))
+
+    def test_permission_uses_the_same_unicode_policy_as_ingestion(self):
+        from skills.engineering import invalid_identity
+        from chunking_v9_identity import expected
+
+        outside = set(expected()["left"])
+        inside = set(expected()["interior"])
+        for code in range(0x10000):
+            unit = chr(code)
+            unpaired = 0xD800 <= code <= 0xDFFF
+            self.assertEqual(invalid_identity(unit + "x"), unpaired or code in outside, code)
+            self.assertEqual(invalid_identity("x" + unit), unpaired or code in outside, code)
+            self.assertEqual(invalid_identity("x" + unit + "x"), unpaired or code in inside, code)
+        self.assertFalse(invalid_identity(chr(0x20000)))
+        broken = dict(tenant="unit", kind="department", localId="d\ud800")
+        result = cli(["run", "knowledge-permission-audit"], json.dumps(dict(v1Resources=[broken])))
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stdout), dict(status="invalid", error="string_unicode",
+                                                         path=["v1Resources", 0, "localId"]))
+
     def test_permission_resource_coverage_and_limits(self):
         name = "knowledge-permission-audit"
         payload = sample(name)

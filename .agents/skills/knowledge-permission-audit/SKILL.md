@@ -13,7 +13,7 @@ description: 核对预期授权、实际访问、跨租户、撤权结果和 v1 
 
 可以只交付 [资源登记](references/v1-resources.json) 进行升级前检查，也可与 `probes` 合并。`v1Resources` 中每条含 `kind`、`tenant` 和 `localId`，取自可信的独立登记。类型限于 document、department 和 space，每个对象只列一次。拒绝用拼接键倒推归属。仅使用已授权的本地数据。若脱敏改变分隔符位置或相等关系，不能据此判断真实重名。
 
-`invalid_tenant_prefix` 指向不合规租户所在记录，`ambiguous_resource` 的 `resource` 和 `first` 指向同类型历史键相同的两条记录。`resource_not_in_inventory` 指向找不到归属文档的观测编号。同一历史键的全部登记必须在同一批内，不能将跨租户的潜在重名拆开。只有清单时将访问与撤权列为未验证。禁止自动改写授权或推断关系可删除。
+`invalid_tenant_prefix` 指向不合规租户所在记录，`invalid_department_id` 指向含首尾 Unicode 空白或 ISO 控制字符的部门记录。核对时保留原空白与分隔位置。只提供已修剪的部门值无法判断原始归属。`ambiguous_resource` 的 `resource` 和 `first` 指向同类型历史键相同的两条记录。`resource_not_in_inventory` 指向找不到归属文档的观测编号。同一历史键的全部登记必须在同一批内，不能将跨租户的潜在重名拆开。只有清单时将访问与撤权列为未验证。禁止自动改写授权或推断关系可删除。
 
 ## 执行与交付
 
