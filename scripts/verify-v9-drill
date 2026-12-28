@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""从同一隔离构建目录重放全部独立校验，禁止把自测样例当成演练结果。"""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+FILES = {
+    "synthetic-selection": "", "table-results": "_tables", "pdf-selection": "_pdf",
+    "grid-selection": "_grid", "spans-selection": "_spans", "template-pin": "_templates",
+    "stream": "_stream", "roundtrip": "_migration", "inventory": "_inventory",
+    "bootstrap": "_bootstrap", "rebuild": "_rebuild", "shadow": "_shadow", "rollback": "_rollback",
+}
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("用法  scripts/verify-v9-drill <knowledge-service/target>")
+    source = Path(sys.argv[1]).resolve(strict=True)
+    tests = Path(__file__).resolve().parents[1] / "tests"
+    index = source / "v9-migration.json"
+    if index.is_symlink() or not index.is_file():
+        raise SystemExit("缺少本次隔离演练索引")
+    raw = index.read_bytes()
+    report = json.loads(raw)
+    cases = report["cases"]
+    if (report["production"] != "HOLD" or report["scope"] != "isolated-component-drill"
+            or set(cases) != {f"F{i:02}" for i in range(1, 15)}
+            or not all(isinstance(rows, list) and rows for rows in cases.values())
+            or "ManagedStoresV9Test.submitIndexRetrieveAndRevoke" not in cases["F03"]
+            or "GenerationRollbackV9Test.redis" not in cases["F11"]):
+        raise SystemExit("故障矩阵缺失或演练范围不一致")
+    if set(report.get("exports", {})) != {f"v9-{name}.json" for name in FILES}:
+        raise SystemExit("缺少本次演练的完整导出清单")
+    digest = hashlib.sha256(raw)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in FILES:
+            path = source / f"v9-{name}.json"
+            if path.is_symlink() or not path.is_file() or path.stat().st_mtime_ns > index.stat().st_mtime_ns:
+                raise SystemExit(f"缺少或晚于演练索引的导出 {path.name}")
+            data = path.read_bytes()
+            if hashlib.sha256(data).hexdigest() != report["exports"][path.name]:
+                raise SystemExit(f"导出摘要不一致 {path.name}")
+            digest.update(path.name.encode())
+            digest.update(hashlib.sha256(data).digest())
+            (Path(tmp) / path.name).write_bytes(data)
+        if raw != index.read_bytes():
+            raise SystemExit("复制期间演练索引变化")
+        for name, suffix in FILES.items():
+            subprocess.run([sys.executable, "-B", tests / f"chunking_v9{suffix}.py",
+                            Path(tmp) / f"v9-{name}.json"], check=True)
+    print(f"PASS 隔离演练 13 组导出，生产 HOLD，快照摘要 {digest.hexdigest()}")
+
+
+if __name__ == "__main__":
+    main()
