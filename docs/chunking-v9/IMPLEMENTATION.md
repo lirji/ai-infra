@@ -12,7 +12,9 @@
 
 [第十三批影子对照](../results/chunking-v9-shadow.md)推进 V9-15。已覆盖私有双向量目标、原件逐项比对、脱敏回执、重建监控和离线混合授权反例。混合检索线上对照、真实样本和审批服务仍须独立验收。
 
-[第十四批接管与回切](../results/chunking-v9-rollback.md)推进 V9-16、17。隔离驱动覆盖 G0 原件构建和首次发布、反向追平、冻结审批过期、停读复核、两次提交进程退出及清理保护。实际跨存储非空反向回放、生产审批和删除适配器、图谱及灾备仍待验证。
+[第十四批接管与回切](../results/chunking-v9-rollback.md)推进 V9-16、17。隔离驱动覆盖 G0 原件构建和首次发布、反向追平、冻结审批过期、停读复核、两次提交进程退出及清理保护。该批次的清理使用替身。
+
+[第十五批物理往返与冷恢复](../results/chunking-v9-physical.md)补足 V9-14 至 17 的隔离验证。已接入非空反向回放、双路混排、逐跳证据图、停读续办、请求核销、物理清理及隔离恢复。大目录重建按窗口扫描，后台失败有退避。故障矩阵采用版本固定的用例和导出清单。V9-18 等待企业样本、真实模型与目标硬件。上线前还需独立审批及不可篡改的审计、旧工作进程隔离、容量与全量灾备验收。
 
 ## 给下一模型的入口
 
@@ -182,6 +184,7 @@ python3 -B tests/retrieval_evidence.py
 python3 -B tests/architecture.py
 ```
 
+- 运行 `bash deploy/test-v9-migration.sh` 后在 Ai-Infra 执行 `scripts/verify-v9-drill --require-current ../LLM/langchain4j-platform/knowledge-service/target`。目录必须属于同一次独立构建。仅重放历史快照时省略 `--require-current`。单跑脚本自测或存储子集不能替代全集。
 - 平台聚合回归沿用 `mvn -B test`。若改动 API，验证旧 JSON 与严格客户端双向兼容，并更新平台示例。Ai-Infra 实际修改评测或监控时执行 `scripts/ci`。有其他仓库必检项时照常执行。v8 探针、历史技能反例与新契约测试分开统计。
 - 真实 ES 的 `StructuredProvenanceEsTest` 需专用 `KDP_ES_TEST_URL`。`PreparedIngestionPersistenceTest` 未指定 `MP_INGEST_TEST_DB_URL` 或 `PREPARED_IT_S3_ENDPOINT` 时可能走本地替代路径。使用平台 `deploy/test-ingestion-prepared.py` 前先核对其临时库、对象范围与清理行为。不得用现有业务资源试故障。记录实际运行的数据库类型、实例归属、条件跳过项和资源清理结果，不记录凭据。
 - 拟新增的 `Generation*Test`、`tests/chunking_v9.py` 与 `deploy/knowledge-generation` 等入口应随所属任务提供帮助、错误码、最小合成输入及无写入预检。它们在基线不存在。新增测试必须进入各自 CI 的非计费路径，真实组件测试另设显式隔离前提。任何测试跳过都要区分“无环境”和“作用域外”。

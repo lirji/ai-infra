@@ -1,6 +1,6 @@
 # Chunking v9 技术设计与实施入口
 
-**[第十三批影子对照](results/chunking-v9-shadow.md)，生产路径仍为 v8。** 2026-12-28。基线为 [Ai-Infra cd26031](https://github.com/lirji/ai-infra/tree/cd26031) 和 [langchain4j-platform d03f4e9](https://github.com/lirji/langchain4j-platform/tree/d03f4e9)。v8 的实测结果见[复验记录](results/chunking-v8.md)，原始约束见[重构方案](CHUNKING_REFACTOR.md)及[调查清单](CHUNKING_AUDIT.md)。下文新增的类型、接口、参数、命令、测试和阈值全是实施目标。平台基线的代码默认值为 `knowledge-structured-v8`。
+**[第十五批物理往返与冷恢复](results/chunking-v9-physical.md)，默认使用 v8，v9 放行状态为 HOLD。** 2026-12-29。原设计基线为 [Ai-Infra cd26031](https://github.com/lirji/ai-infra/tree/cd26031) 和 [langchain4j-platform d03f4e9](https://github.com/lirji/langchain4j-platform/tree/d03f4e9)。v8 的实测结果见[复验记录](results/chunking-v8.md)，原始约束见[重构方案](CHUNKING_REFACTOR.md)及[调查清单](CHUNKING_AUDIT.md)。下文保留设计目标。实际命令和已通过的场景以对应批次的复验报告为准。平台基线的代码默认值为 `knowledge-structured-v8`。
 
 **按[当前进度](../CODEX_PROGRESS.md)和[实施清单](chunking-v9/IMPLEMENTATION.md)接续。** 先保存旧行为和独立期望，再实现来源契约与代次边界。开发期间保持默认路径不变。真实模型、目标硬件和企业原件暂缺，允许完成本地算法与隔离故障演练。生产迁移、权限变更、切流和历史清理另行授权。
 

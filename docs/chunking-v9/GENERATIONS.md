@@ -4,9 +4,11 @@
 
 **一个分区只有一个生效指针。** 文档版本描述业务修改，索引代次描述怎样解析和检索同一份原件。重建不产生业务版本，回切不能让已经删除、更新或撤权的旧内容恢复可见。
 
-[第九批隔离联验](../results/chunking-v9-runtime.md)已核对分区目录、受理计数、审批、租约和连续增量。[第十二批](../results/chunking-v9-rebuild.md)在隔离环境实现受管源代到全新目标的后台重建。下文 MySQL 操作账本、跨代回收和生产接管仍是目标设计。
+[第九批隔离联验](../results/chunking-v9-runtime.md)已核对分区目录、受理计数、审批、租约和连续增量。[第十二批](../results/chunking-v9-rebuild.md)在隔离环境实现受管源代到全新目标的后台重建。完整的 MySQL 运维操作账本与生产接管仍是设计目标。
 
 [第十批](../results/chunking-v9-routing.md)已按请求和任务固定检索及写入目标，支持同模型空间的双代往返。
+
+[第十五批](../results/chunking-v9-physical.md)已在隔离环境接入文档级受理互斥、删除事件与撤权、反向回放、逐件回收和冷恢复。已实现的 SQL 表及[停读处置](MIGRATION.md#未决受理与停读处置)以实际迁移与演练为准。下文保留设计时的模型用于核对差异。
 
 ## 1 现有边界和选择
 
@@ -60,7 +62,7 @@
 
 ### MySQL 任务与审计
 
-由 `database-migrations` 在 `knowledge-ingestion` 当前 V12 后申请下一个空闲版本。V11/V12 是 `SchemaMigrationRunner` 注册的 Java 迁移，不能只看 SQL 文件编号。图表独立走 `knowledge-graph` 的下一空闲版本。兼容期先加表和可空列，旧行保持原义。v9 首版采用下列模型，字段名可按项目约定转大写下划线，语义和唯一约束要保留。
+当前实现由 `database-migrations` 管理，`knowledge-ingestion` 的 V11/V12 是 Java 迁移，V13 给租户轮转表增加后台额度，V14 新增 `KNOWLEDGE_INGESTION_REQUEST_FENCE`。请求锁使用租户和请求摘要作为联合主键，内容指纹不符或已经撤销时拒绝。`knowledge-graph` V4 使用独立的 `RAG_GRAPH_GENERATION_EDGE`，仅登记绑定证据的边摘要。原图路径不能绕过受管校验。下面列出设计模型，不能直接据此建表或推断已部署版本。
 
 | 表或增量 | 持久字段 | 键与查询 |
 | --- | --- | --- |
