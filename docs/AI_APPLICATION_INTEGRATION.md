@@ -361,3 +361,34 @@ python3 -B scripts/business_publish.py apply .local/publish-plan.json
 - `scripts/test-business-stack publication` 使用合成批准信号与真实隔离工作台验证同型号跨项目拒绝、资源漂移和写后丢响应。真实 V54 数据库门禁单独由 tests/business_release.py 使用临时 PostgreSQL 校验。两者都不能生成真实发布资格。
 
 订单服务的 Server-Timing 使用 order-store 指标，覆盖按租户执行的订单读取与结果映射。AgentScope 通过 OpenTelemetry 记录工具调用，已配置回执目录时另外写入匿名 .span。业务评测按租户、部门、用户和任务核对 151 笔订单调用。控制台的应用时间线显示工具总时长和其中的订单读取时长，二者不重复计费。其他类型的工具仅有 HTTP 追踪，尚无全部 Mapper 的单条 SQL 耗时。回滚时先停用新评测任务，再回退执行器，保留数据库和既有回执。
+
+## 检索证据、文档定位与性能复查
+
+知识服务处理版本 `knowledge-structured-v7` 的[文档支持矩阵](https://github.com/lirji/langchain4j-platform/blob/683739b/docs/对话与检索/知识库文档支持范围.md)区分了结构化定位、正文提取和待验证场景。新处理版本只影响新准备的文档。旧版本索引先离线重建和核验，不覆盖现行快照。
+
+### 不依赖模型的来源对照
+
+在仓库根目录执行 `python3 -B tests/retrieval_evidence.py --stdin < cases.json`。输入为独立标注和已有脱敏命中。以下样例的文档命中排名是 1，正确证据排名是 2，evidenceMRR 得 0.5。
+
+```json
+[{
+  "allowed":["policy"],
+  "gold":{"docId":"policy","version":"2","location":{"source_page":"2","source_table":"1"},"row":4,"exact":"退款期7天"},
+  "hits":[
+    {"docId":"policy","version":"2","text":"旧规退款期30天","sourceMetadata":{"source_page":"1"}},
+    {"docId":"policy","version":"2","text":"退款期7天","sourceMetadata":{"source_page":"2","source_table":"1","source_row_start":"3","source_row_end":"5"}}
+  ]
+}]
+```
+
+- `allowed` 来自该次查询的可信授权清单。越界或公共命中会使此私有语料评测失败。评测器不负责执行线上授权。
+- 位置字段使用字符串，row 是从 1 开始的逻辑行号。没有对应位置的命中不计正确。exact 比较完整片段，contains 只检查子串，涉及金额、否定词和期限时优先标注完整原文。
+- 先用同文档不同页的冲突条款、不同版本和表格错行做反例。输出只含汇总，真实原文与授权清单不要提交到仓库。
+
+### 需要隔离业务栈的复查
+
+`scripts/test-business-stack latency --rounds 3 --check-slo` 在既有专用合成环境内执行。测量过程临时切换模型缓存表，禁止指向业务数据库。冷热排序摘要包含文档、版本、分块、来源位置和原文摘要。现有短文清单按整段原文核查，长文按独立标注另测。任何一轮冷 P95 超过 300 ms 或热 P95 超过 50 ms，命令输出报告后返回失败。
+
+先看 rag.query.stage 中的召回、融合、版本、授权和重排，再比较 rag.retrieval.queue、rag.retrieval.source、rag.vector.embed 与 rag.vector.search。并行耗时不能相加。工作节点解析、分块、增强和向量生成由 rag.ingestion.stage 按阶段区分。
+
+巡检提交后断连时，先按原编号向主库查单。已提交的结果沿用原完成时间。未提交的成功结果转为 HOLD，标记 UNCOMMITTED_REVIEW，下一轮重新评测。历史状态缺少完成时间时不延长有效期。清单在评测中发生变化时标记 CATALOG_CHANGED。

@@ -78,3 +78,18 @@ docker run --rm -v "$PWD/monitor:/checks:ro" -w /checks --entrypoint /bin/promto
 ```
 
 完整回归会重启开发服务。监控和追踪测试需要已启动的监控栈，后者向验证项目发起一条模拟请求，核对同一链路的父子跨度和敏感字段。所有命令串行执行。
+
+## 按请求区分登录和授权耗时
+
+管理入口向控制面预检身份时，WebClient 使用同一个观测注册表。按 trace ID 找到 Edge 请求后，沿 Spring Security 过滤器向下查找 `http get /admin/v1/identity`。前端登录、预检和工作区请求可能是不同的 HTTP 请求，不能靠相邻时间戳推断同一请求。
+
+| 名称 | 解释 |
+| --- | --- |
+| `nexus.session.lookup` | read=database 发起查库，coalesced 等待同批结果，unknown 表示失败时未进入读取。等待者没有自己的 SQL 跨度 |
+| `nexus.mapper` | statement 为静态 Mapper 标识，耗时含连接获取、数据库等待和映射，不等价于数据库执行计划耗时。无父观测的后台作业保留原慢调用统计 |
+| `nexus.auth.context` | 中央主体解析，含准入、网络、有限重试和响应解析。outcome 区分拒绝、容量、超时及依赖错误 |
+| `nexus.auth.scope` | 项目级权限对照，含队列和 SDK 请求。仅启用中央权限且存在有效身份证明时出现 |
+
+测试先执行 `mvn -q package`。具备本机 Java、jobs、PostgreSQL、Jaeger 测试镜像时，`python3 -B tests/control_context.py` 在临时断网环境分别验证虚拟线程、平台线程和 Edge 的父子关系、角色隔离及凭据未出现在测试轨迹中。此处使用合成登录，不能证明外部身份平台已启用追踪。
+
+`python3 -B tests/edge_capacity.py --check-slo` 使用临时双代理和双控制面，分 50、100、200、500 并发各至少八轮。500 档每轮 500 次均须成功，按未舍入耗时的第 475 个值判定 P95 ≤ 1500 ms。诊断轮单独执行。普通 CI 验证边界与轻量入口，正式压力检查依赖本机镜像，需独立运行。
