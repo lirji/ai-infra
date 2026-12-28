@@ -2,6 +2,31 @@
 
 2026-12-29。在隔离组件和合成资料上，G0 切到 G1 后发生了覆盖、删除与新增。回到 G0 时，只能读取最新的 d1/v3。关停源任务库、文档登记、对象存储和授权服务后，从备份重新取得了相同的逐句证据。**生产放行仍为 HOLD，默认处理版本为 `knowledge-structured-v8`。**
 
+## 身份与重放复验
+
+2026-12-29 追加。[平台 941b4a4](https://github.com/lirji/langchain4j-platform/commit/941b4a4) 修复入库身份处理。[Ai-Infra 7529c1d](https://github.com/lirji/ai-infra/commit/7529c1d) 和 [5669b22](https://github.com/lirji/ai-infra/commit/5669b22) 将身份检查纳入第 6 版演练与离线权限审计。其余章节保留第 5 版的具体测量。
+
+| 合成复现 | 修复后的检查 |
+| --- | --- |
+| 异步任务曾将带尾空格的部门改成去掉空格后的另一个名称。Java 与权限审计对不换行空格、控制字符判断不同。孤立代理码元写成 UTF-8 时会变成问号 | 租户、用户和部门的身份校验不再修剪原值。逐一检查 65,536 个 UTF-16 码元在首尾及内部的行为。除代理码元外，首尾各拒绝 84 种字符，内部拒绝 65 种。2,048 个孤立代理码元均被拒绝，有效代理对组成的扩展汉字保留。普通文档编号中的下划线仍可使用 |
+| 用户从部门 `sales` 转到 `Sales` 后，同键提交能取得旧回执，手动恢复仍返回 202 | 启用 IAM 的新建任务在首次查回执和竞争后都核对原用户与部门。换部门或丢失原部门时返回 403，任务不变。其他用户收到 404，原部门恢复返回 202。两条独立 MySQL 连接提交同键同内容，只有一方取得任务，另一方被拒绝。同步源使用配置的执行身份 |
+
+平台在临时数据库、对象存储、索引及授权服务中执行 242 项专项、1 次物理往返、1 次新进程接续、8 项会话与 1 次冷恢复，合计 **253 次，零失败、零跳过**。停读目录恢复段本机耗时 2,447 毫秒。替换业务存储后的冷恢复水位 107，纪元 14，读栅栏 8，只有 d1/v3 可见。仍保留 Qdrant 和 Elasticsearch 两个索引。24 组导出和 100 条 F01–F14 用例映射均通过[独立复核](../../scripts/verify-v9-drill)，第 1 至 5 版的六份旧快照能重放，但均不能作为当前验收。批次摘要为 `e5dbbb5d377429194bc06f44e8b814810fef9d47b833b6693792481b6be63d61`。
+
+平台全量 `mvn -B test` 共 **2,095 项，2,035 项通过，60 项条件跳过，无失败**。按类名和用例名对账，另行补测通过 59 个原跳过项。以下为对原跳过项的覆盖统计，不与主回归或隔离演练相加。
+
+| 补测环境 | 覆盖原跳过项 |
+| --- | ---: |
+| 知识服务的隔离演练 19 项，临时存储及打包 9 项，pgvector 与本地 Nexus 网关各 1 项 | 30 |
+| 其他模块的本地网关 6 项、Redis 语义缓存及跨副本任务 5 项、独立 Python 进程的流式会话 3 项、任务检查点与恢复 3 项 | 17 |
+| MySQL 两种历史排序规则升级，Kafka 无压缩与 LZ4 的回调恢复。各自的两种配置均折算为一个原跳过项 | 2 |
+| 独立 JUnit 启动器在断网 Docker 内执行已编译的预算账本 4 项、Casdoor 签发验签及双组织登录 6 项。使用一次性 PostgreSQL、Redis 和合成账号 | 10 |
+| 需访问收费模型的 `JudgeCalibrationTest.syntheticCalibration` | 0 |
+
+`scripts/ci`、20 项技能测试、44 项平台工程工具测试和 MyBatis 边界检查通过。以默认 v8 重新打包的临时 Docker 栈通过 14 个场景，8 项探针均为 200，12 次调用、8 个任务、未送达 0。常驻沙箱未替换。
+
+**升级前**按[原部门与重放](../chunking-v9/MIGRATION.md#原部门与重放)核查历史授权。旧任务表中已经修剪的部门值无法单独还原归属。先按可信登记做[权限核对](../AGENT_SKILLS.md#知识权限升级前核对)，隔离异常记录。本轮只验证了合成数据，未查看或修改真实组织和授权。后台自动重试仍使用任务快照，未接入实时组织目录。默认版本与生产 HOLD 结论不变。
+
 ## 交付与验证范围
 
 - [平台 1f0962c 至 552ae8f](https://github.com/lirji/langchain4j-platform/compare/1f0962c...552ae8f)负责受理、发布、检索、授权、回切和演练。升级顺序、删除条件、权限与运行角色见[平台接入手册](https://github.com/lirji/langchain4j-platform/blob/552ae8f/docs/对话与检索/可靠入库接入.md)。[文档类型清单](https://github.com/lirji/langchain4j-platform/blob/552ae8f/docs/对话与检索/知识库文档支持范围.md)继续区分结构解析、文本提取和受限格式。
@@ -58,10 +83,13 @@ bash deploy/test-v9-migration.sh
 
 # Ai-Infra
 scripts/verify-v9-drill --require-current ../LLM/langchain4j-platform/knowledge-service/target
-scripts/verify-v9-drill --require-current .local/v9-drills/552ae8f
+# 本机第 6 版留存快照
+scripts/verify-v9-drill --require-current .local/v9-drills/941b4a4
+# 保留的历史快照按第 5 版规则重放
+scripts/verify-v9-drill .local/v9-drills/552ae8f
 ```
 
-- [故障矩阵](../chunking-v9/MIGRATION.md#故障注入矩阵) F01–F14 使用[固定映射](../../tests/chunking_v9_evidence_matrix.json)，共 82 条用例归类，同一测试可以覆盖多个故障。`isolated-component-drill/5` 校验 23 组导出。平台核对本轮 Surefire 报告，独立验证端拒绝降版、缺件、重复字段、过期结果、摘要不符和不符合预期的业务结果。本机合成回执保存在忽略目录，批次摘要 `bfbdc8068ce0cdfe6541518e648b7a06f6d8796baf59e3ea4c707422d1d7445b`。摘要用于发现混批，无法证明作者身份。
+- 以下数据对应第十五批平台 552ae8f。[故障矩阵](../chunking-v9/MIGRATION.md#故障注入矩阵) F01–F14 使用[固定映射](../../tests/chunking_v9_evidence_matrix.json)，共 82 条用例归类，同一测试可以覆盖多个故障。`isolated-component-drill/5` 校验 23 组导出。平台核对本轮 Surefire 报告，独立验证端拒绝降版、缺件、重复字段、过期结果、摘要不符和不符合预期的业务结果。本机合成回执保存在忽略目录，批次摘要 `bfbdc8068ce0cdfe6541518e648b7a06f6d8796baf59e3ea4c707422d1d7445b`。摘要用于发现混批，无法证明作者身份。
 - 平台隔离专项 233 项、物理往返 1 项、独立 JVM 接续 1 项、会话 8 项和冷恢复 1 项，共 244 次执行，无失败或跳过。全量 `mvn -B test` 共 2,086 项，2,026 项通过，60 项按环境跳过，零失败。
 - 按 Surefire 的类和测试名核对，知识服务 24 个类中原先跳过的 30 项均在单独验证中通过。隔离演练覆盖 19 项，临时 MySQL、MinIO、Redis、ES 和打包制品覆盖 9 项，pgvector 和本地 Nexus 网关各 1 项。首次启动的临时 Redis 缺少项目账号，按 `deploy/dev-infra/manage.py` 的前缀权限在新容器复验，正常读写通过，范围外的读取被拒绝。所有补测与主回归分别计数。Ai-Infra `scripts/ci`、18 项技能测试及平台双排序规则升级通过。
 - 默认 v8 的临时 Docker 业务栈 8 项探针返回 200，14 个场景通过，12 次调用、8 条任务、未送达 0。常驻沙箱前后 8 项业务探针和 7 个依赖端口一致。未替换常驻实例，未启用新路由或修改生产配置。
