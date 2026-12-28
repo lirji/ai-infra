@@ -25,6 +25,8 @@ deploy/test-chunking-v9.sh
 
 封存校验补强后，这组测试共 58 项，全部通过。较早的模块回归使用独立 Redis 并执行 `mvn -B -pl knowledge-service,conversation-service,database-migrations -am test`，1,094 项中通过 1,063 项、跳过 31 项。两轮有重叠。跳过项包含外部存储、授权、模型和打包条件。另用新打包的 Boot 服务 JAR 复跑 ParsingArtifactTest 通过，并直接调用其 ParsingProcessMain 验证 v2 CSV 六个来源单元及前导零。默认 Maven 未传专用 Redis 端口时会跳过真实目录用例。
 
+在隔离的 MySQL 8.4、MinIO 和 Elasticsearch 8.15.3 实例上追加执行 PreparedIngestionPersistenceTest 两项和 StructuredProvenanceEsTest 一项，全部通过。覆盖既有准备结果复用、对象传输和来源字段读回。实例已清理，未使用业务库。这三项不计为 v9 多目标投影验收。
+
 平台离线入口为 `ChunkingPreview.inspect`，用完需关闭实例。返回的 `resolve` 以单元编号和 UTF-16 偏移选证据组，`table` 仅用于确认首行是表头的单张表，`links` 返回相邻页判定。示例见 [ChunkingPreviewV9Test](https://github.com/lirji/langchain4j-platform/blob/c0067e6/knowledge-service/src/test/java/com/lrj/platform/knowledge/lifecycle/ChunkingPreviewV9Test.java)。该入口不发布索引。
 
 在 Ai-Infra 根目录运行以下检查。
