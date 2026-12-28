@@ -109,6 +109,8 @@ flowchart TD
 
 ## 深入阅读
 
+[企业 Agent 技能与离线验收](docs/AGENT_SKILLS.md)
+
 [文档索引](docs/README.md) · [接口契约](docs/CONTRACTS.md) · [监控配置](monitor/) · [部署指南](docs/README.md#部署与恢复) · [测试结果](docs/FLEET_RESULTS.md)
 
 ## 参与贡献

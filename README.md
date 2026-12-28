@@ -109,6 +109,8 @@ The sandbox uses the [Python mock](runtime/mock.py) and a [test control endpoint
 
 ## Documentation
 
+[Enterprise agent skills and offline validation (Chinese)](docs/AGENT_SKILLS.md)
+
 [API contracts](docs/CONTRACTS_EN.md) · [Local runbook](docs/RUNBOOK_EN.md) · [Docker deployment](deploy/docker/README_EN.md) · [Monitoring](monitor/)
 
 Additional guides in Chinese cover [operations and recovery](docs/README.md), [deployment options](docs/README.md#部署与恢复) and [test results](docs/FLEET_RESULTS.md).

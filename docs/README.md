@@ -17,6 +17,8 @@
 
 ## 按任务查阅
 
+[企业 Agent 技能](AGENT_SKILLS.md) · [分类型切片调查](CHUNKING_AUDIT.md)
+
 | 任务 | 指南 |
 | --- | --- |
 | 理解请求、授权与失败语义 | [接口和数据契约](CONTRACTS.md) · [租户与权限](TENANCY.md) · [供应商接入](PROVIDERS.md) |
