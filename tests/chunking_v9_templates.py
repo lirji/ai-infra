@@ -16,7 +16,7 @@ def digest(*parts):
 
 
 def policy(revision):
-    return digest("table-policy/4", "A", "orders", "0", "", "1", "orders", str(revision),
+    return digest("table-policy/5", "A", "orders", "0", "", "1", "orders", str(revision),
                   "false", "2", digest("ID"), digest("Price"), "1", "1:LITERAL", "pdf-series/1")
 
 
