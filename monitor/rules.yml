@@ -216,7 +216,7 @@ groups:
         annotations:
           summary: "重建未推进，检查租户额度、原件、租约与连续日志"
       - alert: NexusGenerationPending
-        expr: rag_generation_pending{direction="forward"} > 0
+        expr: rag_generation_pending{direction=~"forward|reverse"} > 0
         for: 10m
         labels: {severity: warning}
         annotations:
