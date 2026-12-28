@@ -16,7 +16,7 @@ FILES = {
 
 
 PHYSICAL = "PhysicalDrillV9Test.realDeltasRollbackAndRecovery"
-V2 = {"physical": "_physical", "hybrid": "_hybrid"}
+V2 = {"physical": "_physical", "hybrid": "_hybrid", "recovery": "_recovery", "graph": "_graph", "cleanup": "_cleanup"}
 
 
 def unique(entries):
@@ -34,14 +34,17 @@ def manifest(report):
             or "GenerationRollbackV9Test.redis" not in cases["F11"]):
         raise SystemExit("故障矩阵缺失或演练范围不一致")
     # 旧批次只能重放原有证据，不能把新批次缺少的导出降为旧版验收。
-    if "schema" not in report and all(PHYSICAL not in rows for rows in cases.values()):
+    new_evidence = ("PhysicalDrillV9Test.", "ManagedRetirementV9Test.", "PhysicalGcV9Test.", "GenerationGraphV9Test.")
+    if "schema" not in report and not any(row.startswith(new_evidence) for rows in cases.values() for row in rows):
         return FILES
     if (report.get("schema") != "isolated-component-drill/2"
-            or any(PHYSICAL not in cases[key] for key in ("F05", "F06", "F07", "F08", "F09", "F11", "F14"))
+            or any(PHYSICAL not in cases[key] for key in ("F05", "F06", "F07", "F08", "F09", "F11", "F12", "F14"))
+            or any("GenerationGraphV9Test.mysqlEvidence" not in cases[key] for key in ("F04", "F05", "F09", "F14"))
+            or "PhysicalGcV9Test.exactDeletionAndLostReplies" not in cases["F10"]
             or "ManagedRetirementV9Test.concurrentVersionBlocksRetirementAndDuplicateReservation" not in cases["F01"]
             or "ManagedRetirementV9Test.failedRevocationBlocksSealingAndCannotBeStolen" not in cases["F05"]
             or "ManagedRetirementV9Test.lostCatalogReplyIsRecoveredWithoutSecondEvent" not in cases["F08"]):
-        raise SystemExit("缺少非空回切、删除恢复或并发验证")
+        raise SystemExit("缺少非空回切、灾备、图谱、清理或并发验证")
     return {**FILES, **V2}
 
 
