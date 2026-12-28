@@ -4,6 +4,8 @@
 
 **[第十批](../results/chunking-v9-routing.md)已交付 status 与 inventory 只读命令和已注册目标的自动路由。[第十一批](../results/chunking-v9-bootstrap.md)增加 bootstrap 预览与分批登记，完成后仍无活动指针。[第十二批](../results/chunking-v9-rebuild.md)支持从已有活动代重建新目标，使用 worker 服务端配置。以下动作表仍包含设计目标。** 本文规定在隔离环境中怎样证明“能切、能退、不会复活旧数据”。现有 `deploy/migrate-qdrant-embeddings.sh` 以现成切片更换向量，不能完成原件重切、全目标核对或联动回切。不得将它的 `--activate` 用作本流程。
 
+[第十四批演练](../results/chunking-v9-rollback.md)在隔离环境实现首次激活和反向回放。管理 HTTP 和 CLI 仍未开放切换与清理。操作前核对可用入口，不能把下表的设计动作直接用于业务实例。
+
 ## 1 控制面和职责
 
 首版在平台仓库实现本地管理命令 `deploy/knowledge-generation`，调用同一制品中的受控应用服务。禁止从通用网关开放管理写接口。命令只提交意图、读取状态或推进一次有界状态转换，持久作业由 worker 领取。每次命令先校验已认证运维身份、允许环境、分区权限和目标白名单，审计操作主体、授权依据、操作号和结果。命令参数不能授予权限、提供任意连接地址或覆盖物理目标。发布与清理分别授权。
