@@ -1,5 +1,7 @@
 # 知识库切片调查与对照方法
 
+以下问题按 v7 基线记录，当前进展见 [v8 实施及复验](results/chunking-v8.md)。
+
 2026-12-28 · [系统性重构方案](CHUNKING_REFACTOR.md) · [Java 合成样本与复验命令](results/chunking-15a6068.md) · [关联平台源码基线](https://github.com/lirji/langchain4j-platform/tree/15a606820c1d8fcd05e46b53880d7d89985b5661/knowledge-service/src/main/java/com/lrj/platform/knowledge)
 
 **两轮调查结论**　v7 在普通文本、代码、表格和引用链路上都有可复现的边界问题。建议暂缓全库重建。以下事项均待处理，本文记录的是修复前基线。复验用合成文件和本地 Java 类，未使用真实模型、线上数据或生产权限。

@@ -1,6 +1,6 @@
 # Chunking 系统性重构方案
 
-**状态　提案，尚未实施。** 2026-12-28 对照 [knowledge-service 15a6068](https://github.com/lirji/langchain4j-platform/tree/15a606820c1d8fcd05e46b53880d7d89985b5661/knowledge-service) 与 `knowledge-structured-v7`。现存问题、证据等级和复验条件见[切片调查](CHUNKING_AUDIT.md)。本方案不变更当前配置、存量索引或线上流量。
+**状态　已完成 v8 首批开发与离线复验，尚未切换索引或流量。** [实施结果与剩余风险](results/chunking-v8.md)单独记录。本页保留原方案及验收目标。 2026-12-28 对照 [knowledge-service 15a6068](https://github.com/lirji/langchain4j-platform/tree/15a606820c1d8fcd05e46b53880d7d89985b5661/knowledge-service) 与 `knowledge-structured-v7`。现存问题、证据等级和复验条件见[切片调查](CHUNKING_AUDIT.md)。本方案不变更当前配置、存量索引或线上流量。
 
 **建议先修数据完整性和可见范围，再调检索效果。** 文件入口先把内容拆成独立块，后续策略只能看到单个块。即使把窗口从 300 调到 1,200，也无法让已分开的“七天内可退”和“定制品除外”共享一个父块。应先按内容结构组织上下文，再在预算内切片。
 
