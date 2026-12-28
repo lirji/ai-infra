@@ -26,7 +26,7 @@ def report(version):
 
 class DrillGate(unittest.TestCase):
     def test_all_cases_must_be_present_exactly_once(self):
-        for version, count in enumerate((13, 18, 21, 22, 23), start=1):
+        for version, count in enumerate((13, 18, 21, 22, 23, 24), start=1):
             index = report(version)
             actual, files = GATE["manifest"](index)
             self.assertEqual(actual, version)
@@ -56,7 +56,7 @@ class DrillGate(unittest.TestCase):
                 GATE["manifest"](downgraded)
         GATE["manifest"](report(GATE["CURRENT"]), current=True)
         for change in (dict(schema=None), dict(production="GO"), dict(scope="production"),
-                       dict(schema="isolated-component-drill/6"), dict(exports=[]), dict(rawDocId="x")):
+                       dict(schema=f"isolated-component-drill/{GATE['CURRENT'] + 1}"), dict(exports=[]), dict(rawDocId="x")):
             with self.assertRaises(SystemExit):
                 GATE["manifest"]({**report(GATE["CURRENT"]), **change})
 

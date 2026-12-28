@@ -168,5 +168,33 @@
     "F12": [
       "ColdRestoreDrillIT.restoreAfterSourceShutdown"
     ]
+  },
+  "6": {
+    "F01": [
+      "JdbcIngestionContentDedupTest.competingDepartmentsCannotReuseTheSameAdmissionReceipt"
+    ],
+    "F05": [
+      "CheckAccessShareTest.shareAndRevocationCannotApplyAnApprovalToAnotherDocument",
+      "KnowledgeAuthzIntegrationTest.documentApiAuthz_getAndDelete_enforced",
+      "KnowledgeAuthzIntegrationTest.listAndOverwrite_enforced",
+      "KnowledgeAuthzIntegrationTest.perUserVisibility_ownerSees_othersDont_untilGranted",
+      "KnowledgeAuthzIntegrationTest.uploadWithoutHomeDepartmentIsDenied",
+      "KnowledgeIdentityV9Test.malformedSubjectsDoNotReachIamOrUseShadowErrorFallback",
+      "KnowledgeIdentityV9Test.manualRetryChecksCurrentDepartmentBeforeReturningTheJobToTheWorker",
+      "KnowledgeIdentityV9Test.replayCannotCarryTheOriginalGrantAcrossADepartmentChange",
+      "KnowledgeIdentityV9Test.synchronousUploadRejectsAnAmbiguousDepartmentBeforeSplittingOrStorage",
+      "KnowledgeResourceIdsTest.invalidIdentityNeverReachesRemoteGrantsOrShadowFallback"
+    ],
+    "F06": [
+      "JdbcIngestionContentDedupTest.competingDepartmentsCannotReuseTheSameAdmissionReceipt",
+      "KnowledgeIdentityV9Test.departmentIsNeverTrimmedIntoAnotherOwnerOnSubmissionOrReload"
+    ],
+    "F14": [
+      "KnowledgeIdentityV9Test.nonBreakingAndControlCharactersAreRejectedWithoutChangingLegalIds",
+      "KnowledgeIdentityV9Test.singleUtf16UnitsMatchTheOfflineIdentityPolicy",
+      "KnowledgeIdentityV9Test.syncSourceAndOperatorAreCheckedBeforeStartingTheCollector",
+      "KnowledgeResourceIdsTest.ambiguousUploadStopsBeforeStorageOrReservation",
+      "KnowledgeResourceIdsTest.prefixMustBeUnambiguousWithoutRenamingExistingDocuments"
+    ]
   }
 }
