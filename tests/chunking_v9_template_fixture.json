@@ -1,0 +1,121 @@
+{
+  "pin": {
+    "partition": "A",
+    "job": "job",
+    "input": "c82f1ab2b7abaab0800045d6e6094b47090819376fe62de9a0a4b978ca9e15a6",
+    "source": "orders",
+    "revision": 1,
+    "digest": "d19a6e2bde4cdcf121a3b431b5206889f7848fed51b48426f57af11085f38014",
+    "generation": "G1",
+    "epoch": 1,
+    "readFence": 0,
+    "profile": "a6048a34b3cfac95b35ac451cc7866bc10bad702f0812fb092f48cee35d15a09"
+  },
+  "history": {
+    "submission": {
+      "partition": "A",
+      "source": "orders",
+      "revision": 1,
+      "definition": {
+        "sheets": [
+          {
+            "block": 0,
+            "sheet": "",
+            "depth": 1,
+            "template": {
+              "id": "orders",
+              "revision": 1,
+              "paths": [
+                [
+                  "ID"
+                ],
+                [
+                  "Price"
+                ]
+              ],
+              "keys": [
+                {
+                  "column": 1,
+                  "format": "LITERAL"
+                }
+              ],
+              "allowLocator": false
+            }
+          }
+        ],
+        "pdf": []
+      },
+      "digest": "d19a6e2bde4cdcf121a3b431b5206889f7848fed51b48426f57af11085f38014",
+      "author": "writer",
+      "submittedAt": 1
+    },
+    "review": {
+      "digest": "d19a6e2bde4cdcf121a3b431b5206889f7848fed51b48426f57af11085f38014",
+      "decision": "APPROVE",
+      "reviewer": "reviewer",
+      "decidedAt": 2
+    },
+    "revocation": null
+  },
+  "spec": {
+    "splitting": {
+      "enrichment": "1111111111111111111111111111111111111111111111111111111111111111",
+      "evidence": "source-v2/evidence-1",
+      "maxChunks": "20000",
+      "maxSize": "120",
+      "minSectionSize": "0",
+      "ocr.confidence": "55.0",
+      "ocr.coverage": "0.35",
+      "ocr.data": "1111111111111111111111111111111111111111111111111111111111111111",
+      "ocr.dpi": "200",
+      "ocr.enabled": "true",
+      "ocr.engine": "1111111111111111111111111111111111111111111111111111111111111111",
+      "ocr.languages": "chi_sim+eng",
+      "ocr.maxBytes": "2097152",
+      "ocr.native": "40",
+      "ocr.pagePixels": "12000000",
+      "ocr.pages": "50",
+      "ocr.totalPixels": "120000000",
+      "overlap": "2",
+      "parentOverlap": "0",
+      "parentSize": "120",
+      "parentStrategy": "recursive",
+      "parse.bytes": "16777216",
+      "parse.chars": "2000000",
+      "parse.pages": "500",
+      "parse.units": "100000",
+      "semanticBufferSize": "1",
+      "semanticInterpolatePercentile": "false",
+      "semanticMaxSize": "120",
+      "semanticMinSize": "0",
+      "semanticPercentile": "95.0",
+      "strategy": "recursive",
+      "table.templates": "d19a6e2bde4cdcf121a3b431b5206889f7848fed51b48426f57af11085f38014",
+      "tokenizerModel": "",
+      "unit": "chars",
+      "visibility": "visible-only-v1"
+    },
+    "parserDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+    "rulesDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+    "sinksDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+    "space": {
+      "provider": "local",
+      "modelDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "tokenizerDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "preprocessingDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "queryInstruction": "q",
+      "documentInstruction": "d",
+      "dimension": 16,
+      "normalized": true,
+      "distance": "cosine"
+    }
+  },
+  "key": {
+    "mode": "DECLARED",
+    "columns": [
+      0
+    ],
+    "reason": "OK"
+  },
+  "next": "61c570b4202c53beb0f3cb06ec1ed6ed70d21a6099d8d1ec4cbea90bdfd19d1d"
+}
