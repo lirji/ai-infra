@@ -4,6 +4,8 @@
 
 **先证明同一张表，再证明同一行。** 页尾有“物料 A”，下一页首行缺编号，只能说明可能发生换页。若下一页是新表或首列本来就为空，补入 A 会产生错误报价。
 
+最新进度见[第四批表区和跨页复验](../results/chunking-v9-boundaries.md)。下文保留早期测试基线和目标设计。
+
 ## 2026-12-28 词框复验
 
 [V9-04 平台实现](https://github.com/lirji/langchain4j-platform/tree/a042d0dbc5750ece4cd7af5a9687063f9f7d8c12/knowledge-service)已补第一部分。使用[表格复验命令](../results/chunking-v9-tables.md#复验)运行时，专项增至 83 项，新增的 4 项见 [PdfGeometryV9Test](https://github.com/lirji/langchain4j-platform/blob/a042d0d/knowledge-service/src/test/java/com/lrj/platform/knowledge/lifecycle/PdfGeometryV9Test.java)。
