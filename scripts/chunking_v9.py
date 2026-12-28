@@ -1,6 +1,7 @@
 """核对受控导出的逐句组与授权视图。只输出聚合指标，不回显业务值。"""
 import json
 import sys
+import re
 
 
 def identity(value):
@@ -23,17 +24,68 @@ def evidence(group):
         text = span["text"]
         if not isinstance(text, str) or len(text.encode("utf-16-le")) != 2 * (end - start):
             raise ValueError("原文与位置长度不符")
-        for field in ("page", "paragraph", "row", "column"):
+        for field in ("page", "paragraph", "row", "column", "lineStart", "lineEnd", "table"):
             if field in span and (type(span[field]) is not int or span[field] <= 0):
                 raise ValueError("物理位置无效")
     # 完整有序组包含例外、单位和复合键的原文范围，单独命中主句不计分。
     return identity(group), json.dumps(ranges, sort_keys=True, allow_nan=False)
 
 
+def archive_hits(exports, allowed):
+    """核对平台目录读回结果。授权清单与真实命中分别输入，禁止从命中生成期望。"""
+    if not isinstance(exports, list):
+        raise ValueError("缺少归档结果")
+    profiles = {}
+    for item in allowed:
+        profile = item["profile"]
+        if not isinstance(profile, str) or not re.fullmatch(r"[a-f0-9]{64}", profile):
+            raise ValueError("规格无效")
+        key = identity(item)
+        if profiles.setdefault(key[:2], profile) != profile:
+            raise ValueError("同代规格冲突")
+    permitted = {identity(item) for item in allowed}
+    for result in exports:
+        origin = result["identity"]
+        selected = result["selection"]
+        if type(origin["version"]) is not int or origin["version"] < 1:
+            raise ValueError("无效业务版本")
+        doc = dict(partition=origin["partition"], generation=origin["generation"],
+                   docId=origin["document"], version=str(origin["version"]),
+                   revision=origin["revision"], artifact=origin["artifact"])
+        key = identity(doc)
+        if key not in permitted or profiles[key[:2]] != origin["profile"]:
+            raise ValueError("投影越界")
+        if selected["partial"] is not False or not isinstance(selected["groups"], list):
+            raise ValueError("归档评测要求完整响应")
+        seen = set()
+        for group in selected["groups"]:
+            number = group["id"]
+            if type(number) is not int or number < 0 or number in seen:
+                raise ValueError("证据组号无效")
+            seen.add(number)
+            spans = []
+            for entry in group["entries"]:
+                unit = entry["unit"]
+                loc = entry["location"]
+                if type(unit) is not int or unit < 0 or not isinstance(loc, dict):
+                    raise ValueError("来源单元无效")
+                if loc.get("ocrChars") not in (0, None) or loc.get("extractionMethod") not in (None, "native"):
+                    raise ValueError("未核实的识别结果")
+                span = {"unit": str(unit), "from": entry["from"], "to": entry["to"], "text": entry["text"]}
+                for field in ("page", "paragraph", "sheet", "table", "lineStart", "lineEnd"):
+                    if loc.get(field) is not None:
+                        span[field] = loc[field]
+                for field in ("row", "column"):
+                    if entry.get(field) is not None:
+                        span[field] = entry[field]
+                spans.append(span)
+            yield dict(doc, ranges=spans, quality="EXACT")
+
+
 def evaluate(cases):
     ranks = []
     for case in cases:
-        if case.get("status") != "OK" or not isinstance(case["hits"], list):
+        if case.get("status") != "OK" or ("hits" in case) == ("archives" in case):
             raise ValueError("未完成的请求不能计分")
         allowed = {}
         generations = {}
@@ -49,7 +101,13 @@ def evaluate(cases):
         if gold[0] not in valid:
             raise ValueError("标注越界")
         rank = None
-        for pos, hit in enumerate(case["hits"], 1):
+        if "archives" in case:
+            hits = archive_hits(case["archives"], case["allowed"])
+        else:
+            hits = case["hits"]
+            if not isinstance(hits, list):
+                raise ValueError("无效命中列表")
+        for pos, hit in enumerate(hits, 1):
             if identity(hit) not in valid:
                 raise ValueError("未知投影或未授权命中")
             if hit.get("quality") != "EXACT":
