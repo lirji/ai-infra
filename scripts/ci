@@ -71,6 +71,7 @@ python3 -B tests/chunking_v9_graph.py
 python3 -B tests/chunking_v9_cleanup.py
 python3 -B tests/chunking_v9_emergency.py
 python3 -B tests/chunking_v9_withdrawal.py
+python3 -B tests/chunking_v9_paging.py
 python3 -B tests/business_publish.py
 python3 -B tests/business_operations.py
 python3 -B tests/business_ledger.py

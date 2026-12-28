@@ -34,7 +34,7 @@ def manifest(report):
             or "GenerationRollbackV9Test.redis" not in cases["F11"]):
         raise SystemExit("故障矩阵缺失或演练范围不一致")
     # 旧批次只能重放原有证据，不能把新批次缺少的导出降为旧版验收。
-    v3_evidence = ("EmergencyRebuildV9Test.", "ManagedWithdrawalV9Test.")
+    v3_evidence = ("EmergencyRebuildV9Test.", "ManagedWithdrawalV9Test.", "ProjectionWindowV9Test.")
     new_evidence = ("PhysicalDrillV9Test.", "ManagedRetirementV9Test.", "PhysicalGcV9Test.",
                     "GenerationGraphV9Test.", *v3_evidence)
     if "schema" not in report and not any(row.startswith(new_evidence) for rows in cases.values() for row in rows):
@@ -61,7 +61,13 @@ def manifest(report):
              "ManagedWithdrawalV9Test.acceptedJobWinsEvenIfSqlResponseWasLost"}.issubset(cases["F01"])
             or "ManagedWithdrawalV9Test.replayAfterLostDirectoryResponseDecrementsOnlyItsOwnCounters" not in cases["F08"]):
         raise SystemExit("缺少孤立预留的核销或响应丢失验证")
-    return {**FILES, **V2, "emergency": "_emergency", "withdrawal": "_withdrawal"}
+    if not {"ProjectionWindowV9Test.redisBoundedScan",
+            "ProjectionWindowV9Test.overlappingBatchesAndDifferentRunsCannotSkipAKey",
+            "ProjectionWindowV9Test.cancelledAndInterruptedScansPublishNothing",
+            "ProjectionResumeV9Test.scanOnceAcrossPagesAndCatchNewTailByDelta",
+            "ProjectionResumeV9Test.postBaselineChangesNeedTheirOwnDeltasEvenBeforeFirstScan"}.issubset(cases["F07"]):
+        raise SystemExit("缺少扫描窗口、持续增量或游标丢失验证")
+    return {**FILES, **V2, "emergency": "_emergency", "withdrawal": "_withdrawal", "paging": "_paging"}
 
 
 def main():
