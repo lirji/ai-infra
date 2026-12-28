@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 import sys
-sys.path.insert(0,str(Path("scripts").resolve()))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "scripts"))
 from retrieval_evidence import evaluate_generations
 
 
