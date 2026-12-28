@@ -54,6 +54,7 @@ python3 -B tests/retrieval_evidence.py
 python3 -B tests/chunking_v9.py
 python3 -B tests/chunking_v9_tables.py
 python3 -B tests/chunking_v9_pdf.py
+python3 -B tests/chunking_v9_grid.py
 python3 -B tests/business_publish.py
 python3 -B tests/business_operations.py
 python3 -B tests/business_ledger.py
