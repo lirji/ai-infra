@@ -61,6 +61,8 @@ def manifest(report):
              "ManagedWithdrawalV9Test.acceptedJobWinsEvenIfSqlResponseWasLost"}.issubset(cases["F01"])
             or "ManagedWithdrawalV9Test.replayAfterLostDirectoryResponseDecrementsOnlyItsOwnCounters" not in cases["F08"]):
         raise SystemExit("缺少孤立预留的核销或响应丢失验证")
+    if "IngestionAdmissionTest.databaseCollationMustNotAliasManagedIdentifiers" not in cases["F14"]:
+        raise SystemExit("缺少 MySQL 租户、请求和任务标识精确隔离验证")
     if not {"IngestionWorkerLoopTest.rebuildBackoffCapsDelayResetsAndHandlesNanoTimeOverflow",
             "IngestionWorkerLoopTest.repeatedDependencyFailuresBackOffWithoutStarvingOnlineJobs",
             "IngestionWorkerLoopTest.saturatedRebuildCannotQueueOrBlockOnlineWorker"}.issubset(cases["F13"]):
