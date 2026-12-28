@@ -53,4 +53,4 @@ python3 -B tests/chunking_v9_shadow.py --stdin < /path/to/controlled-input.json
 
 平台 b097e4f 的独立归档通过知识专项 180 次、重启后续办 1 次和会话专项 8 次。常规回归 `mvn -B -pl knowledge-service,conversation-service -am test` 共 1,180 项，1,141 通过，39 跳过。不同套件不累加。12 组导出独立检查通过。Ai-Infra 本机 `bash scripts/ci` 通过，含 16 项技能测试。单题双代回执两侧文档与证据排名均为 1，无退化，结论仍为 HOLD。沙箱检索分数与双代隔离验证来自不同样本。
 
-平台 Prometheus 配置及 11 条规则使用本机 promtool 3.5.0 通过静态检查。平台 Compose 指定的 2.55.1 未实测。隔离演练沿用 Qdrant 客户端 1.17.0 和服务端 1.19.2 的不兼容警告，MySQL 8.4 超出当前 Flyway 已验证版本范围。
+平台 Prometheus 配置及 11 条规则使用本机 promtool 3.5.0 通过静态检查。平台 [3accebd](https://github.com/lirji/langchain4j-platform/commit/3accebd) 补齐三条告警的处置说明并统一标签格式。仓库可观测性检查通过，Compose 指定的 promtool 2.55.1 通过配置及 11 条规则检查，2.55.1 与 3.5.0 均通过 generation-test.yml 的触发与恢复测试。隔离演练沿用 Qdrant 客户端 1.17.0 和服务端 1.19.2 的不兼容警告，MySQL 8.4 超出当前 Flyway 已验证版本范围。
