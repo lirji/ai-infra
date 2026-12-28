@@ -59,6 +59,7 @@ python3 -B tests/chunking_v9_spans.py
 python3 -B tests/chunking_v9_templates.py
 python3 -B tests/chunking_v9_stream.py
 python3 -B tests/chunking_v9_migration.py
+python3 -B tests/chunking_v9_inventory.py
 python3 -B tests/business_publish.py
 python3 -B tests/business_operations.py
 python3 -B tests/business_ledger.py
