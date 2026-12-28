@@ -1,5 +1,10 @@
 # Ai-Infra 进度
 
+### 2026-12-28 Chunking v9 设计交付
+
+- 当前仅完成[正式设计](docs/CHUNKING_V9.md)与[实施清单](docs/chunking-v9/IMPLEMENTATION.md)。Ai-Infra 基线 cd26031，平台基线 d03f4e9。已核对 v8 启动命令。Ai-Infra 打包、检索证据与架构检查通过，平台 8 个 Java 测试类的 81 项基线测试通过。未实现 v9、未演练切换、未修改 Java、权限、索引或部署。
+- 下一模型从 [V9-00](docs/chunking-v9/IMPLEMENTATION.md#v9-00-锁定基线和反例) 核对新基线并补独立反例，按依赖推进。平台源码在相邻的 `../LLM/langchain4j-platform`。真实模型、硬件、业务语料与生产验收留在 V9-18，不能用本地替身放行。
+
 ### 2026-12-28 Chunking v8 首批实施
 
 - 关联平台实现正文窗口、表格过滤、同章节父文、授权后展开和快照兼容检查。见 [v8 结果与待验项](docs/results/chunking-v8.md)。未迁移历史索引，真实模型、业务语料、硬件容量与生产切换仍待验。

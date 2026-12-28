@@ -21,7 +21,8 @@
 
 | 任务 | 指南 |
 | --- | --- |
-| 设计和验证知识库切片 | [Chunking 重构方案](CHUNKING_REFACTOR.md) · [v8 离线结果](results/chunking-v8.md) · [问题与验收清单](CHUNKING_AUDIT.md) · [Java 离线复验](results/chunking-15a6068.md) |
+| 实施知识库切片 v9 | [技术设计](CHUNKING_V9.md) · [分步实施清单](chunking-v9/IMPLEMENTATION.md) · [迁移与回滚演练](chunking-v9/MIGRATION.md) |
+| 复查切片基线 | [Chunking 重构方案](CHUNKING_REFACTOR.md) · [v8 离线结果](results/chunking-v8.md) · [问题与验收清单](CHUNKING_AUDIT.md) · [Java 离线复验](results/chunking-15a6068.md) |
 | 理解请求、授权与失败语义 | [接口和数据契约](CONTRACTS.md) · [租户与权限](TENANCY.md) · [供应商接入](PROVIDERS.md) |
 | 调试生成和批处理 | [缓存、路由与异步推理](INFERENCE.md) · [向量匹配与任务接管](ADVANCED.md) |
 | 控制发布风险 | [模型灰度与回退](ROLLOUTS.md) · [预算与熔断](GOVERNANCE.md) · [路由质量门槛](ROUTE_QUALITY.md) |

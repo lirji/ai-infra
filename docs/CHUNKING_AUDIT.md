@@ -1,6 +1,6 @@
 # 知识库切片调查与对照方法
 
-以下问题按 v7 基线记录，当前进展见 [v8 实施及复验](results/chunking-v8.md)。
+以下问题按 v7 基线记录，已验证的改动见 [v8 实施及复验](results/chunking-v8.md)。后续工作见 [v9 技术设计](CHUNKING_V9.md)和[实施清单](chunking-v9/IMPLEMENTATION.md)。
 
 2026-12-28 · [系统性重构方案](CHUNKING_REFACTOR.md) · [Java 合成样本与复验命令](results/chunking-15a6068.md) · [关联平台源码基线](https://github.com/lirji/langchain4j-platform/tree/15a606820c1d8fcd05e46b53880d7d89985b5661/knowledge-service/src/main/java/com/lrj/platform/knowledge)
 

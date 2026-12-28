@@ -364,9 +364,11 @@ python3 -B scripts/business_publish.py apply .local/publish-plan.json
 
 ## 检索证据、文档定位与性能复查
 
-知识服务处理版本 `knowledge-structured-v7` 的[文档支持矩阵](https://github.com/lirji/langchain4j-platform/blob/683739b/docs/对话与检索/知识库文档支持范围.md)区分了结构化定位、正文提取和待验证场景。新处理版本只影响新准备的文档。旧版本索引先离线重建和核验，不覆盖现行快照。
+知识服务处理版本 `knowledge-structured-v8` 的[文档支持矩阵](https://github.com/lirji/langchain4j-platform/blob/d03f4e9/docs/对话与检索/知识库文档支持范围.md)区分了结构化定位、正文提取和待验证场景。新处理版本只影响新准备的文档。旧版本索引先离线重建和核验，不覆盖现行快照。
 
 切片调整前先核对[两轮调查和未决问题](CHUNKING_AUDIT.md)，再按 [Chunking 重构方案](CHUNKING_REFACTOR.md)分阶段对照。[v8 离线复验](results/chunking-v8.md)已覆盖首批修复。启用 `parent-child` 入库后，主查询可传 `includeContext=true`。检查可选的 `contextText`，`text` 保留子块原文。验证规则与例外是否同时返回时，应检查回答环节实际拿到的内容。复现实验见[组件级样本](results/chunking-15a6068.md)。
+
+[v9 技术设计](CHUNKING_V9.md)规划逐句证据、复合键、续表、代次隔离和[迁移演练](chunking-v9/MIGRATION.md)。新增协议与命令尚未实现。下方对照工具按现有命中级协议验收，不能用它证明句级定位正确，也不能代替代次切换的授权和恢复证据。
 
 ### 不依赖模型的来源对照
 
