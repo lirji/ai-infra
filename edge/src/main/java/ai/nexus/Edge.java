@@ -51,8 +51,8 @@ public class Edge {
             .lifo().maxIdleTime(Duration.ofSeconds(2)).evictInBackground(Duration.ofSeconds(1)).build();
     }
     /** Basic 和会话共用连接，不共享认证头或认证结果。 */
-    @Bean WebClient identityClient(ConnectionProvider identityPool){
-        return WebClient.builder().baseUrl(control)
+    @Bean WebClient identityClient(ConnectionProvider identityPool, io.micrometer.observation.ObservationRegistry registry){
+        return WebClient.builder().baseUrl(control).observationRegistry(registry)
             .clientConnector(new ReactorClientHttpConnector(HttpClient.create(identityPool).disableRetry(true))).build();
     }
     /** 其他标签页可能已经注销中央身份。仅在明确退出且凭据被拒绝时过期本页 Cookie，保留 401 和所有鉴权检查。 */

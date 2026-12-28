@@ -20,6 +20,7 @@ final class MonitorShadow {
     private final boolean enforce;
     private final MonitorScope sdk;
     private final MeterRegistry meters;
+    private final io.micrometer.observation.ObservationRegistry observations;
     private final Semaphore waiting=new Semaphore(8);
 
     /** 本机多个标签页短时排队，队列满或超时仍拒绝，不复用旧授权结果。 */
@@ -35,6 +36,7 @@ final class MonitorShadow {
 
     MonitorShadow(Enterprise enterprise,MeterRegistry meters){
         this.meters=meters;
+        this.observations=enterprise.observations;
         String observe=System.getenv("NEXUS_AUTH_MONITOR_SHADOW");
         String strict=System.getenv("NEXUS_AUTH_MONITOR_ENFORCE");
         if(strict!=null && observe!=null)throw new IllegalStateException("监控对照和强制模式不能同时启用");
@@ -106,6 +108,15 @@ final class MonitorShadow {
         else if(user instanceof Authentication auth && auth.getDetails() instanceof Proof known)proof=known;
         // Basic 及其衍生会话缺少中央身份证明，即使是本地管理员也不能直接访问试点监控。
         else return Set.of();
+        // 项目判权与主体复核属于不同依赖调用，排队和 SDK 耗时都计入判权阶段。
+        var span=io.micrometer.observation.Observation.createNotStarted("nexus.auth.scope",observations).start();
+        try(var scope=span.openScope()){
+            return decide(proof,route,local,key,span);
+        }finally{span.stop();}
+    }
+
+    private Set<String> decide(Proof proof,String route,Set<String> local,String key,
+                               io.micrometer.observation.Observation span){
         Set<String> decision=null;
         long start=System.nanoTime();
         String id=UUID.randomUUID().toString(),result="busy";
@@ -130,6 +141,7 @@ final class MonitorShadow {
                 reason=AuthFailure.classify(unavailable);
             }finally{slots.release();}
         }
+        span.lowCardinalityKeyValue("outcome",decision==null?reason.code:result);
         if(decision==null){
             reason.record(meters,"scope");
             LOG.warn("monitor-shadow route={} result={} request={} tenant={} micros={} reason={}",

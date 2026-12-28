@@ -64,7 +64,7 @@ public final class MonitorShadowTest implements MonitorScope {
         assert AuthFailure.classify(new RuntimeException())==AuthFailure.DEPENDENCY;
         if(AuthPlatform.local()){
             // 默认登录只公开公共客户端数据，后端禁止旧密码与租户账号绕过 Casdoor。
-            var enterprise=new Enterprise(registry);
+            var enterprise=new Enterprise(registry,io.micrometer.observation.ObservationRegistry.NOOP);
             assert enterprise.config().equals(Map.of("enabled",true,"primary","casdoor","client","nexus-console",
                     "scope","openid","issuer","http://127.0.0.1:18190"));
             // 同名账号、错误代际、冲突绑定和未配置管理员时都不能进入平台管理。
@@ -102,7 +102,10 @@ public final class MonitorShadowTest implements MonitorScope {
             System.out.println("PASS local Casdoor, emergency admin and required scope");
             return;
         }
-        var shadow=new MonitorShadow(new Enterprise(registry),registry);
+        var observations=io.micrometer.observation.ObservationRegistry.create();
+        observations.observationConfig().observationHandler(
+                new io.micrometer.core.instrument.observation.DefaultMeterObservationHandler(registry));
+        var shadow=new MonitorShadow(new Enterprise(registry,observations),registry);
         var auth=UsernamePasswordAuthenticationToken.authenticated("user",null,List.of());
         Map<String,Object> lab=Map.of("tenant","lab","id",3,"role","VIEWER");
         Runnable check=()->shadow.detail(auth,3,lab,true,"overview");
@@ -159,6 +162,9 @@ public final class MonitorShadowTest implements MonitorScope {
         shadow.list(auth,List.of(lab),"tenancy");
         shadow.list(auth,List.of(Map.of("tenant","lab","id",4,"role","VIEWER")),"tenancy");
         assert calls.get()==7;
+        assert observations.getCurrentObservation()==null;
+        assert registry.get("nexus.auth.scope").tag("outcome","capacity").timer().count()==1;
+        assert registry.get("nexus.auth.scope").tag("outcome","match").timer().count()==3;
         for(String result:List.of("busy","unavailable","local_only","central_only","mixed"))
             assert registry.get("nexus.auth.monitor.shadow").tag("result",result).timer().count()==1;
         assert registry.get("nexus.auth.monitor.shadow").tags("route","overview","result","match").timer().count()==2;

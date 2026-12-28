@@ -15,8 +15,11 @@ public class Enterprise {
     final AuthPlatform platform;
     final SessionVault vault;
 
-    Enterprise(io.micrometer.core.instrument.MeterRegistry meters){
-        platform=AuthPlatform.enabled()?new AuthPlatform(setting("CLIENT"),setting("AUDIENCE"),meters):null;
+    final io.micrometer.observation.ObservationRegistry observations;
+
+    Enterprise(io.micrometer.core.instrument.MeterRegistry meters,io.micrometer.observation.ObservationRegistry observations){
+        this.observations=observations;
+        platform=AuthPlatform.enabled()?new AuthPlatform(setting("CLIENT"),setting("AUDIENCE"),meters,observations):null;
         vault=platform!=null && System.getenv("NEXUS_AUTH_SESSION_KEYS")!=null
             ?new SessionVault(System.getenv("NEXUS_AUTH_SESSION_KEYS")):null;
     }

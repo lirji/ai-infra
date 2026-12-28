@@ -53,12 +53,21 @@ def check_connections():
     print("PASS connector stops at 768 and resumes after one closes")
 
 
-def check_trace():
+def descendants(spans,roots):
+    """Spring Security 可能插入多层过滤器跨度，沿父子关系验证，不能只按同一 trace 猜测。"""
+    found=set(roots)
+    while True:
+        added={s["spanID"] for s in spans if any(r["spanID"] in found for r in s["references"])}-found
+        if not added:return found
+        found.update(added)
+
+
+def check_trace(via_edge=False):
     who=[login(BASE),login(BASE,"viewer")]
     expected={"a"+secrets.token_hex(16)[1:]:("b"+secrets.token_hex(8)[1:],i%2) for i in range(24)}
     def request(trace):
         parent,role=expected[trace]
-        result=check.call(BASE+WORKSPACE,headers=dict(who[role],traceparent=f"00-{trace}-{parent}-01"),
+        result=check.call(("http://127.0.0.1:19100" if via_edge else BASE)+WORKSPACE,headers=dict(who[role],traceparent=f"00-{trace}-{parent}-01"),
                           status=403 if role else 200)
         if not role:assert "totals" in result
     with ThreadPoolExecutor(12) as pool:
@@ -68,6 +77,8 @@ def check_trace():
     for headers in who:
         private.extend([headers["Authorization"].split()[-1],headers["Cookie"].split("=")[1]])
     pending=set(expected)
+    missing={}
+    database=0
     deadline=time.monotonic()+30
     while pending and time.monotonic()<deadline:
         time.sleep(1)
@@ -90,8 +101,29 @@ def check_trace():
             values={t["key"]:str(t["value"]) for t in spans[0]["tags"]}
             status=values.get("http.status_code",values.get("http.response.status_code",values.get("status")))
             assert status==("403" if role else "200")
+            if via_edge:
+                operations={s["operationName"] for s in data[0]["spans"]}
+                missing[trace]=sorted(operations)
+                children=data[0]["spans"]
+                tree=descendants(children,{spans[0]["spanID"]})
+                identities=descendants(children,{s["spanID"] for s in children if s["operationName"]=="http get /admin/v1/identity"
+                                                 and s["spanID"] in tree})
+                lookups=[s for s in children if s["operationName"]=="nexus.session.lookup"
+                         and any(r["spanID"] in identities for r in s["references"])]
+                if not lookups:continue
+                assert len(lookups)==1
+                tags={t["key"]:t["value"] for t in lookups[0]["tags"]}
+                assert tags["outcome"]=="success" and tags["read"] in ("database","coalesced")
+                if tags["read"]=="database":
+                    if not any(s["operationName"]=="nexus.mapper" and
+                               any(r["spanID"]==lookups[0]["spanID"] for r in s["references"]) for s in children):continue
+                    database+=1
             pending.remove(trace)
+    if pending:print("missing span names", [missing.get(t,[]) for t in pending][:3])
     assert not pending,f"{len(pending)} 个请求没有对应的服务端追踪"
+    if via_edge:
+        assert database>0
+        print("PASS identity lookups",database,"database",len(expected)-database,"coalesced")
     print("PASS 24 independent parents, status and role isolation, no credentials in traces")
 
 
@@ -110,6 +142,13 @@ def run():
                       f"import control_context as test; test.check_workers({mode}); test.check_trace(); test.check_connections()",
                       opts=("--entrypoint","python3","-v",f"{Path('tests').resolve()}:/tests:ro","-w","/tests"),
                       env={k:db.auth[k] for k in ("ADMIN_PASSWORD","VIEWER_PASSWORD")})
+            if mode:
+                edge=db.java("edge",19100,trace=True)
+                db.wait(edge,"curl","-fsS","--max-time","4","http://127.0.0.1:19100/actuator/health")
+                db.launch("nexus-local/jobs:current","-B","-c","import control_context as test; test.check_trace(True)",
+                          opts=("--entrypoint","python3","-v",f"{Path('tests').resolve()}:/tests:ro","-w","/tests"),
+                          env={k:db.auth[k] for k in ("ADMIN_PASSWORD","VIEWER_PASSWORD")})
+                db.stop(edge)
             db.stop(control)
 
 

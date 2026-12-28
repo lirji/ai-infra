@@ -57,7 +57,11 @@ final class AuthPlatform {
 
     private final io.micrometer.core.instrument.MeterRegistry meters;
 
-    AuthPlatform(String client,String audience,io.micrometer.core.instrument.MeterRegistry meters){
+    private final io.micrometer.observation.ObservationRegistry observations;
+
+    AuthPlatform(String client,String audience,io.micrometer.core.instrument.MeterRegistry meters,
+                 io.micrometer.observation.ObservationRegistry observations){
+        this.observations=observations;
         this.meters=meters;
         if (!ISSUER.equals(Enterprise.issuer()) || !BASE.equals(setting("URL"))
                 || (local() && (!"nexus-console".equals(client) || !"nexus".equals(organization)))
@@ -67,7 +71,7 @@ final class AuthPlatform {
 
     private OAuth2AuthenticationException unavailable(AuthFailure reason) {
         reason.record(meters,"context");
-        return new OAuth2AuthenticationException(new OAuth2Error(UNAVAILABLE));
+        return reason.mark(new OAuth2AuthenticationException(new OAuth2Error(UNAVAILABLE)));
     }
 
     /** 签名、签发方、过期时间及客户端已由资源服务器验证。仅向固定服务发送用户凭据。 */
@@ -95,6 +99,25 @@ final class AuthPlatform {
 
     /** 每次重新解析主体与成员代际，停用后重新加入不能复用旧会话。 */
     String resolve(String token) {
+        var span=io.micrometer.observation.Observation.createNotStarted("nexus.auth.context",observations).start();
+        String outcome="failure";
+        try(var scope=span.openScope()){
+            String member=resolveMember(token);
+            outcome="success";
+            return member;
+        }catch(InvalidBearerTokenException denied){
+            outcome="denied";
+            throw denied;
+        }catch(OAuth2AuthenticationException unavailable){
+            outcome=AuthFailure.classify(unavailable).code;
+            throw unavailable;
+        }finally{
+            // 只记录固定结果，不把 JWT、中央响应和异常消息交给追踪后端。
+            span.lowCardinalityKeyValue("outcome",outcome).stop();
+        }
+    }
+
+    private String resolveMember(String token){
         if (!acquire()) throw unavailable(AuthFailure.CAPACITY);
         try {
             var request = HttpRequest.newBuilder(URI.create(BASE + "/internal/governance/v1/context/resolve"))
