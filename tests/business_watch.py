@@ -111,6 +111,22 @@ def verify(folder):
     evaluate(False,1)
     assert json.loads(state.read_text())["reason"] is None
 
+    # 断连前尚未写入的旧成功结果不得在新基线上重获资格。旧状态没有完成时间也须兼容。
+    for completed in ({},{"completedAt":1}):
+        import uuid
+        previous=json.loads(state.read_text())
+        identifier=str(uuid.uuid4())
+        previous["pending"]=dict(run=identifier,decision="SANDBOX",catalog="old",summary={},**completed)
+        state.write_text(json.dumps(previous))
+        try:evaluate(False,1)
+        except SystemExit as exc:assert exc.code==1
+        else:raise AssertionError("过期成功结果误获准入")
+        current=json.loads(state.read_text())
+        assert stored[identifier]=="HOLD" and current["reason"]=="UNCOMMITTED_REVIEW"
+        assert current["last"]==completed.get("completedAt",0)
+        evaluate(False,1)
+        assert json.loads(state.read_text())["reason"] is None
+
     # 真实探测失败仍须写 HOLD，恢复操作争锁则留待下次，不能命中重建分支。
     unavailable=subprocess.CalledProcessError(1,["status"])
     with patch.dict(scope,call=Mock(side_effect=unavailable)):

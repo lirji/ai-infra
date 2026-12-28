@@ -73,7 +73,8 @@ def evaluate(force,project):
     now=int(time.time())
     version=str(CATALOG.stat().st_mtime_ns)+":"+contract(CATALOG.parent)
     changed=state.get("catalog")!=version
-    if state.get("pending"):
+    recovering=bool(state.get("pending"))
+    if recovering:
         item=state["pending"]
     else:
         step="STACK_UNAVAILABLE"
@@ -129,13 +130,22 @@ def evaluate(force,project):
             summary={}
         if reason:
             summary.update(reason=reason,advice="保留稳定路由，核对本轮检索和应用回执，必要时回退索引")
-        item=dict(run=str(uuid.uuid4()),catalog=version,decision="HOLD" if reason else "SANDBOX",summary=summary)
+        if not reason and (str(CATALOG.stat().st_mtime_ns)+":"+contract(CATALOG.parent))!=version:
+            reason="CATALOG_CHANGED"
+            summary.update(reason=reason,advice="评测期间清单变化，重新运行")
+        item=dict(run=str(uuid.uuid4()),catalog=version,completedAt=int(time.time()),decision="HOLD" if reason else "SANDBOX",summary=summary)
         state["pending"]=item
         save(state)
     # 数据库暂不可用时保留本轮唯一编号，先查是否已提交再重试。
     run=uuid.UUID(item["run"])
     existing=record(f"select coalesce((select decision from business_review where run='{run}' and mode='SANDBOX' and project={project}),'NEW')")
     if existing=="NEW":
+        # 没有提交的成功结果不能按恢复时的基线和数据库时间重新取得发布资格。
+        # 已提交但丢响应时沿用数据库原记录。未提交时同号落 HOLD，下一轮重新评测。
+        if recovering and item["decision"]=="SANDBOX":
+            item.update(decision="HOLD",summary=dict(reason="UNCOMMITTED_REVIEW",
+                        completedAt=item.get("completedAt"),advice="原评测未提交，按当前制品和清单重新评测"))
+            save(state)
         existing=record(statement(project,run,item["decision"],item["summary"]))
     if existing!=item["decision"]:
         raise RuntimeError("评测写入状态不一致")
@@ -144,7 +154,8 @@ def evaluate(force,project):
     if not reason:
         suite=item["summary"]["suite"]
         state.update(metrics=dict(suite["quality"],p95Ms=suite["p95Ms"],usdPerTask=suite["operations"]["usdPerTask"]),catalog=item["catalog"])
-    state.update(last=now,reason=reason,run=str(run))
+    completed=item.get("completedAt",0)
+    state.update(last=completed if 0<completed<=int(time.time()) else 0,reason=reason,run=str(run))
     save(state)
     print(json.dumps(state))
     if reason:
