@@ -4,7 +4,7 @@
 
 **先证明同一张表，再证明同一行。** 页尾有“物料 A”，下一页首行缺编号，只能说明可能发生换页。若下一页是新表或首列本来就为空，补入 A 会产生错误报价。
 
-最新进度见[第五批 PDF 网格和无重印表头复验](../results/chunking-v9-grids.md)，前序见[第四批表区和跨页复验](../results/chunking-v9-boundaries.md)。下文保留早期测试基线和目标设计。
+最新进度见[第六批合并格与多段引用](../results/chunking-v9-spans.md)，策略摘要已升级至 `table-policy/4`。网格与续表的基础约束见[第五批 PDF 网格和无重印表头复验](../results/chunking-v9-grids.md)，前序见[第四批表区和跨页复验](../results/chunking-v9-boundaries.md)。下文保留早期测试基线和目标设计。
 
 ## 2026-12-28 词框复验
 
