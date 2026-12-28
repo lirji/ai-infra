@@ -6,7 +6,7 @@
 
 ## v9 设计入口
 
-后续五项的契约、实施顺序和验收条件见 [v9 技术设计](CHUNKING_V9.md)与[实施清单](chunking-v9/IMPLEMENTATION.md)。v9 尚未实施，下面保留初始分期和 v7 调查背景。
+后续五项的契约、实施顺序和验收条件见 [v9 技术设计](CHUNKING_V9.md)与[实施清单](chunking-v9/IMPLEMENTATION.md)。[v9 首批复验](results/chunking-v9.md)单独记录，下面保留初始分期和 v7 调查背景。
 
 ## 实施顺序
 
