@@ -4,6 +4,15 @@
 
 **先证明同一张表，再证明同一行。** 页尾有“物料 A”，下一页首行缺编号，只能说明可能发生换页。若下一页是新表或首列本来就为空，补入 A 会产生错误报价。
 
+## 2026-12-28 词框复验
+
+[V9-04 平台实现](https://github.com/lirji/langchain4j-platform/tree/a042d0dbc5750ece4cd7af5a9687063f9f7d8c12/knowledge-service)已补第一部分。使用[表格复验命令](../results/chunking-v9-tables.md#复验)运行时，专项增至 83 项，新增的 4 项见 [PdfGeometryV9Test](https://github.com/lirji/langchain4j-platform/blob/a042d0d/knowledge-service/src/test/java/com/lrj/platform/knowledge/lifecycle/PdfGeometryV9Test.java)。
+
+- 真实 PDFBox 文件通过独立进程解析。裁剪原点为 (70, 80)，裁剪宽高 400 × 600，四页分别旋转 0、90、180、270 度。逐页核对显示框四边与原文区间。竖向字形不强行推断，旋转页不参与水平表格关联。
+- 模拟 CLI 输出固定 TSV。按实际渲染图尺寸转换位置，保留块、段、行、词序及词级置信度。页级门槛继续生效，低于 95 的词触发布局复核。越界、整数溢出、词数超限会拒绝结果。未验证实际 OCR 准确率。
+- 通过 `preview.layout(block)` 查询布局。只有双向唯一、框交并比至少 0.8 且原文相同的原生与 OCR 词才在布局视图合并。保留两条账本来源。同字异栏保留两处，同框异值标记冲突。存在未覆盖文字、重叠歧义或低置信词时标记复核。超过每页 8192 词或 100 万对比较时返回未删减的词框并标记超限。
+- 布局视图只供检查。混合页的原始正文仍保留两层，不据此签发精确证据或自动续行。后续仍需保存完整页面变换参数、识别多栏边界和局部表区、验证边框及网格，并与 V9-05 的断行恢复联验。下文描述目标设计。
+
 ## 坐标与页内表区
 
 v8 的 `StructuredDocumentParser.pdf` 输出一页一个 `PAGE` 块，`PdfPageOcr.Result` 只带文字和汇总置信度。`TesseractOcrEngine` 已读取 TSV，但未向切片器保留单词框。现有正文续接判据不能用于表格。实现复用现有 PDFBox、POI 和本地 OCR，在 forked JVM 提取几何，主进程只接收经约束的块、表区和来源映射。
