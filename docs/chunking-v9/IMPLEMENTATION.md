@@ -2,7 +2,7 @@
 
 [技术设计](../CHUNKING_V9.md) · [逐句证据](EVIDENCE.md) · [复合键](KEYS.md) · [续表](TABLES.md) · [代次](GENERATIONS.md) · [演练](MIGRATION.md)
 
-**当前范围**　[首批实现](../results/chunking-v9.md)、[第二批证据联验](../results/chunking-v9-evidence.md)、[第三批表格复验](../results/chunking-v9-tables.md)、[第四批表区复验](../results/chunking-v9-boundaries.md)、[第五批网格复验](../results/chunking-v9-grids.md)和[第六批合并格复验](../results/chunking-v9-spans.md)覆盖部分契约和算法，尚未接入正式发布。本文列出目标，实时进度见 [Ai-Infra 的 CODEX_PROGRESS.md](../../CODEX_PROGRESS.md)。不要从文档中的建议测试名推断代码已经存在。
+**当前范围**　[首批实现](../results/chunking-v9.md)、[第二批证据联验](../results/chunking-v9-evidence.md)、[第三批表格复验](../results/chunking-v9-tables.md)、[第四批表区复验](../results/chunking-v9-boundaries.md)、[第五批网格复验](../results/chunking-v9-grids.md)、[第六批合并格复验](../results/chunking-v9-spans.md)和[第七批模板审批与任务绑定](../results/chunking-v9-templates.md)覆盖部分契约和算法，尚未接入正式发布。本文列出目标，实时进度见 [Ai-Infra 的 CODEX_PROGRESS.md](../../CODEX_PROGRESS.md)。不要从文档中的建议测试名推断代码已经存在。
 
 ## 给下一模型的入口
 
