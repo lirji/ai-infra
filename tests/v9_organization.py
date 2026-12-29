@@ -29,7 +29,7 @@ def checkout(repo, revision, out):
     return commit
 
 
-def validate(record):
+def validate(record, after):
     expected = {
         "schema": "v9-remote-execution/1",
         "scope": "ISOLATED",
@@ -42,9 +42,16 @@ def validate(record):
         "reclaimed": True,
         "snapshotPreserved": True,
     }
+    if after:
+        del expected["reclaimed"]
+        expected.update(
+            retryBlocked=True,
+            error="EXECUTION_RECONCILE",
+            transferWrites=["VECTOR", "AUTHORIZATION"],
+        )
     require(
         record == expected
-        and record["reclaimed"] is True
+        and record["retryBlocked" if after else "reclaimed"] is True
         and record["snapshotPreserved"] is True
     )
 
@@ -65,8 +72,13 @@ def run(args, root):
     bridge.mkdir(mode=0o700)
     ready = bridge / "ready.json"
     # 临时票据、测试日志和 Maven 报告只留在本轮私有目录，绝不作为运行结果归档。
+    after = args.after_relation
+    env["V9_AFTER_RELATION"] = "true" if after else "false"
     env["V9_PHYSICAL_FIXTURE"] = "true"
-    with physical(bridge, auth, platform), (root / "fixture.log").open("wb") as log:
+    with (
+        physical(bridge, auth, platform, after),
+        (root / "fixture.log").open("wb") as log,
+    ):
         service = subprocess.Popen(
             [sys.executable, "-B", "deploy/test-knowledge-execution.py", str(bridge)],
             cwd=auth,
@@ -108,14 +120,19 @@ def run(args, root):
                 require((bridge / "intents.json").is_file())
             require((bridge / "transferred").is_file())
             record = parse(read(bridge / "result.json"))
-            validate(record)
+            validate(record, after)
         finally:
             (bridge / "stop").touch()
             require(service.wait(timeout=300) == 0)
     return {
         **commits,
         "observation": record,
-        "physical": {"qdrantPoints": 2, "spiceAllows": 2, "spiceDenials": 4},
+        "physical": {
+            "qdrantPoints": 2,
+            "spiceAllows": 4 if after else 2,
+            "spiceDenials": 2 if after else 4,
+            "unregisteredRelations": 3 if after else 0,
+        },
         "substitutes": ["identity", "sinkAdapters", "registryPersistence"],
         "productionDecision": "HOLD",
     }
@@ -123,6 +140,11 @@ def run(args, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--after-relation",
+        action="store_true",
+        help="在写关系后调岗并检查未决关系和重试阻断",
+    )
     parser.add_argument("authority_commit")
     parser.add_argument("platform_commit")
     parser.add_argument("--auth", type=Path, default=Path("../LLM/auth-platform"))

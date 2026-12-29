@@ -12,13 +12,15 @@ from v9_empty_indexes import indexes
 from v9_readiness import require
 
 
-def observe(bridge, pair, stores, stop):
+def observe(bridge, pair, stores, stop, after):
     steps = (
         "manual-VECTOR",
         "manual-AUTHORIZATION",
         "manual-REGISTRY",
         "transferred-VECTOR",
     )
+    if after:
+        steps += ("transferred-AUTHORIZATION",)
     for name in steps:
         while not (bridge / name).exists():
             if stop.wait(0.05):
@@ -39,6 +41,10 @@ def observe(bridge, pair, stores, stop):
                 ("document", "unit_manual", "parent_space", "space", "unit_default"),
                 ("department", "unit_sales", "member", "user", "bob"),
             ):
+                if doc != "manual" and kind == "department":
+                    continue
+                if kind == "document":
+                    obj = "unit_" + doc
                 updates.append(
                     {
                         "operation": "OPERATION_CREATE",
@@ -62,7 +68,7 @@ def observe(bridge, pair, stores, stop):
     return True
 
 
-def direct(stores):
+def direct(stores, after):
     # view 不覆盖兼容关系。全量流式读取，禁止出现额外文档关系或隐蔽的旧 parent_space。
     body = {
         "consistency": {"fullyConsistent": True},
@@ -79,23 +85,30 @@ def direct(stores):
     ) as stream:
         for line in stream:
             rel = json.loads(line)["result"]["relationship"]
-            require(
-                rel["resource"] == {"objectType": "document", "objectId": "unit_manual"}
-            )
+            require(rel["resource"]["objectType"] == "document")
             obj = rel["subject"]["object"]
-            rows.append((rel["relation"], obj["objectType"], obj["objectId"]))
-    require(
-        sorted(rows)
-        == [
-            ("home_dept", "department", "unit_sales"),
-            ("owner", "user", "alice"),
-            ("parent_space", "space", "unit_default"),
-        ]
-    )
+            rows.append(
+                (
+                    rel["resource"]["objectId"],
+                    rel["relation"],
+                    obj["objectType"],
+                    obj["objectId"],
+                )
+            )
+    expected = []
+    for doc in ("unit_manual", "unit_transferred") if after else ("unit_manual",):
+        expected.extend(
+            [
+                (doc, "home_dept", "department", "unit_sales"),
+                (doc, "owner", "user", "alice"),
+                (doc, "parent_space", "space", "unit_default"),
+            ]
+        )
+    require(sorted(rows) == sorted(expected))
 
 
-def check(pair, stores, count):
-    direct(stores)
+def check(pair, stores, count, after=False):
+    direct(stores, after)
     result = pair.call(
         "q",
         "/collections/v9/points/query",
@@ -117,7 +130,7 @@ def check(pair, stores, count):
                     "consistency": {"fullyConsistent": True},
                 },
             )
-            allowed = doc == "manual" and user != "neighbor"
+            allowed = (after or doc == "manual") and user != "neighbor"
             require(
                 result["permissionship"]
                 == (
@@ -129,7 +142,7 @@ def check(pair, stores, count):
 
 
 @contextmanager
-def physical(bridge, auth, platform):
+def physical(bridge, auth, platform, after):
     with (
         patch.dict(os.environ, PLATFORM=str(platform), V9_AUTH_ROOT=str(auth)),
         indexes(True) as (pair, _, stores),
@@ -142,11 +155,11 @@ def physical(bridge, auth, platform):
         )
         stop = Event()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            pending = pool.submit(observe, bridge, pair, stores, stop)
+            pending = pool.submit(observe, bridge, pair, stores, stop, after)
             try:
                 yield
             finally:
                 stop.set()
                 done = pending.result(timeout=35)
             require(done)
-        check(pair, stores, 2)
+        check(pair, stores, 2, after)
