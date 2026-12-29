@@ -32,3 +32,40 @@ with TemporaryDirectory() as tmp:
     auth.write_text(canonical(dict(g,enabled=False)))
     assert run(2)["decision"]=="HOLD"
 print("PASS offline review CLI, digest and authorization change")
+
+with TemporaryDirectory() as tmp:
+    source,auth=Path(tmp)/"input.json",Path(tmp)/"grant.json"
+    def submit(kind,data,code=0,**grant):
+        m.update(kind=kind,data=data)
+        g.update(kind=kind,inputDigest=digest(m),**grant)
+        source.write_text(canonical(m))
+        auth.write_text(canonical(g))
+        return run(code).get("result")
+    policy=dict(revision="r1",blindAfter=10,maxFamily=3,retired=[])
+    first=dict(id="x",questionRef="q1",answerRef="secret",split="BLIND",at=12,origin="REAL",links=["order1"])
+    second=dict(first,id="y",questionRef="q2",links=["order2"])
+    bridge=dict(first,id="z",questionRef="q3",links=["order1","order2"])
+    samples=[first,second,bridge]
+    sealed=submit("blind-seal",dict(samples=samples),policy=policy)
+    assert len(sealed["run"])==3 and sealed["families"]==1 and "secret" not in canonical(sealed)
+    assert sealed==submit("blind-seal",dict(samples=samples[::-1]))
+    for patch in [dict(at=1,split="DEV"),dict(origin="GENERATED"),dict(questionRef="secret")]:
+        submit("blind-seal",dict(samples=[dict(first,**patch),second,bridge]),2)
+    submit("blind-seal",dict(samples=samples),2,policy=dict(policy,retired=["order2"]))
+    people=dict(a="one",b="two",c="three",d="curator")
+    registry=dict(seal=sealed["seal"],people=people,excluded=["d"],
+                  assignments=[dict(resultRef="r",reviewers=["a","b"],resolver="c")])
+    a=dict(seal=sealed["seal"],resultRef="r",receipt="1",actor="a",stage="REVIEW",label="FAIL")
+    b=dict(a,receipt="2",actor="b",label="PASS")
+    c=dict(b,receipt="3",actor="c",stage="RESOLVE")
+    def vote(rows,code=0,**changes):
+        return submit("blind-votes",dict(ballots=rows),code,registry=dict(registry,**changes))
+    assert vote([a,b],1)==dict(decision="HOLD",pending=1)
+    assert vote([a,b,c])["labels"]=={"r":"PASS"}
+    assert vote([a,dict(b,label="FAIL")])["labels"]=={"r":"FAIL"}
+    for rows in ([a,c,b],[a,a],[a,b,dict(c,actor="b")],[dict(a,seal="wrong")],[dict(a,resultRef="other")]):
+        vote(rows,2)
+    vote([a,b,c],2,people=dict(people,b="ONE"))
+    vote([a,b,c],2,people=dict(people,c="curator"))
+    vote([a,dict(b,label="LEAK"),c],1)
+print("PASS blind family isolation, aliases, ballot quorum and adjudication")

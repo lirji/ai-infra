@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import time
 
+from blind_review import seal, adjudicate
 from evidence_origin import lineage
 from agent_plan import inspect
 from experiment_checks import collaboration, training, placement, recovery
@@ -36,6 +37,12 @@ def analyze(kind, data, grant, now, directory=None):
     if kind in KINDS:
         require(data["schema"]==kind)
         return KINDS[kind](data)
+    if kind=="blind-seal":
+        fields(data,"samples")
+        return seal(data["samples"],grant["policy"])
+    if kind=="blind-votes":
+        fields(data,"ballots")
+        return adjudicate(data["ballots"],grant["registry"])
     if kind=="lineage":
         require(data["scope"]["purpose"]==grant["purpose"])
         return lineage(data,grant["lineage"],now)
