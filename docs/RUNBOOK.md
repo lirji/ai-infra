@@ -122,3 +122,7 @@ source scripts/env.sh
 ### 巡检参照复核
 
 首次成功评测记录 UNBASELINED。初始成功样本可触发累计退化告警，不能代替正式复核。复核指定项目的成功报告后，在原巡检主机执行 `scripts/business-watch freeze --project 1 --run <成功报告UUID> --expected-reference NONE`。换参照时把 NONE 换成当前 referenceRun。锁内检查未决报告、项目、口径和原版本，审计记录在对应的本机 business-watch JSON 中。备份时一并保留该文件。运行 `scripts/business-watch run` 后查 reasons 数组，各项同时保留比较对象、测量值、阈值和单位。出现 INCOMPARABLE 时先恢复原评测环境再复测，禁止删除历史来解除 HOLD。
+
+### 离线核对每解决任务成本
+
+由有权核对业务工单和逐笔账单的操作员在受限目录运行 `python3 -B scripts/task_cost.py window.json outcomes.json usage.json`，输入契约有[可执行样例](../tests/task_cost.py)。三个文件分别为任务清单及绑定、来自工单系统的事件数组、来自计量系统的费用数组。仅接受受信导出，工具本身无法鉴别伪造的原始凭据。每个数组上限 500 行，时间用 UTC 秒，金额用整数纳美元。以 tenant、app、task 确定任务，以 request 对应费用 id。先按创建时间选任务，再包含截止时间之前的跨日回执。未决、重开或未绑定只报已知金额，分母为零时每解决费用为空。多次运行应分别保存带 version 的输出，不能覆盖原报告。estimated、simulated 均不能当作实付金额。此命令不影响原来逐次推理成功核对及发布资格。
