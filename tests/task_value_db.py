@@ -21,6 +21,7 @@ with temporary_database() as (port, password):
     sql(Path("control/src/main/resources/db/migration/V58__task_value.sql").read_text())
     sql(Path("control/src/main/resources/db/migration/V60__task_timeline.sql").read_text())
     sql(Path("control/src/main/resources/db/migration/V61__task_request_link.sql").read_text())
+    sql(Path("control/src/main/resources/db/migration/V66__task_block.sql").read_text())
     case = Value()
     case.setUp()
     try:
@@ -48,6 +49,10 @@ with temporary_database() as (port, password):
         assert run(*args, expected=1)["revision"] == 2
         assert sql("select count(*) from step_event") == "2"
         assert sql("select count(*) from task_timeline") == "2"
+        sql("insert into task_block select project,tenant_ref,app,task_ref,gen_random_uuid(),1,now() from task_identity")
+        case.assertRaises(ValueError,run,*args,expected=1)
+        assert sql("select count(*) from visible_task_identity")=="0"
+        sql("delete from task_block")  # 仅重置临时样本，继续独立检查历史冲突
         case.events[-1]["occurredAt"] = 16
         case.assertRaises(ValueError, run, *case.prepare(), expected=2)
         assert sql("select count(*) from task_timeline") == "2"

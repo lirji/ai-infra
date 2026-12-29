@@ -8,6 +8,11 @@
         project=#{project} and tenant_ref=#{tenant} and app=#{app}
         and start_at=#{start} and end_at=#{end}
     </sql>
+    <select id="blocked" resultType="boolean" timeout="3">
+        select exists(select 1 from task_block b
+          where b.project=#{project} and b.tenant_ref=#{tenant} and b.app=#{app}
+            and b.task_ref in (select item->>'taskRef' from jsonb_array_elements(cast(#{projection} as jsonb)) item))
+    </select>
     <select id="replay" resultType="long" timeout="5">
         select revision from task_value_snapshot where <include refid="scope"/>
         and cutoff=#{cutoff} and version=#{version} and report=cast(#{report} as jsonb)
@@ -21,11 +26,19 @@
     <select id="readValue" resultType="string" timeout="3">
         select coalesce((
             select (s.report || jsonb_build_object('revision',s.revision,'cutoff',s.cutoff))::text
+            from (select *
             from task_value_snapshot s
             where s.project=g.project and s.tenant_ref=g.tenant_ref and s.app=g.app
               and s.start_at=#{start} and s.end_at=#{end}
               <if test="version != null">and s.version=#{version}</if>
             order by s.revision desc limit 1
+            ) s
+            where not exists(select 1 from task_block b where b.project=g.project and b.app=g.app
+                and b.tenant_ref=g.tenant_ref and (not exists(
+                    select 1 from task_timeline v where v.project=s.project and v.version=s.version)
+                  or exists(select 1 from task_timeline v join task_identity t on v.task_id=t.id
+                    where v.project=s.project and v.version=s.version and t.app=b.app
+                      and t.tenant_ref=b.tenant_ref and t.task_ref=b.task_ref)))
         ),'')
         from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
         where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
@@ -80,7 +93,7 @@
               'businessState',v.business_state,'openedAt',t.opened_at,'assisted',v.assisted,
               'complete',v.complete,'revision',v.revision,'cutoff',v.cutoff,'stepCount',jsonb_array_length(v.steps)
               <if test="id != null">,'steps',v.steps</if>) row_data
-            from task_identity t join lateral (
+            from visible_task_identity t join lateral (
               select s.* from task_timeline s where s.project=t.project and s.task_id=t.id
               order by s.cutoff desc,s.revision desc limit 1
             ) v on true
@@ -146,7 +159,7 @@
             jsonb_build_object('taskId',t.id,'taskRef',t.task_ref,'app',t.app,
               'businessState',v.business_state,'openedAt',t.opened_at,'assisted',v.assisted,
               'complete',v.complete,'revision',v.revision,'cutoff',v.cutoff,'stepCount',jsonb_array_length(v.steps)) payload
-          from boundary b join task_identity t on t.project=b.project and t.app=b.app and t.tenant_ref=b.tenant_ref
+          from boundary b join visible_task_identity t on t.project=b.project and t.app=b.app and t.tenant_ref=b.tenant_ref
           join lateral (select s.* from task_timeline s where s.project=t.project and s.task_id=t.id
             and s.revision &lt;= b.watermark order by s.cutoff desc,s.revision desc limit 1) v on true
           where (b.last_id is null or (t.opened_at,t.id) &lt; (b.position,b.last_id))
@@ -160,7 +173,7 @@
         <include refid="pageScope"/>
         , current_task as (
           select s.task_id id,s.steps,s.revision from boundary b
-          join task_identity t on t.project=b.project and t.app=b.app and t.tenant_ref=b.tenant_ref
+          join visible_task_identity t on t.project=b.project and t.app=b.app and t.tenant_ref=b.tenant_ref
           join task_timeline s on s.project=t.project and s.task_id=t.id
           where t.id=cast(#{id} as uuid) and s.revision &lt;= b.watermark
           order by s.cutoff desc,s.revision desc limit 1

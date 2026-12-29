@@ -16,7 +16,7 @@
     <select id="prior" resultType="string">
         select case when bool_and(e.payload=cast(#{payload} as jsonb) and <include refid="visible"/>)
             then min(e.case_id::text) else '' end
-        from failure_event e join failure_case f on e.case_id=f.id join task_identity t on t.id=f.task_id
+        from failure_event e join failure_case f on e.case_id=f.id join visible_task_identity t on t.id=f.task_id
         where e.project=#{s.project} and ((e.actor=#{s.actor} and e.command_key=cast(#{key} as uuid))
           or (e.app=#{s.app} and e.source=#{source} and e.event_id=cast(#{event} as uuid)))
         having count(*)>0
@@ -24,7 +24,7 @@
     <select id="signal" resultType="string" affectData="true" flushCache="true">
         insert into failure_case as f(project,task_id,topic,proposal,severity,state)
         select t.project,t.id,#{input.topic},#{proposal},#{input.severity},'OPEN'
-          from task_identity t where <include refid="visible"/> and t.id=#{input.taskId}
+          from visible_task_identity t where <include refid="visible"/> and t.id=#{input.taskId}
         on conflict(project,task_id,topic,proposal) do update set
           revision=f.revision+1,severity=greatest(f.severity,excluded.severity),
           state=case when f.state in ('VERIFIED','FIXED') then 'REOPENED' else f.state end,
@@ -36,7 +36,7 @@
     <select id="decide" resultType="string" affectData="true" flushCache="true">
         update failure_case f set revision=f.revision+1,state=#{input.action},cause=#{input.cause},
           owner_ref=#{input.owner},fix_ref=#{input.fix}
-        from task_identity t where t.id=f.task_id and <include refid="visible"/>
+        from visible_task_identity t where t.id=f.task_id and <include refid="visible"/>
           and f.id=cast(#{id} as uuid) and f.revision=#{input.expectedRevision}
           and (#{input.cause}!='MISSING_SOURCE' or f.proposal='MISSING_SOURCE')
           and (f.state='OPEN' or f.cause=#{input.cause})
@@ -60,7 +60,7 @@
     </insert>
     <select id="list" resultType="string" timeout="3">
         with page as (
-          select f.* from failure_case f join task_identity t on t.id=f.task_id
+          select f.* from failure_case f join visible_task_identity t on t.id=f.task_id
           where <include refid="visible"/>
           <if test="state != null">and f.state=#{state}</if>
           <if test="topic != null">and f.topic=#{topic}</if>

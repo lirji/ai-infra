@@ -53,6 +53,7 @@ public final class TaskValueImport {
         try (var session = sessions.openSession(false)) {
             var mapper = session.getMapper(TaskValueMapper.class);
             if (mapper.lockProject(e.project(), e.tenant()) == null) throw new IllegalStateException("项目归属异常");
+            if (mapper.blocked(e)) throw new IllegalStateException("任务来源停用");
             Long revision = mapper.replay(e);
             if (revision != null) return revision;
             if (mapper.append(e) != 1) throw new IllegalStateException("窗口版本冲突");

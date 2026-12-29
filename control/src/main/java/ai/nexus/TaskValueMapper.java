@@ -27,6 +27,8 @@ public interface TaskValueMapper {
     String readValue(int project, String login, String app, long start, long end, String version);
     /** 按项目串行追加，校验归属，避免首次写入无行可锁。 */
     Integer lockProject(int project, String tenant);
+    /** 永久阻断在重投路径同样生效。 */
+    boolean blocked(TaskValueImport.Entry entry);
     /** 校验重投时整个报告及作用域一致。 */
     Long replay(TaskValueImport.Entry entry);
     /** 只允许当前最新版本的后继进入窗口。 */

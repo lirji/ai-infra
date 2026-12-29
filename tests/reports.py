@@ -273,7 +273,6 @@ def verify_task_value(sql):
     check.manage(task,p=1,user="admin",status=403)
     check.manage(task+"&limit=51",user="admin",status=400)
     row,=check.manage(task+"&taskRef=t42",user="admin")["items"]
-    verify_failure_cases(sql,row["taskId"])
     assert "steps" not in row and "knownUsd" not in row
     detail="/tasks/"+row["taskId"]+"?app=support"
     assert check.manage(detail,user="admin")==dict(row,steps=[])
@@ -294,6 +293,7 @@ def verify_task_value(sql):
     check.manage(page+"&state=OPEN",user="admin",status=409)
     sql("update feature_grant set revision=revision+1 where project=2")
     check.manage(page,user="admin",status=409)
+    verify_failure_cases(sql,row["taskId"])
     sql("update feature_grant set valid_until=now() where project=2")
     check.manage(path,user="finance",status=403)
     check.manage(detail,user="admin",status=403)
@@ -345,6 +345,9 @@ def verify_failure_cases(sql,task):
     assert row["state"]=="REOPENED" and row["recurrences"]==1 and row["severity"]==4
     other=post(dict(signal,eventId=str(uuid.uuid4()),observed=dict(authorized=True,available=False)))
     post(body,"/"+other["caseId"]+"/review",409)
+    sql("select block_task(2,'beta','support','t42',gen_random_uuid(),1)")
+    assert not check.manage("/failures?app=support",user="admin")["items"]
+    post(dict(signal,eventId=str(uuid.uuid4())),status=404)
     sql("delete from feature_grant where project=2 and action='CASE_REVIEW'")
     check.manage("/failures?app=support",user="admin",status=403)
     print("PASS failure intake, replay, independent verification, recurrence and revocation")
@@ -389,7 +392,10 @@ def verify_analysis_jobs(db, task):
     db.sql("update feature_grant set revision=revision+1 where project=1 and action='TASK_READ'")
     read(job,404)
     post(key,status=409)
+    active=post(str(uuid.uuid4()))["jobId"]
+    post(active,"/"+active+"/run",action,200)
     print("PASS analysis commands, ownership, replay, cancellation and lease recovery")
+    return active
 
 
 def verify_task_pipeline(db):
@@ -434,7 +440,15 @@ def verify_task_pipeline(db):
     value=check.manage(path+"&version="+report["version"],user="admin",p=1)
     assert value==dict(report,cutoff=1798934400) and value["counts"]["aiOnly"]==1
     assert value["roi"] is None and value["reasonCodes"]==["FINANCE_GAP"]
-    verify_analysis_jobs(db,task)
+    active=verify_analysis_jobs(db,task)
+    cursor=check.manage(steps,user="admin",p=1)["nextCursor"]
+    request=str(uuid.uuid4())
+    for _ in range(2):
+        db.sql(f"select block_task(1,'alpha','support','t42','{request}',1)")
+    check.manage("/analysis-jobs/"+active+"?app=support",user="admin",p=1,status=404)
+    for url in (steps,steps+"&cursor="+cursor,"/tasks/"+task["taskId"]+"?app=support",path,path+"&version="+report["version"]):
+        check.manage(url,user="admin",p=1,status=404)
+    assert check.manage("/tasks?app=support",user="admin",p=1)["items"]==[]
     print("PASS pinned three exports + step tree + PostgreSQL + authorized HTTP timeline and value")
 
 
