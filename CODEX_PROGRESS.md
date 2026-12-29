@@ -1,5 +1,11 @@
 # Ai-Infra 进度
 
+### 2026-12-30 企业 AI 拓展完成度复核与系统风险设计
+
+- 在 41298bc 上重新核查 A01–A20。2 项合成链路、3 项组件、15 项主要为离线复核，尚无整项满足六维验收的证据。后续按[实施计划](docs/ai-expansion/delivery/README.md)、[75 条任务明细](docs/ai-expansion/delivery/BACKLOG.csv)和[联合验收](docs/ai-expansion/delivery/OPERATIONS.md#accept)推进。首版业务契约与原发布限制保留。
+- 下一步从 W00.01 的[五个反例](docs/ai-expansion/delivery/REGRESSION.md)开始。重开与送达归因、人工时长、评审身份、小样本区间和检查点绑定均已在旧版复现，尚未修改实现。42 项系统风险及 8 组联验已分配到工作包。
+- 本次仅更新设计。已复验文档命令、三端 SDK、控制面打包、临时 PostgreSQL、管理接口及 Go 影子路由用例。真实业务数据、外仓联调、硬件、模型及异地演练仍待独立验收，生产 v9 保持 HOLD。
+
 ### 2026-12-29 企业 AI 平台拓展首批实现
 
 - 基于 14d57a2，沿用 [A01–A20](docs/ai-expansion/IMPLEMENTATION.md)。[运行指南及逐项缺口](docs/ai-expansion/OPERATIONS.md) 是代码入口，设计中的所有验收条件仍需逐条核实。未启用外部付费推理、生产写入或 v9 切换。

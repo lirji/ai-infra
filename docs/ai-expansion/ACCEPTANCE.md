@@ -1,5 +1,7 @@
 # 拓展工作验收、灰度与回退
 
+> 后续验收同时执行[风险清单](delivery/README.md#risks)和[跨包故障演练](delivery/OPERATIONS.md#drill)。下表的正反例组继续保留，每组按具体故障分别留证。
+
 [实施计划](IMPLEMENTATION.md) · [核心契约](CORE.md) · [质量](QUALITY.md) · [应用](APPLICATIONS.md) · [推理](INFERENCE.md) · [现有可运行基线](REPRO.md)
 
 **用途。** 下表是待实现用例。`A01-P` 表示 A01 正向用例，`A01-F` 表示同项失败用例组，每种故障单独执行并独立留证。所有结果初始为 NOT_RUN。已有脚本只能证明各自覆盖范围，不能把本设计整体标为通过。

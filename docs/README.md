@@ -1,6 +1,8 @@
 # NexusAI 文档索引
 
-**企业 AI 平台拓展（20 项）** · [可运行入口和验收缺口](ai-expansion/OPERATIONS.md) · [实施计划、依赖与前十天](ai-expansion/IMPLEMENTATION.md) · [验收与回退](ai-expansion/ACCEPTANCE.md) · [离线对照实验](ai-expansion/REPRO.md)
+**企业 AI 平台拓展（20 项）** · [完成度复核与后续开发计划](ai-expansion/delivery/README.md) · [75 条开发任务 CSV](ai-expansion/delivery/BACKLOG.csv) · [五个可复现反例](ai-expansion/delivery/REGRESSION.md) · [42 项系统风险](ai-expansion/delivery/README.md#risks) · [容量、联合验收与回退](ai-expansion/delivery/OPERATIONS.md)
+
+当前与历史依据　[可运行入口和验收缺口](ai-expansion/OPERATIONS.md) · [首版设计与依赖](ai-expansion/IMPLEMENTATION.md) · [验收用例](ai-expansion/ACCEPTANCE.md) · [离线对照实验](ai-expansion/REPRO.md)
 
 按模块查看详细设计　[任务追踪与效益](ai-expansion/CORE.md) · [知识、评测与变更影响](ai-expansion/QUALITY.md) · [SDK、技能、记忆与 Agent](ai-expansion/APPLICATIONS.md) · [上下文、模型与算力](ai-expansion/INFERENCE.md)
 

@@ -1,0 +1,76 @@
+﻿任务编号,工作包,能力,交付内容,主责角色,估算人日,依赖任务,外部输入或条件,风险与演练,完成判据,仓内设计路径
+W00.01,W00,A05 A06 A13 A19,复现五项旧行为并登记影响版本,质量,4,无,41298bc 基线,G1 G2 G3 G4 G5,固定五个失败断言与合法对照，旧版可重现,docs/ai-expansion/delivery/REGRESSION.md#run
+W00.02,W00,A05,修正结单时间顺序与工时缺证判断,计量,6,W00.01,工单定义、人时样例,G1 G2,旧轮和晚交付不得独立解决，未核工时收益为空,docs/ai-expansion/delivery/REGRESSION.md#target
+W00.03,W00,A06 A13,限制评审输入并阻断小样本推断,评测,5,W00.01,本地评测输入,G3 G4,字符串票据拒绝，两族全改善只报描述值,docs/ai-expansion/delivery/REGRESSION.md#target
+W00.04,W00,A19,隔离未登记的模型引用,模型治理,3,W00.01,检查点样例,G5,A 和 B 都不能充当已核制品,docs/ai-expansion/delivery/REGRESSION.md#target
+W01.01,W01,公共,逐路由接权限判定和字段白名单,控制面,10,W00.01,I01 身份与应用映射,P3 P8,客服、财务、运维、评审各自正反读均符合矩阵,docs/ai-expansion/delivery/TRUST.md#scope
+W01.02,W01,公共,实现授权、删除水位与派生核销收据,IAM,10,W01.01,I01 组织修订与删除通知,P1 P2 P4 P5 P6,离职、调岗、乱序、恢复和旧缓存不再越界,docs/ai-expansion/delivery/TRUST.md#privacy
+W01.03,W01,公共,实现命令幂等和事务内待发事件,控制面,7,W01.01,I05 I06 现有命令契约,D1 D5,同键同体返回一次，异体冲突，丢 ACK 不重复生效,docs/ai-expansion/delivery/TRUST.md#scope
+W01.04,W01,公共,实现作业槽位、租约与代际接管,工作流,5,W01.03,数据库测试实例,D4 D6,暂停旧实例再接管，旧提交更新零行,docs/ai-expansion/delivery/TRUST.md#scope
+W01.05,W01,公共,实现任务和项目原子预留、查账、结算,计量,6,W01.04,价格上界与项目预算,D5 M7 F1,争用最后余额不超支，未知费用不释放,docs/ai-expansion/delivery/TRUST.md#scope
+W01.06,W01,公共,完成执行前复核、取消与停止开关,控制面,4,W01.02 W01.05,停用范围和审计策略,P7 M10,撤权后无新出站，旧作业仍可受限核销,docs/ai-expansion/delivery/TRUST.md#scope
+W02.01,W02,A01,接入任务、操作、子请求与权威回执,应用,7,W01.06,I07 与工单、操作生产者,D1 D2,跨窗双向核销无未解释差异,docs/ai-expansion/delivery/LEDGER.md#a01
+W02.02,W02,A01,分页增量、指纹和投影同事务提交,控制面,9,W02.01,受限归档和位点证明,D2 D4 D5,501 行、缺页、异值、双进程和丢响应符合判据,docs/ai-expansion/delivery/LEDGER.md#a01
+W02.03,W02,A01,实现可重建投影和稳定分页,控制面,6,W02.02,I06 事件与版本,D6 C3 C6,重建摘要一致，翻页时新写不重漏,docs/ai-expansion/delivery/LEDGER.md#a01
+W02.04,W02,A01,交付时间线、缺口和运行分组,控制台,4,W02.03,任务权限样例,P1 P8 C3,并行耗时正确，失权与晚到旧响应不泄漏,docs/ai-expansion/delivery/LEDGER.md#a01
+W02.05,W02,A05,按轮计算解决方式和成熟观察窗,工单,7,W00.02 W02.02,业务轮次、送达、独立终态,G1 D2,G1 各时刻正确，解决数与归因守恒,docs/ai-expansion/delivery/LEDGER.md#a05
+W02.06,W02,A05,实现工时修订、重叠分摊和撤销,财务,7,W00.02 W02.02,工作记录与岗位单价,G2 F5,同人合计 80 秒，两人合计 100 秒，缺证为空,docs/ai-expansion/delivery/LEDGER.md#labor
+W02.07,W02,A05,接实付分录、分摊、冻结与冲正,计量,8,W02.05 W02.06,账单、汇率与价卡,D3 F1 F2 F3,12 到 15 到 13 三版可复算，重投无影响,docs/ai-expansion/delivery/LEDGER.md#labor
+W02.08,W02,A05,交付综合成本接口和四指标对照,财务,6,W02.07,匹配基线与裁决损失,F4 F5 F6 F7 F8 P8,复算 9600 与损失场景，缺基线不显示收益,docs/ai-expansion/delivery/LEDGER.md#economic
+W02.09,W02,A01 A05,双读比对、切代与退回演练,数据库,6,W02.04 W02.08,旧库与受限完整归档,D1 D3 D6,两轮无未解释差异，旧归档缺页不冒充完整,docs/ai-expansion/delivery/LEDGER.md#a01
+W03.01,W03,A01 A05,构造分层流量与采样基线,性能,6,W02.09,I02 I03 I04 目标拓扑,C1 C8,发起、确认、重投、隔离和在途计数守恒,docs/ai-expansion/delivery/OPERATIONS.md#capacity
+W03.02,W03,A01,实现分区、冷归档和隔离还原,数据库,10,W03.01,磁盘、归档与恢复实例,C2 C3 C6 D6,跨日去重、摘要、授权和墓碑均可核对,docs/ai-expansion/delivery/OPERATIONS.md#capacity
+W03.03,W03,公共,执行池隔离、公平轮转与反压,运维,8,W03.01,连接预算与在线基线,D7 C4 C5 C7,导入、重建与慢租户不挤占在线和查单,docs/ai-expansion/delivery/OPERATIONS.md#capacity
+W03.04,W03,公共,完成容量八场景和告警复验,运维,6,W03.02 W03.03,独立压测窗口,C1 C2 C3 C4 C5 C6 C7 C8,峰值、积压、空间与缺采有可复算结果,docs/ai-expansion/delivery/OPERATIONS.md#capacity-risks
+W04.01,W04,A03,接规则范围、业务时钟和审批,知识,8,W02.04,I01 制度登记与原件,M2 P2,旧新订单、例外冲突与撤回可核,docs/ai-expansion/delivery/QUALITY.md#a03
+W04.02,W04,A03,实现一次定向补检及证据组约束,知识,10,W04.01,授权视图与实际检索,M1 M2 M3 P3,T01 至 T10 和跨品类反例全部正确,docs/ai-expansion/delivery/QUALITY.md#a03
+W04.03,W04,A03,逐句核对事实、引用和流中撤权,应用,10,W04.02,业务订单和分段响应,M1 M3 P1 P5,错误金额和日期不交付，撤权后新输出为零,docs/ai-expansion/delivery/QUALITY.md#a03
+W04.04,W04,A04,接入反馈去重与归因分流,知识运营,6,W04.02,五类业务信号,M2 M9 F5,同任务去重，服务故障不报缺文档,docs/ai-expansion/delivery/QUALITY.md#a04
+W04.05,W04,A04,建立整改、独立验证和复发重开,评测,6,W04.04,独立复核人员,M11 F5,邻题失败不能关单，相同错误再现重开,docs/ai-expansion/delivery/QUALITY.md#a04
+W04.06,W04,A03 A04,交付检索与归因隔离对照,业务裁决,6,W04.03 W04.05,已获准的开发和对照材料,M1 M3 M11,输出补检、误拒、无依据、复发和成本分母，盲测另验,docs/ai-expansion/delivery/QUALITY.md#a04
+W05.01,W05,A06,题族去重、隔离、封存和无答案运行包,评测,8,W04.06 W00.03,I08 独立题目保管方,M5 M11,改名、近重复、跨集与泄漏均阻断,docs/ai-expansion/delivery/QUALITY.md#a06
+W05.02,W05,A06,实现匿名双评与裁决票,评测,8,W05.01,独立身份与第三方裁决,G3 M6,同人多账号无效，修改题目使旧票失效,docs/ai-expansion/delivery/QUALITY.md#a06
+W05.03,W05,A06,实现样本量、功效与区间判定,统计评审,10,W05.02,校准集、盲集和检出目标,G4 M5 M6,复算分层样本及区间，退化分布和短缺不晋级,docs/ai-expansion/delivery/QUALITY.md#a06
+W05.04,W05,A02,建立反向索引、缺口和影响范围,控制面,9,W02.09 W05.01,I06 消费版本和变更记录,M4 M10,截断和未知关系触发扩大回归,docs/ai-expansion/delivery/QUALITY.md#a02
+W05.05,W05,A02,实施三种回放和逐题差异,评测,11,W05.03 W05.04,隔离项目及预算,D4 M4 M5,T02 应变、T03 不变，真实工具写入为零,docs/ai-expansion/delivery/QUALITY.md#a02
+W05.06,W05,A02,审批、版本和发布事务联锁,发布,10,W05.05,原发布链和审批方,M10 P7,签批后换版、过期、无双侧结果均拦截,docs/ai-expansion/delivery/QUALITY.md#a02
+W05.07,W05,A13,实现候选生成、结构核对和严格双评,提示词维护,8,W05.02 W04.05,当前模板与受保护规则,G3 M1 M10,G3 正反例，伪造摘要和变量漂移被拒绝,docs/ai-expansion/delivery/QUALITY.md#a13
+W05.08,W05,A13,比较候选、接编辑草稿并演练回退,发布,10,W05.06 W05.07,隔离评测和发布演练环境,M5 M10,金额与币种对照通过，未经审批真实发布零次,docs/ai-expansion/delivery/QUALITY.md#a13
+W06.01,W06,A10,制作三端制品与能力预检,开发者平台,8,W02.04,I05 真实能力和三端工具链,M8 P3,空工程可装，未知能力不被推断为兼容,docs/ai-expansion/delivery/APPLICATIONS.md#a10
+W06.02,W06,A10,三种消费端验证升级、降级、流式与查单,应用,8,W06.01,三端消费仓和隔离密钥,D1 D5,丢响应不二次推理，三端请求语义相同,docs/ai-expansion/delivery/APPLICATIONS.md#a10
+W06.03,W06,A11,实现事实确认、纠正和并发控制,会话,9,W02.04,I01 个人身份与用途,P1 P2 P3 M9,一次并发纠正成功，双主体同名会话无串读,docs/ai-expansion/delivery/APPLICATIONS.md#a11
+W06.04,W06,A11,实现派生清除与恢复前阻断,会话,9,W06.03,删除登记和冷备,P4 P5 P6 M9,旧摘要不能回填，冷恢复旧记忆零复现,docs/ai-expansion/delivery/APPLICATIONS.md#a11
+W06.05,W06,A12,计划验证、持久化检查点和预算,工作流,8,W02.04,I10 工具清单,M1 M7 D4,循环、无进展、并行超支均被阻断,docs/ai-expansion/delivery/APPLICATIONS.md#a12
+W06.06,W06,A12,登记业务意图、派发、查单与接管,领域服务,10,W06.05,可查询领域终态与确认票,D4 D5 D6 P7,未知操作不重发，原意图与票据约束生效,docs/ai-expansion/delivery/APPLICATIONS.md#a12
+W06.07,W06,A12,读写场景逐项重置三轮,业务验收,8,W06.06,独立重置订单和故障模拟,D5 D6 M7 P7,合法副作用一次，非法零次，费用可核,docs/ai-expansion/delivery/APPLICATIONS.md#a12
+W07.01,W07,A07,实现消息分组和必要事实装配,应用,9,W02.09 W06.02 W06.04,实际部署分词器,M9 P1 P2,工具对完整，必需块超限不静默截断,docs/ai-expansion/delivery/APPLICATIONS.md#a07
+W07.02,W07,A07,实现摘要、召回和费用交叉验证,应用,9,W07.01,真实复用与价卡,F2 P3,重算临界点，摘要并发失效仍入账,docs/ai-expansion/delivery/APPLICATIONS.md#a07
+W07.03,W07,A08,实现运行限额、受限输入和结果约束,技能平台,8,W06.02 W06.07,固定技能版本和隔离资源,C7 M1,超限回收，技能无网络和业务写入,docs/ai-expansion/delivery/APPLICATIONS.md#a08
+W07.04,W07,A08,交付授权目录与生命周期,控制面,6,W07.03,组织绑定和审查责任人,P3 P7 P8,下架后排队不再执行，历史重查受限,docs/ai-expansion/delivery/APPLICATIONS.md#a08
+W07.05,W07,A08,完成 11 项技能正反例,业务验收,10,W07.04,11 项结构化业务对照,M1 P7 C7,至少 44 个业务格和额外运行器异常全部核对,docs/ai-expansion/delivery/APPLICATIONS.md#a08
+W07.06,W07,A09,实现只读取证、费用和延迟解释,运维,9,W02.09 W03.04,I03 I04 指标与成本快照,F1 P8 C8,贡献合计可复算，慢请求按同链路解释,docs/ai-expansion/delivery/APPLICATIONS.md#a09
+W07.07,W07,A09,隐藏事故结论验证定位和误建议,运维,9,W07.06,独立裁决事故,M3 P8,无据事实、无权调用和自动处置均零次,docs/ai-expansion/delivery/APPLICATIONS.md#a09
+W08.01,W08,A14,补全路由资格与可计价分母,网关,8,W05.06 W06.02 W02.09,I09 计量与流量,F8 M8,首因守恒，未配对流量不外推收益,docs/ai-expansion/delivery/MODELS.md#a14
+W08.02,W08,A14,同题质量、价格与覆盖对照,评测,7,W08.01,真实模型对与业务金标,M4 M8 F8,报告非劣效区间、成本和关键错误,docs/ai-expansion/delivery/MODELS.md#a14
+W08.03,W08,A14,验证跨语言制品与影子无干预,网关,7,W08.02,双节点隔离环境,M10 M4,实际路由、出站次数与扣费差异为零,docs/ai-expansion/delivery/MODELS.md#a14
+W08.04,W08,A18,实现四臂实验、逐项验证与预算,工作流,9,W05.03 W06.07 W02.09,验证器和数据出口许可,M7 M8 F2,D 臂最多两次生成两次验证，无真实写入,docs/ai-expansion/delivery/MODELS.md#a18
+W08.05,W08,A18,评估共同误判与净增代价,评测,11,W08.04,模型家族和独立金标,M6 M11,一致错答仍阻断，净增非正不扩大,docs/ai-expansion/delivery/MODELS.md#a18
+W09.01,W09,A15,固化硬件、到达序列、功耗采集,推理,8,W08.03 W03.04,I11 目标设备和许可,F3 C8,设备和功耗不全不得做成本结论,docs/ai-expansion/delivery/MODELS.md#a15
+W09.02,W09,A15,执行六类单因素及混合负载试验,性能,8,W09.01,可复测独立设备,C1 C7 F3,每档三轮，报告有效吞吐与最差租户,docs/ai-expansion/delivery/MODELS.md#a15
+W09.03,W09,A15,实施交互与批任务池隔离,运维,7,W09.02,目标池的队列及冷启动时长,C4 C7,慢租户、移卡与满显存停止线有效,docs/ai-expansion/delivery/MODELS.md#a15
+W09.04,W09,A15,扩缩建议、排空与静态配置回退,运维,7,W09.03,设备遥测和伸缩演练,C8 F3,断采不缩容，回退后真实容量达标,docs/ai-expansion/delivery/MODELS.md#a15
+W09.05,W09,A19,绑定权利、任务和样本血缘,模型治理,7,W00.04 W08.03,基础模型、样本和教师输出许可,M5 M8 M11,过期、泄漏和撤销逐阶段阻断,docs/ai-expansion/delivery/MODELS.md#a19
+W09.06,W09,A19,实物清单、评测与加载三方绑定,制品平台,7,W09.05,独立对象保管与模型登记,G5 M4,G5 真实制品通过，任何依赖替换均阻断,docs/ai-expansion/delivery/MODELS.md#a19
+W09.07,W09,A19,完成三臂对照、环境复建和遗忘检查,训练,12,W09.06,获准算力、独立评测集和预算,M5 F6,费用、质量与遗忘可复核，无许可不训练,docs/ai-expansion/delivery/MODELS.md#a19
+W09.08,W09,A19,重算回收量并演练派生制品停用,模型治理,10,W09.07,撤回演练与独立审批,G5 M8 M11 F6,撤回后旧制品无法加载，费用净节省可核,docs/ai-expansion/delivery/MODELS.md#a19
+W10.01,W10,A16,实现独立页图索引及区域映射,知识,10,W05.06,I12 页图许可和版面损失集,P5 M1 M3,页号、旋转、表头和错格对照正确,docs/ai-expansion/delivery/QUALITY.md#a16
+W10.02,W10,A16,运行三臂、撤权和重建对照,评测,10,W10.01,真实视觉模型与独立评审,P4 P5 P6 F2 M2,完整报告召回、区域、误拒和净增成本,docs/ai-expansion/delivery/QUALITY.md#a16
+W10.03,W10,A17,按来源建立双跳检索与逐边授权,知识,10,W05.06 W07.05,权威批次和关系导出,P2 P3 P5 M2,无权中间点不可达，截断不声称完整,docs/ai-expansion/delivery/QUALITY.md#a17
+W10.04,W10,A17,直接关联、文本和图三组复验,质量追溯,10,W10.03,独立影响路径金标,M3 P4 P6,B1 与 R 缺陷分别核验，无越权和误扩散,docs/ai-expansion/delivery/QUALITY.md#a17
+W10.05,W10,A20,只读选址及新旧请求隔离,站点运维,8,W09.04,I11 独立故障域与恢复目标,P6 C7,已派发、预算不明或权利滞后均不换站,docs/ai-expansion/delivery/MODELS.md#a20
+W10.06,W10,A20,实现切换代际和旧写者隔离,数据库,8,W10.05,写权权威与隔离凭据,D4 D6,单向分区不误提升，旧代写入全部失败,docs/ai-expansion/delivery/MODELS.md#a20
+W10.07,W10,A20,验证 13 类恢复、合法首读和满载,站点运维,9,W10.06,断源环境与独立位点保管人,D5 D6 P6 C6,无回源，RTO、RPO 和满载独立核对,docs/ai-expansion/delivery/OPERATIONS.md#recovery
+W10.08,W10,A20,二次故障、旧主复活和回迁,站点运维,7,W10.07,反向同步和回迁批准,C8 D4 D5,未决不重扣，单一有效写权和回迁可复验,docs/ai-expansion/delivery/MODELS.md#a20
+W11.01,W11,公共,完成 J1 至 J8 跨系统故障演练,验收,12,W07.02 W07.07 W08.05 W09.08 W10.02 W10.04 W10.08 W05.08,隔离联验窗口,J1 J2 J3 J4 J5 J6 J7 J8,按注入顺序核对止损、警报、恢复和剩余未决,docs/ai-expansion/delivery/OPERATIONS.md#drill
+W11.02,W11,公共,完成兼容迁移、灰度预演与停用,发布,10,W11.01,旧版数据、客户端和已批准稳定制品,D4 D6 P6 M10,权威写者唯一、旧路径可读、未决可查,docs/ai-expansion/delivery/OPERATIONS.md#accept
+W11.03,W11,公共,逐项签结和抽样复算,独立复核,8,W11.02,各域独立回执与保留策略,J1 J2 J3 J4 J5 J6 J7 J8,20 项六维、42 类风险、五个反例和八场演练无遗漏,docs/ai-expansion/delivery/OPERATIONS.md#accept
