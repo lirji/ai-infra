@@ -50,6 +50,26 @@ public class DeploymentService {
         return db.businessReviews(p);
     }
 
+    /** 返回业务门禁诊断。写入时仍须在项目行锁内单独复核。 */
+    public Map<String,Object> readiness(Principal user,int p,UUID deployment,long expected){
+        authorization.permit(user,p,AuthorizationService.Action.RELEASE,false);
+        Map<String,Object> row;
+        try {
+            row=db.readiness(p,deployment.toString());
+        } catch(org.springframework.dao.DataAccessException unavailable) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        require(row!=null,HttpStatus.NOT_FOUND);
+        require(((Number)row.get("revision")).longValue()==expected,HttpStatus.CONFLICT);
+        var checks=new ArrayList<Map<String,Object>>();
+        for(String code:List.of("LIVE_AGE","SANDBOX_AGE","LIVE_EVIDENCE","PORTFOLIO","LINKED_EVIDENCE")){
+            checks.add(Map.of("code",code,"status",Boolean.TRUE.equals(row.get(code))?"PASS":"HOLD"));
+        }
+        return Map.of("schema","release-readiness/1","project",p,"expected",expected,
+            "deployment",deployment,"baseline",row.get("baseline"),"scope","MODEL_PROMOTION",
+            "eligibleForReview",Boolean.TRUE.equals(row.get("LINKED_EVIDENCE")),"checks",checks);
+    }
+
     record Publish(UUID deployment,long expected,UUID idem,Integer percent){}
     /** 比较并交换。若部署不属于本项目，整个事务回滚。 */
     @Transactional
@@ -77,6 +97,7 @@ public class DeploymentService {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,"需要有效的业务双跑评测");
         if(percent<100)require(db.canaryReady(p,PolicyService.ENV),HttpStatus.CONFLICT);
         require(db.publish(p,body.expected()+1,target,idem,percent,false)==1,HttpStatus.CONFLICT);
+        require(db.recordRelease(p,body.expected()+1)==1,HttpStatus.CONFLICT);
         audit.record(p,user,percent==100?"PUBLISH":"CANARY",target);
         return db.previous(p,idem);
     }

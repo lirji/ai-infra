@@ -41,6 +41,14 @@ public class Api {
         pulseQuery=meters.timer("nexus.pulse.query");
         pulseOwner=meters.timer("nexus.pulse.owner");
     }
+    /** 候选预检只读且每次重新查权，不向浏览器发放发布凭证。 */
+    @GetMapping("/admin/v1/projects/{p}/release-readiness")
+    public org.springframework.http.ResponseEntity<Map<String,Object>> readiness(Principal user,@PathVariable int p,
+            @RequestParam UUID deployment,@RequestParam long expected){
+        return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+            .body(deployments.readiness(user,p,deployment,expected));
+    }
+
     /** 发布人员可读取历史指标和阻断原因。 */
     @GetMapping("/admin/v1/projects/{p}/business-reviews")
     public List<Map<String,Object>> reviews(Principal user,@PathVariable int p){

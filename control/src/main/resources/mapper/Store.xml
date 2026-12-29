@@ -164,6 +164,30 @@
     where project=#{p} and id=#{oldId}::uuid and (select count(*) from pair)=2
   </update>
   <update id="revoke">update api_key set revoked=true where project=#{p} and id=#{id}::uuid and not revoked <if test="issuer!=null">and issued_by=#{issuer}</if></update>
+  <select id="readiness" resultType="map">
+    select r.revision,coalesce(r.baseline,r.revision) baseline,
+      (select created>now()-interval '24 hours' from business_review where project=p.id and mode='LIVE'
+        and deployment=d.id order by created desc,run limit 1) as "LIVE_AGE",
+      (select created>now()-interval '26 hours' from business_review where project=p.id and mode='SANDBOX'
+        order by created desc,run limit 1) as "SANDBOX_AGE",
+      business_live_ready(p.id,coalesce(r.baseline,r.revision),d.id) as "LIVE_EVIDENCE",
+      business_portfolio_ready(p.id,coalesce(r.baseline,r.revision),d.id) as "PORTFOLIO",
+      business_ready(p.id,coalesce(r.baseline,r.revision),d.id) as "LINKED_EVIDENCE"
+    from project p join route_revision r on r.project=p.id and r.revision=p.revision
+    join deployment d on d.project=p.id and d.id=#{id}::uuid where p.id=#{p}
+  </select>
+  <insert id="recordRelease">
+    insert into release_transition(project,revision,previous_revision,baseline,deployment,kind,idem,review_run,evidence_digest)
+    select r.project,r.revision,old.revision,coalesce(old.baseline,old.revision),r.deployment,
+      case when r.percent&lt;100 then 'CANARY' when old.baseline is null then 'DIRECT'
+        when old.deployment=r.deployment then 'PROMOTE' when stable.deployment=r.deployment then 'ROLLBACK'
+        else 'SWITCH' end,r.idem,b.run,encode(sha256(convert_to(b.summary::text,'UTF8')),'hex')
+    from route_revision r join route_revision old on old.project=r.project and old.revision=r.revision-1
+    left join route_revision stable on stable.project=old.project and stable.revision=old.baseline
+    left join lateral (select run,summary from business_review where project=r.project and mode='LIVE'
+      and deployment=r.deployment order by created desc,run limit 1) b on true
+    where r.project=#{p} and r.revision=#{rev}
+  </insert>
   <select id="businessReady" resultType="boolean">
     select exists(select 1 from route_revision r join deployment old on old.id=r.deployment
       left join route_revision stable on stable.project=r.project and stable.revision=r.baseline

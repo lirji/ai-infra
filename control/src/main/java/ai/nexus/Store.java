@@ -35,6 +35,10 @@ public interface Store extends BaseMapper<Store.Project> {
     int transition(int p,String oldId,String nextId,String actor);
     int revoke(int p,String id,String issuer);
     /** 核对当前路由和最近一次正式业务评测。 */
+    /** 单一语句读取候选的评测证据与当前版本。 */
+    Map<String,Object> readiness(int p,String id);
+    /** 发布事务内记录修订与实际评测来源。 */
+    int recordRelease(int p,long rev);
     boolean businessReady(int p,long expected,String id,int percent);
     List<Map<String,Object>> businessReviews(int p);
     int cas(int p,long expected);

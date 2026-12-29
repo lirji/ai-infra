@@ -42,7 +42,7 @@ def recovery(private):
         print("PASS isolated restore",len(archive),"bytes",seconds,"seconds, API",round(time.monotonic()-start,2),"seconds")
 
 
-def verify(base):
+def verify(base,canary=False):
     check.admin=base+"/admin/v1/projects/"
     def admin(path,body=None,status=200):
         return check.manage(path,body,status,p=1,user="admin")
@@ -51,6 +51,10 @@ def verify(base):
     models=[admin("/models",dict(provider="openai",model=m))["id"] for m in ("gpt-4.1","gpt-4.1-mini")]
     admin("/revisions",check.publish(models[0],1))
     body=check.publish(models[1],2)
+    probe="/release-readiness?deployment="+models[1]+"&expected=2"
+    check.manage(probe,p=1,user="viewer",status=403)
+    admin(probe.replace(models[1],str(uuid.uuid4())),status=404)
+    assert not admin(probe)["eligibleForReview"]
     admin("/revisions",body,412)
     db.sql(statement(1,uuid.uuid4(),"SANDBOX",dict(cases=100)))
     admin("/revisions",body,412)
@@ -117,12 +121,29 @@ def verify(base):
         admin("/revisions",body,412)
     db.sql(statement(1,uuid.uuid4(),"SANDBOX",portfolio))
     db.sql("insert into prompt_revision(project,version,body,percent,actor) values(2,1,'changed',100,'test')")
+    assert not admin(probe)["eligibleForReview"]
     admin("/revisions",body,412)
     db.sql("delete from prompt_revision where project=2 and version=1")
     try:evidence(1,db.sql)
     except ValueError:pass
     else:raise AssertionError("尚未切换的路由不得发布应用")
+    assert admin(probe)["eligibleForReview"]
+    if canary:
+        assert admin("/revisions",dict(body,percent=10))["revision"]==3
+        try:evidence(1,db.sql)
+        except ValueError:pass
+        else:raise AssertionError("灰度阶段不得发布应用")
+        assert admin("/revisions",check.publish(models[1],3))["revision"]==4
+        assert evidence(1,db.sql)["revision"]==4
+        db.sql("delete from release_transition where project=1 and revision=3")
+        try:evidence(1,db.sql)
+        except ValueError:pass
+        else:raise AssertionError("丢失中间修订不得发布应用")
+        print("PASS canary to full release, missing transition denied")
+        return
     assert admin("/revisions",body)["revision"]==3
+    admin(probe,status=409)
+    assert db.sql("select kind from release_transition where project=1 and revision=3")=="DIRECT"
     proof=evidence(1,db.sql)
     assert proof["revision"]==3 and proof["deployment"]==models[1]
     assert admin("/revisions",body)["revision"]==3
@@ -137,3 +158,6 @@ if __name__=="__main__":
         db=Database(private)
         run(verify,extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"},private=private)
         recovery(private)
+    with temporary_database() as private:
+        db=Database(private)
+        run(lambda base:verify(base,True),extra={"JAVA_TOOL_OPTIONS":"-XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"},private=private)

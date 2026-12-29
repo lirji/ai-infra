@@ -30,7 +30,14 @@ def evidence(project,read):
         join lateral (select * from business_review
             where project=p.id and deployment=d.id and mode='LIVE' order by created desc,run limit 1) b on true
         where p.id={project} and r.baseline is null and d.provider='openai' and d.model like 'gpt-%'
-            and b.baseline+1=r.revision and b.created<=r.created and business_ready(p.id,b.baseline,d.id)
+            and (b.baseline+1=r.revision or (b.baseline+2=r.revision and exists (
+                select 1 from release_transition c join release_transition f on f.project=c.project
+                    and f.previous_revision=c.revision and f.revision=r.revision
+                where c.project=p.id and c.revision=b.baseline+1 and c.kind='CANARY' and f.kind='PROMOTE'
+                    and c.baseline=b.baseline and f.baseline=b.baseline and c.deployment=d.id and f.deployment=d.id
+                    and c.review_run=b.run and f.review_run=b.run and c.evidence_digest=f.evidence_digest
+                    and f.evidence_digest=encode(sha256(convert_to(b.summary::text,'UTF8')),'hex'))))
+            and b.created<=r.created and business_ready(p.id,b.baseline,d.id)
         )::text,'null')"""
     approved=json.loads(read(query))
     require(approved,"无匹配的稳定 GPT 路由与有效双跑证据")
