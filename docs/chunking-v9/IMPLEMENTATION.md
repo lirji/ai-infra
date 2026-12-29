@@ -2,7 +2,7 @@
 
 [技术设计](../CHUNKING_V9.md) · [逐句证据](EVIDENCE.md) · [复合键](KEYS.md) · [续表](TABLES.md) · [代次](GENERATIONS.md) · [演练](MIGRATION.md)
 
-**当前接续点**　[第十七批实施方案](ACCEPTANCE_PLAN.md)和[详细设计](ACCEPTANCE_DESIGN.md)已编写，尚未开始本批实施。承接[第十六批实测](../results/chunking-v9-readiness.md)，先核对历史授权与组织执行身份，再做审批审计和企业盲测。保留 V9-18、默认 v8 和生产 HOLD。
+**当前接续点**　[第十七批实施与联验](../results/chunking-v9-integration.md)已验证隔离环境向量写后调岗、失租接管及拒绝继续写入。关系写后调岗仍残留可读关系，需验证旧入口及目录查询不可见，保留 V9-18、默认 v8 和生产 HOLD。
 
 **当前范围**　[首批实现](../results/chunking-v9.md)、[第二批证据联验](../results/chunking-v9-evidence.md)、[第三批表格复验](../results/chunking-v9-tables.md)、[第四批表区复验](../results/chunking-v9-boundaries.md)、[第五批网格复验](../results/chunking-v9-grids.md)、[第六批合并格复验](../results/chunking-v9-spans.md)、[第七批模板审批与任务绑定](../results/chunking-v9-templates.md)和[第八批逐句回执与严格摘录](../results/chunking-v9-stream.md)覆盖早期契约和算法。[第九批隔离联验](../results/chunking-v9-runtime.md)覆盖内部接口、异步发布和目录往返，生产切换保持 HOLD。本文列出目标，实时进度见 [Ai-Infra 的 CODEX_PROGRESS.md](../../CODEX_PROGRESS.md)。不要从文档中的建议测试名推断代码已经存在。
 
@@ -20,7 +20,7 @@
 
 ## 给下一模型的入口
 
-> 获得下一轮实施指令后，先核对 [项目进度](../../CODEX_PROGRESS.md) 与[第十七批实施顺序](ACCEPTANCE_PLAN.md#实施顺序和并行分工)。先复现向量写后调岗、第二个 worker 接管的跨服务反例，再按[验收用例](ACCEPTANCE_DESIGN.md#验收用例)验证。平台、授权仓和 Ai-Infra 分别负责业务实现、授权决定及独立复核。GPT 可用于受控合成验证，企业资料外发和目标硬件仍需单独满足授权条件。保持常驻环境、生产保护和默认 v8。
+> 按[项目进度](../../CODEX_PROGRESS.md)、[实施顺序](ACCEPTANCE_PLAN.md#实施顺序和并行分工)与[用例](ACCEPTANCE_DESIGN.md#验收用例)继续。先补齐 R2.2 的关系条件写、正式检索可见性和断连恢复。GPT 可用于受控合成验证，企业资料传输与目标硬件需另有授权。
 
 建议逐个完成以下顺序。依赖允许分开开发，同一 checkout 内的 Maven 任务串行运行。每项先补期望与失败路径，生产代码和回归测试一起提交，未通过的项不进入依赖它的切换。不要为每项另建进度文件。
 
