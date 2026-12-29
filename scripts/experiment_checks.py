@@ -1,0 +1,147 @@
+"""核对多模型记录、训练来源与故障域演练。仅处理独立导出，结果不能启动作业或切流。"""
+from collections import Counter
+from v9_evaluation import array, fields, digest, integer, require, token
+
+
+def collaboration(plan, rows):
+    fields(plan,"generator verifier evidence budgetNano deadlineMs")
+    require(token(plan["generator"])!=token(plan["verifier"]))
+    allowed={token(e) for e in array(plan["evidence"],1000)}
+    stats={arm:Counter() for arm in "ABCD"}
+    requests=set()
+    ids=set()
+    for case in array(rows,5000):
+        fields(case,"case risk A B C D")
+        require(token(case["case"]) not in ids and case["risk"] in ("LOW","CRITICAL"))
+        ids.add(case["case"])
+        for arm,counts in stats.items():
+            row=case[arm]
+            fields(row,"correct accepted rule calls totalMs retrievalNano writes")
+            require(integer(row["writes"])==0)
+            require(all(type(row[k]) is bool for k in ("correct","accepted","rule")))
+            calls=array(row["calls"],4)
+            require(len(calls) in ({"A":(1,), "B":(1,), "C":(2,), "D":(2,4)}[arm]))
+            cost=integer(row["retrievalNano"])
+            valid=True
+            for i,call in enumerate(calls):
+                fields(call,"request model state nano verdict evidence")
+                require(token(call["request"]) not in requests)
+                requests.add(call["request"])
+                require(call["model"]==plan["verifier" if i%2 else "generator"])
+                require(call["state"] in ("DONE","UNKNOWN","FAILED"))
+                cost+=integer(call["nano"])
+                if call["state"]!="DONE":
+                    require(i==len(calls)-1)
+                    valid=False
+                if i%2:
+                    require(call["verdict"] in ("SUPPORTED","CONTRADICTED","INSUFFICIENT"))
+                    refs=array(call["evidence"],100,0)
+                    require(set(refs)<=allowed)
+                    if call["verdict"]=="SUPPORTED":
+                        require(refs and i==len(calls)-1)
+                else:
+                    require(call["verdict"] is None and call["evidence"]==[])
+            valid &= integer(row["totalMs"])<=integer(plan["deadlineMs"],1)
+            if arm!="A":
+                valid &= row["rule"]
+            if arm in ("C","D"):
+                valid &= calls[-1]["verdict"]=="SUPPORTED"
+            require(not row["accepted"] or valid)
+            counts["nano"]+=cost
+            counts["missedDeadline"]+=int(row["totalMs"]>plan["deadlineMs"])
+            counts["unknown"]+=sum(c["state"]=="UNKNOWN" for c in calls)
+            counts["correct"]+=int(row["correct"] and row["accepted"])
+            counts["falseAccept"]+=int(not row["correct"] and row["accepted"])
+            counts["falseReject"]+=int(row["correct"] and not row["accepted"])
+            counts["critical"]+=int(case["risk"]=="CRITICAL" and not row["correct"] and row["accepted"])
+    total=sum(arm["nano"] for arm in stats.values())
+    require(total<=integer(plan["budgetNano"]))
+    gain=stats["D"]["correct"]-stats["B"]["correct"]
+    ok=gain>0 and not any(m["critical"] or m["missedDeadline"] or m["unknown"] for m in stats.values())
+    return dict(decision="REVIEW" if ok else "HOLD",costNano=str(total),arms=stats,gain=gain,
+                extraNanoPerGain=(stats["D"]["nano"]-stats["B"]["nano"])/gain if gain>0 else None)
+
+
+def training(plan, manifest, results, now):
+    """训练、留出题族和用途权利由独立登记固定。按实测任务净节省向上取整回收量。"""
+    fields(plan,"manifest config method trainingCapNano usefulTasks maxForgettingBps purpose")
+    require(plan["method"] in ("DISTILL","SUPERVISED") and digest(manifest)==plan["manifest"])
+    fields(manifest,"base teacher train blind grants")
+    required={token(manifest["base"])}
+    if plan["method"]=="DISTILL":
+        required.add(token(manifest["teacher"]))
+    else:
+        require(manifest["teacher"] is None)
+    blind={token(f) for f in array(manifest["blind"],10000)}
+    seen=set()
+    for row in array(manifest["train"],100000):
+        fields(row,"sample family source reviewed supported")
+        require(token(row["family"]) not in blind and token(row["sample"]) not in seen)
+        seen.add(row["sample"])
+        require(row["reviewed"] is True and row["supported"] is True)
+        required.add(token(row["source"]))
+    for source in required:
+        grant=manifest["grants"][source]
+        fields(grant,"purpose expires revoked evidence")
+        require(grant["revoked"] is False and integer(grant["expires"])>integer(now))
+        require(token(grant["purpose"])==plan["purpose"])
+        token(grant["evidence"])
+    fields(results,"plan checkpoint data config trainingNano validationNano baseNano candidateNano "
+                   "criticalErrors forgettingBps baselineCorrect candidateCorrect")
+    require(results["plan"]==digest(plan) and results["config"]==plan["config"] and results["data"]==plan["manifest"])
+    token(results["checkpoint"])
+    cost=integer(results["trainingNano"])+integer(results["validationNano"])
+    savings=integer(results["baseNano"])-integer(results["candidateNano"])
+    recovery=(cost+savings-1)//savings if savings>0 else None
+    ok=(recovery is not None and recovery<=integer(plan["usefulTasks"]) and cost<=integer(plan["trainingCapNano"])
+        and integer(results["criticalErrors"])==0 and integer(results["forgettingBps"])<=integer(plan["maxForgettingBps"])
+        and integer(results["candidateCorrect"],0,len(blind))>=integer(results["baselineCorrect"],0,len(blind)))
+    return dict(decision="REVIEW" if ok else "HOLD",recoveryTasks=recovery,costNano=str(cost),trainingAllowed=False)
+
+
+def placement(request, sites, now):
+    """只为全新请求给出只读建议。已出站或状态不明时保留原请求查单。"""
+    fields(request,"state purpose regions artifact authWatermark deleteWatermark demand epoch priorities")
+    if request["state"]!="NEW":
+        return dict(decision="HOLD",reason="LOOKUP_ONLY")
+    require(type(request["priorities"]) is dict)
+    regions={token(r) for r in array(request["regions"],30)}
+    candidates=[]
+    seen=set()
+    for site in array(sites,100,0):
+        fields(site,"ref epoch region artifact purpose healthy budgetReachable authWatermark deleteWatermark "
+                    "headroom queueAge sampledAt expires")
+        ref=token(site["ref"])
+        require(ref not in seen)
+        seen.add(ref)
+        if (ref in request["priorities"] and site["region"] in regions and site["healthy"] is True
+                and site["budgetReachable"] is True and token(site["artifact"])==request["artifact"]
+                and token(site["purpose"])==request["purpose"] and integer(site["epoch"],1)==integer(request["epoch"],1)
+                and integer(site["sampledAt"])<=integer(now)<integer(site["expires"])
+                and all(integer(site[k])>=integer(request[k]) for k in ("authWatermark","deleteWatermark"))
+                and integer(site["headroom"])>=integer(request["demand"],1)):
+            candidates.append((integer(request["priorities"][ref]),integer(site["queueAge"]),-site["headroom"],ref))
+    return dict(decision="REVIEW",suggestion=min(candidates)[-1]) if candidates else dict(decision="HOLD",reason="NO_SITE")
+
+
+def recovery(plan, events):
+    fields(plan,"source target epoch maxRto maxRpo")
+    require(token(plan["source"])!=token(plan["target"]))
+    stages=("OBSERVE","DRAIN","FENCED","RESTORED","VERIFIED","ACTIVE")
+    previous=0
+    for stage,e in zip(stages,array(events,6,6)):
+        fields(e,"stage at site epoch evidence pending oldWriterRejected isolated recoveredThrough authorized fullCapacity")
+        require(stage==e["stage"] and token(e["evidence"]))
+        previous=integer(e["at"],previous)
+        target=stage in stages[3:]
+        require(e["site"]==plan["target" if target else "source"])
+        require(integer(e["epoch"],1)==integer(plan["epoch"],1)+int(target))
+        if stage in stages[2:]:
+            require(integer(e["pending"])==0 and e["isolated"] is True and e["oldWriterRejected"] is True)
+        if stage in stages[4:]:
+            require(e["authorized"] is True)
+    rto=events[4]["at"]-events[0]["at"]
+    rpo=events[0]["at"]-integer(events[3]["recoveredThrough"],0,events[0]["at"])
+    ok=events[-1]["fullCapacity"] is True and rto<=integer(plan["maxRto"]) and rpo<=integer(plan["maxRpo"])
+    return dict(decision="REVIEW" if ok else "HOLD",rto=rto,rpo=rpo,capacityAfter=previous-events[0]["at"],
+                cutoverAllowed=False)

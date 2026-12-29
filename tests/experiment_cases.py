@@ -1,0 +1,59 @@
+"""实验仅使用本机合成证据，不连接真实模型或集群。"""
+import sys
+from unittest import TestCase,main
+sys.path.insert(0,"scripts")
+from experiment_checks import collaboration,training,placement,recovery,digest
+
+
+class Experiments(TestCase):
+    def test_verify(self):
+        plan=dict(generator="g",verifier="v",evidence=["e"],budgetNano=20,deadlineMs=30)
+        case=dict(case="1",risk="LOW")
+        for name,n in zip("ABCD",[1,1,2,4]):
+            calls=[dict(request=name+str(i),model="v" if i%2 else "g",state="DONE",nano=2,
+                        verdict=("SUPPORTED" if i==3 else "CONTRADICTED") if i%2 else None,
+                        evidence=["e"] if i%2 else []) for i in range(n)]
+            case[name]=dict(correct=name=="D",accepted=name=="D",rule=True,calls=calls,totalMs=20,retrievalNano=1,writes=0)
+        self.assertEqual(collaboration(plan,[case])["gain"],1)
+        self.assertRaises(ValueError,collaboration,dict(plan,budgetNano=19),[case])
+        case["D"]["calls"][-1]["verdict"]="INSUFFICIENT"
+        self.assertRaises(ValueError,collaboration,plan,[case])
+        case["D"]["accepted"]=False
+        self.assertEqual(collaboration(plan,[case])["decision"],"HOLD")
+
+    def test_training(self):
+        grant=dict(purpose="qa",expires=10,revoked=False,evidence="doc")
+        row=dict(sample="1",family="dev",source="a",reviewed=True,supported=True)
+        m=dict(base="b",teacher="t",train=[row],blind=["test"],grants=dict.fromkeys("bta",grant))
+        p=dict(method="DISTILL",config="cfg",manifest=digest(m),purpose="qa",trainingCapNano=11,usefulTasks=4,maxForgettingBps=1)
+        r=dict(plan=digest(p),checkpoint="ckpt",data=digest(m),config="cfg",trainingNano=10,validationNano=1,
+               baseNano=4,candidateNano=1,criticalErrors=0,forgettingBps=0,baselineCorrect=0,candidateCorrect=1)
+        self.assertEqual(training(p,m,r,1)["recoveryTasks"],4)
+        self.assertRaises(ValueError,training,p,m,r,10)
+        self.assertEqual(training(p,m,dict(r,candidateNano=4),1)["decision"],"HOLD")
+        self.assertRaises(ValueError,training,p,m,dict(r,config="other"),1)
+        row["family"]="test"
+        self.assertRaises(ValueError,training,dict(p,manifest=digest(m)),m,r,1)
+
+    def test_site(self):
+        common=dict(purpose="qa",artifact="v",authWatermark=2,deleteWatermark=3,epoch=1)
+        request=dict(common,state="NEW",regions=["local"],demand=2,priorities={"a":1,"b":1})
+        a=dict(common,ref="a",region="local",healthy=True,budgetReachable=True,headroom=3,queueAge=2,sampledAt=1,expires=5)
+        b=dict(a,ref="b",queueAge=1)
+        self.assertEqual(placement(request,[a,b],2)["suggestion"],"b")
+        for patch in (dict(deleteWatermark=2),dict(epoch=2),dict(budgetReachable=False),dict(region="other")):
+            self.assertEqual(placement(request,[dict(a,**patch)],2)["decision"],"HOLD")
+        self.assertEqual(placement(dict(request,state="UNKNOWN"),[a],2)["reason"],"LOOKUP_ONLY")
+        plan=dict(source="a",target="b",epoch=1,maxRto=4,maxRpo=1)
+        stages=["OBSERVE","DRAIN","FENCED","RESTORED","VERIFIED","ACTIVE"]
+        events=[dict(stage=s,at=10+i,site="b" if i>=3 else "a",epoch=1+int(i>=3),evidence=s,
+                     pending=0,oldWriterRejected=True,isolated=True,recoveredThrough=9,authorized=True,fullCapacity=True)
+                for i,s in enumerate(stages)]
+        self.assertEqual(recovery(plan,events)["decision"],"REVIEW")
+        self.assertEqual(recovery(dict(plan,maxRto=3),events)["decision"],"HOLD")
+        for patch in (dict(pending=1),dict(isolated=False),dict(oldWriterRejected=False),dict(authorized=False)):
+            self.assertRaises(ValueError,recovery,plan,events[:-1]+[dict(events[-1],**patch)])
+
+
+if __name__=="__main__":
+    main()

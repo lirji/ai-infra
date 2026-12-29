@@ -93,6 +93,7 @@ python3 -B tests/quality_cases.py
 python3 -B tests/knowledge_cases.py
 python3 -B tests/router_pilot.py
 python3 -B tests/inference_cases.py
+python3 -B tests/experiment_cases.py
 python3 -B tests/recovery_watermark.py
 python3 -B tests/iteration_execution.py
 python3 -B tests/tool_receipts.py
