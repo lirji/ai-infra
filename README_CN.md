@@ -63,7 +63,7 @@ python3 scripts/sandbox.py --serve
 
 请在没有其他 NexusAI 实例或遗留数据卷的机器上使用全新检出目录。不同检出目录共用固定端口和名为 `nexusai` 的 Compose 项目。除沙箱工具外，还需 JDK 21、Maven、用于 Go 竞态检测的 C 编译器、Node.js 24、npm、Bash、OpenSSL 和带 Compose v2 的 Docker。
 
-> **保留启动命令前的环境变量。** 直接运行 `scripts/nexus up` 会选择 OpenAI。若已有 `.local/openai-profile`，即使指定测试标志仍会进入真实模式。真实推理和嵌入可能产生费用。
+> **保留启动命令前的环境变量。** 直接运行 `scripts/nexus up` 会选择 OpenAI。若已有 `.local/openai-profile`，同时指定测试标志将拒绝启动。真实推理和嵌入可能产生费用。
 
 ```sh
 scripts/nexus build

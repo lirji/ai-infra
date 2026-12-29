@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 import zipfile
-from datetime import UTC, datetime
+from datetime import timezone, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -307,7 +307,7 @@ def main():
                 parse(read(args.candidate)),
                 parse(registry),
                 args.evidence,
-                datetime.now(UTC),
+                datetime.now(timezone.utc),
             )
     except (
         OSError,

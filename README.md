@@ -63,7 +63,7 @@ These are estimates from the input parameters, not hardware measurements.
 
 Use a fresh checkout on a machine with no other NexusAI stack or existing NexusAI data volumes. Checkouts share fixed ports and the `nexusai` Compose project. In addition to the sandbox tools, install JDK 21, Maven, a C compiler for Go race tests, Node.js 24 with npm, Bash, OpenSSL and Docker with Compose v2.
 
-> **Keep the prefix on the startup command.** Plain `scripts/nexus up` selects OpenAI. A checkout with `.local/openai-profile` stays in live mode even with the test flag. Real inference and embeddings can incur charges.
+> **Keep the prefix on the startup command.** Plain `scripts/nexus up` selects OpenAI. A checkout with `.local/openai-profile` rejects startup with the test flag. Real inference and embeddings can incur charges.
 
 ```sh
 scripts/nexus build

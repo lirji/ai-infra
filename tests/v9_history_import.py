@@ -5,7 +5,7 @@ import runpy
 import sys
 import tempfile
 import unittest
-from datetime import UTC, datetime
+from datetime import timezone, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -16,7 +16,7 @@ from v9_readiness import digest
 helpers = runpy.run_path(str(Path(__file__).with_name("v9_integration.py")))
 T = "2026-12-25T00:00:00Z"
 LATER = "2026-12-27T00:00:00Z"
-NOW = datetime(2026, 12, 29, tzinfo=UTC)
+NOW = datetime(2026, 12, 29, tzinfo=timezone.utc)
 
 
 def sample():
@@ -250,7 +250,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--example":
         from datetime import timedelta
 
-        expiry = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        expiry = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         print(export(Path(sys.argv[2]), sample(), expiry)[1])
     else:
         unittest.main()

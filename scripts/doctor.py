@@ -250,6 +250,19 @@ def replicas(deep=False):
         return result
 
 
+def finance(checks, snapshot):
+    """展示原生观察值，双端不可核对时不推定预算归属或可比性。"""
+    owner=checks["billing"]
+    comparable=(owner.get("owner")=="native" and owner["status"]=="ok"
+                and checks["replicas"]["status"]=="ok" and snapshot["status"]=="ok"
+                and snapshot.get("ageSeconds") is not None)
+    return dict(ownerStatus=owner["status"],source="native",snapshotStatus=snapshot["status"],
+                sampledAt=snapshot.get("sampledAt"),ageSeconds=snapshot.get("ageSeconds"),
+                invoiceGroupsMissing=snapshot.get("missing_invoice"),
+                unresolvedRequests=snapshot.get("unresolved"),differenceGroups=snapshot.get("differences"),
+                comparable=comparable)
+
+
 def diagnose(deep=False):
     tasks={}
     with ThreadPoolExecutor(max_workers=5) as pool:
@@ -274,8 +287,9 @@ def diagnose(deep=False):
     except (ValueError,OSError):
         logs=None
     owner=checks["billing"].get("owner")
-    alerts=safe(billing_alerts.current) if owner=="native" else dict(status="unverified")
-    return dict(ok=not failures,checks=checks,issues=failures,large_log_bytes=logs,billing_alerts=alerts)
+    snapshot=safe(lambda:billing_alerts.current(metadata=True))
+    alerts={k:v for k,v in snapshot.items() if k not in ("sampledAt","ageSeconds")} if owner=="native" else dict(status="unverified")
+    return dict(ok=not failures,checks=checks,issues=failures,large_log_bytes=logs,billing_alerts=alerts,finance=finance(checks,snapshot))
 
 
 def main():

@@ -15,10 +15,41 @@ if [[ ${1:-} == accept || ${1:-} == doctor || ${1:-} == cutover ]]; then
   fi
   exec python3 "scripts/$check_name.py" "$@"
 fi
+# 在加载凭据和创建配置前一次性确定启动意图，mode 只预览 up。
+mode=
+case ${1:-} in
+  up|restart|openai|mode)
+    selection=default
+    mode=LIVE_REQUESTED
+    case ${NEXUS_TEST_STACK-0} in
+      1) selection=test; mode=TEST;;
+      0) ;;
+      *) mode=INVALID_MODE;;
+    esac
+    if [[ $mode != INVALID_MODE && ( -f .local/openai-profile || $1 == openai ) ]]; then
+      if [[ $mode == TEST ]]; then mode=MODE_CONFLICT
+      elif [[ $1 == openai ]]; then selection=explicit
+      else selection=profile; fi
+    fi
+    conflict=false
+    wouldStart=true
+    if [[ $mode == MODE_CONFLICT || $mode == INVALID_MODE ]]; then conflict=true; wouldStart=false; fi
+    if [[ $1 == mode ]]; then
+      printf '{"mode":"%s","selection":"%s","conflict":%s,"wouldStart":%s}\n' "$mode" "$selection" "$conflict" "$wouldStart"
+      [[ $conflict == false ]] || exit 2
+      exit 0
+    fi
+    if [[ $conflict == true ]]; then
+      echo "$mode 请使用独立测试工作区或 python3 scripts/sandbox.py" >&2
+      exit 2
+    fi
+    if [[ $mode == LIVE_REQUESTED ]]; then echo "真实模式，模型调用可能计费" >&2; fi
+    ;;
+esac
 . scripts/env.sh
 # 真实运行与隔离回归使用独立启动路径，缺少凭据时禁止静默降级。
 unset NEXUS_PROVIDER NEXUS_SMOKE NEXUS_LIVE
-if [[ -f .local/openai-profile || "${1:-}" = openai || ( ( "${1:-}" = up || "${1:-}" = restart ) && "${NEXUS_TEST_STACK:-}" != 1 ) ]]; then
+if [[ ${mode:-} == LIVE_REQUESTED || ( -z ${mode:-} && -f .local/openai-profile ) ]]; then
  export NEXUS_LIVE=1 NEXUS_PROMETHEUS_CONFIG=prometheus-live.yml
  case "${1:-}" in check|fleet|bench|recovery|drill) echo '真实工作区禁止模拟实验，请运行 scripts/verify --live';exit 1;; esac
 fi

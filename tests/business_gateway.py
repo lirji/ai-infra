@@ -22,6 +22,14 @@ def verify(port):
         if status==200:assert r.getheader("X-Route-Revision")=="1"
         return raw if r.getheader("Content-Type")=="audio/wav" else json.loads(raw)
 
+    # user 以 UTF-8 字节计数，不能截断后合并两个不同用户。
+    simple=dict(model="nexus-chat",messages=[dict(role="user",content="hello")])
+    for char,n in (("a",128),("研",42),("🚀",32)):
+        send("chat/completions",dict(simple,user=char*n))
+        send("chat/completions",dict(simple,user=char*(n+1)),400)
+    send("chat/completions",dict(simple,user="研"*42+"ab",max_tokens=2048))
+    send("chat/completions",dict(simple,max_tokens=2049),400)
+
     def task(model,path,**params):
         return send(path,dict(model=model,**params),name=model)
     vectors=task("embedding-default","embeddings",input=["a","b"],dimensions=6)

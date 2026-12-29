@@ -3,7 +3,7 @@
 import argparse
 import json
 import re
-from datetime import UTC, datetime
+from datetime import timezone, datetime
 from pathlib import Path
 
 from v9_readiness import HEX, ID, date, digest, fields, parse, read, require, review
@@ -280,7 +280,7 @@ def main():
             parse(read(args.candidate)),
             pinned(args.register, args.registry_sha256),
             args.folder,
-            datetime.now(UTC),
+            datetime.now(timezone.utc),
         )
     except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
         print(

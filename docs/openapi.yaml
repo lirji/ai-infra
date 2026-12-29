@@ -185,6 +185,7 @@ paths:
             schema:
               type: object
               required: [model, messages]
+              not: {required: [max_tokens, max_completion_tokens]}
               additionalProperties: false
               properties:
                 model: {type: string, enum: [nexus-chat, chat-default, chat-fast, chat-standard, chat-reasoning, chat-judge, gpt-4.1, gpt-4.1-mini, vision-default]}
@@ -206,7 +207,7 @@ paths:
                       tool_call_id: {type: string}
                 temperature: {type: number, minimum: 0, maximum: 2}
                 top_p: {type: number, minimum: 0, maximum: 1}
-                user: {type: string, maxLength: 128, description: 仅计算项目内摘要}
+                user: {type: string, maxLength: 128, x-max-utf8-bytes: 128, description: UTF-8 编码最多 128 字节，仅计算项目内摘要}
                 tools: {type: array, maxItems: 64, items: {type: object}}
                 tool_choice:
                   oneOf:

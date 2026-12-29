@@ -22,7 +22,7 @@ NEXUS_TEST_STACK=1 scripts/nexus up
 scripts/nexus status
 ```
 
-Plain `up` and `restart` select OpenAI. An existing `.local/openai-profile` marker forces live mode even with the test flag. Never remove the marker to convert a live installation into a test stack.
+Plain `up` and `restart` select OpenAI. An existing `.local/openai-profile` marker conflicts with the test flag and stops startup before initialization. Never remove the marker to convert a live installation into a test stack.
 
 The launcher creates `.local/env` with random credentials. Compose starts the databases, then the host processes start. Flyway applies the [schema migrations](../control/src/main/resources/db/migration/). Wait for `NexusAI 已就绪`.
 

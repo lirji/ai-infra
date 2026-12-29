@@ -17,14 +17,16 @@ def summarize(report, today):
     return dict(status="review" if any(totals.values()) else "ok",**totals)
 
 
-def current(path=Path(".local/billing.json")):
+def current(path=Path(".local/billing.json"), *, metadata=False):
     """同步周期一分钟。超过三轮或报告异常时不得将未验证账目展示为正常。"""
     now=datetime.now(timezone.utc)
     with path.open("rb") as source:
         import os
         info=os.fstat(source.fileno())
-        if not 0<=now.timestamp()-info.st_mtime<=180:
-            return dict(status="stale")
+        age=now.timestamp()-info.st_mtime
+        timing=dict(sampledAt=int(info.st_mtime),ageSeconds=int(age)) if metadata else {}
+        if not 0<=age<=180:
+            return dict(status="stale",**timing)
         if info.st_size>32*1024*1024:
-            return dict(status="oversize")
-        return summarize(json.load(source),now.date())
+            return dict(status="oversize",**timing)
+        return dict(summarize(json.load(source),now.date()),**timing)

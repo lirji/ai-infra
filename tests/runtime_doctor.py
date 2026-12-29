@@ -313,6 +313,16 @@ class DiagnosticTest(unittest.TestCase):
             marker.return_value=True
             self.assertEqual(doctor.targets(False)["missing"],[8888,19283,19320,19340])
 
+    def test_finance(self):
+        checks=dict(billing=dict(owner="native",status="ok"),replicas=dict(status="ok"))
+        data=dict(status="ok",ageSeconds=1,missing_invoice=0,unresolved=0,differences=0)
+        self.assertTrue(doctor.finance(checks,data)["comparable"])
+        for status in ("stale","review","unverified"):
+            self.assertFalse(doctor.finance(checks,dict(data,status=status))["comparable"])
+        checks["billing"]=dict(status="unverified")
+        self.assertFalse(doctor.finance(checks,data)["comparable"])
+        self.assertIsNone(doctor.finance(checks,dict(status="stale"))["unresolvedRequests"])
+
     def test_independent_failures(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(doctor,"OWNER",Path(tmp)/"owner"), \
              patch.object(doctor,"VAULT",Path(tmp)), patch.object(doctor,"large_logs",return_value={}), patch.object(doctor,"probe",return_value=dict(status="ok")), \

@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from datetime import UTC, datetime
+from datetime import timezone, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -17,7 +17,7 @@ class Gate(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.now = datetime(2026, 12, 29, tzinfo=UTC)
+        self.now = datetime(2026, 12, 29, tzinfo=timezone.utc)
         self.end = "2026-12-30T00:00:00Z"
 
     def create(self, **change):

@@ -5,7 +5,7 @@ import itertools
 import json
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import timezone, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -110,7 +110,7 @@ def reconcile(plan, source, pin):
         m = Member.model_validate(data)
         require(not invalid_identity(m.department))
         start = date(m.start)
-        end = date(m.end) if m.end else datetime.max.replace(tzinfo=UTC)
+        end = date(m.end) if m.end else datetime.max.replace(tzinfo=timezone.utc)
         require(start < end)
         intervals[m.tenant, m.subject].append((start, end, m))
     for history in intervals.values():
@@ -329,7 +329,7 @@ def main():
     try:
         plan = pinned(args.manifest, args.manifest_sha256)
         result = reconcile(
-            plan, snapshot(plan, args.folder, datetime.now(UTC)), args.manifest_sha256
+            plan, snapshot(plan, args.folder, datetime.now(timezone.utc)), args.manifest_sha256
         )
     except (ValueError, TypeError, KeyError, OSError, OverflowError, RecursionError):
         print('{"error":"INVALID_SNAPSHOT","productionDecision":"HOLD"}')
