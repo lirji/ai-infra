@@ -21,6 +21,12 @@ try{
     if(!url.startsWith(root))return route.abort()
     if(!url.startsWith(root+"admin/v1/"))return route.continue()
     const path=new URL(url).pathname.slice("/admin/v1/".length)
+    if(path==="projects/1/release-readiness"){
+      const params=new URL(url).searchParams
+      assert.equal(params.get("deployment"),"candidate")
+      return route.fulfill({json:{schema:"release-readiness/1",project:1,expected:Number(params.get("expected")),
+        deployment:"candidate",eligibleForReview:canary,checks:[{code:"SANDBOX_AGE",status:canary?"PASS":"HOLD"}]}})
+    }
     if(path==="sso")return route.fulfill({json:{enabled:false}})
     if(path==="session"&&req.method()==="POST")return route.fulfill({json:{id:"1".repeat(48),identity}})
     if(req.method()!=="GET"){writes.push(path);return route.abort()}
@@ -61,7 +67,7 @@ try{
   await page.getByText("没有匹配的功能").waitFor()
   await search.press("Escape")
   await page.locator('nav a[aria-current="page"]').waitFor()
-  await page.getByText(/最近一次评测被拦截/).waitFor()
+  await page.getByText(/历史记录中有评测被拦截/).waitFor()
   await page.getByText(/服务端评测历史/).click()
   await page.getByText(/50\/50 例/).waitFor()
   await button("查看明细").click()
@@ -95,10 +101,18 @@ try{
   await watch("待人工复核")
   await button("灰度发布").click()
   await watch("按项目密钥灰度发布")
+  await page.getByText("隔离评测缺失或超过 26 小时").waitFor()
+  if(process.env.NEXUS_SCREENSHOT)await page.locator(".ant-modal-content").screenshot({path:process.env.NEXUS_SCREENSHOT+"-desktop.png"})
   await page.keyboard.press("Escape")
   canary=true
   await page.reload()
   await button("全量发布").waitFor()
+  await page.getByText("候选评测通过，提交时将再次核对").waitFor()
+  if(process.env.NEXUS_SCREENSHOT){
+    await page.setViewportSize({width:390,height:844})
+    await page.getByText("候选评测通过，提交时将再次核对").scrollIntoViewIfNeeded()
+    await page.screenshot({path:process.env.NEXUS_SCREENSHOT+"-mobile.png"})
+  }
   await page.setViewportSize({width:390,height:844})
   await upload({decision:"HOLD"})
   await watch("业务评测未通过")

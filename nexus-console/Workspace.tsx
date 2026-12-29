@@ -15,6 +15,7 @@ import axios from "axios";
 import {Alert,App,Button,Space,Form,Input,Modal,Pagination,Popconfirm,Select,Spin,Table,Tag,Typography} from "antd";
 import {Boxes,Terminal,Layers,RefreshCw,ArrowUpRight,ArrowRight,Plus} from "lucide-react";
 
+const ReleaseReadiness=React.lazy(()=>import("./ReleaseReadiness"))
 const Platform=React.lazy(async()=>({default:(await import("./Platform")).Platform}));
 const Chat=React.lazy(()=>import("./Chat"));
 type Credential = {
@@ -82,6 +83,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   const [handoff,chooseKey]=useState<Credential>();
   const [evidence,setEvidence]=useState<Evidence>()
   useEffect(()=>{setEvidence(undefined);setRollout(null)},[auth,p,path])
+  const [blockedTarget,setBlockedTarget]=useState("")
   const [rollout, setRollout] = useState<{project:number;revision:number;target:string;percent:number} | null>(null);
   const [provider, setProvider] = useState("mock");
   const { message } = App.useApp();
@@ -199,10 +201,17 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   const target=reviewTarget(attached,p,active,candidates.map(m=>m.model))
   const options=attached?candidates.filter(m=>m.model===target):candidates
   const rolloutEnabled = canPublish && ((!data.live && active.provider === "mock") || active.provider === data.enabled);
+  const releaseKey=(id:string)=>JSON.stringify([reviewScope,active.revision,id])
+  const blocked=(id:string)=>active.provider==="openai"&&blockedTarget===releaseKey(id)
+  const readiness=(id:string)=><React.Suspense fallback={<p>正在读取评测…</p>}>
+    <ReleaseReadiness scope={reviewScope} project={p} base={base} auth={auth} simulated={active.provider==="mock"}
+      expected={active.revision} deployment={id} onBlocked={setBlockedTarget}/>
+  </React.Suspense>
   const publish = (m: Model) => (
     <Popconfirm
       title={"将 nexus-chat 指向 " + m.model + "？"}
-      description="将生成新的发布版本，已开始的请求不受影响。"
+      description={active.provider==="openai"&&m.provider==="openai"?readiness(m.id):"将生成新的发布版本，已开始的请求不受影响。"}
+      okButtonProps={{disabled:blocked(m.id)}}
       onConfirm={() =>
         change("/revisions", {
           deployment: m.id,
@@ -365,10 +374,11 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                 {active.baseline && <Alert type="info" showIcon
                   message={active.model + " · 灰度 " + active.percent + "%"}
                   description={<>
+                    {readiness(active.id)}
                     <div>稳定版本 v{active.baseline} · {active.stable} 占 {100-active.percent}% 密钥桶。</div>
                     <p>候选样本 {active.window?.samples ?? 0} / {active.recovery?.required??5}，失败 {active.window?.failures ?? 0} 次。失败达到 {active.recovery?.threshold??3} 次时自动回退。</p>
                     <Popconfirm title="将候选模型全量发布？" onConfirm={() => change("/revisions", {deployment:active.id,expected:active.revision,idem:crypto.randomUUID()})}>
-                      <Button disabled={busy || !rolloutEnabled || !synced || target===null} type="primary">全量发布</Button>
+                      <Button disabled={busy || !rolloutEnabled || !synced || blocked(active.id) || target===null} type="primary">全量发布</Button>
                     </Popconfirm>{" "}
                     <Popconfirm title="退出灰度并恢复稳定版本？" onConfirm={() => change("/revisions",{deployment:active.stable_id,expected:active.revision,idem:crypto.randomUUID()})}>
                       <Button disabled={busy || !rolloutEnabled}>回退到稳定版</Button>
@@ -379,7 +389,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                 {!active.baseline && !candidates.length && <p>登记同渠道的第二个模型后可开始灰度。</p>}
                 {rollout && rollout.project===p && <Modal open title="按项目密钥灰度发布"
                   onCancel={()=>setRollout(null)} okText="开始灰度" cancelText="取消"
-                  confirmLoading={busy} okButtonProps={{disabled:active.revision!==rollout.revision || !synced || !rolloutEnabled || !options.some(m=>m.id===rollout.target)}}
+                  confirmLoading={busy} okButtonProps={{disabled:blocked(rollout.target) || active.revision!==rollout.revision || !synced || !rolloutEnabled || !options.some(m=>m.id===rollout.target)}}
                   onOk={()=>change("/revisions",{deployment:rollout.target,expected:rollout.revision,percent:rollout.percent,idem:crypto.randomUUID()})}>
                   <p>当前模型 {active.model}。同一密钥固定使用一个模型，实际请求占比取决于各密钥流量。</p>
                   <Form layout="vertical" component={false}>
@@ -392,6 +402,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                         options={[5,10,25,50,75].map(value=>({value,label:value+"%"}))}/>
                     </Form.Item>
                   </Form>
+                    {readiness(rollout.target)}
                   <p>按项目已批准的恢复策略自动回退，不会自动扩量。</p>
                   {active.revision!==rollout.revision && <Alert type="warning" message="版本已变化，请重新选择。"/>}
                 </Modal>}

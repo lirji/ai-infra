@@ -109,6 +109,7 @@ python3 tests/control_health.py
 python3 tests/release_check.py
 python3 tests/site_release.py
 python3 tests/web_reload.py
+node nexus-console/check-tokens.mjs
 python3 tests/console_build.py
 docker run --rm --network none --log-driver=none -v "$PWD/monitor:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules-test.yml
 # 技能工具使用独立依赖，保持已有数据库与网关测试的 Python 环境不变。
