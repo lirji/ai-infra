@@ -3,6 +3,8 @@
 import json
 import os
 import urllib.request
+from urllib.error import HTTPError
+from v9_relation_guard import change
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event
@@ -59,12 +61,8 @@ def observe(bridge, pair, stores, stop, after, receipt):
                 )
             request = {"updates": updates}
             if doc == "transferred":
-                # 夹具独占写者。不存在任何旧关系才允许创建，禁止覆盖旧主体的授权。
                 direct(stores, False)
-                request["optionalPreconditions"] = [{
-                    "operation":"OPERATION_MUST_NOT_MATCH",
-                    "filter":{"resourceType":"document","optionalResourceId":"unit_transferred"},
-                }]
+                request, receipt["revision"] = change("unit_transferred", None, updates)
             token = stores.api("relationships/write", request)["writtenAt"]["token"]
             require(token)
             if doc == "transferred":
@@ -154,19 +152,27 @@ def reconcile_fixture(pair, stores, bridge, receipt):
     require(receipt and json.loads((bridge/"delta.json").read_text()) == receipt)
     require(len(receipt["added"]) == 3)
     direct(stores, True)
-    request = {"updates": [], "optionalPreconditions": []}
-    for rel in receipt["added"]:
-        require(rel["resource"] == {"objectType":"document","objectId":"unit_transferred"})
-        who = rel["subject"]["object"]
-        request["optionalPreconditions"].append({
-            "operation":"OPERATION_MUST_MATCH",
-            "filter":{"resourceType":"document","optionalResourceId":"unit_transferred",
-                      "optionalRelation":rel["relation"],
-                      "optionalSubjectFilter":{"subjectType":who["objectType"],"optionalSubjectId":who["objectId"]}},
-        })
-        request["updates"].append({"operation":"OPERATION_DELETE","relationship":rel})
-    # 模拟写后丢响应。重新取全量关系和两组 view 结果，不重放删除。
-    stores.api("relationships/write", request)
+    def write(request):
+        return stores.api("relationships/write", request)["writtenAt"]["token"]
+
+    def prepare(previous, operation):
+        return change("unit_transferred",previous,[
+            dict(operation="OPERATION_"+operation,relationship=r) for r in receipt["added"]
+        ])
+
+    stale, removed = prepare(receipt["revision"],"DELETE")
+    require(write(stale))
+    restore, current = prepare(removed,"CREATE")
+    require(write(restore))
+    # 关系集合完全相同，旧回执仍不得撤销新授权。
+    try:
+        write(stale)
+    except HTTPError as error:
+        require(json.load(error)["code"] == 9)
+    else:
+        raise AssertionError("旧版本核销误删了重授关系")
+    direct(stores, True)
+    write(prepare(current,"DELETE")[0])
     check(pair, stores, 2, False)
 
 

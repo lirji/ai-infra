@@ -25,7 +25,8 @@ class StoreFixture:
             / "database-migrations/src/main/resources/db/migration/knowledge-graph"
             / "V4__generation_evidence_edges.sql"
         ).read_text()
-        schema = (auth / "auth-platform-core/src/main/resources/schemas/knowledge.zed").read_text()
+        from v9_relation_guard import SCHEMA
+        schema = (auth / "auth-platform-core/src/main/resources/schemas/knowledge.zed").read_text() + SCHEMA
         self.mysql = run(
             "mysql",
             "mysql:8.4",
