@@ -1,5 +1,7 @@
 """核对多模型记录、训练来源与故障域演练。仅处理独立导出，结果不能启动作业或切流。"""
 from collections import Counter
+import hashlib
+import re
 from v9_evaluation import array, fields, digest, integer, require, token
 
 
@@ -62,7 +64,46 @@ def collaboration(plan, rows):
                 extraNanoPerGain=(stats["D"]["nano"]-stats["B"]["nano"])/gain if gain>0 else None)
 
 
-def training(plan, manifest, results, now):
+def verify_checkpoint(registration, directory, plan, results):
+    """在独立只读制品目录核对获准清单、所有分片和实测评估的绑定。"""
+    if registration is None:
+        return False
+    fields(registration, "artifact evaluationDigest")
+    artifact = registration["artifact"]
+    fields(artifact, "plan data config code seed evaluator runtime approval files")
+    for key in ("code","evaluator","runtime","approval"):
+        token(artifact[key])
+    integer(artifact["seed"])
+    require(artifact["plan"] == digest(plan) and artifact["data"] == plan["manifest"])
+    require(artifact["config"] == plan["config"])
+    require(registration["evaluationDigest"] == digest(results))
+    require(results["checkpoint"] == digest(artifact))
+    require(directory is not None and directory.is_dir() and not directory.is_symlink())
+    names, kinds = set(), set()
+    for item in array(artifact["files"],4096):
+        fields(item,"name kind size sha256")
+        name = token(item["name"])
+        require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*",name) and name not in names)
+        names.add(name)
+        kinds.add(token(item["kind"]))
+        path = directory/name
+        require(path.is_file() and not path.is_symlink())
+        size = integer(item["size"],1)
+        require(path.stat().st_size == size)
+        checksum = hashlib.sha256()
+        count = 0
+        with path.open("rb") as source:
+            for chunk in iter(lambda:source.read(1024*1024), b""):
+                count += len(chunk)
+                require(count <= size)
+                checksum.update(chunk)
+        require(count == size and checksum.hexdigest() == item["sha256"])
+    require({"BASE","WEIGHTS","TOKENIZER","CONFIG"} <= kinds)
+    require(names == {path.name for path in directory.iterdir()})
+    return True
+
+
+def training(plan, manifest, results, now, registration=None, directory=None):
     """训练、留出题族和用途权利由独立登记固定。按实测任务净节省向上取整回收量。"""
     fields(plan,"manifest config method trainingCapNano usefulTasks maxForgettingBps purpose")
     require(plan["method"] in ("DISTILL","SUPERVISED") and digest(manifest)==plan["manifest"])
@@ -96,7 +137,9 @@ def training(plan, manifest, results, now):
     ok=(recovery is not None and recovery<=integer(plan["usefulTasks"]) and cost<=integer(plan["trainingCapNano"])
         and integer(results["criticalErrors"])==0 and integer(results["forgettingBps"])<=integer(plan["maxForgettingBps"])
         and integer(results["candidateCorrect"],0,len(blind))>=integer(results["baselineCorrect"],0,len(blind)))
-    return dict(decision="REVIEW" if ok else "HOLD",recoveryTasks=recovery,costNano=str(cost),trainingAllowed=False)
+    verified = verify_checkpoint(registration,directory,plan,results)
+    return dict(decision="REVIEW" if ok and verified else "HOLD",checkpointVerified=verified,
+                recoveryTasks=recovery,costNano=str(cost),trainingAllowed=False)
 
 
 def placement(request, sites, now):

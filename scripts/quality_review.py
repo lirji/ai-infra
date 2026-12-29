@@ -3,6 +3,7 @@ from collections import defaultdict
 from fractions import Fraction
 import random
 import re
+import unicodedata
 
 from v9_evaluation import array, digest, fields, integer, require, token
 
@@ -89,17 +90,28 @@ def boundary_cases(rules):
     return cases
 
 
-def paired(rows, dev_families, budget):
+def reviewers_for(values, excluded=()):
+    """离线只验候选身份格式，不能用登录字符串代替组织签发的独立审批。"""
+    def identity(value):
+        return token(unicodedata.normalize("NFKC", token(value)).casefold())
+    people = [identity(v) for v in array(values, 10, 2)]
+    require(len(set(people)) == len(people))
+    require(set(people).isdisjoint(identity(v) for v in excluded))
+    return people
+
+
+def paired(rows, dev_families, budget, plan=None):
     """家族聚类的成对重采样。缺侧、题族交叠、重复身份与关键错误均不得晋级。"""
     seen, clusters = set(),defaultdict(list)
+    strata = defaultdict(set)
     spent = regressions = 0
     for row in array(rows, 10000):
         fields(row, "id family base candidate risk reviewers nano")
         require(token(row["id"]) not in seen and token(row["family"]) not in dev_families)
         seen.add(row["id"])
         require(row["risk"] in ("STANDARD","CRITICAL"))
-        voters = [token(actor) for actor in array(row["reviewers"],10,2)]
-        require(len(set(voters)) == len(voters))
+        reviewers_for(row["reviewers"])
+        strata[row["risk"]].add(row["family"])
         spent += integer(row["nano"])
         require(spent <= integer(budget))
         for side in ("base","candidate"):
@@ -110,17 +122,36 @@ def paired(rows, dev_families, budget):
         regressions += int(row["risk"]=="CRITICAL" and not b)
         clusters[row["family"]].append(b-a)
     groups = [(sum(clusters[k]),len(clusters[k])) for k in sorted(clusters)]
-    require(len(groups)>=2)
+    # 保留描述统计。独立登记的检出能力和样本要求不能由本次结果自行指定。
+    n = len(seen)
+    delta = sum(x for x,_ in groups)/n
+    result = dict(delta=delta, families=len(groups), cases=n, costNano=str(spent),
+                  interval95=None, criticalErrors=regressions, decision="HOLD")
+    if regressions:
+        return dict(result, reason="CRITICAL_ERROR")
+    minimum = 30
+    if plan is not None:
+        fields(plan,"minCases minFamilies strata powerBps")
+        minimum = integer(plan["minFamilies"],30,10000)
+        required = set(token(s) for s in array(plan["strata"],2))
+        require(required <= {"STANDARD","CRITICAL"})
+        require(integer(plan["powerBps"],8000,10000))
+        if n < integer(plan["minCases"],30,10000) or required != set(strata):
+            return dict(result, reason="SAMPLE_SHORT")
+    if min(map(len,strata.values())) < 30 or n*n < minimum*sum(y*y for _,y in groups):
+        return dict(result, reason="SAMPLE_SHORT")
+    if plan is None:
+        return dict(result, reason="PLAN_MISSING")
     rng = random.Random(42)
     samples = []
     for _ in range(2000):
         draws = rng.choices(groups,k=len(groups))
         samples.append(sum(x for x,_ in draws)/sum(y for _,y in draws))
     samples.sort()
-    delta = sum(x for x,_ in groups)/len(seen)
-    return dict(delta=delta, families=len(groups), cases=len(seen), costNano=str(spent),
-                interval95=[samples[49],samples[1949]], criticalErrors=regressions,
-                decision="REVIEW" if not regressions and delta>=.03 and samples[49]>0 else "HOLD")
+    if samples[49] == samples[1949]:
+        return dict(result, reason="DEGENERATE_INTERVAL")
+    return dict(result,interval95=[samples[49],samples[1949]],
+                decision="REVIEW" if delta>=.03 and samples[49]>0 else "HOLD")
 
 
 def draft(parent, candidate, reviewers):
@@ -130,9 +161,7 @@ def draft(parent, candidate, reviewers):
     fields(candidate,keys)
     for k in ("revision","variables","protectedDigest","schemaDigest","maxBytes"):
         require(candidate[k] == parent[k])
-    require(len(set(reviewers))>=2 and token(candidate["author"]) not in reviewers)
-    for r in reviewers:
-        token(r)
+    reviewers = reviewers_for(reviewers,(parent["author"],candidate["author"]))
     for doc in (parent,candidate):
         body = doc["body"]
         require(type(body) is str and body.strip())
@@ -143,7 +172,7 @@ def draft(parent, candidate, reviewers):
         bound = len(rest.encode())+sum(integer(doc["variables"][v],1) for v in variables)
         require(bound<=integer(doc["maxBytes"],1,65536))
     require(parent["body"]!=candidate["body"])
-    return dict(state="DRAFT",parent=digest(parent),candidate=digest(candidate),review=digest(sorted(reviewers)))
+    return dict(state="DRAFT",identityVerified=False,decision="HOLD",parent=digest(parent),candidate=digest(candidate),review=digest(sorted(reviewers)))
 
 
 def cost_change(base, current, allowed):

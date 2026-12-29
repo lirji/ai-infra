@@ -22,7 +22,7 @@ class Value(TestCase):
                  start=0, end=50, source="orders", cutoff=100, policyRevision="p1", exports={})
         w = dict(schema="task-outcome/1", source="orders", basis="confirmed", start=0, end=50,
                  cutoff=100, tasks=[dict(k, created=1, project=1)], links=[dict(k, request=request, attempt=1)])
-        self.data = dict(window=w, usage=[dict(id=request, project=1, basis="confirmed", at=5,
+        self.data = dict(window=w, usage=[dict(id=request, project=1, basis="confirmed", at=12,
                                               nanoUsd=20, evidence="bill")],
                          outcomes=[dict(k, source="orders", id=str(i), evidence="order", status=status,
                                         version=i, at=i * 10) for i, status in enumerate(("OPEN", "SOLVED"), 1)])
@@ -34,9 +34,9 @@ class Value(TestCase):
                                       laborNanoPerSecond=5, baselineNano=100, investmentNano=10))
         e = dict(self.scope, schema="task-step/1", streamRef="run", taskRef="t42", runRef="run",
                  stepRef="step", parentRef=None, operationRef="op", attempt=1, kind="INFERENCE")
-        self.events = [dict(e, eventId="e1", state="STARTED", refs={}, sequence=1, occurredAt=2),
+        self.events = [dict(e, eventId="e1", state="STARTED", refs={}, sequence=1, occurredAt=11),
                        dict(e, eventId="e2", state="SUCCEEDED", refs=dict(requestId=request, delivery="DELIVERED"),
-                            sequence=2, occurredAt=4)]
+                            sequence=2, occurredAt=13)]
 
     def prepare(self, extra=b""):
         cost = self.snapshot["report"] = versioned(self.snapshot["manifest"], self.data)
@@ -69,13 +69,42 @@ class Value(TestCase):
         self.assertEqual((result["roi"], result["aiDirectNano"], result["counts"]["aiOnly"]), ("7.4", "20", 1))
         h = self.spec["handling"]
         h["rows"].append(dict(eventRef="a", taskRef="t42", actorKind="HUMAN", activity="QA",
-                              seconds=5, at=8, evidenceRef="proof"))
+                              seconds=5, at=11, workerRef="w", workRef="a", evidenceRef="proof"))
         self.assertEqual(self.check()["counts"]["aiOnly"], 1)
         h["rows"][0]["activity"] = "ANSWER"
         result = self.check()
         self.assertEqual((result["roi"], result["counts"]["assistedSolved"], result["usdPerAiOnly"]), ("4.9", 1, None))
         h["complete"] = False
         self.assertIsNone(self.check()["roi"])
+
+    def test_delivery_episode(self):
+        for when in (20, 35):
+            self.events[-1]["occurredAt"] = when
+            self.assertEqual(self.check()["counts"]["aiOnly"], 0)
+        self.events[-1]["occurredAt"] = 13
+        rows = self.data["outcomes"]
+        for i, at, state in ((3,25,"REOPENED"),(4,40,"SOLVED")):
+            rows.append(dict(rows[-1], id=str(i), version=i, at=at, status=state))
+        self.assertEqual(self.check()["counts"]["aiOnly"], 0)
+        self.assertIsNone(self.check()["roi"])
+        self.events[0]["occurredAt"] = 28
+        self.events[-1]["occurredAt"] = 30
+        self.data["usage"][0]["at"] = 29
+        self.assertEqual(self.check()["counts"]["aiOnly"], 1)
+
+    def test_work_provenance(self):
+        rows = self.spec["handling"]["rows"]
+        rows.extend(dict(eventRef=k, taskRef="t42", actorKind="HUMAN", activity="ANSWER",
+                         seconds=90, at=8, evidenceRef="staff") for k in "ab")
+        self.assertIsNone(self.check()["roi"])
+        for row in rows:
+            row.update(workerRef="p",workRef="work")
+        self.assertEqual(self.check()["assistedSeconds"],90)
+        rows[1]["workRef"]="other"
+        self.assertIn("LABOR_UNVERIFIED",self.check()["reasonCodes"])
+        rows[1]["workerRef"]="q"
+        self.assertEqual(self.check()["assistedSeconds"],180)
+        self.assertEqual(self.check()["roi"],"-82.6")
 
     def test_missing(self):
         self.events[-1]["refs"].pop("delivery")
@@ -103,7 +132,7 @@ class Value(TestCase):
         end = self.events.pop()
         self.events.append(dict(end, state="UNKNOWN", refs={}, eventId="unknown"))
         self.assertEqual(self.check()["decision"], "HOLD")
-        self.events.append(dict(end, sequence=3, occurredAt=7))
+        self.events.append(dict(end, sequence=3, occurredAt=15))
         self.assertRaises(ValueError,self.check)
         receipt=dict(source="gateway", taskRef="t42",runRef="run",stepRef="step",attempt=1,
                      operationRef="op",unknownEventId="unknown",finalEventId="e2",state="SUCCEEDED",evidenceRef="domain")

@@ -27,18 +27,36 @@ class Quality(TestCase):
         base=dict(correct=False,citations=True,leak=False)
         rows=[dict(id=str(i),family=str(i),base=base,candidate=dict(base,correct=True),
                    risk="CRITICAL",reviewers=["a","b"],nano=3) for i in range(4)]
-        self.assertEqual(paired(rows,{"dev"},12)["interval95"],[1,1])
+        for size in (2,4):
+            result=paired(rows[:size],{"dev"},12)
+            self.assertIsNone(result["interval95"])
+            self.assertEqual(result["decision"],"HOLD")
+            self.assertEqual(result["delta"],1)
         self.assertRaises(ValueError,paired,rows,{"1"},12)
         self.assertRaises(ValueError,paired,rows,{},11)
         self.assertRaises(ValueError,paired,[dict(rows[0],reviewers=["a","a"])]+rows[1:],{},12)
         rows[0]["candidate"]=base
         self.assertEqual(paired(rows,{},12)["decision"],"HOLD")
 
+    def test_frozen_sample_plan(self):
+        base=dict(correct=False,citations=True,leak=False)
+        rows=[dict(id=str(i),family=str(i),risk="STANDARD",base=base,
+                   candidate=dict(base,correct=i%2==0),reviewers=["a","b"],nano=1) for i in range(100)]
+        plan=dict(minCases=90,minFamilies=30,strata=["STANDARD"],powerBps=8500)
+        self.assertEqual(paired(rows,[],100,plan)["decision"],"REVIEW")
+        self.assertEqual(paired(rows,[],100)["decision"],"HOLD")
+        self.assertEqual(paired(rows,[],100,dict(plan,minCases=101))["reason"],"SAMPLE_SHORT")
+        for row in rows:
+            row["candidate"]["correct"]=True
+        self.assertEqual(paired(rows,[],100,plan)["reason"],"DEGENERATE_INTERVAL")
+
     def test_prompt(self):
         parent=dict(revision=1,author="owner",body="A {{q}}",variables={"q":10},
                     protectedDigest="auth",schemaDigest="schema",maxBytes=20)
         candidate=dict(parent,body="B {{q}}")
         self.assertEqual(draft(parent,candidate,["x","y"])["state"],"DRAFT")
+        for voters in ("bob", {"a":1,"b":2}, ["a","b","a"], ["x","X"], ["owner","b"]):
+            self.assertRaises(ValueError,draft,parent,candidate,voters)
         for patch in (dict(body="{{z}}"),dict(body="{{q}} {{q}}"),dict(protectedDigest="changed"),dict(author="y")):
             self.assertRaises(ValueError,draft,parent,dict(candidate,**patch),["x","y"])
 

@@ -32,7 +32,7 @@ with temporary_database() as (port, password):
         assert run(*args, expected=1)["revision"] == 2
         assert sql("select count(*) from step_event") == "2"
         assert sql("select count(*) from task_timeline") == "2"
-        case.events[-1]["occurredAt"] = 6
+        case.events[-1]["occurredAt"] = 16
         case.assertRaises(ValueError, run, *case.prepare(), expected=2)
         assert sql("select count(*) from task_timeline") == "2"
         case.events.pop()

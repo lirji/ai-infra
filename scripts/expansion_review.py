@@ -31,7 +31,7 @@ def refund(args, grant):
     return evaluate(args["order"],args["registry"],lambda *_:next(rounds,[]),lambda:grant["view"],lambda:1)
 
 
-def analyze(kind, data, grant, now):
+def analyze(kind, data, grant, now, directory=None):
     if kind in KINDS:
         require(data["schema"]==kind)
         return KINDS[kind](data)
@@ -56,7 +56,12 @@ def analyze(kind, data, grant, now):
     }
     handler, keys = handlers[kind]
     fields(data,keys)
-    if kind in ("training","placement"):
+    if kind=="paired":
+        return paired(**data,plan=grant.get("samplePlan"))
+    if kind=="training":
+        require(data["plan"]["purpose"]==grant["purpose"])
+        return training(**data,now=now,registration=grant.get("registration"),directory=directory)
+    if kind=="placement":
         return handler(**data,now=now)
     return handler(**data)
 
@@ -80,7 +85,7 @@ def review(source, authorization, pin, project, clock=time.time):
     require(m["kind"]==grant["kind"] and m["purpose"]==grant["purpose"])
     if m["kind"]=="route-coverage/1":
         require(integer(m["data"]["project"],1)==project)
-    result=analyze(m["kind"],m["data"],grant,int(clock()))
+    result=analyze(m["kind"],m["data"],grant,int(clock()),authorization.parent/"checkpoint")
     current()
     status = result.get("decision") if type(result) is dict else None
     if m["kind"]=="agent":

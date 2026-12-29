@@ -28,10 +28,30 @@ class Experiments(TestCase):
         p=dict(method="DISTILL",config="cfg",manifest=digest(m),purpose="qa",trainingCapNano=11,usefulTasks=4,maxForgettingBps=1)
         r=dict(plan=digest(p),checkpoint="ckpt",data=digest(m),config="cfg",trainingNano=10,validationNano=1,
                baseNano=4,candidateNano=1,criticalErrors=0,forgettingBps=0,baselineCorrect=0,candidateCorrect=1)
+        for name in ("A","B"):
+            self.assertEqual(training(p,m,dict(r,checkpoint=name),1)["decision"],"HOLD")
         self.assertEqual(training(p,m,r,1)["recoveryTasks"],4)
         self.assertRaises(ValueError,training,p,m,r,10)
         self.assertEqual(training(p,m,dict(r,candidateNano=4),1)["decision"],"HOLD")
         self.assertRaises(ValueError,training,p,m,dict(r,config="other"),1)
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import hashlib
+        with TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            files=[]
+            for kind in ("BASE","WEIGHTS","TOKENIZER","CONFIG","ADAPTER"):
+                raw=kind.encode()
+                (directory/kind).write_bytes(raw)
+                files.append(dict(kind=kind,name=kind,size=len(raw),sha256=hashlib.sha256(raw).hexdigest()))
+            a=dict(plan=digest(p),data=digest(m),config="cfg",code="build",seed=1,
+                   evaluator="eval",runtime="runtime",approval="ticket",files=files)
+            measured=dict(r,checkpoint=digest(a))
+            reg=dict(artifact=a,evaluationDigest=digest(measured))
+            self.assertEqual(training(p,m,measured,1,reg,directory)["decision"],"REVIEW")
+            self.assertRaises(ValueError,training,p,m,dict(measured,checkpoint="B"),1,reg,directory)
+            (directory/"ADAPTER").write_bytes(b"changed")
+            self.assertRaises(ValueError,training,p,m,measured,1,reg,directory)
         row["family"]="test"
         self.assertRaises(ValueError,training,dict(p,manifest=digest(m)),m,r,1)
 
