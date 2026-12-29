@@ -99,11 +99,33 @@ def sandbox(*, receipts=None, profiles=False, handler=Handler):
                 return
         raise RuntimeError("网关启动失败")
 
+def chat_body(payload,capability=None):
+    """聊天调用前按 UTF-8 字节和原网关能力校验，不截断用户、不自动重发。"""
+    user=payload.get("user","")
+    if not isinstance(user,str) or len(user.encode("utf-8"))>128:
+        raise ValueError("user 最多允许 128 个 UTF-8 字节")
+    if "max_tokens" in payload and "max_completion_tokens" in payload:
+        raise ValueError("两种输出令牌限制不能同时提供")
+    wanted=payload.get("max_tokens",payload.get("max_completion_tokens",128))
+    body=json.dumps(payload,allow_nan=False,ensure_ascii=False).encode("utf-8")
+    if type(wanted) is not int or not 1<=wanted<=4096:
+        raise ValueError("输出令牌数量超出协议范围")
+    if capability is not None:
+        if capability["id"]!=payload["model"] or capability["task"]!="chat":
+            raise ValueError("模型与能力记录不一致")
+        if (wanted>capability["maxOutputTokens"] or len(body)>capability["maxBodyBytes"]
+                or len(user.encode("utf-8"))>capability["maxUserBytes"]
+                or (payload.get("stream") and not capability["stream"])
+                or (payload.get("tools") and not capability["tools"])):
+            raise ValueError("超出当前部署的可用能力")
+    return body
+
+
 def request(port,mode="hello",token="test",stream=True):
     before=time.monotonic()
     conn=http.client.HTTPConnection("127.0.0.1",port,timeout=8)
     try:
-        body=json.dumps(dict(model="nexus-chat",messages=[dict(role="user",content=mode)],max_tokens=16,stream=stream))
+        body=chat_body(dict(model="nexus-chat",messages=[dict(role="user",content=mode)],max_tokens=16,stream=stream))
         conn.request("POST","/v1/chat/completions",body,{"Authorization":"Bearer "+token,"Content-Type":"application/json"})
         res=conn.getresponse()
         data=res.read()

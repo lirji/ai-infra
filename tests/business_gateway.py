@@ -5,7 +5,7 @@ import json
 import pathlib
 import sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"scripts"))
-from sandbox import sandbox
+from sandbox import sandbox,chat_body
 
 def verify(port):
     def send(path, data, status=200, name=None, content_type="application/json", **extra):
@@ -39,6 +39,12 @@ def verify(port):
 
     # user 以 UTF-8 字节计数，不能截断后合并两个不同用户。
     simple=dict(model="nexus-chat",messages=[dict(role="user",content="hello")])
+    cap=info["data"][0]
+    assert json.loads(chat_body(dict(simple,user="研"*42+"ab"),cap))["user"]=="研"*42+"ab"
+    for extra in (dict(user="研"*43),dict(max_tokens=2049),dict(max_tokens=1,max_completion_tokens=1)):
+        try:chat_body(dict(simple,**extra),cap)
+        except ValueError:pass
+        else:raise AssertionError("客户端错误放行")
     for char,n in (("a",128),("研",42),("🚀",32)):
         send("chat/completions",dict(simple,user=char*n))
         send("chat/completions",dict(simple,user=char*(n+1)),400)
