@@ -20,12 +20,28 @@ with temporary_database() as (port, password):
     sql("create table project(id int primary key,tenant text); insert into project values(1,'alpha');")
     sql(Path("control/src/main/resources/db/migration/V58__task_value.sql").read_text())
     sql(Path("control/src/main/resources/db/migration/V60__task_timeline.sql").read_text())
+    sql(Path("control/src/main/resources/db/migration/V61__task_request_link.sql").read_text())
     case = Value()
     case.setUp()
     try:
         args = case.prepare()
         with ThreadPoolExecutor(max_workers=2) as pool:
             assert list(pool.map(lambda _: run(*args, expected=0)["revision"], range(2))) == [1, 1]
+        assert sql("select count(*) from task_request_link") == "1"
+        other = Value()
+        other.setUp()
+        try:
+            # 改变任务、时间窗、流和事件号，唯一冲突只来自同一请求。
+            other.snapshot["manifest"]["end"] = other.data["window"]["end"] = 51
+            for row in other.data["window"]["tasks"] + other.data["window"]["links"] + other.data["outcomes"]:
+                row["task"] = "other"
+            for event in other.events:
+                event.update(taskRef="other", streamRef="other", eventId="x"+event["eventId"])
+            other.assertRaises(ValueError,run,*other.prepare(),expected=0)
+            assert sql("select count(*) from task_identity") == "1"
+            assert sql("select count(*) from task_value_snapshot") == "1"
+        finally:
+            other.doCleanups()
         case.spec["finance"] = None
         args = case.prepare()
         case.assertRaises(ValueError, run, *args, expected=0)

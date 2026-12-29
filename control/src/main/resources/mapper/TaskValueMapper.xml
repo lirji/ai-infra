@@ -44,6 +44,16 @@
         join task_identity t on t.project=#{project} and t.tenant_ref=#{tenant}
           and t.app=#{app} and t.task_ref=item->>'taskRef'
     </sql>
+    <insert id="bindRequests" timeout="5">
+        insert into task_request_link(request_id,project,task_id,attempt)
+        select cast(r->>'id' as uuid),t.project,t.id,(r->>'attempt')::bigint
+        <include refid="projection"/>
+        cross join lateral jsonb_array_elements(item->'requests') r
+        order by 1
+        on conflict(request_id) do update set attempt=excluded.attempt
+        where task_request_link.project=excluded.project
+          and task_request_link.task_id=excluded.task_id and task_request_link.attempt=excluded.attempt
+    </insert>
     <insert id="timelines" timeout="5">
         insert into task_timeline(project,task_id,version,cutoff,business_state,assisted,complete,steps)
         select t.project,t.id,#{version},#{cutoff},item->>'businessState',(item->>'assisted')::boolean,

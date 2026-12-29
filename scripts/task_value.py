@@ -175,9 +175,11 @@ def calculate(snapshot, spec, events, timeline=None):
         for t in sorted(tasks):
             state = history[t][-1]["status"] if history[t] else "UNKNOWN"
             item = dict(taskRef=t, openedAt=tasks[t], businessState=state, complete=t not in unknown,
-                        assisted=True if t in human else (None if t in unknown else False), steps=[], events=[])
+                        assisted=True if t in human else (None if t in unknown else False), steps=[], events=[], requests=[])
             projected[t] = item
             timeline.append(item)
+        for request, (task, attempt) in links.items():
+            projected[task]["requests"].append(dict(id=request, attempt=attempt))
         for node in nodes:
             row = {k:node.get(k) for k in ("runRef","stepRef","parentRef","attempt","kind","state","startedAt","finishedAt")}
             row["refs"] = node["refs"]

@@ -44,6 +44,12 @@ public final class TaskValueImport {
                 || !java.util.Set.of("HOLD","REVIEW").contains(report.path("decision").textValue())
                 || !e.app().matches("[a-zA-Z0-9_.:-]{1,128}") || e.expected()<0)
             throw new IllegalArgumentException("汇总格式异常");
+        // 在取项目锁前核对管道中应绑定的总数，冲突时整窗回滚。
+        int requests = 0;
+        for (var task : json.readTree(e.projection())) {
+            if (!task.path("requests").isArray()) throw new IllegalArgumentException("缺少请求清单");
+            requests = Math.addExact(requests,task.path("requests").size());
+        }
         try (var session = sessions.openSession(false)) {
             var mapper = session.getMapper(TaskValueMapper.class);
             if (mapper.lockProject(e.project(), e.tenant()) == null) throw new IllegalStateException("项目归属异常");
@@ -53,6 +59,7 @@ public final class TaskValueImport {
             int count = report.path("counts").path("tasks").asInt();
             if (count<1 || count>500 || mapper.identities(e)!=count || mapper.timelines(e)!=count)
                 throw new IllegalStateException("任务归属冲突");
+            if (mapper.bindRequests(e)!=requests) throw new IllegalStateException("请求归属冲突");
             if (mapper.events(e)!=mapper.eventCount(e)) throw new IllegalStateException("事件重投冲突");
             session.commit();
             return e.expected()+1;
