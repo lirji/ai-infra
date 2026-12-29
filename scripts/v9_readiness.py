@@ -62,11 +62,19 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def stream_digest(stream):
+    """按固定块读取，兼容 Python 3.10 并限制大制品核对的内存占用。"""
+    value = hashlib.sha256()
+    for block in iter(lambda: stream.read(1024 * 1024), b""):
+        value.update(block)
+    return value.hexdigest()
+
+
 def jar(path, names):
     """从最终 Spring Boot JAR 读取一次实际依赖，防止只比较 POM 或混用两套驱动。"""
     require(not path.is_symlink() and path.is_file())
     with path.open("rb") as stream:
-        before = hashlib.file_digest(stream, "sha256").hexdigest()
+        before = stream_digest(stream)
         with zipfile.ZipFile(stream) as z:
             libs = z.namelist()
             versions = {}
@@ -86,7 +94,7 @@ def jar(path, names):
                 require(match)
                 versions[name] = match[1]
         stream.seek(0)
-        require(before == hashlib.file_digest(stream, "sha256").hexdigest())
+        require(before == stream_digest(stream))
     return {"sha256": before, "versions": versions}
 
 
@@ -183,7 +191,10 @@ def fields(obj, names):
 
 def date(value):
     require(isinstance(value, str) and value.endswith("Z"))
-    return datetime.fromisoformat(value)
+    # Python 3.10 不解析 Z，保留输入必须为 UTC 的约束，避免按本地时区比较审批期限。
+    result = datetime.fromisoformat(value[:-1] + "+00:00")
+    require(result.tzinfo is not None)
+    return result
 
 
 def review(candidate, registry, folder, now):

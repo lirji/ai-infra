@@ -48,7 +48,7 @@ def intelligence(base):
         assert ("percent" in snapshot["routes"][0])==bool(suffix)
         row,=snapshot["keys"]
         assert row["id"]==key["id"] and row["digest"]==hashlib.sha256(key["secret"].encode()).hexdigest()
-        assert datetime.fromisoformat(row["expires"]).timestamp()>time.time()
+        assert datetime.fromisoformat(row["expires"].replace("Z","+00:00")).timestamp()>time.time()
     compact=check.call(url+"?rollouts=true&compact=true",headers=HEADERS)
     assert compact["keys"]==[{k:row[k] for k in ("id","project","expires","digest")}]
     assert compact["routes"]==snapshot["routes"] and compact["rules"]==snapshot["rules"]
@@ -81,7 +81,7 @@ def intelligence(base):
     admin("/keys/"+new+"/transition/"+old,{},409)
     rotated=next(k for k in admin("")["keys"] if k["id"]==old)
     assert rotated["replaced_by"]==new and rotated["prior_expiry"]>rotated["expires"]
-    assert 850<datetime.fromisoformat(rotated["expires"]).timestamp()-time.time()<=901
+    assert 850<datetime.fromisoformat(rotated["expires"].replace("Z","+00:00")).timestamp()-time.time()<=901
     assert len(check.call(url,headers=HEADERS)["keys"])==2
     for token in (old,new):admin("/keys/"+token+"/revoke",{})
     print("同项目密钥交接、双凭证窗口、跨项目拒绝及重复提交保护通过")

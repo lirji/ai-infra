@@ -116,7 +116,7 @@ def verify_tenants(base):
     get(third,"/models",dict(provider="openai",model="gpt-4.1-mini"),403)
     issued=get(east,"/keys",dict(hours=720,label="上限"))
     item=next(k for k in get(east)["keys"] if k["id"]==issued["id"])
-    assert 0<(datetime.fromisoformat(item["expires"])-datetime.now(timezone.utc)).total_seconds()<=7201
+    assert 0<(datetime.fromisoformat(item["expires"].replace("Z","+00:00"))-datetime.now(timezone.utc)).total_seconds()<=7201
     change("east",13,"ROLE","leader",**dict(custom,actions=["MONITOR"]))
     get(east,status=403)
     get(third,"/pulse",status=403)

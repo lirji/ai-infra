@@ -44,7 +44,7 @@ def verify_live(sql):
     assert len(rows)==1 and {k:v for k,v in rows[0].items() if k!="bucket"}==dict(
         service_ms=300,calls=2,tokens=6,errors=1,p95=200,ttft=10)
     assert all(r["bucket"].endswith(".000+08:00") for r in snapshot["points"])
-    assert (datetime.fromisoformat(snapshot["points"][-1]["bucket"])-datetime.fromisoformat(snapshot["points"][0]["bucket"])).seconds==3540
+    assert (datetime.fromisoformat(snapshot["points"][-1]["bucket"].replace("Z","+00:00"))-datetime.fromisoformat(snapshot["points"][0]["bucket"].replace("Z","+00:00"))).seconds==3540
     assert snapshot["patterns"]==[dict(node="A",source="memory",calls=1,errors=1,ms=9,saved=.000000125)]
     assert snapshot["clusters"]==[dict(cluster_id="cluster",cache_task="task",variants=1,calls=1,hits=1,
                                         similarity=.9512,threshold=.93,blocked=1)]
@@ -163,7 +163,7 @@ def verify_billing(db):
             from spend_line s left join charge_candidate c using(project,id) left join usage_record u using(project,id)
             where s.project=1 and s.estimated_usd is null order by started desc,s.id limit 200""")
         def instants(rows):
-            return [dict(r,started=datetime.fromisoformat(r["started"]) if r["started"] else None) for r in rows]
+            return [dict(r,started=datetime.fromisoformat(r["started"].replace("Z","+00:00")) if r["started"] else None) for r in rows]
         assert instants(data["pending"])==instants(expected_pending)
         return data
     expected=verify_snapshot()
@@ -197,7 +197,7 @@ def verify_anomalies(db):
           where n>=20 and tokens>greatest(2*baseline,baseline+3*deviation) order by samples.created desc,id limit 50) s"""))
         items=check.manage("/ops/billing",p=1,user="admin")["anomalies"]
         def instants(rows):
-            return [dict(r,created=datetime.fromisoformat(r["created"])) for r in rows]
+            return [dict(r,created=datetime.fromisoformat(r["created"].replace("Z","+00:00"))) for r in rows]
         diff=[(x,y) for x,y in zip(instants(items),instants(raw or [])) if x!=y]
         assert raw and len(items)==len(raw) and not diff,(len(items),len(raw or []),diff[:2])
     compare()
