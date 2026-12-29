@@ -10,6 +10,42 @@ from inference_review import context, engine, eligibility
 
 
 class Measurements(TestCase):
+    def test_assembly(self):
+        from context_blocks import assemble,digest
+        from expansion_review import analyze,raw_digest
+        def block(kind,role,**extras):
+            return dict(id=kind,kind=kind,required=False,sourceRevision="v1",dependsOn=[],
+                        message=dict(role=role,content=kind,**extras))
+        blocks=[block("SYSTEM","system"),block("HISTORY","user"),
+                block("TOOL_CALL","assistant",tool_calls=[dict(id="c")]),
+                block("TOOL_RESULT","tool",tool_call_id="c"),block("NEGATION","user"),
+                block("SUMMARY","assistant"),block("QUESTION","user")]
+        blocks[-1]["dependsOn"]=["TOOL_RESULT"]
+        base=dict(strategy="FULL",include=[],firstNano=10,reuseNano=10,setupNano=0,extraMs=0,qualityApproved=True)
+        summary=dict(base,strategy="SUMMARY",include=["SUMMARY"],firstNano=6,reuseNano=4,setupNano=18)
+        data=dict(scope="scope",revision=1,blocks=blocks,options=[base,summary],tools=[dict(name="tool")])
+        grant=dict(scope="scope",revision=1,model="m",tokenizer="t1",expires=50,modelLimit=4000,hardBytes=4096,
+                   remainingNano=1000,remainingMs=200,outputReserve=200,reuseSamples=30,expectedUses=4,
+                   sources={b["id"]:digest(b) for b in blocks})
+        counts={}
+        def measure(tokenizer,body):
+            self.assertEqual(tokenizer,"t1")
+            self.assertEqual(json.loads(body)["tools"],data["tools"])
+            counts[raw_digest(body)]=len(body)
+            return len(body)
+        result,body=assemble(data,lambda:grant,measure,10)
+        self.assertEqual(result["strategy"],"SUMMARY")
+        self.assertEqual(result["expectedNano"],"36")
+        self.assertEqual(result["keptRefs"],["SYSTEM","TOOL_CALL","TOOL_RESULT","NEGATION","SUMMARY","QUESTION"])
+        self.assertEqual(result["requestBytes"],len(body))
+        self.assertEqual(analyze("context-blocks",data,dict(context=grant,measurements={"t1":counts}),10),result)
+        current=iter([grant,dict(grant,revision=2)])
+        self.assertRaises(PermissionError,assemble,data,current.__next__,measure,10)
+        self.assertEqual(assemble(data,lambda:dict(grant,reuseSamples=0),measure,10)[0]["strategy"],"FULL")
+        self.assertIsNone(assemble(data,lambda:dict(grant,modelLimit=201),measure,10)[1])
+        blocks[3]["message"]["tool_call_id"]="different"
+        self.assertRaises(ValueError,assemble,data,lambda:grant,measure,10)
+
     def test_context(self):
         for name, n in (("server-context", 2), ("server-context-recheck", 10)):
             data = json.loads(Path("docs/results", name+".json").read_text(), parse_float=Decimal)

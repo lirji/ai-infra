@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import time
 
+from context_blocks import assemble
 from blind_review import seal, adjudicate
 from evidence_origin import lineage
 from agent_plan import inspect
@@ -37,6 +38,10 @@ def analyze(kind, data, grant, now, directory=None):
     if kind in KINDS:
         require(data["schema"]==kind)
         return KINDS[kind](data)
+    if kind=="context-blocks":
+        def measured(tokenizer,body):
+            return grant["measurements"][tokenizer][raw_digest(body)]
+        return assemble(data,lambda:grant["context"],measured,now)[0]
     if kind=="blind-seal":
         fields(data,"samples")
         return seal(data["samples"],grant["policy"])
@@ -94,6 +99,8 @@ def review(source, authorization, pin, project, clock=time.time):
     fields(m,"schema project kind purpose data")
     require(m["schema"]=="expansion-review/1" and integer(m["project"],1)==project)
     require(m["kind"]==grant["kind"] and m["purpose"]==grant["purpose"])
+    if m["kind"]=="context-blocks":
+        require(integer(grant["expires"])<=integer(grant["context"]["expires"]))
     if m["kind"]=="route-coverage/1":
         require(integer(m["data"]["project"],1)==project)
     result=analyze(m["kind"],m["data"],grant,int(clock()),authorization.parent/"checkpoint")
