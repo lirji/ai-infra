@@ -151,7 +151,7 @@ def indexes(full):
                     "-e",
                     "ingest.geoip.downloader.enabled=false",
                     "-e",
-                    "ES_JAVA_OPTS=-Xms512m -Xmx512m",
+                    "ES_JAVA_OPTS=-Xms512m -Xmx512m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1",
                 ],
             ),
         ):
@@ -165,7 +165,9 @@ def indexes(full):
 
             stores = StoreFixture(run, DOCKER)
         pair = LocalEndpoints(*urls)
-        for _ in range(90):
+        # 多个隔离栈共享 Docker Desktop 时，慢启动单独设界，不放宽业务校验。
+        deadline = time.monotonic() + 240
+        while time.monotonic() < deadline:
             try:
                 pair.empty()
                 break
