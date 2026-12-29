@@ -45,7 +45,7 @@ python3 -B scripts/task_value.py "$tmp/t42/value.json" "$tmp"/t42/archive/*/1.js
 
 | 权限 | 操作 | 重试与异常 |
 |---|---|---|
-| TASK_READ | 工单列表或 `GET /tasks/{id}/steps?app=support&limit=20`，步骤可加 runRef | 将 nextCursor 原样放到 cursor，其余过滤不变。游标 10 分钟内有效，授权修订或范围变化时丢弃旧页重查。旧详情仍可读 |
+| TASK_READ | 工单列表或 `GET /tasks/{id}/steps?app=support&limit=20`，步骤可加 runRef | 将 nextCursor 原样放到 cursor，其余过滤不变。游标 10 分钟内有效，授权修订或范围变化时丢弃旧页重查。旧详情不截断，超过 1 MiB 返回 413，改用步骤分页 |
 | TASK_READ | `POST /analysis-jobs` 提交 app、taskId、targetRevision 和 expectedRevision=0，返回 jobId。GET 同路径加 /{jobId}?app=support，POST 再加 /run 或 /cancel，传 app 和当前 expectedRevision | run 的键固定为 jobId。项目待执行上限 20，同时执行 1，限时 1 小时，租约 30 秒。回执不明先查状态，失租后按新修订重领。仅统计指定版本的步骤，未启动后台消费者 |
 | CASE_REVIEW | `POST /failures` 按 taskId、topic、source、eventId、severity、observed、app、evidence 登记。GET 同路径按 app、state、topic、cursor 查队列 | REOPEN、HANDOFF、FEEDBACK、REGRESSION、TOOL 五类。同源同号异值拒绝。新信号遇同任务、主题和候选原因会合并，已验证再现时重开 |
 | CASE_REVIEW | `POST /failures/{id}/review` 按修订依次 TRIAGED、ASSIGNED、FIXED。/verify 提交 VERIFIED，带同一修复版本、前后运行号、原题和逐邻题结果 | 责任人只能提交修复，其他账号复验。版本冲突 409 后重读。结果依赖受信导出，尚需组织自然人映射与独立运行回执 |

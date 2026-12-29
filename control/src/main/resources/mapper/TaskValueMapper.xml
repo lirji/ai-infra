@@ -118,7 +118,7 @@
             select t.opened_at,t.id,jsonb_build_object('taskId',t.id,'taskRef',t.task_ref,'app',t.app,
               'businessState',v.business_state,'openedAt',t.opened_at,'assisted',v.assisted,
               'complete',v.complete,'revision',v.revision,'cutoff',v.cutoff,'stepCount',jsonb_array_length(v.steps)
-              <if test="id != null">,'steps',v.steps</if>) row_data
+              <if test="id != null">,'steps',case when octet_length(v.steps::text)&lt;=1048576 then v.steps end</if>) row_data
             from visible_task_identity t join lateral (
               select s.* from task_timeline s where s.project=t.project and s.task_id=t.id
               order by s.cutoff desc,s.revision desc limit 1

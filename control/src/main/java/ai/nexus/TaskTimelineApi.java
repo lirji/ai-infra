@@ -36,7 +36,11 @@ public class TaskTimelineApi {
         require(result!=null,HttpStatus.FORBIDDEN);
         require(!result.equals("missing"),HttpStatus.NOT_FOUND);
         require(!result.isEmpty(),HttpStatus.CONFLICT);
-        return json.readTree(result);
+        // 旧详情过大时只返回状态码，客户端改用步骤分页，禁止静默截断。
+        require(result.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=1048576,HttpStatus.valueOf(413));
+        var data=json.readTree(result);
+        if(detail)require(!data.path("items").path(0).path("steps").isNull(),HttpStatus.valueOf(413));
+        return data;
     }
 
     /** 最近工单列表。可按脱敏工单号定位更早的记录。 */

@@ -293,11 +293,55 @@ def verify_task_value(sql):
     check.manage(page+"&state=OPEN",user="admin",status=409)
     sql("update feature_grant set revision=revision+1 where project=2")
     check.manage(page,user="admin",status=409)
+    verify_deep_pages(sql,first["items"][0]["taskId"])
     verify_failure_cases(sql,row["taskId"])
     sql("update feature_grant set valid_until=now() where project=2")
     check.manage(path,user="finance",status=403)
     check.manage(detail,user="admin",status=403)
     print("PASS task value billing scope, grant expiry, application, history and latest HOLD")
+
+
+def verify_deep_pages(sql,task_id):
+    """大单仅允许分页，两个并发读者独立遍历相同修订并检查 HTTP 实际字节数。"""
+    import time
+    import math
+    from concurrent.futures import ThreadPoolExecutor
+    sql(f"""update task_timeline set steps=(select jsonb_agg(jsonb_build_object(
+         'stepRef',i::text,'runRef',case when i%2=0 then 'even' else 'odd' end,
+         'refs',jsonb_build_object('policyVersion',repeat('p',110),'evidenceSetRef',repeat('e',110)))
+         order by i) from generate_series(1,4000) i) where task_id='{task_id}'""")
+    path="/tasks/"+task_id
+    check.manage(path+"?app=support",user="admin",status=413)
+    credential="admin:"+os.environ["ADMIN_PASSWORD"]
+    auth={"Authorization":"Basic "+base64.b64encode(credential.encode()).decode(),"X-Nexus":"console"}
+    def walk(filtered):
+        base=check.admin+"2"+path+"/steps?app=support&limit=50"+("&runRef=even" if filtered else "")
+        cursor=""
+        rows=[]
+        times=[]
+        sizes=[]
+        while True:
+            start=time.monotonic()
+            with check.call(base+cursor,headers=auth,raw=True) as response:
+                data=response.read()
+            times.append((time.monotonic()-start)*1000)
+            sizes.append(len(data))
+            page=json.loads(data)
+            assert len(data)<=1024*1024 and len(page["items"])==50
+            rows.extend(int(item["stepRef"]) for item in page["items"])
+            if not page.get("nextCursor"):
+                break
+            assert len(rows)<4000
+            cursor="&cursor="+page["nextCursor"]
+        step=2 if filtered else 1
+        assert rows==list(range(step,4001,step))
+        return times,max(sizes)
+    with ThreadPoolExecutor(2) as pool:
+        results=list(pool.map(walk,[False,True]))
+    times=sorted(t for values,_ in results for t in values)
+    p95,p99=[times[math.ceil(len(times)*fraction)-1] for fraction in (.95,.99)]
+    print(f"PASS deep pages {len(times)} requests, P95 {p95:.1f} ms, P99 {p99:.1f} ms, max {max(x[1] for x in results)} bytes")
+    assert p95<=500 and p99<=1500
 
 
 def verify_failure_cases(sql,task):
