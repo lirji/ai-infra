@@ -230,6 +230,20 @@ time.sleep(60)
 
 
 class DiagnosticTest(unittest.TestCase):
+    def test_planned_stop_does_not_waive_dual_readiness(self):
+        checks={node+"."+probe:dict(status="ok") for node in ("native","docker")
+                for probe in ("ready","pulse","targets","gateways","grafana","traces")}
+        checks.update(billing=dict(status="ok"),replicas=dict(status="ok"))
+        self.assertTrue(doctor.topology(checks)["dualReady"])
+        del checks["docker.targets"]
+        manifest=dict(revision="r1",roles=dict(native="required",docker="planned-off"))
+        report=doctor.topology(checks,manifest)
+        self.assertFalse(report["dualReady"])
+        self.assertEqual(report["nodes"]["docker"]["firstCheck"],"collection")
+        self.assertEqual(doctor.topology(checks)["nodes"]["docker"]["role"],"required")
+        with self.assertRaises(ValueError):
+            doctor.topology(checks,dict(manifest,roles={"native":"planned-off"}))
+
     def test_budget(self):
         checks={name+"."+kind:dict(status="ok",version=7,billing=name=="native")
                 for name in ("native","docker") for kind in ("pulse","gateways")}

@@ -263,6 +263,33 @@ def finance(checks, snapshot):
                 comparable=comparable)
 
 
+def topology(checks,manifest=None):
+    """预期角色只解释观测差异，永远不能免除双端验收。"""
+    roles={"native":"required","docker":"required"}
+    revision="dual-default"
+    if manifest is not None:
+        revision=manifest["revision"]
+        if not isinstance(revision,str) or not revision or len(revision)>64:
+            raise ValueError("拓扑修订无效")
+        roles=manifest["roles"]
+        if (not isinstance(roles,dict) or set(roles)!={"native","docker"}
+                or "required" not in roles.values() or not set(roles.values())<={"required","planned-off"}):
+            raise ValueError("拓扑角色无效")
+    nodes={}
+    for node,role in roles.items():
+        probes={k.split(".",1)[1]:v["status"] for k,v in checks.items() if k.startswith(node+".")}
+        for name in ("ready","pulse","targets","gateways","grafana","traces"):
+            probes.setdefault(name,"missing")
+        failed=[name for name,status in probes.items() if status!="ok"]
+        # 区分观测缺失、服务未就绪和身份检查失败，不从同时发生推断因果。
+        phase=next((label for label,group in (("collection",("targets","traces","grafana")),
+                ("readiness",("ready","gateways","vault")),("identity",("pulse",))) if any(k in failed for k in group)),None)
+        nodes[node]=dict(role=role,probes=probes,failed=failed,firstCheck=phase)
+    return dict(revision=revision,nodes=nodes,sampledAt=int(time.time()),
+                dualReady=all(not n["failed"] for n in nodes.values()) and
+                all(checks.get(key,{}).get("status")=="ok" for key in ("billing","replicas")))
+
+
 def diagnose(deep=False):
     tasks={}
     with ThreadPoolExecutor(max_workers=5) as pool:
@@ -297,8 +324,17 @@ def main():
     parser.add_argument("--json",action="store_true")
     parser.add_argument("--deep",action="store_true",help="从原始账本完整核对日汇总、摘要和费用投影")
     parser.add_argument("--recent",action="store_true",help="另列最近一小时异常、慢采集、JVM 暂停与连接等待")
+    parser.add_argument("--topology",type=Path,help="只读预期角色清单，计划停用不豁免双端验收")
     args=parser.parse_args()
     report=diagnose(args.deep)
+    try:
+        manifest=json.loads(args.topology.read_text()) if args.topology else None
+        report["topology"]=topology(report["checks"],manifest)
+    except (ValueError,TypeError,KeyError,OSError):
+        parser.error("无法核实拓扑文件，请检查 revision 和 roles")
+    if not args.json:
+        for node,detail in report["topology"]["nodes"].items():
+            print(node,detail["role"],"优先检查",detail["firstCheck"] or "通过")
     if args.recent:
         report["recent"]={name:safe(recent,name=="native") for name in ("native","docker")}
         report["recent_ok"]=all(item["status"]=="ok" for item in report["recent"].values())
