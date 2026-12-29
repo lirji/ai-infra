@@ -102,6 +102,15 @@ def verify(folder):
     evaluate(False,1)
     assert json.loads(state.read_text())["reason"] is None
     assert list(stored.values())==["SANDBOX","HOLD","SANDBOX"]
+    # 复核只接受同项目成功记录，重复替换必须带上预期版本。
+    first=next(iter(stored))
+    summary=dict(comparisonKey=scope["comparison"](1),suite=call("verify"))
+    with patch.dict(scope,record=lambda sql: json.dumps(summary) if first in sql and "project=1 " in sql else "null"):
+        scope["freeze"](1,first,"NONE")
+        for project,expected in ((1,"NONE"),(2,first)):
+            try:scope["freeze"](project,first,expected)
+            except ValueError:pass
+            else:raise AssertionError("跨项目或旧版本覆盖参照")
     price="1.20001"
     try:evaluate(True,1)
     except SystemExit:pass
@@ -110,6 +119,22 @@ def verify(folder):
     price="1.20"
     evaluate(False,1)
     assert json.loads(state.read_text())["reason"] is None
+
+    # 1 → 1.20 → 1.44 未超过单轮界限，但必须命中冻结参照。
+    price="1.44"
+    try:evaluate(True,1)
+    except SystemExit:pass
+    else:raise AssertionError("慢性退化未阻断")
+    current=json.loads(state.read_text())
+    assert current["referenceRun"]==first and current["metrics"]["usdPerTask"]=="1.20"
+    assert [r["against"] for r in current["reasons"]]==["reference"]
+    suite=call("verify")
+    suite.update(p95Ms=260,quality=dict(mrr=.95,recall3=1))
+    observed=call("replay")["observations"]
+    codes=[r["code"] for r in scope["regressions"](current,"changed",suite,observed)]
+    assert codes==["INCOMPARABLE"]+["RETRIEVAL_REGRESSION"]*2+["LATENCY_REGRESSION"]*2+["TASK_COST_REGRESSION"]
+    price="1.20"
+    evaluate(True,1)
 
     # 断连前尚未写入的旧成功结果不得在新基线上重获资格。旧状态没有完成时间也须兼容。
     for completed in ({},{"completedAt":1}):

@@ -118,3 +118,7 @@ source scripts/env.sh
 - nexus_pending 只计扫描时的 .ready。nexus_usage_started 为执行日志，nexus_usage_isolated 为 .conflict 和 .invalid，nexus_usage_oldest_seconds 从文件修改时间计算。400、413、422 单独隔离，409 保留冲突副本，其他失败按文件退避 1 至 32 秒。检查文件权限、控制面指标和同一 ID 的账本，停网关后备份，修复原因且确认无冲突后才将原事件恢复为同 ID 的 .ready。只补报用量，不重发推理。
 - WorkersOffline / BatchDelayed / LeaseChurn 检查工作进程、心跳和协调器存储。BatchUnknown 按请求号核对生成结果。UsageIsolation / UsageAge 检查上一步。VectorErrors 检查向量库与嵌入日限额。ReleaseFailed 需核对 reservation 与供应商账单，不自动清除未知费用。
 - 付费在线向量化之前先获得聊天预留。命中向量缓存或未进入生成时释放未用预留，保留 RPM；释放失败保守占用预算。嵌入仍按单独日额度计费。请求共享 30 秒截止时间，HTTP 写入上限 35 秒。
+
+### 巡检参照复核
+
+首次成功评测记录 UNBASELINED。初始成功样本可触发累计退化告警，不能代替正式复核。复核指定项目的成功报告后，在原巡检主机执行 `scripts/business-watch freeze --project 1 --run <成功报告UUID> --expected-reference NONE`。换参照时把 NONE 换成当前 referenceRun。锁内检查未决报告、项目、口径和原版本，审计记录在对应的本机 business-watch JSON 中。备份时一并保留该文件。运行 `scripts/business-watch run` 后查 reasons 数组，各项同时保留比较对象、测量值、阈值和单位。出现 INCOMPARABLE 时先恢复原评测环境再复测，禁止删除历史来解除 HOLD。
