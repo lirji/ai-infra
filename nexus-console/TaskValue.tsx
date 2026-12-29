@@ -6,9 +6,10 @@ type Filters = {app:string; from:string; until:string; version?:string};
 type Value = {
   decision:"REVIEW"|"HOLD"; cutoff:number; revision:number; reasonCodes:string[];
   knownUsd:string; usdPerSolved:string|null; usdPerAiOnly:string|null; roi:string|null;
-  counts:{tasks:number; aiOnly:number; assistedSolved:number; unknown:number};
+  counts:{tasks:number; aiOnly:number|null; assistedSolved:number|null; unknown:number|null};
 };
 const reasons:Record<string,string> = {
+  LEGACY_RECALC_REQUIRED:"旧版结单归因和工时需重新核算",
   LABOR_UNVERIFIED:"工时来源或分摊待核",
   FINANCE_GAP:"缺少财务基线", HANDLING_GAP:"人工记录不完整",
   COST_GAP:"费用或工单尚未核齐", OUTCOME_OR_STEP_GAP:"结单观察期或步骤凭证不完整",
@@ -79,9 +80,9 @@ export default function TaskValue({base,auth,close}:{base:string;auth:string;clo
       <Typography.Text type="secondary">第 {report.revision} 版 · 截至 {new Date(report.cutoff*1000).toISOString().slice(0,19).replace("T"," ")} UTC</Typography.Text>
       <Descriptions size="small" column={{xs:1,sm:1,md:2,lg:2,xl:2,xxl:2}} bordered>
         <Descriptions.Item label="纳入工单">{report.counts.tasks}</Descriptions.Item>
-        <Descriptions.Item label="仍待核实">{report.counts.unknown}</Descriptions.Item>
-        <Descriptions.Item label="AI 独立解决">{report.counts.aiOnly}</Descriptions.Item>
-        <Descriptions.Item label="人工辅助解决">{report.counts.assistedSolved}</Descriptions.Item>
+        <Descriptions.Item label="仍待核实">{report.counts.unknown??"待复算"}</Descriptions.Item>
+        <Descriptions.Item label="AI 独立解决">{report.counts.aiOnly??"待复算"}</Descriptions.Item>
+        <Descriptions.Item label="人工辅助解决">{report.counts.assistedSolved??"待复算"}</Descriptions.Item>
         <Descriptions.Item label="已知推理费">{money(report.knownUsd)}</Descriptions.Item>
         <Descriptions.Item label="投资回报率">{report.roi===null?"暂不可算":(Number(report.roi)*100).toFixed(2)+"%"}</Descriptions.Item>
         <Descriptions.Item label="每解决一单">{money(report.usdPerSolved)}</Descriptions.Item>

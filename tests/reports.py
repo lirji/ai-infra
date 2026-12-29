@@ -250,8 +250,13 @@ def verify_task_value(sql):
         select 2,'beta','support',0,50,100,i,repeat(i::text,64),repeat('a',64),
           jsonb_build_object('decision',case when i=1 then 'REVIEW' else 'HOLD' end)
         from generate_series(1,2)i""")
-    assert check.manage(path,user="finance")==dict(decision="HOLD",revision=2,cutoff=100)
-    assert check.manage(path+"&version="+"1"*64,user="finance")["decision"]=="REVIEW"
+    assert check.manage(path,user="finance")["revision"]==2
+    sql("""update task_value_snapshot set report=report || '{"roi":"7.4","private":"x","counts":{"aiOnly":1,"salary":9}}'
+           where project=2 and revision=1""")
+    old=check.manage(path+"&version="+"1"*64,user="finance")
+    assert old["decision"]=="HOLD" and old["reasonCodes"]==["LEGACY_RECALC_REQUIRED"]
+    assert old["roi"] is None and old["counts"]["aiOnly"] is None
+    assert "salary" not in old["counts"] and "private" not in old
     check.manage(path,user="admin",status=403)
     check.manage(path,user="viewer",status=403)
     check.manage(path,p=1,user="finance",status=403)

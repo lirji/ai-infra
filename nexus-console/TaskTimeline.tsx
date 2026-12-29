@@ -100,10 +100,11 @@ export default function TaskTimeline({base,auth,close}:{base:string;auth:string;
       <Form.Item><Button aria-label="查询执行记录" htmlType="submit" type="primary" loading={busy}>查询执行记录</Button></Form.Item>
     </Form>
     {error&&<Alert showIcon type="warning" message={error}/>}
-    {task&&<Runs task={task}/>}
+    {task&&<Space direction="vertical" size="middle"><Runs task={task}/>
     {task?.nextCursor&&<Space wrap>
       <Typography.Text type="secondary" aria-live="polite">已显示 {task.steps.length} / {task.stepCount} 步</Typography.Text>
       <Button loading={busy} onClick={()=>find(task,task)}>加载更多步骤</Button>
+    </Space>}
     </Space>}
   </Modal>;
 }

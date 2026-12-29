@@ -196,7 +196,7 @@ def calculate(snapshot, spec, events, timeline=None):
         checked = finance(spec["finance"], total, seconds or 0)
         if complete:
             metrics = checked
-    return dict(schema="task-value-report/1", version=digest(dict(input=spec, calculator="episode-2")), windowVersion=cost["version"],
+    return dict(schema="task-value-report/1", calculator="episode-2", version=digest(dict(input=spec, calculator="episode-2")), windowVersion=cost["version"],
                 definitionRevision=spec["definitionRevision"], decision="HOLD" if reasons else "REVIEW",
                 reasonCodes=sorted(reasons), knownUsd=cost["knownUsd"], usdPerSolved=cost["usdPerSolved"],
                 counts=dict(tasks=len(tasks), aiOnly=len(ai), assistedSolved=len(assisted), human=len(human),
