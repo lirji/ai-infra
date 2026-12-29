@@ -22,6 +22,7 @@ import {grid,money,type Row} from "./OperationsTable";
 import {Pulse,Diagnostics} from "./OperationsLive";
 
 const Quality=lazy(()=>import("./OperationsQuality"));
+const TaskValue=lazy(()=>import("./TaskValue"));
 const BillingLines=lazy(()=>import("./BillingLines"));
 
 export default function Operations({
@@ -37,6 +38,7 @@ export default function Operations({
   restricted?: boolean;
   admin?: boolean;
 }) {
+  const [valueOpen, setValueOpen] = useState(false);
   const [selected, openLines] = useState("");
   const [period, selectPeriod] = useState("day");
   const area = ["/", "/nodes", "/cache"].includes(path)
@@ -193,7 +195,11 @@ export default function Operations({
       {area === "billing" && (
         <>
           <section>
-            <h2>账单核对 · UTC</h2>
+            <div className="opline">
+              <h2>账单核对 · UTC</h2>
+              <Button onClick={()=>setValueOpen(true)}>核算工单费用</Button>
+            </div>
+            {valueOpen && <TaskValue key={base} base={base} auth={auth} close={()=>setValueOpen(false)}/>}
             <p>估算和供应商账单按日、模型及用途匹配。未导入的账单保留为空。</p>
             {issues.groups>0&&<Alert showIcon type={issues.differences?"error":"warning"}
               message={`已结束账期有 ${issues.groups} 个异常分组`}
