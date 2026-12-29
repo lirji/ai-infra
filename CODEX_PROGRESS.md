@@ -1,5 +1,12 @@
 # Ai-Infra 进度
 
+### 2026-12-29 企业 AI 平台拓展首批实现
+
+- 基于 14d57a2，沿用 [A01–A20](docs/ai-expansion/IMPLEMENTATION.md)。[运行指南及逐项缺口](docs/ai-expansion/OPERATIONS.md) 是代码入口，设计中的所有验收条件仍需逐条核实。未启用外部付费推理、生产写入或 v9 切换。
+- A01、05 复用 I07 实现单来源完整小窗步骤校验、重投、独立回执、处理时长、观察期、ROI、V58–60 PostgreSQL 投影、双权限管理查询及请求与费用页。合成 T42 从三源归档经数据库到两个 HTTP 接口，0.012 USD，财务基线缺失时 HOLD。501 条跨页、双进程幂等、异值及删减回滚、撤权和历史版本已验证。后续先接正式操作映射及增量锁，再验大批次、全量恢复和真实组织范围。
+- A10 Java、Python、TypeScript 源码客户端共用回环夹具。A14 网关只增加互斥原因计数。A08 增加 11 项只读技能绑定检查。其余增量主要是离线复核程序。退款 T01–T10 和跨品类反例、开发题与盲判、记忆与关系撤权、工具恢复、模型成本、设备与故障域记录均用开发或历史材料核验。未交付完整在线评审、知识与工作流外仓改造、真实实验或生产验收，研究包仍按原条件进入。
+- 验证入口为 scripts/ci、tests/reports.py、tests/task_value_db.py、tests/sdk_contract.py 及 tests/console_build.py。窄屏切换后按钮查找曾超时，补固定读屏名称和重排断言后连续 6 轮通过。
+
 ### 2026-12-29 企业 AI 平台拓展设计
 
 - 基于 6e7836e 编写 [A01–A20 实施计划](docs/ai-expansion/IMPLEMENTATION.md)、[任务与费用](docs/ai-expansion/CORE.md)、[知识与评测](docs/ai-expansion/QUALITY.md)、[应用与 Agent](docs/ai-expansion/APPLICATIONS.md)、[推理与算力](docs/ai-expansion/INFERENCE.md)和[验收矩阵](docs/ai-expansion/ACCEPTANCE.md)。接续 [I01–I12](docs/iteration-2026-12/DESIGN.md)，已有六项外部验收条件保持不变。
