@@ -1,5 +1,9 @@
 # NexusAI 文档索引
 
+**企业 AI 平台拓展（20 项设计提案）** · [实施计划、依赖与前十天](ai-expansion/IMPLEMENTATION.md) · [验收与回退](ai-expansion/ACCEPTANCE.md) · [离线对照实验](ai-expansion/REPRO.md)
+
+按模块查看详细设计　[任务追踪与效益](ai-expansion/CORE.md) · [知识、评测与变更影响](ai-expansion/QUALITY.md) · [SDK、技能、记忆与 Agent](ai-expansion/APPLICATIONS.md) · [上下文、模型与算力](ai-expansion/INFERENCE.md)
+
 [全项目迭代报告（2026-12-29 提案）](iteration-2026-12/REPORT.md) · [实施方案与排期](iteration-2026-12/IMPLEMENTATION.md) · [详细设计与验收矩阵](iteration-2026-12/DESIGN.md) · [可复现实验](iteration-2026-12/REPRO.md)
 
 **六项剩余工作** · [实施顺序与外部输入](iteration-2026-12/IMPLEMENTATION.md#next) · [工程设计和验收用例](iteration-2026-12/DESIGN.md#next-design) · [隔离复验](iteration-2026-12/REPRO.md#next-checks)

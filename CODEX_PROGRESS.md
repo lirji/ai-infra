@@ -1,4 +1,10 @@
 # Ai-Infra 进度
+
+### 2026-12-29 企业 AI 平台拓展设计
+
+- 基于 6e7836e 编写 [A01–A20 实施计划](docs/ai-expansion/IMPLEMENTATION.md)、[任务与费用](docs/ai-expansion/CORE.md)、[知识与评测](docs/ai-expansion/QUALITY.md)、[应用与 Agent](docs/ai-expansion/APPLICATIONS.md)、[推理与算力](docs/ai-expansion/INFERENCE.md)和[验收矩阵](docs/ai-expansion/ACCEPTANCE.md)。接续 [I01–I12](docs/iteration-2026-12/DESIGN.md)，已有六项外部验收条件保持不变。
+- [E1–E6 离线对照](docs/ai-expansion/REPRO.md)已运行。跨品类补检、人工介入分母和摘要复用临界点均有可复算输入。下一步按[前十个工作日](docs/ai-expansion/IMPLEMENTATION.md#start)先做任务事件、费用映射和隔离反例。仅交付设计，未接企业数据、未改服务或生产发布状态，v9 生产仍为 HOLD。
+
 ### 2026-12-29 非生产新入库默认 v9
 
 [知识服务 b07c9d9](https://github.com/lirji/langchain4j-platform/commit/b07c9d911290bace2e9aa0742b5544ab87d0d10c) 已在主分支将普通文本、同步文件和异步文件的新分块切到 v9 规划。表格和代码保持普通索引的兼容格式。回退开关及范围见[分块入口](docs/CHUNKING_V9.md)。知识服务 830 项中 800 项通过，30 项条件跳过，已打包验证。此前批次的 v8 默认值为当时配置。未变更已绑定快照、常驻服务、受管路由或生产环境，生产 v9 仍为 HOLD。
