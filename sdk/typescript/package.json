@@ -1,0 +1,10 @@
+{
+  "name": "@nexusai/chat-client",
+  "version": "0.1.0",
+  "description": "NexusAI server-side chat client",
+  "type": "commonjs",
+  "main": "lib/nexus.js",
+  "types": "lib/nexus.d.ts",
+  "files": ["lib/nexus.js", "lib/nexus.d.ts"],
+  "engines": {"node": ">=20"}
+}

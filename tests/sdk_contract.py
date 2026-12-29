@@ -1,5 +1,6 @@
 """同一 HTTP 服务独立观测三种 SDK。所有密钥、请求和计量均为合成数据。"""
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
@@ -8,7 +9,9 @@ import tempfile
 from threading import Thread
 from zipfile import ZipFile
 
-sys.path.insert(0, "sdk/python")
+artifacts = os.environ.get("NEXUS_TEST_SDK_ARTIFACTS")
+if not artifacts:
+    sys.path.insert(0, "sdk/python")
 from nexus import Client, estimate, check_migration
 
 cap = dict(id="nexus-chat", task="chat", maxBodyBytes=8192, maxUserBytes=128, maxOutputTokens=128, stream=True, tools=True)
@@ -104,10 +107,26 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0), 
             if entry.startswith("BOOT-INF/lib/jackson-") and entry.endswith(".jar"):
                 (Path(tmp)/Path(entry).name).write_bytes(jar.read(entry))
     cp = tmp+":"+tmp+"/*"
-    subprocess.run(["javac","-encoding","UTF-8","-cp",cp,"-d",tmp,"sdk/java/NexusClient.java","tests/SdkProbe.java"],check=True)
-    subprocess.run(["nexus-console/node_modules/.bin/tsc","--strict","--target","es2022","--module","commonjs",
-                    "--outDir",tmp,"sdk/typescript/nexus.ts"],check=True)
-    for cmd in (["java","-cp",cp,"SdkProbe"], ["node","tests/sdk_probe.cjs",tmp+"/nexus.js"]):
+    if artifacts:
+        folder=Path(artifacts)
+        cp += ":"+str(next(folder.glob("*.jar")))
+        project=Path(tmp)/"node"
+        project.mkdir()
+        (project/"package.json").write_text('{"private":true}')
+        subprocess.run(["npm","install","--offline","--no-audit","--no-fund","--ignore-scripts",
+                        str(next(folder.glob("*.tgz")))],cwd=project,check=True)
+        (project/"consumer.ts").write_text('import {Client} from "@nexusai/chat-client"; export const C=Client;')
+        subprocess.run(["nexus-console/node_modules/.bin/tsc","--strict","--target","es2022","--module","commonjs",
+                        "--moduleResolution","node","--noEmit",str(project/"consumer.ts")],check=True)
+        module=str(project/"node_modules/@nexusai/chat-client")
+        sources=[]
+    else:
+        sources=["sdk/java/NexusClient.java"]
+        subprocess.run(["nexus-console/node_modules/.bin/tsc","--strict","--target","es2022","--module","commonjs",
+                        "--outDir",tmp,"sdk/typescript/nexus.ts"],check=True)
+        module=tmp+"/nexus.js"
+    subprocess.run(["javac","-encoding","UTF-8","-cp",cp,"-d",tmp,*sources,"tests/SdkProbe.java"],check=True)
+    for cmd in (["java","-cp",cp,"SdkProbe"], ["node","tests/sdk_probe.cjs",module]):
         result = subprocess.check_output(cmd+[origin],input=payload,timeout=30)
         verify([json.loads(line) for line in result.splitlines()])
     server.shutdown()

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# 在全新目录打包，禁止覆盖既有候选或向任何制品仓发布。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=${1:?请输入尚不存在的输出目录}
+mkdir "$out"
+out=$(cd "$out" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/java" "$tmp/python" "$tmp/node"
+cp sdk/java/{NexusClient.java,pom.xml} "$tmp/java/"
+cp sdk/python/{nexus.py,pyproject.toml} "$tmp/python/"
+cp sdk/typescript/package.json "$tmp/node/"
+mvn -B -q -f "$tmp/java/pom.xml" package
+cp "$tmp"/java/target/nexus-chat-client-*.jar "$out/"
+cp "$tmp/java/pom.xml" "$out/nexus-chat-client-0.1.0.pom"
+python3 -m pip wheel --disable-pip-version-check --no-deps -w "$out" "$tmp/python"
+nexus-console/node_modules/.bin/tsc --strict --target es2022 --module commonjs --declaration --outDir "$tmp/node/lib" sdk/typescript/nexus.ts
+(cd "$tmp/node" && npm pack --silent --ignore-scripts --pack-destination "$out")
+python3 - "$out" <<'PY'
+import hashlib,sys
+from pathlib import Path
+out=Path(sys.argv[1])
+files=sorted(out.iterdir())
+assert len(files)==4
+(out/'SHA256SUMS').write_text(''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name+'\n' for f in files))
+PY
