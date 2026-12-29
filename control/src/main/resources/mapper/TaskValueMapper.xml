@@ -18,4 +18,17 @@
         from task_value_snapshot where <include refid="scope"/>
         having coalesce(max(revision),0)=#{expected} and coalesce(max(cutoff),0) &lt;= #{cutoff}
     </insert>
+    <select id="readValue" resultType="string" timeout="3">
+        select coalesce((
+            select (s.report || jsonb_build_object('revision',s.revision,'cutoff',s.cutoff))::text
+            from task_value_snapshot s
+            where s.project=g.project and s.tenant_ref=g.tenant_ref and s.app=g.app
+              and s.start_at=#{start} and s.end_at=#{end}
+              <if test="version != null">and s.version=#{version}</if>
+            order by s.revision desc limit 1
+        ),'')
+        from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
+        where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
+          and g.action='COST_READ' and g.valid_until > clock_timestamp()
+    </select>
 </mapper>

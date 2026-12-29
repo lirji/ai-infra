@@ -240,8 +240,31 @@ def verify_revocation(db):
     print("PASS late requests cannot join a snapshot started before revocation")
 
 
+def verify_task_value(sql):
+    path="/ops/billing/task-costs/value?app=support&start=0&end=50&basis=confirmed"
+    check.manage(path,user="finance",status=403)
+    sql("""insert into feature_grant(project,tenant_ref,subject_ref,app,action,valid_until,revision)
+        select 2,'beta',s,'support','COST_READ',now()+interval '1 hour',1 from unnest(array['finance','viewer']) s""")
+    check.manage(path,user="finance",status=404)
+    sql("""insert into task_value_snapshot(project,tenant_ref,app,start_at,end_at,cutoff,revision,version,window_version,report)
+        select 2,'beta','support',0,50,100,i,repeat(i::text,64),repeat('a',64),
+          jsonb_build_object('decision',case when i=1 then 'REVIEW' else 'HOLD' end)
+        from generate_series(1,2)i""")
+    assert check.manage(path,user="finance")==dict(decision="HOLD",revision=2,cutoff=100)
+    assert check.manage(path+"&version="+"1"*64,user="finance")["decision"]=="REVIEW"
+    check.manage(path,user="admin",status=403)
+    check.manage(path,user="viewer",status=403)
+    check.manage(path,p=1,user="finance",status=403)
+    check.manage(path.replace("support","other"),user="finance",status=403)
+    check.manage(path.replace("confirmed","estimated"),user="finance",status=400)
+    sql("update feature_grant set valid_until=now() where project=2")
+    check.manage(path,user="finance",status=403)
+    print("PASS task value billing scope, grant expiry, application, history and latest HOLD")
+
+
 def verify(base,db):
     check.admin=base+"/admin/v1/projects/"
+    verify_task_value(db.sql)
     verify_live(db.sql)
     verify_home(db.sql)
     verify_cursors(db.sql)
