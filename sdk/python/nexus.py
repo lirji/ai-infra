@@ -117,3 +117,27 @@ class Client:
         if request_id is not None and not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", request_id):
             raise ValueError("REQUEST_ID")
         return self._send("requests/" + (request_id or "by-key"), operation)
+
+
+def estimate(tokens, output_limit, rate, extra_nano=0):
+    """仅计算给定分词结果下的纳美元上界。单价以每百万 Token 纳美元表示。"""
+    if rate is None:
+        return {"state":"UNKNOWN"}
+    quantities=(tokens,output_limit,rate["input"],rate["output"],extra_nano)
+    if not rate["revision"] or not all(type(n) is int and n>=0 for n in quantities):
+        raise ValueError("RATE")
+    value=(tokens*rate["input"] + output_limit*rate["output"] + 999999)//1000000
+    return {"state":"ESTIMATED","revision":rate["revision"],"nanoUsd":str(value+extra_nano)}
+
+
+def check_migration(old, new, fixtures):
+    """旧版不支持的输入无法证明兼容，返回未验证。"""
+    if not fixtures or not old or not new:
+        return "UNVERIFIED"
+    for cap,state in ((old,"UNVERIFIED"),(new,"BLOCKED")):
+        for req in fixtures:
+            try:
+                validate(cap,req)
+            except (TypeError, ValueError, KeyError):
+                return state
+    return "COMPATIBLE"

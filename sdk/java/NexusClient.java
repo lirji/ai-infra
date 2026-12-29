@@ -138,4 +138,32 @@ public final class NexusClient {
         }
         return result;
     }
+
+    /** 按每百万 Token 纳美元单价计算含附加费的估算上界，避免乘法溢出。 */
+    public static ObjectNode estimate(long tokens,long outputLimit,JsonNode rate,long extraNano) {
+        if (rate==null) return JSON.createObjectNode().put("state","UNKNOWN");
+        if (rate.path("revision").asText("").isBlank() || tokens<0 || outputLimit<0 || extraNano<0)
+            throw new IllegalArgumentException("RATE");
+        for (String k:List.of("input","output"))
+            if (!rate.path(k).isIntegralNumber() || rate.get(k).bigIntegerValue().signum()<0)
+                throw new IllegalArgumentException("RATE");
+        var value=rate.get("input").bigIntegerValue().multiply(java.math.BigInteger.valueOf(tokens))
+                .add(rate.get("output").bigIntegerValue().multiply(java.math.BigInteger.valueOf(outputLimit)))
+                .add(java.math.BigInteger.valueOf(999999)).divide(java.math.BigInteger.valueOf(1000000))
+                .add(java.math.BigInteger.valueOf(extraNano));
+        return JSON.createObjectNode().put("state","ESTIMATED").put("revision",rate.get("revision").asText())
+                .put("nanoUsd",value.toString());
+    }
+
+    /** 旧部署无有效对照时不能认定兼容。 */
+    public static String checkMigration(JsonNode before,JsonNode after,List<JsonNode> fixtures) {
+        if (before==null || after==null || fixtures.isEmpty()) return "UNVERIFIED";
+        try {
+            for (var req:fixtures) validate(before,req);
+        } catch (IOException | IllegalArgumentException bad) { return "UNVERIFIED"; }
+        try {
+            for (var req:fixtures) validate(after,req);
+        } catch (IOException | IllegalArgumentException bad) { return "BLOCKED"; }
+        return "COMPATIBLE";
+    }
 }

@@ -8,7 +8,14 @@ public class SdkProbe {
     public static void main(String[] args) throws Exception {
         var client=new NexusClient(URI.create(args[0]),1,"fixture");
         var cap=client.discover().path("data").path("data").get(0);
-        for (var item:new ObjectMapper().readTree(System.in)) {
+        var json=new ObjectMapper();
+        var inputs=json.readTree(System.in);
+        var rate=json.createObjectNode().put("revision","a").put("input",1000001).put("output",500000);
+        var target=((com.fasterxml.jackson.databind.node.ObjectNode)cap).deepCopy().put("maxUserBytes",127);
+        if (!NexusClient.estimate(1,1,rate,3).path("nanoUsd").asText().equals("5")
+                || !NexusClient.checkMigration(cap,target,java.util.List.of(inputs.get(0).get("request"))).equals("BLOCKED"))
+            throw new AssertionError();
+        for (var item:inputs) {
             String id=item.get("id").asText();
             var req=item.get("request");
             try {

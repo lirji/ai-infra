@@ -9,7 +9,7 @@ from threading import Thread
 from zipfile import ZipFile
 
 sys.path.insert(0, "sdk/python")
-from nexus import Client
+from nexus import Client, estimate, check_migration
 
 cap = dict(id="nexus-chat", task="chat", maxBodyBytes=8192, maxUserBytes=128, maxOutputTokens=128, stream=True, tools=True)
 message = dict(role="user", content="订单")
@@ -31,6 +31,8 @@ cases = {
     "conflict": (basic, "PENDING"),
     "lookup": (basic, "PENDING")
 }
+assert estimate(1,1,dict(revision="a",input=1000001,output=500000),3)["nanoUsd"]=="5"
+assert check_migration(cap,dict(cap,maxUserBytes=127),[cases["exact"][0]])=="BLOCKED"
 observed = []
 
 

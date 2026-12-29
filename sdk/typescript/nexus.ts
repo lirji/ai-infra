@@ -100,3 +100,18 @@ export class Client {
     }
   }
 }
+
+export function estimate(tokens:bigint, outputLimit:bigint,
+  rate:{revision:string;input:bigint;output:bigint}|null, extraNano=0n) {
+  if (!rate) return {state:"UNKNOWN"}
+  if (!rate.revision || [tokens,outputLimit,rate.input,rate.output,extraNano].some(n=>n<0n)) throw Error("RATE")
+  const value=(tokens*rate.input+outputLimit*rate.output+999999n)/1000000n
+  return {state:"ESTIMATED",revision:rate.revision,nanoUsd:String(value+extraNano)}
+}
+
+export function checkMigration(oldCap:Cap|null,newCap:Cap|null,fixtures:Chat[]) {
+  if (!fixtures.length || !oldCap || !newCap) return "UNVERIFIED"
+  try { for (const req of fixtures) validate(oldCap,req) } catch { return "UNVERIFIED" }
+  try { for (const req of fixtures) validate(newCap,req) } catch { return "BLOCKED" }
+  return "COMPATIBLE"
+}
