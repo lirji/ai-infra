@@ -139,7 +139,10 @@ def main():
     parser.add_argument("--diagnose",action="store_true",help="仅在隔离双代理中分段采集 JVM、身份和报表计数")
     parser.add_argument("--check-slo",action="store_true",help="双代理 500 并发每轮全成功且 P95 ≤ 1500 ms")
     parser.add_argument("--skill-samples",action="store_true",help="导出 500 并发原始延迟供容量技能复核")
+    parser.add_argument("--c1-only",action="store_true",help="仅隔离双代理对照实验使用 C1 编译，禁止与默认样本混报")
     args=parser.parse_args()
+    if args.c1_only and not (args.proxy or args.check_slo):
+        parser.error("编译策略对照只允许隔离双代理")
     if args.skill_samples and not args.check_slo:
         parser.error("导出依赖 --check-slo")
     if args.check_slo:
@@ -154,7 +157,7 @@ def main():
     rounds=args.rounds or (3 if args.burst else 1)
     if args.proxy:
         from edge_pod import run
-        return run(size,levels,rounds,diagnose=args.diagnose,check_slo=args.check_slo,export=args.skill_samples)
+        return run(size,levels,rounds,diagnose=args.diagnose,check_slo=args.check_slo,export=args.skill_samples,c1_only=args.c1_only)
     def experiment(base):
         with edge(base) as portal:
             trial(portal,size,levels,rounds)

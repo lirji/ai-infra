@@ -71,6 +71,8 @@ class Fixture:
         if http_virtual is not None:
             assert name=="control" and type(http_virtual) is bool
             env["SPRING_APPLICATION_JSON"]=json.dumps({"nexus.http.virtual-threads":http_virtual})
+        if getattr(self,"c1_only",False):
+            env["JAVA_TOOL_OPTIONS"]="-XX:TieredStopAtLevel=1"
         heap=192
         if name=="control":
             heap=256
@@ -103,9 +105,11 @@ listen edge_stats
                      env=dict(CHECK_PORT=str(port)))
 
 
-def run(size,levels,rounds,*,diagnose=False,check_slo=False,export=False):
+def run(size,levels,rounds,*,diagnose=False,check_slo=False,export=False,c1_only=False):
     with ExitStack() as stack:
         db=Fixture(stack)
+        db.c1_only=c1_only
+        print("isolated JVM profile", "C1 experiment" if c1_only else "default",flush=True)
         db.wait(db.pg,"pg_isready","-h","127.0.0.1","-p","19432","-U","nexus")
         controls={}
         for port in (19134,19135):

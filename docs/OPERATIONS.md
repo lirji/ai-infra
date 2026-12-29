@@ -93,3 +93,5 @@ docker run --rm -v "$PWD/monitor:/checks:ro" -w /checks --entrypoint /bin/promto
 测试先执行 `mvn -q package`。具备本机 Java、jobs、PostgreSQL、Jaeger 测试镜像时，`python3 -B tests/control_context.py` 在临时断网环境分别验证虚拟线程、平台线程和 Edge 的父子关系、角色隔离及凭据未出现在测试轨迹中。此处使用合成登录，不能证明外部身份平台已启用追踪。
 
 `python3 -B tests/edge_capacity.py --check-slo` 使用临时双代理和双控制面，分 50、100、200、500 并发各至少八轮。500 档每轮 500 次均须成功，按未舍入耗时的第 475 个值判定 P95 ≤ 1500 ms。诊断轮单独执行。普通 CI 验证边界与轻量入口，正式压力检查依赖本机镜像，需独立运行。
+
+容量对照可运行 `python3 -B tests/edge_capacity.py --check-slo --skill-samples --c1-only`。此选项仅对临时双代理网络中的 Edge 和两台控制面 JVM 生效，固定使用 `-XX:TieredStopAtLevel=1`，其余请求和阈值与原专项相同。原始样本与默认轮分别保存和复核，不能互相抵扣。首次对照未通过，保持常驻配置不变。
