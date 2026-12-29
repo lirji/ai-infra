@@ -25,11 +25,33 @@ python3 -B scripts/task_value.py "$tmp/t42/value.json" "$tmp"/t42/archive/*/1.js
 
 1. 先按 [I07 导入程序](../../scripts/task_cost_import.py) 产生受限快照，核对实例、项目及租户。当前 I07 小窗每类最多 500 行。步骤页按 [步骤契约](CORE.md#a01) 输出，单页最多 500 行、8 MiB，整个步骤包最多 32 MiB。只使用受控只读目录和独立作业身份。
 2. 按 [样例](../../tests/task_export.py) 提供 `task-value/1`。snapshot 为 I07 快照字节摘要，version 为 I07 核算版本。steps 固定来源、项目、应用、映射、覆盖截止、页数、末页摘要、位点与累计条数。handling 单独给出来源、修订、覆盖及人工事件。finance 可为空，有值时以纳美元计入工具、增量设施、分摊、人工、对照基线与投入。人工实质处理与质检分开。可选 receipts 的字段见[查单反例](../../tests/task_value_cases.py)，原尝试必须与未知事件和独立回执一致。
-3. 默认只复算。显式传 `--append-after N` 才会使用控制面打包产物连接回环 PostgreSQL。先核对目标库已按 Flyway 执行 V58–V60。由受限作业环境注入 TASK_DB_PORT、TASK_DB_USER、TASK_DB_NAME、TASK_DB_PASSWORD。首次 N 为 0，其后填同一项目、应用和窗口的上次修订。不要通过浏览器暴露作业。导入输出 0 为待复核，1 为待补齐，2 为输入、连接或提交异常。1 也可能已追加，检查 revision。丢失回执时保留原命令重查，禁止改号重发业务操作。
+3. 默认只复算。显式传 `--append-after N` 才会使用控制面打包产物连接回环 PostgreSQL。先核对目标库已按 Flyway 执行 V58–V67。由受限作业环境注入 TASK_DB_PORT、TASK_DB_USER、TASK_DB_NAME、TASK_DB_PASSWORD。首次 N 为 0，其后填同一项目、应用和窗口的上次修订。不要通过浏览器暴露作业。导入输出 0 为待复核，1 为待补齐，2 为输入、连接或提交异常。1 也可能已追加，检查 revision。丢失回执时保留原命令重查，禁止改号重发业务操作。
 4. 目前每次重算一个应用、一个步骤生产者和一个完整小窗。原件、末页承诺和重建依据继续由受限归档保存。数据库同事务保存指纹、工单、时间线和费用汇总。历史事件不可删减或改值，重复导入保持原修订。禁止把不同来源混成同一事件流。停用时先停止导入再撤销对应 feature_grant 授权，保留历史。没有公共导入端点或自动部署。
 5. 授权默认空。管理端在原项目权限之上校验当前租户、登录主体、应用、动作和授权期限。工作区 TASK_READ 可在请求明细中选择“查看工单步骤”，输入应用和工单引用。财务 COST_READ 可在费用对账中选择“核算工单费用”，输入应用和完整 UTC 创建日范围。示例应用 support、工单 t42、起止日均为 2027-01-01。没有财务基线时不显示收益。
 
 管理路径均相对于 `/admin/v1/projects/{p}`。列表 `GET /tasks?app=support&limit=20` 可加 taskRef 或 state，最近 1–50 条。详情 `GET /tasks/{id}?app=support` 返回运行分组所需的步骤。费用 `GET /ops/billing/task-costs/value?app=support&start=1798761600&end=1798848000&basis=confirmed` 按 UTC 秒左闭右开，最多 31 天，可加 version 指定历史摘要。最新待核时不退回旧结果。
+
+### 升级、核算与回退边界
+
+- 先用隔离副本走 Flyway。V61 从历史推理和摘要步骤回填请求归属，同号多任务或多尝试会阻止迁移。无请求号的旧步骤仍需向原计量域核对。V62–V65 建游标、作业、索引和整改表，生产大表须独立评估锁等待、空间和回退窗口。V66–V67 引入阻断清单和三级预算，均无默认业务授权。先停止旧进程和导入再启用阻断，**登记首条阻断后不能退回不识别清单的读写程序**。回退时封闭相关入口，保留数据库与指令，修复后先复测各读路径再开放。
+- 当前计算版本为 `episode-2`。最后一次 OPEN 或 REOPENED 之后、结单之前需有已成功送达的推理。边界同秒无法判定顺序时待核。旧报告由读端隔离，返回 LEGACY_RECALC_REQUIRED，须从冻结原件重算新修订，保留旧账。
+- 原 handling 人工行增加 workerRef 和 workRef，at 是开始秒。无可核工作号、同人重叠无分配凭据时保留待核。按[修订示例](../../tests/task_value_cases.py)可选 `handling.schema=work-log/2`，各工作号从修订 1 连续递增，最高修订生效，撤销不可复活。休息剔除，重叠段按实际边界提交 allocations 及 ruleRevision、evidenceRef 和逐记录修订秒数。缺一段凭据不能报节约。跨项目工时仍由来源方给覆盖证明。
+- finance 可选 `task-economics/1`。按[核算实现](../../scripts/task_economics.py)列明 USD 口径、费用覆盖、逐笔冲销、队列分层、质量对照和投入。不要在费用行重复列推理和人工。无来源覆盖或对照时不能凭零补齐。
+
+### 受限接口
+
+以下操作沿用当前项目会话和 X-Nexus 请求头。POST 另带 UUID 格式 Idempotency-Key。按[真实 HTTP 样例](../../tests/reports.py)准备请求，全部路径相对项目。
+
+| 权限 | 操作 | 重试与异常 |
+|---|---|---|
+| TASK_READ | 工单列表或 `GET /tasks/{id}/steps?app=support&limit=20`，步骤可加 runRef | 将 nextCursor 原样放到 cursor，其余过滤不变。游标 10 分钟内有效，授权修订或范围变化时丢弃旧页重查。旧详情仍可读 |
+| TASK_READ | `POST /analysis-jobs` 提交 app、taskId、targetRevision 和 expectedRevision=0，返回 jobId。GET 同路径加 /{jobId}?app=support，POST 再加 /run 或 /cancel，传 app 和当前 expectedRevision | run 的键固定为 jobId。项目待执行上限 20，同时执行 1，限时 1 小时，租约 30 秒。回执不明先查状态，失租后按新修订重领。仅统计指定版本的步骤，未启动后台消费者 |
+| CASE_REVIEW | `POST /failures` 按 taskId、topic、source、eventId、severity、observed、app、evidence 登记。GET 同路径按 app、state、topic、cursor 查队列 | REOPEN、HANDOFF、FEEDBACK、REGRESSION、TOOL 五类。同源同号异值拒绝。新信号遇同任务、主题和候选原因会合并，已验证再现时重开 |
+| CASE_REVIEW | `POST /failures/{id}/review` 按修订依次 TRIAGED、ASSIGNED、FIXED。/verify 提交 VERIFIED，带同一修复版本、前后运行号、原题和逐邻题结果 | 责任人只能提交修复，其他账号复验。版本冲突 409 后重读。结果依赖受信导出，尚需组织自然人映射与独立运行回执 |
+
+受限数据库作业由独立授权方登记指令。V66 的 `block_task(project,tenant,app,taskRef,requestId,sourceRevision)` 只增阻断，精确重投返回原号。阻断覆盖重新导入、列表、详情、步骤、财务版本、作业和整改。恢复前先同步最新清单，缺少独立水位保持隔离。该操作不清除原始账本、外部缓存或已下载副本，不可作为物理删除回执。
+
+V67 在 execution_budget 按同租户和项目预置 PROJECT（全零 UUID）、TASK、TRIAL 三行。受限执行者用 [reserve_execution](../../tests/execution_budget.py) 按意图、顺序尝试、请求摘要和上界预留，CHECK_REQUIRED 仅查账。独立结算者用 settle_execution 绑定实付与唯一回执。OVERRUN 冻结并写待发事件。函数默认不向 PUBLIC 开放。预留不授予出站权，实际执行前仍需核对授权、租约与领域意图。
 
 ## 离线复核命令
 
@@ -41,11 +63,11 @@ scripts/nexus review-export input.json --grant approval.json --pin "$APPROVAL_SH
 
 | 工作项 | 当前入口或 kind 与输入样例 | 仍需独立完成的工作 |
 |---|---|---|
-| A01、A05 | 上述导入和管理接口，[步骤与费用](../../tests/task_value_cases.py) | 真实操作键、逐请求账单和人工来源，增量页锁与恢复，跨窗绑定、分页及大规模验收 |
-| A02、A03 | [refund、impact](../../tests/refund_policy.py)。refund 需登记 view 和预授权召回轮次，impact 核对既有 TRACE 或 SANDBOX 双侧输出 | 知识仓正式规则登记、流中撤权、影响反查与受控在线双跑 |
-| A04、A06、A13 | [failures、generate-dev、paired、draft](../../tests/quality_cases.py)。分别接收信号和审批历史、已审期限、成对盲判、模板与候选 | 人工复核队列、正式独立题族和灰度发布。变量检查不证明文本安全 |
+| A01、A05 | 上述导入和管理接口，[步骤与费用](../../tests/task_value_cases.py) | 真实操作键、逐请求账单和人工来源，增量页锁与恢复，跨计量域对账及混合负载验收 |
+| A02、A03 | [refund、impact](../../tests/refund_policy.py)。refund 需登记 view 和预授权召回轮次，impact-plan/2 反查关联并核对已有 TRACE、SANDBOX 或 PAIRED 双侧输出 | 知识仓正式规则登记、流中撤权、真实依赖与受控在线双跑 |
+| A04、A06、A13 | [failures、generate-dev、paired、draft](../../tests/quality_cases.py)。分别接收信号和审批历史、已审期限、成对盲判、模板与候选 | 业务信号自动接入、正式独立题族和灰度发布。变量检查不证明文本安全 |
 | A07、A14、A15 | [context-plan/1、route-coverage/1、engine-samples/1](../../tests/inference_cases.py)。data 保留子协议 schema。网关暴露 nexus_router_coverage_total，reason 只计首个排除原因 | 应用真实分词、计价和复用机会，模型对质量、GPU 负载及功耗实测。统计不改选路 |
-| A08 | [受限调用适配器](../../scripts/skills/bound.py) 在已有技能环境调用 versions 和 invoke，见[十一项绑定测试](../../tests/bound_skills.py) | 组织绑定提供方、隔离执行器及控制台目录。调用方必须提供实时授权函数 |
+| A08 | [受限调用适配器](../../scripts/skills/bound.py) 在已有技能环境调用 versions 和 invoke，见[十一项绑定测试](../../tests/bound_skills.py) | 组织绑定提供方、资源池及控制台目录。调用方必须提供实时授权函数 |
 | A09 | [cost-change](../../tests/quality_cases.py) 需登记 billing 为 true，输入为同范围等长窗口的已授权费用行，精确分数单位为纳美元 | 目标系统指标覆盖、慢请求分段、事故独立裁决与解释时长对照 |
 | A10 | [Python](../../sdk/python/nexus.py)、[Java 21 和 Jackson](../../sdk/java/NexusClient.java)、[服务端 TypeScript](../../sdk/typescript/nexus.ts)。见[三端共用夹具](../../tests/sdk_contract.py) | 应用仓接入、独立制品发布及真实业务兼容矩阵 |
 | A11、A16、A17 | [memory、visual、graph](../../tests/knowledge_cases.py)。memory 需登记 memory 权限水位，graph 需 view 和 visible 中 node、edge、source 的规范摘要。visual 接收三个实验臂的结果 | 外仓持久化删除及冷恢复、受权图文页、视觉模型、真实双跳业务路径与边际收益 |
@@ -53,3 +75,13 @@ scripts/nexus review-export input.json --grant approval.json --pin "$APPROVAL_SH
 | A18、A19、A20 | [collaboration、training、placement、recovery](../../tests/experiment_cases.py) 核对四臂结果、训练许可与回收量、站点排序与恢复事件 | 真实模型、数据和教师输出权利、检查点、独立故障域演练与可回迁证明 |
 
 SDK 使用固定项目和配置源，调用 discover 取得能力，validate 校验待发请求，chat 接收普通结果或流式回调，lookup 只核对原操作计量。回调返回 false 停止接收。收到 PENDING 时保持原操作号，不自动发送第二个推理请求。估算按每百万 Token 纳美元单价上取整。客户端仅覆盖受测聊天参数子集，服务器仍做完整校验。
+
+### 复核材料和制品
+
+- [blind-seal 与 blind-votes](../../tests/expansion_cli.py) 分别读取 data.samples 和 data.ballots。登记方提供 policy 或 registry。保管人提交同源、订单和改写关联，按连通组隔离集合，盲题运行包仅含别名和问题引用。两票不同须第三人裁决。缺票不返回部分标签。账号映射、题源完整性及退役清单由保管人保证。
+- paired 需登记 samplePlan.minCases、minFamilies、strata、powerBps，至少每层 30 族，功效声明至少 8000 基点。样本不足、未登记或区间退化返回 HOLD，功效声明仍需独立仿真。draft 只提供候选，未绑定可信组织票据前保持 HOLD。
+- [context-blocks](../../tests/inference_cases.py) 按依赖和工具对装配，登记 context 及 measurements，后者按分词器版本和完整请求字节摘要索引。复用样本少于 30 按一次计。实际接入可给 assemble 传部署分词回调，出口另查当前授权。评审命令只回传摘要、选择和拒绝原因。
+- [lineage](../../scripts/evidence_origin.py) 需独立登记 lineage 范围、代次、撤回及已暴露题族。training 的 registration 含 artifact 和 evaluationDigest，校验登记文件同级 checkpoint 目录内的实物。清单、实物或评测缺少绑定不放行。recovery 须核对 confirmedAt、confirmedSeq、recoveredSeq、maxMissing、maxCapacity，单看恢复点年龄不能证明恢复完整。
+- 绑定技能调用 invoke 需刷新旧 artifact，登记摘要覆盖 worker 和检索依赖。隔离进程只接受固定入口，输入 2 MiB、输出 1 MiB、墙钟 10 秒，Linux 需 libseccomp.so.2 并限制地址空间 256 MiB。macOS 使用本机沙箱，未保证同等内存硬上限。隔离探针失败时停止，不能退回普通 CLI 执行受限导出。
+- 构建三端包先准备控制面和控制台依赖，执行 `scripts/build-sdk "$(mktemp -d)/packages"`，保留 JAR、POM、wheel、npm 包和 SHA256SUMS。用 `python3 -B tests/sdk_packages.py` 在隔离消费端验证。未发布公共包。
+- 容量验证使用临时 PostgreSQL 与已打包的控制面，设置 NEXUS_TEST_PG_BIN 和 psql 后执行 `python3 -B tests/task_ingest_capacity.py --rounds 400 --tasks 250 --steps 15`。每窗独立应用和新 JVM，首窗重投一次。输出存储量只统计五张工单表及其索引，事件速率分母为各窗导入耗时之和，不含生成、重投、清理及最终核数。

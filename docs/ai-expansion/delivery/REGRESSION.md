@@ -2,7 +2,16 @@
 
 [返回实施计划](README.md) · [工单与效益](LEDGER.md) · [评审与评测](QUALITY.md) · [模型登记](MODELS.md)
 
-用下列命令在仓库根目录复核 [41298bc](https://github.com/lirji/ai-infra/tree/41298bcc6e88df39cfd367cab72ca3033a429c52) 的行为。只用仓内合成材料和临时目录。断言描述旧结果，方便判断是否复现。**后续编写回归测试时应改为表中目标结果**，不要把旧错误写成必须保留的兼容行为。
+用下列命令在仓库根目录复核 [41298bc](https://github.com/lirji/ai-infra/tree/41298bcc6e88df39cfd367cab72ca3033a429c52) 的行为。只用仓内合成材料和临时目录。断言描述旧结果，方便判断是否复现。**下方三段只用于旧版本，当前分支不能以旧断言通过为目标。**
+
+当前分支从 ee7a93f 起运行以下正反对照。G1、G2 覆盖末轮送达和工时，G3、G4 覆盖无效票据和样本不足，G5 同时验证未登记引用、有效实物与内容变更。
+
+```bash
+python3 -B tests/task_value_cases.py
+python3 -B tests/quality_cases.py
+python3 -B tests/experiment_cases.py
+python3 -B tests/expansion_cli.py
+```
 
 <a id="run"></a>
 ## 1. 三组可执行输入
