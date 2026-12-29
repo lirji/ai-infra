@@ -75,7 +75,7 @@ def verify(base,private):
     def admin(path,p=1,status=200):
         return check.manage(path,status=status,p=p,user="admin")
 
-    subprocess.run(["go","test","-count=1","-run","^TestPolicyListener$","."],cwd="gateway",
+    subprocess.run(["go","test","-count=1","-run","^(TestPolicyListener|TestDecisionDelivery)$","."],cwd="gateway",
         env=dict(os.environ,PGPASSWORD=password,NEXUS_TEST_LISTENER_PORT=str(port)),check=True)
     # 控制面按节点确认，旧版共享回执不能覆盖已切换节点。用真实事务测试乱序和过期。
     execute("""update policy set version=version+3;

@@ -219,6 +219,9 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	for name, value := range map[string]int64{
 		"context_trimmed_bytes_total":    trimmedBytes.Load(),
+		"decision_pending":               decisionPending.Load(),
+		"decision_gaps":                  decisionGaps.Load(),
+		"decision_conflicts":             decisionConflicts.Load(),
 		"decision_errors_total":          lostDecisions.Load(),
 		"redis_errors_total":             cacheFaults.Load(),
 		"merged_total":                   merged.Load(),
@@ -351,6 +354,15 @@ func main() {
 		if err := registerJobs(mux); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if durableDecisions() {
+		if platform == nil {
+			log.Fatal("持久决策需要平台数据库")
+		}
+		if err := recoverDecisions(); err != nil {
+			log.Fatal(err)
+		}
+		go retryDecisions(context.Background(), platform)
 	}
 	go syncSnapshots(context.Background())
 	mux.HandleFunc("GET /ready", ready)

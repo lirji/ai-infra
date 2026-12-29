@@ -197,6 +197,14 @@ func (h *inference) routeRequest(s *Snapshot, k Key, route Route, c Chat, prepar
 		if client := r.Header.Get("X-Nexus-User"); client != "" && len(client) <= 128 {
 			w.Header().Set("X-Client-Tag", hashText(k.ID + "/user/" + client)[:20])
 		}
+		if durableDecisions() {
+			draft := decisionReceipt{Version: 1, ID: rid, Project: k.Project, Revision: route.Revision, Model: route.Model, Node: nodeName(), Trace: trace, Decision: d, Created: start.UTC()}
+			if err := draft.begin(); err != nil {
+				lostDecisions.Add(1)
+				fail(w, 503, "decision_storage_unavailable")
+				return
+			}
+		}
 		defer recordDecision(w, rid, trace, k, route, &d, start)
 	}
 	if r.Header.Get("X-Nexus-Prompt") == "active" {

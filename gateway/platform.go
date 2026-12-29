@@ -258,6 +258,16 @@ func recordDecision(w http.ResponseWriter, rid, trace string, k Key, route Route
 		src = "rejected"
 		saved = 0
 	}
+	if durableDecisions() {
+		receipt := decisionReceipt{Version: 1, ID: rid, Project: k.Project, Revision: route.Revision, Model: route.Model, Node: nodeName(), Trace: trace, Decision: *d, Created: start.UTC(),
+			Source: src, Saved: saved, Duration: time.Since(start).Milliseconds(), Status: status,
+			Similarity: h.Get("X-Vector-Similarity"), Threshold: h.Get("X-Vector-Threshold"), Cluster: h.Get("X-Vector-Cluster"), Task: h.Get("X-Vector-Task"),
+			Topic: h.Get("X-Topic-Group"), Phrase: h.Get("X-Phrase-Group"), Tokens: h.Get("X-Embedding-Tokens"), Quarantined: h.Get("X-Cache-Quarantine") == "1", Client: h.Get("X-Client-Tag")}
+		if err := receipt.finish(); err != nil {
+			lostDecisions.Add(1)
+		}
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	_, e := platform.Exec(ctx, `insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,evidence_run,similarity,threshold,topic_hash,cache_task,cluster_id,phrase_id,embedding_tokens,quarantined,client_tag)
