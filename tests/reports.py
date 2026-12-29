@@ -299,6 +299,48 @@ def verify_task_value(sql):
     print("PASS task value billing scope, grant expiry, application, history and latest HOLD")
 
 
+def verify_analysis_jobs(db, task):
+    """真实 HTTP 受理、并发重投、失租回收、取消与授权代次变化。"""
+    from concurrent.futures import ThreadPoolExecutor
+    root="/analysis-jobs"
+    app=dict(app="support")
+    target=dict(app,taskId=task["taskId"],targetRevision=task["revision"],expectedRevision=0)
+    def post(key,path="",body=target,status=202):
+        credential="admin:"+os.environ["ADMIN_PASSWORD"]
+        headers={"Authorization":"Basic "+base64.b64encode(credential.encode()).decode(),
+                 "X-Nexus":"console","Idempotency-Key":key}
+        return check.call(check.admin+"1"+root+path,body,headers,status)
+    def read(job,status=200):
+        return check.manage(root+"/"+job+"?app=support",p=1,user="admin",status=status)
+    key=str(uuid.uuid4())
+    with ThreadPoolExecutor(2) as pool:
+        a,b=pool.map(post,[key,key])
+    assert a==b
+    job=a["jobId"]
+    assert read(job)["state"]=="QUEUED"
+    post(key,body=dict(target,targetRevision=999),status=409)
+    action=dict(app,expectedRevision=1)
+    result=post(job,"/"+job+"/run",action,200)
+    assert result["result"]==dict(steps=2,failed=0,pending=0,notDelivered=0)
+    assert result["state"]=="COMPLETED" and result["revision"]==3
+    post(job,"/"+job+"/run",action,409)
+    cancel=str(uuid.uuid4())
+    another=post(str(uuid.uuid4()))["jobId"]
+    for _ in range(2):
+        assert post(cancel,"/"+another+"/cancel",action,200)["state"]=="CANCELED"
+    post(another,"/"+another+"/run",action,409)
+    stale=post(str(uuid.uuid4()))["jobId"]
+    db.sql(f"""update analysis_job set state='RUNNING',epoch=1,revision=2,lease_until=now()-interval '1 second'
+               where id='{stale}'""")
+    post(stale,"/"+stale+"/run",dict(app,expectedRevision=2),409)
+    assert read(stale)["revision"]==3
+    assert post(stale,"/"+stale+"/run",dict(app,expectedRevision=3),200)["state"]=="COMPLETED"
+    db.sql("update feature_grant set revision=revision+1 where project=1 and action='TASK_READ'")
+    read(job,404)
+    post(key,status=409)
+    print("PASS analysis commands, ownership, replay, cancellation and lease recovery")
+
+
 def verify_task_pipeline(db):
     from tempfile import TemporaryDirectory
     from task_export import sample
@@ -326,6 +368,7 @@ def verify_task_pipeline(db):
                        user="admin",p=1)
     assert value==dict(report,cutoff=1798934400) and value["counts"]["aiOnly"]==1
     assert value["roi"] is None and value["reasonCodes"]==["FINANCE_GAP"]
+    verify_analysis_jobs(db,task)
     print("PASS pinned three exports + step tree + PostgreSQL + authorized HTTP timeline and value")
 
 
