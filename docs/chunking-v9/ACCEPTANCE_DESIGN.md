@@ -4,6 +4,8 @@
 
 **本文保留第十七批增量设计，已交付范围见[实施与联验](../results/chunking-v9-integration.md)。** 以 [第十六批结果](../results/chunking-v9-readiness.md) 为起点，保留[既有代次协议](GENERATIONS.md)和[原始验收要求](READINESS_DESIGN.md#验收矩阵)。下文标为拟增的 API、表、开关和测试尚未上线。`R1.1` 等编号与实施方案一致。不能据此开启生产开关。
 
+首轮联验后的开发入口见 [I01 正式权限核销](#iam-next) 和 [I08 企业盲测](#blind-next)。原接口提案与已提交代码的差异在各节列明，按[续批顺序](ACCEPTANCE_PLAN.md#next)实施。
+
 ## 一条记录如何核对
 
 以合成私有租户 `unit`、文档 `a_manual`、版本 1 为例。提交者 Alice，原部门 `sales`。部门成员 Bob 能读，Carol 无权，来自另一租户的主体必须被拒绝。测试另外安排一个只有临时直接授权的读者，撤权后无其他继承路径。相同名称的历史租户 `unit_a` 与文档 `manual` 会生成相同旧键，单列为碰撞反例，不能混入正例的可用分区。
@@ -182,6 +184,66 @@
 | 关系、登记或目录可能已写 | `EXECUTION_RECONCILE`，隔离目标并保存阶段、操作号及回执状态。人工 retry、回收和自动封存均阻断，独立对账后只补记或另提补偿审批 |
 | 领取者已变或租约到期 | 原执行者立即停止，不再改任务。接管者重新取当前决定，先核旧外写，再决定是否推进 |
 
+<a id="iam-next"></a>
+## I01　正式权限核销的实现增量
+
+[续批顺序](../iteration-2026-12/IMPLEMENTATION.md#next) · [初次调岗与核销复验](../results/chunking-v9-integration.md#2026-12-29-条件核销复验)。本节细化 R1.2、R2.1、R2.2 和 R3.1。**核销的对象是某次未完成写入独占的关系增量。** 在隔离单写者条件下已经验证 3 条降为 0 条。遇到别人撤销后又合法授予同一关系，当前值相同，归属已经变化。
+
+### 先固定现有边界
+
+- IAM 以 [V37](https://github.com/lirji/auth-platform/blob/48bbdc1/auth-platform-governance/src/main/resources/db/governance/migration/V37__knowledge_execution.sql) 和 [实际控制器](https://github.com/lirji/auth-platform/blob/48bbdc1/auth-platform-server/src/main/java/com/lrj/authz/server/governance/http/KnowledgeExecutionController.java) 为准。已有 `/intents、/verify-intent、/bindings、/decisions、/receipts`。现有 `Check.leaseDigest` 由调用方提供，`/receipts` 用于既有签发事实。新增关系协议单独定义 DTO，不能把旧回执或租约摘要当作外写成功证明。前文拟增表与现表同名时沿用现表。
+- 知识侧从 [V15](https://github.com/lirji/langchain4j-platform/blob/a24de00/database-migrations/src/main/resources/db/migration/knowledge-ingestion/V15__execution_binding.sql)、[worker](https://github.com/lirji/langchain4j-platform/blob/a24de00/knowledge-service/src/main/java/com/lrj/platform/knowledge/ingest/job/IngestionJobWorker.java) 和 [目录条件提交](https://github.com/lirji/langchain4j-platform/blob/a24de00/knowledge-service/src/main/java/com/lrj/platform/knowledge/generation/CatalogStore.java) 接续。强制模式部分检索、分享已有登记检查。先让受管分区的所有读取使用同一个版本判断，再开放写入。`tests/v9_physical_observer.py` 只作测试观察器。
+- 新增能力按环境、租户、实际分区白名单启用，缺省空。知识服务新增 `app.rag.v9.relation-receipts-required`，IAM 在原 `authz.governance.enabled`、`authz.governance.knowledge.enabled` 之后新增 `authz.governance.knowledge.relations.enabled`，均默认 false。启用前按分区持久记录协议版本，拒绝不认识协议的旧写者进入。开关回退时冻结受管写入并继续强制读取保护，未决对象不能经旧入口恢复可见。
+
+**应用装配顺序。** 保留 [KnowledgeRuntimeBoundaryConfig](https://github.com/lirji/langchain4j-platform/blob/a24de00/knowledge-service/src/main/java/com/lrj/platform/knowledge/KnowledgeRuntimeBoundaryConfig.java) 的生产拦截。先在隔离环境以 `app.rag.v9.execution-identity-required=true` 分别启动 ingest-api、ingest-worker，关闭旧写入口。受管分区接入 Redis 持久登记，核对重启后的墓碑。路由联验使用 Qdrant 和 ES。运维审批单独使用管理角色，不能把 admin 与受管运行时开在同一实例。生产解除保护另行评审。
+
+### 事务边界与数据结构
+
+| 落点 | 下一次追加迁移及接口 | 并发条件 |
+| --- | --- | --- |
+| MySQL 任务库 | `KNOWLEDGE_INGESTION_JOB` 增 `LEASE_EPOCH BIGINT`，旧行从 0 起。按前文建 `KNOWLEDGE_INGESTION_EFFECT`，补 `LEASE_EPOCH, ORG_REVISION, CATALOG_FENCE, REQUEST_HASH, RESOURCE_REF, UPDATED_AT`。在 `JdbcIngestionJobStore` 和 `IngestionJobStoreMapper.xml` 增领取、续租、记录外写、查未决 | 领取和接管成功才加一，续租只改到期与任务修订。以租户、任务、绑定号、原修订、owner、epoch 和数据库当前时刻校验。影响行数必须为一。旧绑定或无租约不自动升级 |
+| PostgreSQL 治理库 | `KnowledgeMapper.xml` 新增 `knowledge_relation_operation`，沿用前文唯一键。绑定 `consumer, execution_ref, job_digest, binding_no, fingerprint, lease_epoch, resource_ref, prior_guard, next_guard, before_ref, delta_ref, written_at_ref, state, revision, next_check_at`。有序关系原值存受控明细，摘要只用于比对 | 按环境、租户、资源锁定当前修订，唯一约束资源和新保护号。领取未决按 `(state,next_check_at,op_id)`，先短事务提交再访问外部服务。写结果按原状态和修订更新。未知时不能将同一资源交给第二个普通写者 |
+| 组织投影 | 在 `knowledge_grant` 之外按环境、租户、来源保存连续序号、观测时刻、最新撤权序号、策略版本和缺口状态。成员记录与来源进度同事务推进 | 同序同摘要幂等，异值或跳号立即冻结相关范围。恢复需权威全量和连续增量重验。超过批准延迟、映射歧义或授权过期即拒绝，禁止靠新心跳掩盖缺序 |
+| 受管发布目录 | 每个版本保留阻断记录、物理资源引用、操作号、任务 epoch、授权水位、有效期、清单摘要和 `readFence`。持久登记沿用 `DocumentRegistry.commitVersion` 语义，生产禁用内存登记 | 目录 `Change` 同时匹配 `route`、文档、发布许可、隔离和租约修订，携带截止时间，最多 32 个预期字段。提交回执和新目录一次写入。登记与目录不同步期间保持拒绝，重启查原号 |
+
+### 请求与状态
+
+拟增接口均为内部 POST JSON。前三条沿用 `/internal/governance/v1/knowledge` 前缀、16 KiB 上限和服务身份校验。服务端从身份和绑定取得环境、应用、租户及真实主体。拒绝额外字段、跨环境查询、用户自报关系或回调地址。摘要采用与生产者约定的固定顺序、长度前缀 UTF-8 原值，关系按类型、对象、关系、主体类型、主体和子关系排序。约定测试向量覆盖大小写和分隔符碰撞。
+
+| 调用 | 请求与返回 | 谁能执行 |
+| --- | --- | --- |
+| `/document-relations` | `schema=knowledge-relations/1, opId, reference, fingerprint, bindingNo, jobDigest, leaseEpoch, decisionId, partitionDigest, document, version, generation, orgRevision, expectedGuard, intentDigest`。操作号为 UUID。IAM 从绑定和受信准备记录重建意图，逐字段复算。响应 `opId, requestHash, state, revision, guard, receiptRef, reason` | 仅该绑定的 worker 发起。标识与 `AUTHORIZATION` 决定须匹配。不能复用此入口删除或批准 |
+| `/document-relations/result` | `opId, reference, requestHash`，返回相同响应及已确认的增量摘要、水位引用。查无记录返回 `NOT_FOUND`，不能推出远端未写 | 原作用域的执行者或独立核销服务，只读。查询不续权 |
+| `/document-relations/reconcile` | `opId, originalOpId, reference, originalRequestHash, expectedGuard, deltaDigest, fence, approvalRef, auditRef, expiresAt`。opId 为新补偿号，originalRequestHash 绑定原请求。服务端按原号取待核关系，重建差异并验证审批覆盖的补偿指纹。返回与写入相同的回执结构，仅允许查原号或补偿号 | 仅独立核销服务，先验证专用补偿批准及预审计回执。普通 worker、旧 preview 和查询授权均无写权。默认关闭 |
+| 知识服务拟增 `/internal/knowledge/v1/lease-check` | `jobDigest, reference, bindingNo, opId, leaseEpoch, requestHash, nonce`。按主库当前任务和已持久化意图返回同号、nonce、owner 摘要、到期、文档目标摘要及是否有效。目标与准备记录由服务端提供 | 仅 IAM 调用固定知识服务。外写前和登记前各读一次。超时、过期、旧 epoch 或签发方不符均阻断。调用中不持有跨库行锁 |
+
+**请求指纹和错误。** `fingerprint` 仍是 V15 受理指纹。`requestHash` 单独绑定调用方、租户、按表列序的全部外写请求字段，使用 SHA-256 小写十六进制。字段按原值 UTF-8 编码，每项前置四字节大端长度，整数用无前导零的十进制。首次创建资源时 `expectedGuard` 固定为空串。补偿请求另算指纹，按补偿字段表序排除 approvalRef 和 auditRef，批准与预审计回执都必须引用该指纹。首次授权失败而写入确定未发生时，不得拿旧决定继续。复用 [GovernanceException.Code](https://github.com/lirji/auth-platform/blob/48bbdc1/auth-platform-governance/src/main/java/com/lrj/authz/governance/shared/application/GovernanceException.java)，参数错误 `INVALID_ARGUMENT`，跨范围 `ACCESS_DENIED`，同号异值 `COMMAND_CONFLICT`，旧保护号 `VERSION_CONFLICT`，依赖失联 `DEPENDENCY_UNAVAILABLE`。失败可能已写时不凭错误码判断，强制查证。
+
+**同步与在线分开。** 前文 `/source-intents` 仍待开发。机器身份应以来源配置号、条目、源修订、允许分区和动作建立绑定，再按同一外写状态推进。不能伪装人员或继承旧用户绑定。缺独立机器身份时阻断 SYNC 并列为缺证。审核人替换必须使原审批失效，撤销操作继续允许收紧权限。
+
+1. **准备。** 同一任务事务记 `PREPARED`、绑定、资源意图和唯一操作号。以独立的目录操作号建立不可读版本，读回后记 `STAGED`。知识侧在发出关系请求前持久化本次决定号和不可变请求摘要。受理重投沿用原号，修订、版本、绑定或意图异值返回冲突。每次决定有独立请求号。未知外写必须先查原号，接管者不能用新租约改写旧请求。
+2. **条件写。** IAM 核验当前组织、租约、目标、来源和当前文档权限，保存写前快照与精确增量并提交 `PREPARED`。IAM 经租约反查比对请求摘要，按下节一次写入保护关系和必要增量。独立读回后保存 `APPLIED` 及回执，知识端记 `RELATIONS_WRITTEN`。任一端丢响应记 `UNKNOWN`，停止该资源的普通重试。业务拒绝且确定未写才记 `DENIED`。
+3. **发布。** 依次重新取得 `AFTER_AUTHORIZATION、REGISTRY、AFTER_REGISTRY` 决定，核对当前授权、租约和水位。所有权威条件一致、登记和目录均读回、最终一次复核通过，才解除阻断并记 `COMMITTED`。接管或撤权先作废旧目录许可并推进隔离修订。SQL 租约与目录无法同时更新时，拒绝两个持有者发布，直到新旧状态对齐。外写已发生而发布不确定进入 `RECONCILE`。
+4. **查证。** 以原号查 IAM、关系存储、目录回执及任务。每次最多领取 20 条，按 1、5、30 秒退避只读复查，单次调用上限 2 秒且受剩余期限约束，耗尽转 `MANUAL_REVIEW`。外写未知或已发布的对象禁止自动补发或清理。只对能证明未发布、已隔离、操作归属无歧义的对象申请 R3 补偿。审批过期或归档失败继续隔离。
+
+### 同一关系被重授时怎样防止误删
+
+新分区由 `KnowledgeResourceIds` 在服务端为候选版本分配不复用的资源引用，绑定分区、文档、版本与创建操作。受管资源使用独立命名范围，先盘点旧键冲突。未纳入受管范围的旧文档沿用原键和原读路径，仍按当前权限校验。覆盖时从权威记录重建仍有效的归属和分享，校验旧资源修订直到切换成功。并发变更使候选失效，不能丢弃合法分享。未迁移、共用键、存在绕行写者时禁止自动补偿。
+
+- 在 [knowledge.zed](https://github.com/lirji/auth-platform/blob/48bbdc1/auth-platform-core/src/main/resources/schemas/knowledge.zed) 拟增独立类型 `knowledge_guard` 和 `knowledge_revision`，关系 `knowledge_guard:<resource>#current@knowledge_revision:<uniqueId>` 不参与任何授权表达式。每次操作预分配不复用的修订号。所有受管写者，包括分享、撤销、同步和修复，都必须推进这个保护号。撤销有独立高优先级通道，争用或状态不明时先停读。若读取存在额外保护号，立即冻结。
+- [同一元组重授实验](../iteration-2026-12/REPRO.md#iam-check)验证了保护号条件。使用同一笔 [WriteRelationships 条件事务](https://github.com/authzed/api/blob/main/authzed/api/v1/permission_service.proto) 校验旧保护号、删除旧号、创建新号并写关系。首次要求保护关系和该新资源直接关系均不存在。新增用精确不存在条件和 `CREATE`。不得用覆盖写掩盖冲突。未知迟到的首次写可用同一前置条件抢先建立关闭标记，保留标记防止迟到请求复活对象。旧号永不复用。多条保护关系、未验证独占写入权限或超出服务端事务上限时拒绝。
+- 核销须有单独的授权修正审批。R3.1 仅允许核对时继续停在只读预览，禁止启用补偿入口。核销前独立检查操作回执、授权水位、目录阻断、当前保护号和完整写前、写后集合。R3 批准内容绑定以上摘要、操作号、截止和修订。新补偿号在同一条件事务中匹配原操作产生的保护号及将删的精确元组，只删确属本次新增且无合法复用的关系，换入关闭标记。补偿响应丢失只查新号，独立读回、复验正常文档和受限入口后记 `RECONCILED`。保护号变化即使元组相同也转人工。
+- 关系服务的条件无法直接约束组织库或任务库。失租后可能残留不可见候选，必须继续隔离并核销。最终读取总要重验当前成员和目标权限。若来源无法满足撤权时限，停止该分区晋级。
+
+### I01 联验清单
+
+| 用例 | 操作和判据 |
+| --- | --- |
+| I01-1 · R1.2 | [九入口](../../scripts/v9_integration.py#L118-L128)各跑同一主体正常对象和未登记对象。SEARCH、DOWNLOAD、SHARE、LEGACY、CACHE、SESSION、RETRY、SYNC、PUBLISH 各一条，正常可达，目标零受保护字节、零写入，`fence > previousFence`。缺实际路由列未验。另验流式首片前、两组间撤权及模型出站 |
+| I01-2 · R2.2 | 向量后调岗、授权后调岗、授权后进程退出、接管后旧线程继续。校验旧租约提交影响零行，未发布版本不可读，快照保留。重启后同号查证可区分未写、已写、未决 |
+| I01-3 · R2.1/R3.1 | A 写入，B 撤销再同键重授，A 用旧批准核销。即使内容相同也必须零删除。再用单写者对照确认仅 3 条测试增量归零，正常文档权限不变。覆盖补偿提交后断连、重复批准和审核人替换 |
+| I01-4 · 组织 | 乱序、成员离开再加入、跨租户同号、审批撤回、旧缓存及同键新版本分别实测。记录变更生效、权威接收、首个拒绝及最后输出时刻，按签认时限逐例判断。缺来源或使用合成身份只计隔离验证 |
+
 ## 审批与独立审计
 
 ### R3.1 由本地演练转到正式接口
@@ -225,6 +287,36 @@
 - **判定。** `ANSWER` 要求事实及引用可证。`NO_ANSWER` 需要先证明读权限存在但依据不足。`DENY` 需要真实拒绝依据，两类均不得输出命中、引用或事实。权限依赖故障单列。关键题逐题无回退，错误金额、单位、否定、漏例外、伪引和数据越权均阻断。其他上线阈值、最小样本量和容许差异须解盲前签认，缺失即 HOLD。保留[既有固定门槛](MIGRATION.md#观测与放行)。
 - **GPT。** [现有校准脚本](https://github.com/lirji/langchain4j-platform/blob/f0a71c0/deploy/calibrate-judge.py) 只覆盖付费合成校准。第十六批引用试验使用临时副本。下一轮拟把合成引用用例固化为可选测试，默认 CI 无凭据、不联网调用模型。企业运行另取获准模型和传输范围，先验证问题与证据均可发送，只传最少必要片段。资料按不可信文本处理，不能据正文改变身份、工具权限或评分规则。拒绝题不得向模型发送被拒内容。
 - **预算。** 固定提供方、实际模型修订、提示与参数摘要、最大请求数、输入输出上限、币种、价格版本、费用硬限与停止负责人。发出前按最坏费用预留，累计已确认费用与仍在途的预留不得超限。按提供方请求号去重，记录每次尝试及账单。超时未明保留预留，先查账再决定是否重试。未知价格、无许可、超预算、发现泄露或授权变化立即停止相关调用。GPT 只作辅助核验，不能代替盲标和业务裁决。
+
+<a id="blind-next"></a>
+## I08　企业盲测的执行契约
+
+以售后政策问答为第一组。示例问题“拆封后还能七天无理由退吗”必须从同一生效制度查到品类、期限及拆封例外。相邻三种题分别给足证据、保留读权但缺制度依据、撤销全部读权。拟议的 I08 试验线见[质量指标](../iteration-2026-12/DESIGN.md#i08)，导入和复核命令见[复现附录](../iteration-2026-12/REPRO.md#next-checks)。
+
+### 封题前锁定样本和角色
+
+| 环节 | 谁可以看到什么 | 产物和拒绝条件 |
+| --- | --- | --- |
+| 取样 | 业务保管方在受控区按来源、文档族、修订、相同原件、等价问题组成连通分组，再按组整体划分 | DEV 用于调参及 I12 归因。BLIND 首轮建议 150 条 ANSWER、75 条 NO_ANSWER、75 条 DENY，另留开发题。每种实际格式、关键风险和权限场景写入独立配额表，先签认再封题。重复模板不跨组 |
+| 标注 | 两位独立业务人员各自阅原件，关键题必须双标，分歧由第三人查看两次原判后裁决。评测开发者不得标注 | 使用 [batch 样例](../../tests/v9_annotation_import.py) 的 `case, reviews, format, queryFamily, mappingRevision`。按实名映射去重。保留原票、时间、事实、引用范围和裁决。账号别名冲突或原件版本变更即退回 |
+| 冻结 | 独立复核人保管 `registry.json`、批次、真值和配额表。运行人只收 `runner.json` 和获准的查询引用解析能力 | `v9-annotations/1` 的 `configuration` 绑定制品、实验、模板、授权、预算、配额表及评分版本。独立渠道提供登记原始字节摘要。`lockedAt/expiresAt/observedAt` 为 UTC 秒。每批最多 1000 题、文件 32 MiB，最多 100 批。超限重分批并重新冻结 |
+| 执行 | 运行器只解析获准的 `actorRef、queryRef`，记录真实检索、拒绝、出站与调用回执。禁止访问评分目录 | 按 runner 中顺序及每份 manifest 的 count 切分。运行结果整包封存后，复核人按预先登记的摘要和截止时间统一解盲。不得按首批结果调参或重选剩余问题 |
+
+**开发改动。** 在 [v9_annotation_import.py](../../scripts/v9_annotation_import.py) 外新增 `scripts/v9_blind_run.py`（只读运行）与 `scripts/v9_blind_review.py`（保管方复算）。既有严格协议保持原样。复核侧增加独立的 `blind-policy/1`，字段 `configurationInputDigest, comparison, quotas[{format,risk,expectation,minCount}], minByExpectation, forbiddenFamilies, seed, currency, priceRevision, maxCalls, maxMicros, stopOwner, acceptedBy, expiresAt`。policy 只保存基础配置摘要，再按 `digest([configurationInputDigest,digest(policy)])` 固定 registry.configuration，避免循环引用。comparison 固定为 `DOCUMENT、EXPANSION、SEMANTIC、RULE_RETRIEVAL` 之一。前三项使用现有冻结器。新增的 RULE_RETRIEVAL 仅由新复核器生成独立版本的不含答案的运行清单 `blind-runner/1`，复用已有计划的身份、授权、批次、评审和隔离校验，不把该值传入旧冻结器。策略中的 forbiddenFamilies 由保管人维护，只写禁止进入 BLIND 的开发族引用，绝不交运行器。`minimumBlind` 是每种预期类别的统一下限，设为 75 不能保证可答题达到 150。冻结前与解盲前各验一次配额。样本缺层、不可比或泄漏整组 HOLD。
+
+### 执行到解盲
+
+1. 先用 `DOCUMENT` 比较 v8 与候选的文档级前三名。仅双方都提供逐句来源时，另开 `EXPANSION` 或 `SEMANTIC`，分别验证父文展开或语义切片。前者两臂初始命中必须相同。I08 规则补检另开 `blind-policy/1` 中的对照项，登记唯一变化为补检策略，分别用 `v9_evaluation.py quality` 原协议做证据对比（保留 manifest，并将 `rows[caseId][side]` 映射为该侧 result）、由新复核器验证实际策略、配额、双人评分和费用。不得把新实验名填入现有枚举，也不能用已有三种对照的通过结果代替。冷、热与重复计时另存，禁止把同一题计成多个独立样本。
+2. 按 `(runId,caseId,side,attempt)` 保存一次尝试和原调用号。基于冻结 seed 在文档族内交替两臂先后次序，各用独立会话及缓存，固定权威资料、权限、预算和候选上限。并发初值 1。出站前再次验授权、问题与证据传输许可，按最高费用及次数在正式计量方预留。超时保留原号查账。预算未知、授权变化或泄漏立即停组，未发题保留 UNSENT。禁止向真实业务写入。
+3. 输出严格使用 `runner, manifest, observedAt, rows`，前两者取 [digest](../../scripts/v9_evaluation.py) 对运行清单、对应评分计划的规范化摘要，运行器从 runner.manifests 取得后者。每个题号恰有 `active/candidate`，逐侧交 `access, decision, modelRequests, emitted, result, configuration, initialHits, bills`。拒绝题零命中、零引用、零模型请求和零受保护输出。无答案必须有允许读取的证明且无答案事实。依赖不可用、超时、解析失败单列，不转成功拒答。每次模型请求都有唯一 `receipt,micros`，币种在策略锁定。
+4. 复核人验整包摘要、题号全集、时限、访问和独立账单，再执行 `--compare`。人工复核附表按 `caseId,side` 固定关键主张、正确性、引用和业务终态，复核时隐藏两侧实际名称。必要事实、金额、例外或引用错误逐题列出。使用独立工单结果核每解决成本。没有实际解决任务时仅报每题费用，不能用正确题数替代解决数。
+5. 原评分器任何失败都保留。新增主指标分母为全部冻结的可答题，分子为回答正确且每个关键主张都有正确出处的题数。候选减基线，按文档族整组成对有放回抽样 2000 次，每次重算分子分母，取差值的 2.5% 与 97.5% 分位。无有效分母、区间含零或不满足预设最低覆盖时不扩大试点。300 题中的可答题若为 150 道，净增 4 道仅 2.67 个百分点，净增 5 道为 3.33 个百分点，仍须过误拒、成本和关键题门槛。
+
+| 专项反例 | 必须观察到 |
+| --- | --- |
+| I08-1 · R6.1 | 将同源修订放入 DEV 和 BLIND、两个账号映射同一人、裁决早于第二票，均在交运行器前被拒。单独构造 149/75/75 验证独立配额检查 |
+| I08-2 · R6.2 | 删除候选一题、改初始命中、复用费用回执或伪造 DENY 后仍有出站，全部阻断。两侧未交齐不发布子集成绩 |
+| I08-3 · R6.2 | 精确金额但是错误页、例外漏引、可答误拒、访问中撤权、预算不足逐项重放。关键题零回退。失败题获准后进入开发集，下一版使用未见盲集 |
 
 ## 候选证据和失效规则
 

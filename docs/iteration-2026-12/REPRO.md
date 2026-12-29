@@ -2,7 +2,7 @@
 
 [迭代报告](REPORT.md) · [实施方案](IMPLEMENTATION.md) · [详细设计](DESIGN.md)
 
-以下结论对应 [e0933a0](https://github.com/lirji/ai-infra/tree/e0933a00ae8cea7491e0a6e9142aa2661dcd9516)。E1 为本机特定时点的只读观察，E2–E4 是合成实验，E5 是仓库检查。命令在项目根目录执行，E2–E4 的 Python 块分别可用 `python3 -B` 运行。升级后保留同一组输入，预期结果按[验收矩阵](DESIGN.md#tests)调整。
+续批从 [E6 离线复算](#next-checks)、[E7 权限重授](#iam-check)、[E8 页向量过滤](#vision-check) 开始。E1–E5 对应 [e0933a0](https://github.com/lirji/ai-infra/tree/e0933a00ae8cea7491e0a6e9142aa2661dcd9516)。E1 为本机特定时点的只读观察，E2–E4 是合成实验，E5 是仓库检查。命令在项目根目录执行，E2–E4 的 Python 块分别可用 `python3 -B` 运行。升级后保留同一组输入，预期结果按[验收矩阵](DESIGN.md#tests)调整。
 
 <a id="e1"></a>
 ## E1　本机就绪、授权观察和隔离导出
@@ -180,3 +180,249 @@ for name, price, n, expected in [("A", "0.010", 4, "0.010000000"),
 | [监控](../../monitor/rules-test.yml)与[技能](../../tests/agent_skills.py) | promtool 规则通过，技能 20 项，历史核对 7 项，导入 10 项通过 | 静态和隔离测试不代表当前监控已在线或真实历史完整 |
 
 本报告中的 SLO、试点效果线、估算人日与未来接口均未在以上实验中验收。
+
+<a id="next-checks"></a>
+## E6　续批开工前的检查
+
+对应 [7bfa1fa 上的六项实施顺序](IMPLEMENTATION.md#next)。以下命令在仓库根目录运行。E6 的合成检查、E7 和 E8 已在该代码基线验证。正式压测、组织授权、企业盲测和异地切换另验。新增接口及迁移需按各专项反例补测试，现有检查不证明后续实现已完成。
+
+```sh
+(
+set -e
+python3 -B tests/v9_integration.py
+python3 -B tests/edge_metrics_test.py
+python3 -B tests/task_cost.py
+python3 -B tests/v9_annotation_import.py
+python3 -B tests/evidence_pilot.py
+python3 -B tests/recovery_watermark.py
+)
+```
+
+### 端到端复算的最小反例
+
+以下用临时目录调用现有命令。合成盲测中可从样例本地计算 pin，真实登记必须从独立保管方取得。正常导入返回 0，条件未达返回 1，盲测或恢复文件无效返回 2。任务核算只区分 0 和 1。每次运行生成的新 UUID 可能改变报告摘要。
+
+```sh
+python3 -B - <<'PY'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from hashlib import sha256
+from decimal import Decimal
+import json, runpy, subprocess, sys
+sys.path.insert(0, "tests")
+from edge_capacity import check_latency
+
+check_latency([1500.0]*475+[2000.0]*25, 1)
+for samples in ([1.]*499, [1.]*474+[1500.001]*26):
+    try:
+        check_latency(samples, 2)
+    except AssertionError:
+        continue
+    raise AssertionError("轮次缺样或超时未检出")
+
+def cli(*args, code=0):
+    p = subprocess.run([sys.executable,"-B",*args], text=True, capture_output=True)
+    assert p.returncode == code, (p.returncode, p.stderr)
+    return json.loads(p.stdout)
+
+with TemporaryDirectory() as root:
+    d = Path(root)
+    def save(name, value):
+        path = d / name
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+    t = runpy.run_path("tests/task_cost.py")
+    cost = ["scripts/task_cost.py",save("w",t["window"]),save("e",t["events"])]
+    result = cli(*cost,save("b",t["bills"]))
+    assert result["decision"]=="REVIEW" and result["basis"]=="simulated"
+    assert Decimal(result["usdPerSolved"])==Decimal(".012")
+    assert cli(*cost,save("late",t["bills"][:-1]),code=1)["usdPerSolved"] is None
+
+    sample = d / "sample"
+    subprocess.run([sys.executable,"-B","tests/v9_annotation_import.py",
+                    "--example",sample],check=True)
+    reg = sample/"registry.json"
+    pin = sha256(reg.read_bytes()).hexdigest()
+    cmd = ["scripts/v9_annotation_import.py",reg,sample/"batch.json","--pin",pin]
+    assert cli(*cmd,"--freeze",d/"frozen")["passed"]
+    runner = json.loads((d/"frozen"/"runner.json").read_bytes())
+    assert all(not {"gold","facts","expectation","reviewers"} & set(c)
+               for c in runner["cases"])
+    obs = sample/"observations.json"
+    assert cli(*cmd,"--compare",obs)["passed"]
+    data = json.loads(obs.read_bytes())
+    del data["rows"]["case-1"]["candidate"]
+    missing = cli(*cmd,"--compare",save("missing",data),code=1)
+    assert not missing["passed"] and missing["strata"]==[]
+
+    r = runpy.run_path("tests/recovery_watermark.py")
+    recovery = ["scripts/v9_evaluation.py","recovery",save("plan",r["plan"])]
+    data = dict(manifest=r["digest"](r["plan"]),rows=[r["row"]])
+    ok = cli(*recovery,save("row",data))
+    assert ok["passed"] and ok["rtoMs"]==100 and ok["productionDecision"]=="HOLD"
+    data["rows"][0]["firstValidAt"]+=1
+    assert not cli(*recovery,save("late-row",data),code=1)["passed"]
+print("PASS edge boundary, task cost, blind pair, recovery deadline")
+PY
+```
+
+已复验第 475 个样本恰好 1500 ms 通过，缺一次或第 475 个为 1500.001 ms 时被拒。四个合成任务每解决 0.012 USD，少一笔费用返回空。三题盲测导入后抽去一侧，脚本不再给分层成绩。13 类存储样例 RTO 为 100 ms，晚 1 ms 未通过。这些数值仅用于测试边界。
+
+<a id="edge-checks"></a>
+### 另行执行的隔离专项
+
+[组织联调](../results/chunking-v9-integration.md#2026-12-29-条件核销复验)使用对应两仓的已提交对象，保留向量写后和授权写后两条命令。[双代理压测](../OPERATIONS.md#按请求区分登录和授权耗时)需要本机已备妥 `postgres:16-alpine`、`nexus-local/java:current`、`nexus-local/jobs:current` 和 `nexus-local/state-proxy:16`。独占窗口先记录镜像标识、JAR 摘要和拓扑。下面给出现有参数，诊断和验收分开启动，不混用样本。
+
+```sh
+mvn -q package
+python3 -B tests/identity_queue.py
+python3 -B tests/edge_capacity.py --proxy --burst --diagnose --rounds 3
+```
+
+完成诊断并锁定制品，在独立窗口执行 `python3 -B tests/edge_capacity.py --check-slo --skill-samples`。保留进程退出码和 `skill-samples` 原文，失败轮也要保存。若测试在导出之前中断，整组缺证。此次文档续订没有重新执行 500 并发专项。
+
+<a id="iam-check"></a>
+## E7　验证相同关系重授后的条件删除
+
+[I01](../chunking-v9/ACCEPTANCE_DESIGN.md#iam-next) 的最小存储反例。E7、E8 只用本机已有镜像，容器不映射宿主端口、不挂载目录、不联网。用 Bash 或 Zsh 分别运行完整代码块，临时实例退出后自动移除。E7 用独立内存 schema 模拟新的保护关系。不要在启用命令回显的环境下处理服务凭据。
+
+```sh
+(
+set -eu
+set +x
+export SPICEDB_GRPC_PRESHARED_KEY="$(python3 -c 'import secrets;print(secrets.token_hex(24))')"
+cid=$(docker run -d --rm --network none --pull=never --log-driver=none \
+  -e SPICEDB_GRPC_PRESHARED_KEY authzed/spicedb:v1.56.2 serve \
+  --datastore-engine memory --http-enabled --http-addr=:8443 --telemetry-endpoint=)
+trap 'docker stop "$cid" >/dev/null' EXIT
+docker run --rm -i --pull=never --log-driver=none --network "container:$cid" \
+  -e SPICEDB_GRPC_PRESHARED_KEY --entrypoint python3 nexus-local/jobs:current -B - <<'PY'
+import json, os, time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, build_opener, ProxyHandler
+client = build_opener(ProxyHandler({}))
+def post(path, **data):
+    headers = {"Authorization":"Bearer "+os.environ["SPICEDB_GRPC_PRESHARED_KEY"],
+               "Content-Type":"application/json"}
+    req = Request("http://127.0.0.1:8443/v1/"+path, json.dumps(data).encode(), headers)
+    with client.open(req, timeout=5) as r:
+        return json.load(r)
+schema = """definition user {}
+definition document {
+  relation viewer: user
+  permission view = viewer
+}
+definition knowledge_revision {}
+definition knowledge_guard {
+  relation current: knowledge_revision
+}"""
+for _ in range(60):
+    try:
+        post("schema/write", schema=schema)
+        break
+    except HTTPError:
+        raise
+    except URLError:
+        time.sleep(.25)
+else:
+    raise RuntimeError("SpiceDB 未就绪")
+
+def rel(kind, name, subject, who):
+    return dict(resource=dict(objectType=kind,objectId="unit_doc"),
+                relation=name,subject=dict(object=dict(objectType=subject,objectId=who)))
+viewer = rel("document","viewer","user","alice")
+def guard(g):
+    return rel("knowledge_guard","current","knowledge_revision",g)
+def swap(old, new, action):
+    check = dict(resourceType="knowledge_guard",optionalResourceId="unit_doc")
+    ops = [("CREATE",guard(new)),(action,viewer)]
+    if old:
+        check.update(optionalRelation="current",optionalSubjectFilter={
+            "subjectType":"knowledge_revision","optionalSubjectId":old})
+        ops.insert(0,("DELETE",guard(old)))
+    condition = "OPERATION_MUST_MATCH" if old else "OPERATION_MUST_NOT_MATCH"
+    return post("relationships/write",
+        optionalPreconditions=[dict(operation=condition,filter=check)],
+        updates=[dict(operation="OPERATION_"+op,relationship=r) for op,r in ops])
+def allowed():
+    return post("permissions/check",resource=viewer["resource"],subject=viewer["subject"],
+                permission="view",consistency={"fullyConsistent":True})["permissionship"]
+
+swap(None,"r1","CREATE")
+swap("r1","r2","DELETE")
+assert allowed() == "PERMISSIONSHIP_NO_PERMISSION"
+swap("r2","r3","CREATE")
+try:
+    swap("r1","r4","DELETE")
+except HTTPError as e:
+    assert json.load(e)["code"] == 9
+else:
+    raise AssertionError("旧修订误删")
+assert allowed() == "PERMISSIONSHIP_HAS_PERMISSION"
+swap("r3","r5","DELETE")
+assert allowed() == "PERMISSIONSHIP_NO_PERMISSION"
+print("PASS stale revision refused, regrant preserved, current revision accepted")
+PY
+)
+```
+
+结果为 `PASS stale revision refused, regrant preserved, current revision accepted`。先授权 r1，再撤销 r2 并以相同元组重授 r3。持 r1 的旧核销请求收到前置条件失败，当前读权仍在，只有持 r3 的新请求能撤销。该实验只验证存储事务。真实组织、审批、写者独占和跨库接管仍需 I01-1 至 I01-4。
+
+<a id="vision-check"></a>
+## E8　验证多向量排序、白名单与删除
+
+[I12](DESIGN.md#vision-next) 的二维矩阵只测试查询契约。第 3 点属于另一分区，第 4 点与正确页同分但不在允许集合。重复写同 ID 后返回第 1、2 点，得分为 2、1。收紧允许集合后只返回第 2 点。删除第 1 点再按旧集合查询也只能看到第 2 点。
+
+```sh
+(
+set -eu
+cid=$(docker run -d --rm --pull=never --network none --log-driver=none \
+  -e QDRANT__TELEMETRY_DISABLED=true qdrant/qdrant:v1.19.2)
+trap 'docker stop "$cid" >/dev/null' EXIT
+docker run --rm -i --pull=never --log-driver=none --network "container:$cid" \
+  --entrypoint python3 nexus-local/jobs:current -B - <<'PY'
+import json, time
+from urllib.request import Request, build_opener, ProxyHandler
+client = build_opener(ProxyHandler({}))
+def call(method, path, data=None):
+    url = "http://127.0.0.1:6333" + path
+    body = None if data is None else json.dumps(data).encode()
+    req = Request(url, body, {"Content-Type":"application/json"}, method=method)
+    with client.open(req, timeout=5) as r:
+        return json.load(r)
+
+for _ in range(60):
+    try:
+        info = call("GET", "/")
+        break
+    except OSError:
+        time.sleep(.25)
+else:
+    raise RuntimeError("Qdrant 未就绪")
+assert info["version"] == "1.19.2"
+base = "/collections/page_demo"
+call("PUT", base, {"vectors":{"size":2,"distance":"Dot",
+    "multivector_config":{"comparator":"max_sim"}},"hnsw_config":{"m":0}})
+q = [[1.,0.],[0.,1.]]
+points = [{"id":i, "vector":q if i!=2 else [q[0],q[0]],
+           "payload":{"partition":"other" if i==3 else "p","space":"s"}}
+          for i in (1,2,3,4)]
+for _ in range(2):
+    call("PUT", base+"/points?wait=true", {"points":points})
+def search(ids):
+    must = [{"key":"partition","match":{"value":"p"}},
+            {"key":"space","match":{"value":"s"}}, {"has_id":ids}]
+    res = call("POST", base+"/points/query",
+               {"query":q,"filter":{"must":must},"params":{"exact":True},"limit":5})
+    return [(p["id"],p["score"]) for p in res["result"]["points"]]
+
+assert search([1,2,3]) == [(1,2.),(2,1.)]
+assert search([2]) == [(2,1.)]
+call("POST", base+"/points/delete?wait=true", {"points":[1]})
+assert search([1,2,3]) == [(2,1.)]
+print("PASS", info["version"], "MaxSim, filters, replay, deletion")
+PY
+)
+```
+
+结果为 `PASS 1.19.2 MaxSim, filters, replay, deletion`。没有生成真实图像向量，不能据此判断业务召回、端到端权限或设备容量。

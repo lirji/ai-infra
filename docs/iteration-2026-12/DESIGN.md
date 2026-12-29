@@ -1,10 +1,26 @@
 # NexusAI 详细设计与验收用例
 
-2026-12-29 · 原始设计提案，生产状态以实际验收为准
+2026-12-29 · 首轮提案与续批工程设计，生产状态以实际验收为准
 
 [实施进度与验证边界](../../CODEX_PROGRESS.md) · [已实现功能的使用说明](../RUNBOOK.md#2026-年-12-月迭代的兼容顺序)
 
 [迭代报告](REPORT.md) · [实施方案](IMPLEMENTATION.md) · [基线实验](REPRO.md) · [验收矩阵](#tests)
+
+<a id="next-design"></a>
+## 六项工程设计入口
+
+按[续批方案](IMPLEMENTATION.md#next)开工。以下章节细化上批仍缺的实现，接口、表和开关凡标为新增或拟增均待开发。已通过的范围见[实施记录](../../CODEX_PROGRESS.md#2026-12-29-迭代实施)及[复现实验](REPRO.md#next-checks)。
+
+| 设计与用例 | 先验证什么 | 实施后应能回答的问题 |
+| --- | --- | --- |
+| [I01-1 至 I01-4 · IAM 权限核销](../chunking-v9/ACCEPTANCE_DESIGN.md#iam-next) | [同键重授](REPRO.md#iam-check)与九入口正常对照 | 谁写了该关系，能否安全撤回，谁还能读到哪个版本 |
+| [I03-1 至 I03-3 · 500 并发](#edge-next) | [分段诊断与独立复测](REPRO.md#edge-checks) | 哪个阶段排队，候选能否连续达标且不削弱鉴权 |
+| [I07-1 至 I07-3 · 成本接入](#cost-next) | 任务清单、事件、费用双向核对 | 一笔跨日费用属于哪个任务，重开后哪一版结论有效 |
+| [I08-1 至 I08-3 · 企业盲测](../chunking-v9/ACCEPTANCE_DESIGN.md#blind-next) | 题单隔离、分层配额和成对结果 | 在相同授权与资料下，答案和引用是否改善 |
+| [I11-1 至 I11-3 · 异地恢复](../chunking-v9/READINESS_DESIGN.md#offsite-next) | 13 类存储、故障域和独占恢复 | 断源后何时可安全读写，实际丢失多少，已删数据是否仍不可读 |
+| [I12-1 至 I12-3 · 图文向量](#vision-next) | [页矩阵查询和删除](REPRO.md#vision-check) | 版面信息带来的正确页增量能否覆盖资源与费用 |
+
+### 全部工作项
 
 | 阅读目的 | 设计入口 |
 | --- | --- |
@@ -30,6 +46,8 @@
 
 <a id="i01"></a>
 ## I01　让未发布文档在所有入口不可见
+
+接续开发见 [IAM 条件写、接管与重授权核销](../chunking-v9/ACCEPTANCE_DESIGN.md#iam-next)。
 
 **实施位置。** 在外仓知识服务复用 `KnowledgeQueryService.filterCommittedVersions`、`VerifiedEvidenceQuery.allowed`、文档登记与代际目录。把相同约束放到 `DocumentService`、`KnowledgeAccessApplicationService`、历史引用与缓存读取前。授权仓延伸 [KnowledgeExecution](https://github.com/lirji/auth-platform/blob/48bbdc127e2ec00fba5fd75e2d024f6198c1d5a5/auth-platform-governance/src/main/java/com/lrj/authz/governance/authorization/application/KnowledgeExecution.java) 的 issue、bind、check、receipt。Ai-Infra 只读核对[五源历史](../../scripts/v9_history_import.py)与[九路径结果](../../scripts/v9_integration.py#L118-L128)。
 
@@ -85,6 +103,35 @@
 | 独立授权与整机长稳 | 固定拓扑和采样周期，禁止叠加主动压测 | 授权单窗 24 小时、1441 轮、5764 次一致，结束后撤权并回收。整机另计 24 小时可用性 ≥ 99.95%，无非预期中断，缺测单列，缺窗不通过 |
 
 **资源预算。** 按每副本连接上限乘最大同时副本数，计入滚动备用、后台、就绪与运维保留。总数不得超过数据库可用连接或中央接口合同。先隔离后台执行器与到达速率，再根据拒绝比例调整限额。浏览器遵守 Retry-After，禁止自动重发写操作。池或采集异常时停止加压并排空后台，保留原有安全上限。
+
+<a id="edge-next"></a>
+### I03 续批　把 500 并发的慢轮定位到具体阶段
+
+**边界。** [7bfa1fa 的记录](../../CODEX_PROGRESS.md#2026-12-29-迭代实施)中，独立八轮 4000 次请求成功，第 6、7 轮 P95 为 1521.52、2375.24 ms。另一组诊断出现 5 次 429 和 5 次身份连接等待超时。两组无法逐请求对应。固定 C1 编译对照更慢，保留默认编译策略。这里测的是管理入口预连接后的混合读取，不推算模型并发或真实用户登录吞吐。
+
+| 固定项 | 代码依据与采集方法 |
+| --- | --- |
+| 负载 | [edge_capacity.py](../../tests/edge_capacity.py) 用 20000 条种子，登录后首页和费用各预读 5 次。每档独立预建连接，按 50、100、200、500 次并发，各 8 轮。500 档每轮 400 次 `?view=HOME`、100 次 `/ops/billing`，从同一轮开始发送到各自完整读回计时，逐项核正文 |
+| 身份 | [Edge.identityPool](../../edge/src/main/java/ai/nexus/Edge.java) 每目标上限 32，等候最多 544、取连接 3 秒。[IdentityProbe](../../edge/src/main/java/ai/nexus/IdentityProbe.java) 默认 544 个在途名额、总期限 4 秒。仅响应前断连的身份 GET 最多重试一次。不能取消逐请求校验、缓存允许结果或延长超时换成功率 |
+| 下游 | [control.cfg](../../deploy/docker/control.cfg) 两个代理各对两个控制面的读队列设每目标 10，排队 800 ms。健康时静态上限 `2 × 2 × 10 = 40`，每控制面最多承接 20 个此类代理连接。身份和报表共用，实际分布以采样为准。控制面 Hikari 每副本 8，两个共 16，滚动另计。连接预算按目标和同时存活副本计算，给写入、心跳及运维保留余量 |
+| 资源 | [edge_pod.py](../../tests/edge_pod.py) 中每个 JVM 的 ActiveProcessorCount 为 2，Edge/控制面堆上限 192/256 MiB，容器各 640 MiB。另记宿主实际 CPU 配额、争用、磁盘等待、JDK、镜像 ID 和 JAR 摘要。处理器参数不能证明独占 CPU |
+
+**第一份改动先让异常可定位。** 在 [PhaseMetrics](../../tests/edge_metrics.py) 增仅诊断可用的逐轮采样，维持默认间隔。采集前后确认进程启动时间，输出 `runId, profile, level, round, role, intervalMs, count, sumMs, errors, complete`。等待成功均值用总耗时减失败耗时，再除以总次数减失败次数，分母为零报未知。HAProxy 累计最大值保留自启动语义。新增按同一 trace 关联的身份调用与报表读样本，标识只存受限明细，避免把累计平均值或相减的 P95 当成单请求耗时。覆盖 [edge_metrics_test](../../tests/edge_metrics_test.py) 的缺指标、混池、计数回退、零等待及重启反例。正式压测关掉额外采集。
+
+**第二份改动按数据选择。** 拟在 `Edge.identityPool` 读取 `nexus.identity.max-connections`，默认 32，首轮仅允许 16、24、32、40。增加 `edge_capacity.py --identity-connections`，仅限 `--proxy` 或 `--check-slo`，由 `Fixture.java` 只注入临时 Edge。保留原 `nexus.identity.capacity` 和等待上限。所有新增参数均待开发，生产配置不随试验改变。
+
+| 观察到的共同变化 | 单因素实验和继续条件 |
+| --- | --- |
+| JVM 编译、抢占或后台作业与慢轮重叠 | 原参数下独占、仅后台、限制后台 CPU 各 3 次。固定预热，记录 CPU 限流、GC、就绪和拒绝。若仅资源隔离有效，先交后台配额和独占窗口，不改连接数 |
+| 身份排队，代理队列、控制面及数据库有余量 | 分别测 24、32、40，外加 16 作低并发对照。40 只在下游总预算允许的临时环境使用。对每个配置确认代理队列、报表尾延迟、控制面等待和撤权结果。排队迁到下游或拒绝增加即放弃 |
+| 代理排队或报表占用增加 | 先按 HOME、BILLING 和身份请求拆样，检查 [DashboardReads](../../control/src/main/java/ai/nexus/DashboardReads.java) 合并命中及 [Admission](../../control/src/main/java/ai/nexus/Admission.java) 等待。在临时配置比较每后端共享 10 与身份 4、报表 6 的分队列，保持总预算及健康追踪不变，同步更新代理采集和摘除断言。禁止在同组改变 Edge 连接数 |
+| 数据库占用、超时、就绪失败或凭据误判 | 停止扩大并发，提取同请求的慢查询与等待，按现有 Mapper 在临时库验证执行计划或读合并。修复后重建基线。证据不一致时保留默认值 |
+
+**判定和回退。**
+
+- I03-1 先跑[诊断命令](REPRO.md#edge-checks)，同档同制品每种候选至少 3 次独立运行，轮换默认与候选先后顺序。全部请求和失败均保留。比较每次最慢轮 P95、P99、两类请求各自分位、拒绝及恢复。只将可重复改善且未引入拒绝或业务错误的配置送独立验收。没有改善则回到默认，记录下一条要验证的假设。
+- I03-2 在新的独占窗口以选定参数执行完整专项。每档请求数一致且成功，500 档八轮每轮各 500 个有效样本，升序第 475 个 ≤ 1500 ms，另报第 495 个。失败、断轮、缺样、错正文任一项均失败。不得删慢轮、取八轮均值或跨版本拼接。两端均收到身份检查、无数据库连接超时、544 名额归还。真实移除一台代理及一个控制面后以 20 并发重验可用性，单节点容量另报。
+- I03-3 参数化 [identity_queue](../../tests/identity_queue.py) 的连接数 N，阻塞 N 条后同时发 N+1，要求一次排队 429 和 `Retry-After: 1`、N 次总期限 503、零业务写，释放后一次写成功。复验错误会话 401、越权 403、重试不重放写、撤权和恢复。失败时撤下试验参数，按原拓扑重测。真实授权与整机长稳另按上表开新窗口。
 
 <a id="i04"></a>
 ## I04　用双基线发现慢性退化
@@ -173,8 +220,56 @@
 - 每任务均价仍展示，二者分别与 [operations](../../scripts/business_operations.py) 和 [ai-task-cost](../../.agents/skills/ai-task-cost/SKILL.md) 双算。已核实零费用须有来源。纯缓存和未发出调用单列，不能虚构计费行凑齐工具输入。
 - 发布核验只看同题同窗口、同币种、同定价口径和相同解决定义的版本。控制台在原成本明细增加“已解决数 / 总任务数、每解决费用、未决金额、数据截至、估算或实账”，点击后只显示有权查看的请求摘要。
 
+<a id="cost-next"></a>
+### I07 续批　把正式来源接到可复算的费用窗口
+
+首版采用**业务方只读导出、控制面离线导入、项目内只读查询**。先支持一个任务归属一个项目，允许同租户同应用跨步骤、跨日、重试。跨项目任务进入待核清单，由业务和财务决定归属后单独复算，不向单一项目透出他方费用。首版只算 USD 推理费，工具、硬件和其他币种单列范围，不混入合计。
+
+#### 谁提供什么
+
+| 权威来源 | 取数字段与适配规则 | 拒绝或待核 |
+| --- | --- | --- |
+| 工单服务 | 提供完整创建清单 `tenant, app, task, created, project` 和事件 `source, id, tenant, app, task, version, status, at, evidence`。业务方持有原 ID 映射。任务即使无模型调用也必须在清单中。状态沿用 [TRANSITIONS](../../scripts/task_cost.py) | 先 OPEN，版本从 1 连续增加。转人工后解决仍计入总解决，不能算 AI 独立解决。SOLVED 或 UNSOLVED 后可 REOPENED。收件时间不能替代事件时间 |
+| 应用与网关 | [AgentScope 事件](https://github.com/lirji/platform-agentscope/blob/d033cee/src/agentscope_platform/infrastructure/agentscope/nexus_call.py) 的 `key, tenant, app, run, step, project, request, outcome, at` 加应用提供的 `task, attempt, mappingRevision`。在发出前固化任务与操作 key 的绑定。响应和查单补 request UUID。毫秒时间保留原值并显式转 UTC 秒 | `run` 可能源于 trace，不能推断工单号。`key` 是幂等号。一次请求重投不增加 attempt，真实再次调用有新 key 和请求号。缺响应由原项目服务按 key 只读查单，未知保留待核，不重放推理 |
+| 计量和结算 | 控制面按 `(project, request) = (project, id)` 匹配 [spend_line](../../control/src/main/resources/db/migration/V18__assurance.sql)，保留 `started, billed, model, estimated_usd, pending, outcome`。核对 [effective_usage](../../control/src/main/resources/db/migration/V20__effective_usage.sql)、逐请求结算凭据和同账期发票。适配 `id, project, at, basis, nanoUsd, evidence` | 预留 pending 不能作已付。未知费用为 null。`estimated` 与有独立逐笔凭据的 `confirmed` 分窗，分组账单只能作分摊估算。保留错误、取消和重试。不可用模型成功数补工单结果 |
+
+**交接包。** 新增 `task-import/1`，每页为一个不可变批次，批次头 `schema, source, scope, sequence`。scope 由控制面登记的项目、租户引用、应用和来源角色确定。清单包含 `batchId, previousDigest, fromExclusive, throughInclusive, exportedAt, start, end, cutoff, mappingRevision, policyRevision, basis, currency, files[{kind,rows,sha256}], evidenceRef`。各来源另交可核的序号上界与总量。控制面只接允许目录内的普通文件，拒绝链接、越界、未知来源、过期映射和未经独立确认的清单。文件类型限定为 `TASKS、OUTCOMES、LINKS、USAGE`，UTF-8 JSON 行，每页合计至多 500 行、8 MiB，按源序号稳定翻页。批号 sequence 从 1 连续递增。首包 `fromExclusive=0`，其后必须衔接上一包的 throughInclusive。首包 previousDigest 为空，其后为上一份清单原始字节 SHA-256。空批可保持业务位点不变。传输重投按原字节摘要判断。无变化也要有完整空批水位。原始包保存在授权存储，日志仅记批号、摘要和分类计数。
+
+**合成映射示例。** 授权映射 `(orders, tenant-A, support) → 项目 1` 下，工单 `t42` 的 OPEN、SOLVED 分别为版本 1、2。应用在 `task=t42` 下关联两次尝试，各有独立 key 和 request。第一次失败费用 1,500,000 纳美元，第二次跨日成功 4,500,000 纳美元，均有已核凭据。重开期届满且无其他任务时，已知费用 0.006 USD，解决数 1，每解决 0.006 USD。版本 3 的 REOPENED 迟到后生成新窗口版本，已知费用仍为 0.006，解决数归零，结果 HOLD。保留原终态时点的可追溯说明。
+
+**开发落点。** 拟增 `scripts/task_cost_import.py` 只做脱敏导出预检，控制面新增 `TaskCostImport` 离线命令、`TaskCostService`、`TaskCostMapper` 和 `mapper/TaskCostMapper.xml`。仅专用作业身份可访问受控输入和写新表。Web 实例默认不启动导入器，不开放外部写接口。沿用 Spring 事务和 PostgreSQL，手写查询放 Mapper XML。在 [V57 之后](../../control/src/main/resources/db/migration)追加迁移，表及所有列写中文注释。新表不改变既有预算、费用、审核或发布记录。
+
+| 数据结构 | 关键类型、唯一性、索引与约束 |
+| --- | --- |
+| `task_import_batch` | `batch_id uuid` 主键，`(source,scope,sequence)` 组合唯一，sequence 为正 bigint。保留前一摘要、当前摘要、输入位置引用、接收时间、行数、状态、错误码、源上下界。按来源范围和序号锁定连续进度。每次提交与该批明细同事务 |
+| `task_outcome_event` | `project int` 关联 project，租户、应用、任务引用最多 128 字符，`version bigint > 0`，事件与收件时间 timestamptz，`batch_id` 外键。`(source,event_id)` 和 `(tenant_ref,app,task_ref,version)` 各自唯一。OPEN 固定创建时间和唯一归属，索引 `(project,created_at,task_ref,version)`。完整创建清单与全部 OPEN 集合双向核对 |
+| `task_request_link` | `operation_key uuid` 唯一，`request_id uuid` 非空时全局唯一。另有项目和任务复合引用、步骤、尝试号、映射修订、依据摘要、批号。建 `(project,tenant_ref,app,task_ref,step,attempt)` 索引。先允许无请求号的待查行，只能按相同操作号和原绑定由空补成确定值，保留两次源批次 |
+| `cost_window` | `project,tenant_ref,app,start_at,end_at,currency,basis,policy_revision,version` 唯一，`start_at < end_at ≤ cutoff`，按范围和版本倒序查。保存三源水位及清单摘要、重开期、定价版本、结果摘要、总数、解决数、AI 独立解决数、待核数、已知总额、可追溯明细引用和决定。金额合计 `numeric(38,0)` 纳美元，`0 ≤ ai_solved ≤ solved ≤ tasks`。历史行只追加，源清单和逐笔费用快照按版本一并保留 |
+
+**落账和重算。** 业务日期按 UTC，窗口边界、任务和工单时间统一使用 Unix 秒。费用 `at` 优先使用计量事实的 started，账单到达时刻另存。无法确定请求发生时刻的明细先入待核。
+
+1. 首次固定时间窗 `[start,end)`、截止 `cutoff`、解决定义、重开期和定价口径。工单包括截至 cutoff 的连续事件，费用包括同批任务到截止为止的跨日调用。保留原账 UTC 计费日。[账务函数](../../control/src/main/resources/db/migration/V49__ledger_cutoff.sql) 的 cutoff 是查询下界，任务快照的 cutoff 是上界，两者不得直接互传。
+2. 文件完整性检查在事务外完成。每个来源范围串行导入，首批用序号唯一键解决并发初始化，后续锁定上一个已提交批次并复核序号和摘要。事件按任务、版本有序校验。异值、缺序、错误映射、非唯一绑定使该页整体回滚，单独保存失败凭据，不推进水位。原批同内容重投返回原结果。崩溃后先查批号再续。禁止跳过异常页。
+3. 三源都覆盖截止时间才构建完整结果。固定源快照，按任务分组遍历，单页缺另一页的绑定不能提前判丢。核对所有创建任务、全部应用操作、范围内全部计量行，列出无法归属和经证实范围外的费用。每个请求最多计一次。发票金额按币种和账期核对，分摊余数单列。精确美元乘 `10^9`，有非整数纳美元、溢出或无价时列异常。每微美元等于 1000 纳美元。单价保留分子分母，展示时再按签认规则舍入。
+4. 同一窗口按来源水位、口径、截止、逐笔快照计算输入摘要。按源、序号、任务和请求号稳定排序，在窗口范围内约束输入摘要唯一。构建时记上一版本，短事务核对上一版未变才追加下一版。相同输入幂等，不同输入争用失败后基于最新水位重算。迟到费用、审批更正、重开均回到任务创建窗追加版本。原版仍可按原清单复算，不能从今天的实时视图还原旧结论。
+5. 全部疑点解决、观察期届满、三源守恒才给 `REVIEW`，仍由财务复核。未解决的终态 UNSOLVED 不妨碍出具结果，其成本仍计入。OPEN、TRANSFERRED、REOPENED、未过观察期、无绑定、缺账和费用不明均 `HOLD`，只报已知金额、覆盖率及原因，两种均价为空。纯缓存、从未发出的操作须有独立证明并单列，首版无调用任务按原脚本保持待核。已解决数为零时每解决费用为空。`simulated` 只用于回归。
+
+**接口字段。** `coverage` 同时给出 `tasksWithRequest/totalTasks` 和 `pricedRequests/linkedRequests` 两对原始计数，零分母用 null。`through` 逐源返回已接收连续位点及截止。`reasonCodes` 沿用模块统一字典，至少区分 `SOURCE_GAP、UNBOUND、UNPRICED、REOPEN_WINDOW、NON_FINAL、MAPPING_CONFLICT`。旧脚本的 version 是文件输入摘要，服务端 `windowVersion` 为从 1 开始的单调版本，两者分开返回。新服务首版与小窗脚本均按创建窗口统计，超过 500 行通过分页逐任务合并分子、分母后重算，不能平均各页单价。
+
+**查询与回退。** 拟在 [OpsApi](../../control/src/main/java/ai/nexus/OpsApi.java) 增 `GET /admin/v1/projects/{p}/ops/billing/task-costs?app=…&start=…&end=…&basis=…&version=…`，UTC 秒，首版只查已冻结的单个窗口。版本缺省取同口径最新版本，含多口径时必须指定 `policyRevision`。沿用 [Control](../../control/src/main/java/ai/nexus/Control.java) 费用路径角色限制及 [ReportFacade](../../control/src/main/java/ai/nexus/ReportFacade.java) 的 `Action.BILLING` 项目判权。租户由服务端映射。返回 [cost-window/1](../../scripts/task_cost.py) 嵌套结果及 `windowVersion, policyRevision, coverage, reasonCodes, through, currency`。非法参数 400，越权 403，授权范围内窗口不存在 404，口径冲突 409，待核 200 加 HOLD。仅对获准项目通过拟增同路径 `/lines` 读取指定窗口版本的脱敏请求摘要，每次 50 条，游标绑定项目、窗口、版本和最后一个请求号。
+
+在 [费用页](../../nexus-console/Workbench.tsx) 按需加载。`nexus.task-cost.read-enabled` 默认 false，关闭时不发查询，保留原账单。项目切换、降权、旧响应晚到时清空并拒绝展示。回退先关闭查询及导入，保留已接收批次与历史窗口。禁止删除账单或回写业务工单来消除差异。
+
+| 用例 | 实施完成判据 |
+| --- | --- |
+| I07-1 | [合成对照](../../tests/task_cost.py) 四任务两解决，重试后合计 0.024 USD、每任务 0.006、每解决 0.012。与原脚本按相同小窗双算。跨项目冒领、同号异值和版本缺口整批拒绝 |
+| I07-2 | 临时 PostgreSQL 上并发导入同批、写完明细后断连、首批并发、501 行跨页、同任务跨午夜、重开后迟到费用。检查一次入账、可续传、旧版可还原、双向差集为零 |
+| I07-3 | 故意遗漏一个零调用工单、一笔未知预留或一个真实失败调用，均不能发布更低成本。零解决、未到期、估算和实付区分展示。按 [账本测试](../../tests/ledger.py) 复核原表无改写，验证降权和错项目游标 |
+
 <a id="i08"></a>
 ## I08　售后问答的证据充分性与限次补检
+
+接续开发见 [企业盲测执行契约](../chunking-v9/ACCEPTANCE_DESIGN.md#blind-next)。
 
 **问题拆分。** [Sufficient Context](https://arxiv.org/abs/2411.06037) 将证据不足与模型未能正确使用证据分开分析。这里先采用可验证的业务字段规则，在开发样本上评估是否值得叠加本地自然语言推断模型。推断模型只提出“支持、矛盾、信息不足”，不能改变权限、批准发布或写入金标。
 
@@ -241,6 +336,8 @@
 <a id="i11"></a>
 ## I11　容量、恢复与数据增长
 
+接续开发见 [异地断源验收与存储清单](../chunking-v9/READINESS_DESIGN.md#offsite-next)。
+
 **基线。** [压力控制](../../gateway/pressure.go)已按池压力调节名额，[批次](../../gateway/scheduler.go)有工作量与租约索引，[集群控制器](../../cluster/controller.py)采用开发环境 1–3 副本限制。先沿用已有策略，确认瓶颈位于身份池、数据库、推理、调度或采集，再选择调整项。不得同时开多个控制器争用同一副本数。
 
 | 验证对象 | 方法与输出 | 停止或下一步 |
@@ -262,6 +359,34 @@
 按原权限范围取得文本和视觉的页级候选，各自去重后按名次融合，每页最多保留一个候选。建议视觉候选初始上限 5 页，最多复核前 2 页。复核时回读原页，以从 1 开始的页码和左上角为原点的归一化矩形保存依据，检查页摘要、方向与范围。表格保留表头、值和单位的同组关系，关键数字缺独立证据时拒绝作答。无法定位只记文档命中。页图、向量、区域引用和缓存纳入删除、撤权、冷恢复和隔离。
 
 **判定。** 对同一题单比较文本加 OCR、增加视觉候选、再加区域复核。报告正确页 Recall@5、区域与金标交并比、金额及单位正确率、无权返回数、每千页存储和新增正确答案的边际费用。边际费用等于新增总费用除以净新增正确答案数，分母非正不晋级。建议关键事实无误、受损样本正确页召回净增至少 5 个百分点且误拒率不升才补大样本。关停时不读候选投影，按授权保留期独立清理。
+
+<a id="vision-next"></a>
+### I12 续批　图文向量检索的首个可验证版本
+
+**分两次交付。** 第一次实现离线页索引、查询和评测，模型替身可先联通。第二次只在经批准的分区做影子查询，不改变原检索回答。进入模型试验前，按 [visual_ready](../../scripts/evidence_pilot.py) 核对 I08 开发集至少 30 个不同案例，每个由两个独立自然人确认 `LAYOUT_LOSS`。先按实名映射消除账号别名，争议由第三人裁决。禁止用密封盲题调分辨率或筛模型。
+
+#### 模型与向量索引
+
+| 决策 | 首版实现 | 失败与边界 |
+| --- | --- | --- |
+| 模型 | 离线候选选 [vidore/colqwen2-v1.0](https://huggingface.co/vidore/colqwen2-v1.0)，用同一 ColQwen2Processor 分别处理页图、问题，再用同一模型编码。冻结权重、适配器、处理器、查询前缀、精度和运行镜像的修订及摘要。只允许已核准本地制品，禁自动联网 | 先用 1 页和 1 问探测特征维度 D、有效行数与显存。不得套用其他模型的维度。中文表格和扫描件效果必须实测。许可、硬件、传输范围或预算缺一只跑合成矩阵 |
+| 页图 | 首版只处理授权 PDF 和单页扫描件，在隔离进程按原页方向校正，白底 RGB，长边上限 1280 像素，等比缩放。冻结渲染器版本、页序、原件摘要和坐标变换。校正后 `rotation=0`，页号从 1 开始 | 禁外部资源、脚本和原件路径透传。先验原件和页数上限，渲染超限、坏页或不支持格式单列，禁止把缺页记作无答案 |
+| 存储 | 复用隔离 Qdrant，集合按受管分区、代次与模型空间分别创建，集合名由服务端映射。每页一个点，使用 [多向量](https://qdrant.tech/documentation/manage-data/vectors/) `size=D, distance=Dot, multivector_config.comparator=max_sim, hnsw_config.m=0`，小样本精确搜索 | 首次建库读回配置。禁止修改文本集合。权重、前缀、分辨率、处理器或维度变化时建新空间，旧点不能混搜。先用[可执行的二维矩阵](REPRO.md#vision-check)核对服务端行为 |
+| 计算 | 单进程、单设备、批量从 1 页开始，最多 2 个在途批次。首轮每样本最多 100 页、每集合 1000 页，超过则停在离线分片评估。仅保存去除 padding 后的有效行，逐行验有限值和非零范数，L2 归一化后按 float32 入库 | 任一页超过设备或运行器清单的最大像素、行数、秒数、显存或字节上限则终止该批。禁止静默截断。原始向量字节为 `4 × D × Σ每页有效行数`，再实测索引、页图、临时文件和两代共存峰值。无设备时长单价不算节省 |
+
+**拟增文件与输入。** 在 `scripts/v9_visual_index.py` 定义 `encode_pages(images)` 与 `encode_query(text)`，返回每页或每问一份 `[行数,D]` 矩阵。模型依赖放独立离线环境，普通 CI 只注入固定矩阵。在 `scripts/v9_visual_search.py` 处理候选读取与 [pages](../../scripts/evidence_pilot.py) 的适配，`tests/v9_visual_search.py` 负责反例。接入知识侧时在 `ProjectionWorker` 写候选投影，由 `VerifiedEvidenceQuery` 传递已授权的读取视图。只读影子开关拟为 `app.rag.v9.visual-shadow-enabled=false`，作用于指定分区和授权实验号，候选不进入原模型请求。
+
+1. **构建。** 以 `partition, doc, version, revision, generation, space, page, digest` 组成规范页键。digest 绑定原件、渲染规格和页图字节。对 [canonical](../../scripts/v9_evaluation.py) 的有序字段数组取固定命名空间 UUIDv5 作为 point ID，命名空间固定为 `c974358f-00bd-41ce-b07e-3c58f6d887c3`。payload 只含这些受控引用和投影序号，禁止写正文、页图和用户名。写前重新验证原件、版本和构建租约。按清单幂等 upsert，`wait=true` 后逐点回读核验。全量齐备才以目录条件提交候选清单。
+2. **增量。** 沿用代次变更序号，按文档版本记录 `sourceSeq, lastApplied, manifestDigest, pointIds, state`。同序同体跳过，异值或断档停止推进。覆盖先写新 ID，核对完整页清单后一次替换引用。删除与撤权先推进读栅栏、收紧可见集合并清缓存。删除再按旧清单逐项回收向量、图像和区域引用，保留墓碑和回执，独立查零。单人撤权不得误删他人可读的共享原件。迟到写只能落为不可见孤点，重扫回收，不能重新登记。
+3. **召回。** 服务端重核 I01 资格后，按当前目录、分区、主体可见版本交集得到 point ID 白名单。为空直接拒绝该通道。按 [Query API](https://api.qdrant.tech/api-reference/search/query-points) 用 `filter.must` 同时限制分区、模型空间、代次及 [has_id](https://qdrant.tech/documentation/search/filtering/)，`params.exact=true, limit=5`。超出批准白名单上限时跳过视觉并报缺样，禁止改成无过滤查询。每个查询行取与该页所有有效行的最大点积再求和，按得分降序、同分按规范页键稳定排序。离线对照在允许集合内用本地矩阵逐页复算，遇到第 5 位并列时保留完整同分集合供复核，并按同一规则截取前五。
+4. **融合与复核。** 把文本与视觉两列分别映射为 `partition, doc, version, page, digest`，先去重验权。每列第 r 个有效页得 `1/(60+r)`，同页求和，沿用文本先进入的稳定顺序。为统计 Recall@5，拟把融合排序独立为函数，先记录前五，再由原 `pages` 最多回读前二。复核重新取得读取视图、原页摘要和方向，坐标满足 `0 ≤ x1 < x2 ≤ 1` 和 `0 ≤ y1 < y2 ≤ 1`。区域来自可验证的原页定位，禁止从向量相似度推算矩形。表头、值、币种和例外必须属于正确单元组。
+5. **降级。** 影子失败、GPU 超时、无候选或空间不匹配时丢弃影子结果，记录原因及花费，原文本通道按原权限独立执行。身份服务异常、版本失效或撤权时停止相关输出，禁止按旧权限降级。关闭影子后排空作业，撤下投影引用，按批准保留期回收未引用的页图、缓存和索引。恢复时依 [I11](../chunking-v9/READINESS_DESIGN.md#offsite-next) 补验删除。
+
+| 用例 | 通过条件 |
+| --- | --- |
+| I12-1 | 29 个合格案例或同一人两账号均不启动实模。合成矩阵验证重复写、错误维度、零向量、错误空间、跨分区、权限白名单和删除后重查 |
+| I12-2 | 旋转页、旧摘要、同金额错行、权限在召回后撤销、覆盖后旧任务迟到、删页后恢复。错误页或区域不计命中，零无权证据进入重排、模型和缓存 |
+| I12-3 | 文本加 OCR、加入视觉、再加区域核验三组同题比较。正确页按全部必需页进入前五计算，区域先同页同版本再算 IoU，建议试验线 ≥ 0.5，错误表格单元一律记错。按前文净增至少 5 个百分点、关键事实无误、误拒不升及预算约束决定是否扩大。报告 P95/P99、每千页空间、GPU 时长和每新增正确答案费用，缺样不晋级 |
 
 <a id="tests"></a>
 ## 验收矩阵

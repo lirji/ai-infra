@@ -4,6 +4,8 @@
 
 **设计基线** 为 Ai-Infra `fd11f4c`、Java 平台 `941b4a4`。下文保留当时的接口建议、风险和验收要求。实际实现、文件名与待验条件见[第十六批结果](../results/chunking-v9-readiness.md)。生产继续 HOLD，保留默认 v8 和现有生产启动保护。
 
+实际恢复验收接续 [I11 断源、独占接管和 13 类存储核对](#offsite-next)。权限与评测接续 [I01](ACCEPTANCE_DESIGN.md#iam-next) 和 [I08](ACCEPTANCE_DESIGN.md#blind-next)。
+
 ## 数据权威与调用边界
 
 沿用[代次协议](GENERATIONS.md)的分区 `P`、文档 `D`、版本 `V`、来源修订 `R`、代次 `G`、路由纪元 `E`、变更序号 `S`、规格摘要 `F`、投影 `A`。读栅栏 `readFence` 独立于纪元，停读再恢复同一代也要让旧读凭据失效。
@@ -181,6 +183,52 @@ Java 模块路径以 [knowledge-service](https://github.com/lirji/langchain4j-pl
 6. 从故障触发到首个通过内容、版本、授权及证据检查的正确响应计算 RTO，另报写入恢复时间。按独立提交台账计算故障时刻与最后连续可恢复提交点的时间差和丢失条数，单列最新一次删除与撤权。无足够时间证据时 RPO 标未知。受控往返要求已确认提交零丢失，真实异地指标由运维事前确认，任何越权或删除复活直接失败。
 
 **规模限制。** 当前目录镜像上限 32 MiB，`LegacyInventory` 最多 1,000 条、有效原件预算 256 MiB。先做边界及超限拒绝测试。超过现有限额时，拟按不可变分区快照和有序键区间分片，保存区间、数量、摘要、上一片和检查点。重启从已确认区间续做，最终校验全量覆盖、重叠和尾部增量，再一次性开放目录。分片协议未通过故障测试前，超限分区保持 HOLD。
+
+<a id="offsite-next"></a>
+## I11　异地断源恢复验收的实施增量
+
+[五组件单机结果](../results/chunking-v9-readiness.md)和[13 类存储离线复算](../../tests/recovery_watermark.py)可复用。续批由运维冻结故障范围，独立保管人登记预期，恢复操作者只接触获准空目标，业务、权限和计量各自复核。真实异地演练需提前约定 `source, destination, faultDomain, partition, hardware, build, owner, maxRtoMs, maxRpoMs, maxMissing, targetRate, sustainSeconds, stopOwner`。禁止从源站在线查询来补齐目标。缺目标值保留未验，受控往返仍要求零丢失。
+
+### 建立独立的恢复清单
+
+拟增 `scripts/v9_offsite_check.py` 和 `tests/v9_offsite_check.py`，只读核对取证包，不具备断网、切流或写目标的权限。各系统的恢复负责人分别提供源端交接回执和目标读回记录，缺对应作业的系统先补导出及恢复适配。每个分区一次演练，分区内按独立提交清单分配从 1 连续递增的恢复序号，一条代表一笔应恢复的业务提交。同序号关联任务、源版本、授权和账务的原生位点，不能直接比较数据库日志位置与索引序号。
+
+| [recovery](../../scripts/v9_evaluation.py) 中的键 | 要单独取证的对象及复核动作 |
+| --- | --- |
+| `originals` | 对象版本、准备快照和证据包。核对大小、摘要、解密可用性及新旧引用映射，已删对象不可读 |
+| `jobs` | MySQL 任务、V15 绑定、原请求栅栏、I01 租约与外写记录。旧 owner 无法续租，未决号只查证 |
+| `registry` | 登记及墓碑。按分区、文档、版本核对当前可读全集，已退役版本不得覆盖新版本 |
+| `catalog` | 路由、读栅栏、请求预留、规格及增量。检查连续性与外部最高已发值，恢复从停读状态开始 |
+| `vectors` | Qdrant 数据和规格。逐版本回读 ID、维度及模型空间。I12 启用时单列页图索引子清单和已删页 |
+| `search` | ES 索引、映射、分词规格及别名。用独立词项样例核对正文、页码和例外 |
+| `graph` | 图边、来源和权限。删除一条边须能发现，查询每一跳重新判权 |
+| `iam` | 成员、部门、撤权序号、直接关系、保护号、操作回执。验证被撤主体、旧会话和相邻租户拒绝 |
+| `approvals` | 批准、撤销、操作日志和不可改写归档。已消费或已撤回批准不能再次生效 |
+| `keyRefs` | 只归档受控引用和版本。由目标端身份解密测试对象，撤销的引用拒绝。不得把凭据放入演练包 |
+| `ledger` | PostgreSQL 预留、计量、审核、发票与 I07 批次、历史窗口。按项目、币种核对笔数、金额和未决全集 |
+| `receipts` | 决策、任务外写和工具回执、待送队列与消费进度。重复送达只补账，不重新推理或重复执行业务 |
+| `deletions` | 独立删除日志、撤权及审批撤销的终止位点。备份后新增的收紧动作先重放，单独核对失效的页图、导出及缓存 |
+
+**清单格式。** 独立清单 `offsite-index/1` 按 `runId, partition, checkpointRef, sequence, committedAt, stores[{name,nativePosition,artifactRef,count,digest}], tombstoneThrough, revocationThrough` 记录。在冻结时规定每类的稳定业务键、规范化字段、排序和预期摘要算法。将有序记录按 [canonical 和 digest](../../scripts/v9_evaluation.py) 处理，时间为 UTC 毫秒，金额为整数最小单位。大清单分片另存键区间、条数与摘要，校验区间无缺漏或重叠。预期摘要由保管方根据源端回执和到期删除独立生成，目标读取实际值。禁止从目标导出复制 expectedDigest。
+
+恢复序号取所有相关提交逐条核实后可连续证明的最大值。每个存储对该点生成一致快照，无变化也须出具覆盖证明。删除、撤权按故障时已确认的最高安全位点优先生效，即使一般业务允许少量丢失也不能退回旧权限。若目标快照无法解释额外记录、丢失、未决或安全位点，停止恢复。
+
+### 接管、断源与回退
+
+1. **备份完成前。** 按 [R5 原步骤](#从空目标恢复的演练) 完成冻结。凭独立回执核对目标地备份可读、制品版本、配额和空命名空间清单。演练数据至少包含一次新增、覆盖、未决、重复请求及一次备份后撤权和删除。源站仍承载未授权范围时只对隔离演练副本断源，不影响共享业务。
+2. **确认故障。** 由演练控制方记录 `failureAt`、源写者隔离回执和目标出站策略摘要。逐个验证原数据库、对象存储、索引、授权、缓存和原回执服务不可达，另有独立监测记录源访问数。新旧资源 ID、故障域或凭据边界无法区分，立即退出。单机停止容器只计 ISOLATED。
+3. **独占控制。** 实现 [GenerationRecovery.Authority](https://github.com/lirji/langchain4j-platform/blob/a24de00/knowledge-service/src/main/java/com/lrj/platform/knowledge/generation/GenerationRecovery.java) 的 `current/valid/claim`。优先复用与源站、目标站故障域均独立且已获准的治理 PostgreSQL 实例。缺少独立实例时不能用目标库自证。按环境、分区唯一保存检查点摘要、操作号、最高 epoch/fence、隔离证明、实例、批准摘要、过期时间和修订。`current` 只返回当前获准 Permit。在签发时预留两个严格递增值，适配现有代码对 `maxEpoch/maxFence` 加一的行为，返回预留前上界。重查同一 Permit 不二次递增。下一个许可必须越过全部已预留值。
+4. **还原。** 按 `keyRefs → jobs/registry/catalog → originals/iam/approvals → deletions → vectors/search/graph → ledger/receipts` 处理，所有读写保持隔离。先查外写再恢复领取。旧缓存不导入。`valid` 逐对象核对真实授权、删除和投影。缺件停止，补件用新清单重验。不同规格的重建作为新候选处理。
+5. **受控首读。** 两个目标并发执行 `review` 与 `claim`。将实例绑定到独立的服务身份和本次审批，按预期修订、操作号和有效期原子领取。只有一方成功，同实例同批准丢响应后按号查证，另一方拒绝。进程重启会产生新实例号，禁止凭相同主机名复用原批准。先从独立账核实旧操作是否已生效，隔离残留实例，再取得新许可。原接口只有布尔结果，适配器须留独立回执。新目标按批准只对测试身份恢复读取，立即验证当前文档、旧版本拒绝、撤权拒绝、跨租户拒绝、引用和计量。首个完整合格响应记 `firstValidAt`。独立复核通过后才按允许的演练范围恢复写入。
+6. **全容量与退出。** 按事前冻结的业务配比、持续时长和目标速率负载，确认正常租户延迟、无积压扩大和记账完整，记录 `fullCapacityAt`。恢复中再重启一次并重投旧回执。任一保护失效，立即隔离目标、撤销读取资格并保留已写回执，禁止自动回切。原站恢复按新候选追平目标已确认增量，重新审核并单独批准接回。记录实际写入恢复时间和清理清单。
+
+### 从原始记录到验收结论
+
+复用 `v9-recovery/1`，严格字段见[可执行样例](../../tests/recovery_watermark.py)。`plan.deleted` 至少放一个实际删除样本。`observations.manifest` 是规范化计划摘要，`rows` 只能有一行。各存储填 `through, digest, expectedDigest, absent`，through 均等于 recoveredSeq。另交 `offsite-index/1`、网络隔离、独占领取、逐次业务探针和容量明细，不在旧协议内加字段。新检查器必须在离线复算外独立核对这些证明的来源、签认、时间和逐类明细，不能只接受布尔自报。
+
+- I11-1 正常组。检查 `frozenAt < backupAt ≤ recoveredAt ≤ confirmedAt ≤ failureAt ≤ firstValidAt ≤ fullCapacityAt`。RTO 为首个合格响应减故障时刻。现有脚本中 RPO 为 `confirmedAt − recoveredAt`，缺失条数为 `confirmedSeq − recoveredSeq`。另报距故障的恢复点年龄 `failureAt − recoveredAt`，按签认口径另验，禁止用最后提交距故障的空闲期混淆两项。缺时间同步依据或超任一已签限值均未通过。
+- I11-2 破坏一类摘要、漏一份删除证明、保留旧权限、目标查询回源、原实例迟到写、第二实例接管、丢审批、缺账分别注入。每个失败都要触发隔离并能定位到具体存储或操作。合成时间值正好达线通过，额外 1 ms 或多缺一笔均失败。
+- I11-3 故障域、目标硬件、备份或制品任一不同都需新批次。运行 [recovery 命令](../iteration-2026-12/REPRO.md#next-checks) 只得到 OFFLINE 结论。真实异地证明通过独立复核后才交 R5/OFFSITE，生产状态保持 HOLD。
 
 ## 语料与独立标注
 
