@@ -59,24 +59,94 @@ func attachShadow(policies map[int]strategy) {
 	policies[m.Project] = v
 }
 
+// 互斥计数避免同一请求因多个限制重复计入分母。标签集合固定，不按用户或模型展开。
+type exclusion uint8
+
+const (
+	eligibleShadow exclusion = iota
+	fixedShadow
+	reservedShadow
+	missingShadow
+	expiredShadow
+	pairShadow
+	modeShadow
+	policyShadow
+	unpricedShadow
+	contextShadow
+	riskShadow
+	categoryShadow
+	exclusionCount
+)
+
+var exclusionNames = [exclusionCount]string{"eligible", "fixed", "reserved", "missing", "expired", "pair", "mode", "policy", "unpriced", "context", "risk", "category"}
+var shadowCoverage [exclusionCount]atomic.Int64
+
+// 不接收输出路由的指针，影子建议不能参与选择或产生第二次模型调用。
+func observeShadow(policy strategy, r Route, c Chat, category string, auto, reserved bool) {
+	reason, economy := shadowReason(policy, r, c, category, auto, reserved)
+	shadowCoverage[reason].Add(1)
+	if reason == eligibleShadow {
+		shadowEligible.Add(1)
+		if economy {
+			shadowEconomy.Add(1)
+		}
+	}
+}
+
+func shadowReason(policy strategy, r Route, c Chat, category string, auto, reserved bool) (exclusion, bool) {
+	if !auto || supportedGPT(c.Model) {
+		return fixedShadow, false
+	}
+	if reserved {
+		return reservedShadow, false
+	}
+	if policy.pilot == nil {
+		return missingShadow, false
+	}
+	if _, ok := policy.Scores[category]; !ok {
+		return categoryShadow, false
+	}
+	return policy.pilot.classify(r, c, category)
+}
+
 func (m *shadowModel) suggest(r Route, c Chat, category string, auto bool) (bool, bool) {
-	if m == nil || !auto || r.Project != m.Project || time.Now().Unix() >= m.Expires || r.Provider != "openai" || r.Baseline == 0 ||
-		r.Revision == r.Baseline || c.Stream || c.Wire != nil || len(c.Tools) > 0 || c.Format != nil || supportedGPT(c.Model) ||
-		!r.permitsModel() || !r.stableRoute().permitsModel() || r.DenyCloud || r.Preference == "QUALITY" || len(c.Messages) == 0 || needsReasoning(c) ||
-		!(r.Model == m.Strong && r.Stable == m.Economy || r.Model == m.Economy && r.Stable == m.Strong) ||
-		min(r.Price.Input, r.Price.Output, r.BasePrice.Input, r.BasePrice.Output) <= 0 {
+	if m == nil || !auto || supportedGPT(c.Model) {
 		return false, false
+	}
+	reason, economy := m.classify(r, c, category)
+	return reason == eligibleShadow, economy
+}
+
+func (m *shadowModel) classify(r Route, c Chat, category string) (exclusion, bool) {
+	if time.Now().Unix() >= m.Expires {
+		return expiredShadow, false
+	}
+	if r.Project != m.Project || r.Provider != "openai" || r.Baseline == 0 || r.Revision == r.Baseline ||
+		!(r.Model == m.Strong && r.Stable == m.Economy || r.Model == m.Economy && r.Stable == m.Strong) {
+		return pairShadow, false
+	}
+	if c.Stream || c.Wire != nil || len(c.Tools) > 0 || c.Format != nil {
+		return modeShadow, false
+	}
+	if !r.permitsModel() || !r.stableRoute().permitsModel() || r.DenyCloud || r.Preference == "QUALITY" {
+		return policyShadow, false
+	}
+	if len(c.Messages) == 0 || needsReasoning(c) {
+		return riskShadow, false
+	}
+	if min(r.Price.Input, r.Price.Output, r.BasePrice.Input, r.BasePrice.Output) <= 0 {
+		return unpricedShadow, false
 	}
 	if r.ContextLimit > 0 || r.BaseLimit > 0 {
 		need := amount(c.Messages) + c.Max
 		if r.ContextLimit > 0 && need > r.ContextLimit || r.BaseLimit > 0 && need > r.BaseLimit {
-			return false, false
+			return contextShadow, false
 		}
 	}
 	n := 0
 	for _, msg := range c.Messages {
 		if consequential.MatchString(msg.Content) {
-			return false, false
+			return riskShadow, false
 		}
 		n += len(msg.Content)
 	}
@@ -86,7 +156,7 @@ func (m *shadowModel) suggest(r Route, c Chat, category string, auto bool) (bool
 		}
 		w := m.Weights
 		logit := w[0] + w[1]*float64(min(n, 8192))/8192 + w[2]*float64(min(len(c.Messages), 32))/32 + w[3+i]
-		return true, 1/(1+math.Exp(-logit)) >= m.Threshold
+		return eligibleShadow, 1/(1+math.Exp(-logit)) >= m.Threshold
 	}
-	return false, false
+	return categoryShadow, false
 }

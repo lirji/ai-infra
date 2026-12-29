@@ -54,3 +54,27 @@ func TestShadowExclusions(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverageFirstReason(t *testing.T) {
+	p := strategy{}
+	c := Chat{Model: alias}
+	for _, row := range []struct {
+		auto, reserved bool
+		want           exclusion
+	}{
+		{false, true, fixedShadow}, {true, true, reservedShadow}, {true, false, missingShadow},
+	} {
+		before := shadowCoverage[row.want].Load()
+		observeShadow(p, Route{}, c, "Java", row.auto, row.reserved)
+		if shadowCoverage[row.want].Load() != before+1 {
+			t.Fatal(row)
+		}
+	}
+	labels := map[string]bool{}
+	for _, name := range exclusionNames {
+		if name == "" || labels[name] {
+			t.Fatal(name)
+		}
+		labels[name] = true
+	}
+}

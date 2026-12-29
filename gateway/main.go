@@ -203,6 +203,9 @@ func inferWithID(w http.ResponseWriter, r *http.Request, rid string) {
 func metrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	resourceMetrics(w)
+	for reason, label := range exclusionNames {
+		fmt.Fprintf(w, "nexus_router_coverage_total{reason=%q} %d\n", label, shadowCoverage[reason].Load())
+	}
 	if platform != nil {
 		stats := platform.Stat()
 		fmt.Fprintf(w, "nexus_pool_acquired %d\nnexus_pool_max %d\nnexus_pool_wait_total %d\nnexus_pool_cancel_total %d\n", stats.AcquiredConns(), stats.MaxConns(), stats.EmptyAcquireCount(), stats.CanceledAcquireCount())
