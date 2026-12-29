@@ -51,6 +51,16 @@ paths:
         '401': {description: 密钥无效}
         '404': {description: 请求不存在或超出可见范围}
         '503': {description: 授权或状态服务暂不可用}
+  /v1/capabilities:
+    get:
+      summary: 当前密钥可用的模型别名和请求限制，按策略过滤，不触发推理
+      parameters:
+        - $ref: '#/components/parameters/ExpectedProject'
+      responses:
+        '200':
+          description: data 返回 id、task、stream、tools、maxBodyBytes，聊天另含 maxOutputTokens 和 maxUserBytes。空列表表示无可用模型。
+        default:
+          $ref: '#/components/responses/Error'
   /v1/models:
     get:
       responses:

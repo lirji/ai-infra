@@ -88,6 +88,7 @@ func serveSandbox() {
 	mux := http.NewServeMux()
 	taskRoutes(mux)
 	mux.HandleFunc("GET /v1/models", infer)
+	mux.HandleFunc("GET /v1/capabilities", infer)
 	mux.HandleFunc("POST /v1/chat/completions", infer)
 	server := httptest.NewServer(mux)
 	defer server.Close()

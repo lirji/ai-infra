@@ -361,6 +361,7 @@ func main() {
 	}
 	mux.HandleFunc("GET /metrics", metrics)
 	mux.HandleFunc("GET /v1/models", infer)
+	mux.HandleFunc("GET /v1/capabilities", infer)
 	mux.HandleFunc("GET /v1/requests/{id}", requestReceipt)
 	mux.HandleFunc("POST /v1/memory", memory)
 	mux.HandleFunc("DELETE /v1/memory", memory)

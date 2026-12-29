@@ -229,7 +229,7 @@ func (c Chat) checkBusiness(w http.ResponseWriter, r *http.Request, route Route,
 	if !c.extended() {
 		return true
 	}
-	if route.Provider != "mock" && !openAIWorkspace() && route.Provider != "ollama" && route.Provider != "vllm" && route.Provider != "sglang" {
+	if !allowsExtended(route) {
 		fail(w, 400, "unsupported_model_capability")
 		return false
 	}
@@ -272,4 +272,40 @@ func (c Chat) applyGeneration(body map[string]any) {
 		body["parallel_tool_calls"] = *c.Parallel
 	}
 	// user 仅在项目内归因，禁止携带到外部供应商。
+}
+
+// 探测与请求校验共用限制，不能暴露部署名和上游地址。
+func allowsExtended(route Route) bool {
+	return route.Provider == "mock" || openAIWorkspace() || route.Provider == "ollama" || route.Provider == "vllm" || route.Provider == "sglang"
+}
+
+func bodyLimit(task string) int64 {
+	if task == "asr-default" || task == "vision-default" {
+		return 8 << 20
+	}
+	return 64 << 10
+}
+
+func describeCapabilities(route Route, models []map[string]string) []map[string]any {
+	result := make([]map[string]any, 0, len(models))
+	task := capability(route)
+	for _, model := range models {
+		item := map[string]any{"id": model["id"], "task": strings.TrimSuffix(task, "-default"), "maxBodyBytes": bodyLimit(task), "stream": false, "tools": false}
+		if task == "" {
+			if !allowsExtended(route) && model["id"] != alias {
+				continue
+			}
+			item["task"] = "chat"
+			item["stream"] = !route.Inspect && !route.NoStream
+			item["tools"] = allowsExtended(route)
+			item["maxUserBytes"] = 128
+			limit := outputLimit()
+			if route.Provider == "openai" && !openAIWorkspace() {
+				limit = min(limit, 32)
+			}
+			item["maxOutputTokens"] = limit
+		}
+		result = append(result, item)
+	}
+	return result
 }

@@ -22,6 +22,21 @@ def verify(port):
         if status==200:assert r.getheader("X-Route-Revision")=="1"
         return raw if r.getheader("Content-Type")=="audio/wav" else json.loads(raw)
 
+    def capabilities(key,status=200,**extra):
+        conn=http.client.HTTPConnection("127.0.0.1",port,timeout=6)
+        conn.request("GET","/v1/capabilities",headers={"Authorization":"Bearer "+key,**extra})
+        res=conn.getresponse()
+        raw=res.read()
+        conn.close()
+        assert res.status==status,(res.status,raw[:100])
+        return json.loads(raw)
+    capabilities("invalid",401)
+    capabilities("test",403,**{"X-Expected-Project":"99"})
+    info=capabilities("test")
+    assert info["revision"]==1 and info["data"][0]["maxOutputTokens"]==2048
+    assert info["data"][0]["maxUserBytes"]==128 and "mock" not in str(info)
+    assert capabilities("test-asr-default")["data"]==[dict(id="asr-default",task="asr",maxBodyBytes=8388608,stream=False,tools=False)]
+
     # user 以 UTF-8 字节计数，不能截断后合并两个不同用户。
     simple=dict(model="nexus-chat",messages=[dict(role="user",content="hello")])
     for char,n in (("a",128),("研",42),("🚀",32)):

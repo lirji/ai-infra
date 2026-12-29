@@ -40,7 +40,7 @@ func (h *inference) validate() {
 		fail(w, 403, "scope_denied")
 		return
 	}
-	if r.URL.Path == "/v1/models" {
+	if r.URL.Path == "/v1/models" || r.URL.Path == "/v1/capabilities" {
 		if !route.permitsModel() || (openAIWorkspace() && route.Provider != "openai") {
 			writeJSON(w, 200, map[string]any{"object": "list", "data": []any{}})
 			return
@@ -52,15 +52,17 @@ func (h *inference) validate() {
 		if task := capability(route); task != "" {
 			models = []map[string]string{{"id": task, "object": "model"}}
 		}
+		if r.URL.Path == "/v1/capabilities" {
+			w.Header().Set("Cache-Control", "private, no-store")
+			writeJSON(w, 200, map[string]any{"object": "list", "revision": route.Revision, "data": describeCapabilities(route, models)})
+			return
+		}
 		writeJSON(w, 200, map[string]any{"object": "list", "data": models})
 		return
 	}
 
 	task := capability(route)
-	limit := int64(64 << 10)
-	if task == "asr-default" || task == "vision-default" {
-		limit = 8 << 20
-	}
+	limit := bodyLimit(task)
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		fail(w, 413, "payload_too_large")
