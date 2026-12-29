@@ -219,6 +219,8 @@ func metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	for name, value := range map[string]int64{
 		"context_trimmed_bytes_total":    trimmedBytes.Load(),
+		"router_shadow_eligible_total":   shadowEligible.Load(),
+		"router_shadow_economy_total":    shadowEconomy.Load(),
 		"decision_pending":               decisionPending.Load(),
 		"decision_gaps":                  decisionGaps.Load(),
 		"decision_conflicts":             decisionConflicts.Load(),

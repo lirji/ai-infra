@@ -182,7 +182,18 @@ func (h *inference) routeRequest(s *Snapshot, k Key, route Route, c Chat, prepar
 	auto := r.Header.Get("X-Nexus-Route") == "auto"
 	policy := s.strategies[k.Project]
 	// 自动摘要在前置占位之后可能改变分类。有限流的请求固定在已计数的原模型上。
+	original := route
 	route, d := plan(policy, route, c, auto && !(preparing && route.ModelRPM > 0))
+	if policy.pilot != nil && !(preparing && route.ModelRPM > 0) {
+		if _, scored := policy.Scores[d.Category]; scored {
+			if eligible, economy := policy.pilot.suggest(original, c, d.Category, auto); eligible {
+				shadowEligible.Add(1)
+				if economy {
+					shadowEconomy.Add(1)
+				}
+			}
+		}
+	}
 	if auto {
 		if alternate, ok := failoverLocal(route); ok {
 			route = alternate

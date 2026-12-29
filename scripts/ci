@@ -84,6 +84,8 @@ python3 -B tests/v9_annotation_import.py
 python3 -B tests/business_publish.py
 python3 -B tests/business_operations.py
 python3 -B tests/task_cost.py
+python3 -B tests/evidence_pilot.py
+python3 -B tests/router_pilot.py
 python3 -B tests/business_ledger.py
 python3 tests/pressure_budget.py
 python3 tests/edge_metrics_test.py

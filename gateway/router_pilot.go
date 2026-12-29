@@ -1,0 +1,92 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"math"
+	"os"
+	"sync/atomic"
+	"time"
+)
+
+// 仅统计建议次数。没有写路由、发送请求或发起计量的能力。
+type shadowModel struct {
+	FeatureVersion, Project                                int
+	Evidence, Strong, Economy, SourceDigest, EvaluationRun string
+	Expires                                                int64
+	Threshold                                              float64
+	Weights                                                []float64
+	Bins                                                   [10][2]int
+}
+
+var shadowEligible, shadowEconomy atomic.Int64
+var featureCategories = []string{"Java", "SQL", "分布式", "摘要", "信息提取", "数学逻辑", "业务场景", "多轮", "长上下文"}
+
+func attachShadow(policies map[int]strategy) {
+	path := os.Getenv("NEXUS_ROUTER_SHADOW_FILE")
+	if path == "" {
+		return
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 32768 {
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 32769))
+	var data struct {
+		Artifact shadowModel
+		Status   string
+	}
+	if err != nil || len(raw) > 32768 || json.Unmarshal(raw, &data) != nil || data.Status != "SHADOW_ONLY" {
+		return
+	}
+	m := data.Artifact
+	v, ok := policies[m.Project]
+	if !ok || m.FeatureVersion != 1 || m.Evidence == "" || m.Evidence != v.Evidence || m.Strong != v.Strong || m.Economy != v.Economy ||
+		len(m.Weights) != 3+len(featureCategories) || len(m.SourceDigest) != 64 || len(m.EvaluationRun) != 36 || m.Threshold < .8 || m.Threshold > 1 {
+		return
+	}
+	for _, w := range m.Weights {
+		if math.Abs(w) > 100 {
+			return
+		}
+	}
+	v.pilot = &m
+	policies[m.Project] = v
+}
+
+func (m *shadowModel) suggest(r Route, c Chat, category string, auto bool) (bool, bool) {
+	if m == nil || !auto || r.Project != m.Project || time.Now().Unix() >= m.Expires || r.Provider != "openai" || r.Baseline == 0 ||
+		r.Revision == r.Baseline || c.Stream || c.Wire != nil || len(c.Tools) > 0 || c.Format != nil || supportedGPT(c.Model) ||
+		!r.permitsModel() || !r.stableRoute().permitsModel() || r.DenyCloud || r.Preference == "QUALITY" || len(c.Messages) == 0 || needsReasoning(c) ||
+		!(r.Model == m.Strong && r.Stable == m.Economy || r.Model == m.Economy && r.Stable == m.Strong) ||
+		min(r.Price.Input, r.Price.Output, r.BasePrice.Input, r.BasePrice.Output) <= 0 {
+		return false, false
+	}
+	if r.ContextLimit > 0 || r.BaseLimit > 0 {
+		need := amount(c.Messages) + c.Max
+		if r.ContextLimit > 0 && need > r.ContextLimit || r.BaseLimit > 0 && need > r.BaseLimit {
+			return false, false
+		}
+	}
+	n := 0
+	for _, msg := range c.Messages {
+		if consequential.MatchString(msg.Content) {
+			return false, false
+		}
+		n += len(msg.Content)
+	}
+	for i, name := range featureCategories {
+		if name != category {
+			continue
+		}
+		w := m.Weights
+		logit := w[0] + w[1]*float64(min(n, 8192))/8192 + w[2]*float64(min(len(c.Messages), 32))/32 + w[3+i]
+		return true, 1/(1+math.Exp(-logit)) >= m.Threshold
+	}
+	return false, false
+}

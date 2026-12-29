@@ -20,6 +20,7 @@ import (
 var platform *pgxpool.Pool
 
 type strategy struct {
+	pilot                               *shadowModel
 	Strong, Economy                     string
 	Feedback                            map[string]float64
 	Version, Gap, Prompt, Percent, Base int
@@ -60,6 +61,7 @@ func loadStrategies(s *Snapshot) error {
 			return fmt.Errorf("项目缺少策略")
 		}
 	}
+	attachShadow(result)
 	s.strategies = result
 	return nil
 }
