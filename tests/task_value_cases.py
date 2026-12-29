@@ -106,6 +106,30 @@ class Value(TestCase):
         self.assertEqual(self.check()["assistedSeconds"],180)
         self.assertEqual(self.check()["roi"],"-82.6")
 
+    def test_revised_labor(self):
+        from work_allocation import allocate
+        log=self.spec["handling"]
+        a=dict(workerRef="w",workRef="a",taskRef="t42",activity="ANSWER",at=10,seconds=60,recordedAt=80,
+               revision=1,voided=False,evidenceRef="log")
+        b=dict(a,workRef="b",taskRef="other",at=50,seconds=40,recordedAt=90)
+        log.update(schema="work-log/2",rows=[a,a],allocations=[])
+        self.assertEqual(self.check()["assistedSeconds"],60)
+        log["rows"].append(b)
+        tasks=dict(t42=1,other=1)
+        self.assertIsNone(allocate(log,tasks,100)[2])
+        proof=dict(workerRef="w",start=50,end=70,ruleRevision="r1",evidenceRef="split",
+                   shares=[dict(workRef=k,revision=1,seconds=10) for k in "ab"])
+        log["allocations"].append(proof)
+        self.assertEqual(allocate(log,tasks,100)[2],{("t42","ANSWER"):50,("other","ANSWER"):30})
+        proof["shares"][0]["seconds"]=11
+        self.assertRaises(ValueError,allocate,log,tasks,100)
+        log["allocations"].clear()
+        log["rows"].append(dict(b,revision=2,voided=True))
+        log["rows"].append(dict(a,workRef="rest",at=20,seconds=15,activity="BREAK"))
+        self.assertEqual(allocate(log,tasks,100)[2],{("t42","ANSWER"):45})
+        log["rows"].append(dict(b,revision=3))
+        self.assertRaises(ValueError,allocate,log,tasks,100)
+
     def test_economics(self):
         from task_economics import CATEGORIES
         f = self.spec["finance"] = dict(schema="task-economics/1",revision="r",evidenceRef="ledger",

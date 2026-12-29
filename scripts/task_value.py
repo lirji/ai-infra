@@ -6,6 +6,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 
 from task_cost_import import versioned
+from work_allocation import allocate
 from task_economics import economics
 from task_steps import pages, project, ref, TERMINAL
 from v9_evaluation import canonical, digest, fields, integer, require, MAX_BYTES
@@ -105,12 +106,16 @@ def calculate(snapshot, spec, events, timeline=None):
     events = list(events)
     nodes = project(events, tasks, spec.get("receipts"))
     h = spec["handling"]
-    fields(h, "source revision cutoff complete rows")
+    fields(h, "source revision cutoff complete rows"+(" schema allocations" if "schema" in h else ""))
     require(ref(h["source"]) not in (s["source"], w["source"]))
     ref(h["revision"])
     require(type(h["complete"]) is bool and type(h["rows"]) is list)
     cutoff = integer(h["cutoff"], 0, w["cutoff"])
-    human, unknown, seconds = handling(h["rows"], tasks, cutoff)
+    if "schema" in h:
+        human, unknown, totals = allocate(h,tasks,cutoff)
+        seconds = None if totals is None else sum(totals.values())
+    else:
+        human, unknown, seconds = handling(h["rows"], tasks, cutoff)
     reasons = {"LABOR_UNVERIFIED"} if seconds is None else set()
     if not h["complete"] or cutoff != w["cutoff"]:
         reasons.add("HANDLING_GAP")
