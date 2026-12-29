@@ -2,7 +2,7 @@
 
 **[第十五批物理往返与冷恢复](results/chunking-v9-physical.md)及[身份与重放复验](results/chunking-v9-physical.md#身份与重放复验)，默认使用 v8，v9 放行状态为 HOLD。** 2026-12-29。原设计基线为 [Ai-Infra cd26031](https://github.com/lirji/ai-infra/tree/cd26031) 和 [langchain4j-platform d03f4e9](https://github.com/lirji/langchain4j-platform/tree/d03f4e9)。v8 的实测结果见[复验记录](results/chunking-v8.md)，原始约束见[重构方案](CHUNKING_REFACTOR.md)及[调查清单](CHUNKING_AUDIT.md)。下文保留设计目标。实际命令和已通过的场景以对应批次的复验报告为准。平台基线的代码默认值为 `knowledge-structured-v8`。
 
-**第十五批之后**，按[剩余事项实施方案](chunking-v9/READINESS_PLAN.md)和[详细设计](chunking-v9/READINESS_DESIGN.md)接续。先核对[当前进度](../CODEX_PROGRESS.md)，从合成历史授权清单和后台调岗反例开始。真实模型和目标硬件暂缓接入，企业样本及生产恢复目标留待 [V9-18](chunking-v9/IMPLEMENTATION.md#v9-18-真实资源验收) 验收。保持默认路径不变，生产迁移、权限变更、切流和历史清理另行授权。
+**[第十六批 R0–R8 实施与复验](results/chunking-v9-readiness.md)** 已覆盖隔离环境和合成反例，GPT 已恢复并完成小样本验证。按[实施方案](chunking-v9/READINESS_PLAN.md)和[详细设计](chunking-v9/READINESS_DESIGN.md)继续推进 [V9-18](chunking-v9/IMPLEMENTATION.md#v9-18-真实资源验收)。实际授权、企业样本、目标硬件和异地恢复仍待验收，保持默认 v8，生产 HOLD。
 
 ## 五项决策
 

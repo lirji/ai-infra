@@ -2,7 +2,7 @@
 
 [技术设计](../CHUNKING_V9.md) · [逐句证据](EVIDENCE.md) · [复合键](KEYS.md) · [续表](TABLES.md) · [代次](GENERATIONS.md) · [演练](MIGRATION.md)
 
-**当前接续点**　[身份与重放复验](../results/chunking-v9-physical.md#身份与重放复验)后，按[实施方案](READINESS_PLAN.md#实施顺序)从 R0–R2 开始。先覆盖后台自动重试时组织身份变化的反例，执行契约及失败处置见[详细设计](READINESS_DESIGN.md#后台执行身份)。R0–R8 用于拆分剩余工作，不改变原任务编号或验收状态。
+**当前接续点**　[第十六批实施与验证](../results/chunking-v9-readiness.md)已覆盖 [R0–R8](READINESS_PLAN.md#实施顺序) 的隔离或离线部分。GPT 已用合成题实测。下一步核对独立历史登记，完成[后台执行身份](READINESS_DESIGN.md#后台执行身份)的知识应用组织接口，接入正式审批及审计。V9-18 保留，默认 v8，生产 HOLD。
 
 **当前范围**　[首批实现](../results/chunking-v9.md)、[第二批证据联验](../results/chunking-v9-evidence.md)、[第三批表格复验](../results/chunking-v9-tables.md)、[第四批表区复验](../results/chunking-v9-boundaries.md)、[第五批网格复验](../results/chunking-v9-grids.md)、[第六批合并格复验](../results/chunking-v9-spans.md)、[第七批模板审批与任务绑定](../results/chunking-v9-templates.md)和[第八批逐句回执与严格摘录](../results/chunking-v9-stream.md)覆盖早期契约和算法。[第九批隔离联验](../results/chunking-v9-runtime.md)覆盖内部接口、异步发布和目录往返，生产切换保持 HOLD。本文列出目标，实时进度见 [Ai-Infra 的 CODEX_PROGRESS.md](../../CODEX_PROGRESS.md)。不要从文档中的建议测试名推断代码已经存在。
 
