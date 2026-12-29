@@ -174,14 +174,19 @@ class Execution(TestCase):
         r = runpy.run_path("tests/recovery_watermark.py")
         row = dict(r["row"], fullCapacityAt=1200)
         stores = row["stores"]
+        readback = {k: [{"key": "a", "digest": digest(k)}] for k in stores}
+        row["stores"] = {
+            k: dict(v, digest=digest(readback[k]), expectedDigest=digest(readback[k]))
+            for k, v in stores.items()
+        }
         common = {
             "runId": "r1",
             "sourceDomain": "a",
             "targetDomain": "b",
             "partition": "p",
             "checkpointRef": "p9",
-            "revocationThrough": 9,
-            "tombstoneThrough": 9,
+            "revocationThrough": 10,
+            "tombstoneThrough": 10,
         }
         plan = dict(
             common,
@@ -194,7 +199,16 @@ class Execution(TestCase):
                 {
                     "sequence": i,
                     "committedAt": min(95, 10 * i),
-                    "digests": dict.fromkeys(stores, "a" * 64),
+                    "stores": [
+                        {
+                            "name": k,
+                            "nativePosition": str(i),
+                            "artifactRef": k + str(i),
+                            "count": 1,
+                            "digest": digest(readback[k]),
+                        }
+                        for k in stores
+                    ],
                 }
                 for i in range(1, 11)
             ],
@@ -203,6 +217,7 @@ class Execution(TestCase):
             common,
             manifest=digest(plan),
             observation=row,
+            readback=readback,
             network={
                 k: {
                     "oldId": "a" + k,
@@ -258,7 +273,8 @@ class Execution(TestCase):
             )
             self.assertEqual(report["productionDecision"], "HOLD")
         for item, key, val in [
-            (proof, "revocationThrough", 8),
+            (proof, "revocationThrough", 9),
+            (readback, "ledger", []),
             (proof["claims"][1], "result", "GRANTED"),
             (proof["network"]["iam"], "successful", 1),
             (proof["load"][1], "errors", 1),

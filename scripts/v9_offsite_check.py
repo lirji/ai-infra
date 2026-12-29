@@ -1,6 +1,7 @@
 """独立核对异地恢复证据。输入由批准方和独立监测方分别固定摘要。"""
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -26,7 +27,7 @@ def verify(plan, proof):
     )
     fields(
         proof,
-        "runId manifest sourceDomain targetDomain partition checkpointRef observation network claims probes load revocationThrough tombstoneThrough",
+        "runId manifest sourceDomain targetDomain partition checkpointRef observation readback network claims probes load revocationThrough tombstoneThrough",
     )
     require(plan["schema"] == "offsite-index/1" and proof["manifest"] == digest(plan))
     for k in ("runId", "sourceDomain", "targetDomain", "partition", "checkpointRef"):
@@ -41,23 +42,45 @@ def verify(plan, proof):
     stores = set(row["stores"])
     last = 0
     for seq, entry in enumerate(commits, 1):
-        fields(entry, "sequence committedAt digests")
+        fields(entry, "sequence committedAt stores")
         require(
             integer(entry["sequence"]) == seq and last <= integer(entry["committedAt"])
         )
         last = entry["committedAt"]
-        require(set(entry["digests"]) == stores)
+        refs = array(entry["stores"], len(stores), len(stores))
+        require({item["name"] for item in refs} == stores)
+        for item in refs:
+            fields(item, "name nativePosition artifactRef count digest")
+            token(item["nativePosition"])
+            token(item["artifactRef"])
+            integer(item["count"])
+            require(re.fullmatch("[a-f0-9]{64}", item["digest"]))
     require(len(commits) == row["confirmedSeq"] and last == row["confirmedAt"])
     require(
         all(
-            row["recoveredSeq"] <= plan[k] <= row["confirmedSeq"]
+            plan[k] == row["confirmedSeq"]
             for k in ("revocationThrough", "tombstoneThrough")
         )
     )
     expected = commits[integer(row["recoveredSeq"], 1, len(commits)) - 1]
     require(expected["committedAt"] == row["recoveredAt"])
-    for name, store in row["stores"].items():
-        require(store["expectedDigest"] == expected["digests"][name])
+    # 在共同业务点应用最高已确认的删除和撤权，再由独立来源逐键对账。
+    require(set(proof["readback"]) == stores)
+    for item in expected["stores"]:
+        name = item["name"]
+        store = row["stores"][name]
+        require(store["expectedDigest"] == item["digest"])
+        records = array(proof["readback"][name], 100000, 0)
+        require(len(records) == item["count"])
+        previous = ""
+        for record in records:
+            fields(record, "key digest")
+            require(
+                token(record["key"]) > previous
+                and re.fullmatch("[a-f0-9]{64}", record["digest"])
+            )
+            previous = record["key"]
+        require(digest(records) == store["digest"])
     require(row["failureAt"] - row["recoveredAt"] <= integer(plan["maxAgeMs"]))
     require(set(proof["network"]) == stores)
     for item in proof["network"].values():

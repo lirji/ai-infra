@@ -149,3 +149,30 @@ source scripts/env.sh
 | `python3 -B scripts/router_pilot.py dataset.json` | [输入示例](../tests/router_pilot.py)。训练、校准、留出集按题族及时间隔离。只有可路由范围才计算费用机会。真实盲测与独立复核前不使用线上样本。隔离网关可把输出文件路径设为 NEXUS_ROUTER_SHADOW_FILE，随策略刷新读取。有效期用 UTC 秒，制品上限 32 KiB，仅匹配项目、模型对和证据号时计入 router_shadow_eligible_total 与 router_shadow_economy_total。撤下文件或清除开关后刷新策略。没有新增模型请求或实际换模。 |
 | `python3 -B scripts/tool_receipts.py manifest.json events.json domain.json` | [输入示例](../tests/tool_receipts.py)。三份文件分别来自受信工具清单及绑定、执行方和业务系统。不向工具发指令。UNKNOWN 只允许追查原号，禁止重新派发。缺领域回执、参数或授权修订冲突时维持 HOLD。 |
 | `python3 -B scripts/v9_evaluation.py recovery plan.json observations.json` | [输入示例](../tests/recovery_watermark.py)。时间均为毫秒，清单锁定硬件、版本、恢复点、责任人和删除样本，位点按连续记录计。复算 13 类存储与源站断开、权限、删除及计量证据。只检查导出，不执行主备切换。 |
+
+### 六项实施的隔离验证与受控输入
+
+在仓库根目录执行。下列命令不会把 v9 提升为生产版本。输入、输出和逐请求样本放在仅作业账号可读的目录。所有 pin 都是保管方独立交付的文件原始字节 SHA-256。缺失时保持 HOLD。字段完整的合成示例见 [执行回归](../tests/iteration_execution.py)。
+
+**IAM。** 登录与项目范围沿用[平台试点](AUTH_PLATFORM.md#隔离验收操作手册)。试点依赖固定提交的干净检出，回调镜像要求完整镜像 ID 及匹配的补丁标签。项目 MONITOR 权限不能充当知识文档授权。知识核销使用另一组已提交的代码，运行 `python3 -B tests/v9_organization.py 48bbdc1 a24de00 --after-relation`。临时 SpiceDB 把文档关系和保护号放在同一笔事务中，验证撤销再授予后旧请求失败。只有临时夹具可以清理测试新授关系。正式调用 [compensate](../scripts/v9_relation_guard.py) 前，适配器必须从权威库查原号、独占增量、隔离状态和当前版本，另取审批和预审计，不能信任请求方自报的状态。该函数只生成请求。任何写者尚可绕过保护号时禁止启用。
+
+**500 并发。** 以下三类运行分开建档，连接数可取 16、24、32、40，缺省 32。诊断的 intervalMs 为两次采样间隔，含采样开销，成功等待均值已剔除失败等待。正式判定只取未开诊断的八轮原始请求。C1 编译对照另加 `--c1-only`，不和默认结果合并。任一轮非全成功或 P95 大于 1500 ms 即失败。
+
+```bash
+python3 -B tests/identity_queue.py --connections 24
+python3 -B tests/edge_capacity.py --proxy --burst --diagnose --rounds 3 --identity-connections 24
+python3 -B tests/edge_capacity.py --check-slo --skill-samples --identity-connections 24
+```
+
+**盲测。** 保管方按 [blind-policy/1](../scripts/v9_blind_review.py) 固定比较方法、文档族排除项、题型与风险配额、价格版本及预算。登记表 configuration 取 `v9_evaluation.digest([configurationInputDigest, digest(policy)])`，再独立锁定登记文件。只交给运行方 runner 文件。比较时按原顺序每批配一份观察文件。费用上限在此处做事后复核，发起调用前仍须通过原预算预留。区间只衡量按文档族重采样的召回差，业务正确率由独立评审确认。
+
+```bash
+python3 -B scripts/v9_blind_review.py policy.json registry.json batch.json --pin "$REGISTRY_PIN" --freeze runner.json
+python3 -B scripts/v9_blind_review.py policy.json registry.json batch.json --pin "$REGISTRY_PIN" --compare observed.json
+```
+
+**任务成本。** 执行 `python3 -B scripts/task_cost_import.py sources.json "$PRIVATE_ARCHIVE" --project "$PROJECT" --pin "$SOURCES_PIN"`。作业方先独立核对项目映射、来源、版本和结账水位，再固定 task-sources/1 总清单。总清单同级目录按 orders、gateway、settlement 分来源，各含从 1 起的连续页目录，每页有 [task-import/1](iteration-2026-12/DESIGN.md#cost-next) 的 manifest.json。三方文件依次为 TASKS.jsonl 与 OUTCOMES.jsonl、LINKS.jsonl、USAGE.jsonl。空文件也要登记。每页至多 500 行、8 MiB，小窗口每类累计至多 500 行，数据共 32 MiB 以内。核对末页摘要、总数与序号上界。只收 confirmed 的逐请求纳美元金额，禁止拆分日汇总替代。首次 previous 为 null，更正时填上版 version。目录内保留脱敏快照，原始文件由来源方保管。HOLD 不输出每解决成本，REVIEW 仅供复核，不入账。
+
+**图文。** `python3 -B tests/v9_visual_qdrant.py` 使用缓存镜像、新建回环端口和合成矩阵。生产目录不能用作测试集合。使用 [retrieve](../scripts/v9_visual_index.py) 时由受信目录提供当前有权页，重读原件时另查权限、摘要、方向和框。超过 1000 页或可见集合变化时拒绝。缺少 30 个双人确认的版面损失样本时不启用本地模型。未批准的模型、处理器和权重不得装载。
+
+**恢复。** `python3 -B tests/v9_empty_indexes.py --full` 在同机销毁临时源实例并从空实例重建。正式异地另由批准方固定 offsite-index/1 和逐提交的 13 类存储摘要，独立观测方导出断源、独占、撤权、删除、首读及按秒恢复负载。按共同连续序号计，时间单位毫秒。撤权和删除必须覆盖到故障前最后确认序号。readback 为按存储名称分组、按 key 严格升序的脱敏记录，每项含 key 和 digest，对数组重新算摘要并与源端清单核对。执行 `python3 -B scripts/v9_offsite_check.py plan.json proof.json --plan-pin "$PLAN_PIN" --proof-pin "$PROOF_PIN"`。工具只复算，不能证明导出者身份或独立故障域，也不执行流量切换。
