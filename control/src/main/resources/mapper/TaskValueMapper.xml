@@ -94,4 +94,84 @@
         where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
           and g.action='TASK_READ' and g.valid_until > clock_timestamp()
     </select>
+    <!-- 授权、游标、投影和后继令牌共享语句快照。游标只定位，不授予访问权。 -->
+    <sql id="pageScope">
+        with permitted as (
+            select g.project,g.tenant_ref,g.app,
+                jsonb_build_array(g.tenant_ref,g.app,g.subject_ref,g.revision,g.created_at,
+                    cast(#{task} as text),cast(#{state} as text),cast(#{id} as text),cast(#{run} as text)) scope
+            from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
+            where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
+              and g.action='TASK_READ' and g.valid_until > clock_timestamp()
+        ), boundary as (
+            select g.*,
+            <choose>
+              <when test="cursor != null">
+                c.watermark,c.position,c.last_id,c.expires_at
+                from permitted g join task_page c on c.project=g.project and c.scope=g.scope
+                where c.token=cast(#{cursor} as uuid) and c.expires_at > clock_timestamp()
+              </when>
+              <otherwise>
+                (select coalesce(max(revision),0) from task_timeline where project=g.project) watermark,
+                null::bigint as position,null::uuid last_id,now()+interval '10 minutes' expires_at
+                from permitted g
+              </otherwise>
+            </choose>
+        ), expired as (
+            delete from task_page where token in
+              (select token from task_page where expires_at &lt; now() order by expires_at limit 100 for update skip locked)
+        )
+    </sql>
+    <sql id="pageResult">
+        , issued as (
+            insert into task_page(project,scope,watermark,position,last_id,expires_at)
+            select b.project,b.scope,b.watermark,r.pos,r.id,b.expires_at
+            from boundary b join ranked r on r.n=#{limit}
+            where exists(select 1 from ranked where n > #{limit})
+            returning token
+        )
+        select case when not exists(select 1 from permitted) then null
+            when not exists(select 1 from boundary) then ''
+            <if test="id != null">when not exists(select 1 from current_task) then 'missing'</if>
+            else (jsonb_strip_nulls(jsonb_build_object('nextCursor',(select token from issued)))
+              <if test="id != null">|| jsonb_build_object('revision',(select revision from current_task))</if>
+              || jsonb_build_object('items',coalesce(
+                (select jsonb_agg(payload order by n) from ranked where n &lt;= #{limit}), '[]'::jsonb)))::text
+            end
+    </sql>
+    <select id="taskPage" resultType="string" affectData="true" flushCache="true" timeout="3">
+        <include refid="pageScope"/>
+        , ranked as (
+          select row_number() over(order by t.opened_at desc,t.id desc) n, t.opened_at pos,t.id,
+            jsonb_build_object('taskId',t.id,'taskRef',t.task_ref,'app',t.app,
+              'businessState',v.business_state,'openedAt',t.opened_at,'assisted',v.assisted,
+              'complete',v.complete,'revision',v.revision,'cutoff',v.cutoff,'stepCount',jsonb_array_length(v.steps)) payload
+          from boundary b join task_identity t on t.project=b.project and t.app=b.app and t.tenant_ref=b.tenant_ref
+          join lateral (select s.* from task_timeline s where s.project=t.project and s.task_id=t.id
+            and s.revision &lt;= b.watermark order by s.cutoff desc,s.revision desc limit 1) v on true
+          where (b.last_id is null or (t.opened_at,t.id) &lt; (b.position,b.last_id))
+          <if test="task != null">and t.task_ref=#{task}</if>
+          <if test="state != null">and v.business_state=#{state}</if>
+          order by t.opened_at desc,t.id desc limit (#{limit}+1)
+        )
+        <include refid="pageResult"/>
+    </select>
+    <select id="stepPage" resultType="string" affectData="true" flushCache="true" timeout="3">
+        <include refid="pageScope"/>
+        , current_task as (
+          select s.task_id id,s.steps,s.revision from boundary b
+          join task_identity t on t.project=b.project and t.app=b.app and t.tenant_ref=b.tenant_ref
+          join task_timeline s on s.project=t.project and s.task_id=t.id
+          where t.id=cast(#{id} as uuid) and s.revision &lt;= b.watermark
+          order by s.cutoff desc,s.revision desc limit 1
+        ), ranked as (
+          select row_number() over(order by pos) n,pos,t.id,payload
+          from current_task t cross join boundary b
+          cross join lateral jsonb_array_elements(t.steps) with ordinality as step(payload,pos)
+          where pos > coalesce(b.position,0)
+          <if test="run != null">and payload->>'runRef'=#{run}</if>
+          order by pos limit (#{limit}+1)
+        )
+        <include refid="pageResult"/>
+    </select>
 </mapper>

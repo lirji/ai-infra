@@ -9,6 +9,7 @@ type Value = {
   counts:{tasks:number; aiOnly:number; assistedSolved:number; unknown:number};
 };
 const reasons:Record<string,string> = {
+  LABOR_UNVERIFIED:"工时来源或分摊待核",
   FINANCE_GAP:"缺少财务基线", HANDLING_GAP:"人工记录不完整",
   COST_GAP:"费用或工单尚未核齐", OUTCOME_OR_STEP_GAP:"结单观察期或步骤凭证不完整",
 };

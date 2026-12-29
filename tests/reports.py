@@ -273,6 +273,21 @@ def verify_task_value(sql):
     assert check.manage(detail,user="admin")==dict(row,steps=[])
     assert check.manage(task+"&state=OPEN",user="admin")==dict(items=[])
     check.manage(detail.replace("support","other"),user="admin",status=403)
+    def add_task(ref,opened):
+        sql(f"""with task as (
+          insert into task_identity(project,tenant_ref,app,task_ref,mapping_revision,opened_at)
+          values(2,'beta','support','{ref}','r1',{opened}) returning id)
+          insert into task_timeline(project,task_id,version,cutoff,business_state,assisted,complete,steps)
+          select 2,id,repeat('2',64),100,'SOLVED',false,true,'[]' from task""")
+    add_task("newer",4)
+    first=check.manage(task+"&limit=1",user="admin")
+    assert first["items"][0]["taskRef"]=="newer"
+    add_task("between",3)
+    page=task+"&cursor="+first["nextCursor"]
+    assert check.manage(page,user="admin")["items"]==[row]
+    check.manage(page+"&state=OPEN",user="admin",status=409)
+    sql("update feature_grant set revision=revision+1 where project=2")
+    check.manage(page,user="admin",status=409)
     sql("update feature_grant set valid_until=now() where project=2")
     check.manage(path,user="finance",status=403)
     check.manage(detail,user="admin",status=403)
@@ -292,6 +307,14 @@ def verify_task_pipeline(db):
               from unnest(array['TASK_READ','COST_READ']) action""")
     task,=check.manage("/tasks?app=support&taskRef=t42",user="admin",p=1)["items"]
     detail=check.manage("/tasks/"+task["taskId"]+"?app=support",user="admin",p=1)
+    steps="/tasks/"+task["taskId"]+"/steps?app=support&limit=1"
+    first=check.manage(steps,user="admin",p=1)
+    after=steps+"&cursor="+first["nextCursor"]
+    second=check.manage(after,user="admin",p=1)
+    assert "nextCursor" not in second and first["items"]+second["items"]==detail["steps"]
+    check.manage(after+"&runRef=other",user="admin",p=1,status=409)
+    db.sql("update task_page set expires_at=now() where project=1")
+    check.manage(after,user="admin",p=1,status=409)
     assert detail["businessState"]=="SOLVED" and detail["steps"][1]["refs"]["delivery"]=="DELIVERED"
     assert detail["steps"][1]["parentRef"]=="plan" and "knownUsd" not in detail
     value=check.manage("/ops/billing/task-costs/value?app=support&start=1798761600&end=1798848000&basis=confirmed",

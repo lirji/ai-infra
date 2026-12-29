@@ -5,6 +5,12 @@ import org.apache.ibatis.annotations.Mapper;
 /** 仅供离线作业使用，锁与写入共用同一事务。 */
 @Mapper
 public interface TaskValueMapper {
+    /** 任务与步骤共享分页范围，原始主体由登录态注入。 */
+    record Page(int project,String login,String app,String task,String state,String id,String run,String cursor,int limit) {}
+    /** 按首屏的修订水位读取任务。 */
+    String taskPage(Page query);
+    /** 按原始执行顺序读取冻结的步骤页。 */
+    String stepPage(Page query);
     /** 已登记任务只接受同一作用域和创建时刻。 */
     int identities(TaskValueImport.Entry entry);
     /** 跨创建窗口锁定相同请求的唯一归属。 */

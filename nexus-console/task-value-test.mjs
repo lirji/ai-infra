@@ -25,10 +25,14 @@ try{
     if(path==="tenancy")return route.fulfill({json:identity})
     const policy={version:1,ack:1,seen:new Date().toISOString()}
     if(path==="projects/1")return route.fulfill({json:{live:true,enabled:"mock",models:[{id:"a",model:"a",provider:"mock"}],history:[{id:"a",model:"a",revision:1}],policy,usage:[],keys:[],totals:{},billingActive:false}})
-    if(path==="projects/1/tasks")return route.fulfill({json:{items:[{taskId:"42"}]}})
-    if(path==="projects/1/tasks/42")return route.fulfill({json:{taskId:"42",taskRef:"t42",businessState:"OPEN",
-      assisted:null,complete:false,steps:[{runRef:"run-42",stepRef:"generate",kind:"INFERENCE",state:"SUCCEEDED",
+    if(path==="projects/1/tasks")return route.fulfill({json:{items:[{taskId:"42",taskRef:"t42",app:"support",
+      businessState:"OPEN",revision:7,stepCount:2,assisted:null,complete:false}]}})
+    if(path==="projects/1/tasks/42/steps"){
+      if(new URL(url).searchParams.get("cursor")==="next")return route.fulfill({json:{revision:7,items:[
+        {runRef:"run-42",stepRef:"verify",kind:"CHECK",state:"SUCCEEDED",startedAt:5,finishedAt:8,attempt:1,refs:{}}]}})
+      return route.fulfill({json:{revision:7,nextCursor:"next",items:[{runRef:"run-42",stepRef:"generate",kind:"INFERENCE",state:"SUCCEEDED",
         startedAt:2,finishedAt:4,attempt:1,refs:{delivery:"NOT_DELIVERED",policyVersion:"returns-v2"}}]}})
+    }
     if(path==="projects/1/ops/billing")return route.fulfill({json:{invoices:[],costs:[],pending:[],anomalies:[],daily:[],periods:[]}})
     if(path==="projects/1/ops/billing/task-costs/value"){
       const params=new URL(url).searchParams
@@ -79,6 +83,10 @@ try{
   await dialog.getByText("处理中",{exact:true}).waitFor()
   assert(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1))
   if(process.env.TASK_TEST_DIR)await dialog.screenshot({path:process.env.TASK_TEST_DIR+"/timeline.png"})
+  await dialog.getByText("已显示 1 / 2 步").waitFor()
+  await button("加载更多步骤").click()
+  await dialog.getByText("校验 · verify").waitFor()
+  assert.equal(await button("加载更多步骤").count(),0)
   await dialog.getByLabel("工单引用").fill("t43")
   assert.equal(await dialog.getByText("交付状态 · 未交付").count(),0)
   assert.deepEqual(errors,[])

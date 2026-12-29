@@ -5,7 +5,7 @@ import axios from "axios";
 type Step = {runRef:string;stepRef:string;parentRef:string|null;kind:string;state:string;
   startedAt:number;finishedAt:number|null;attempt:number;
   refs:{requestId?:string;delivery?:string;policyVersion?:string;toolVersion?:string}};
-type Task = {taskId:string;taskRef:string;businessState:string;assisted:boolean|null;complete:boolean;steps:Step[]};
+type Task = {taskId:string;taskRef:string;businessState:string;assisted:boolean|null;complete:boolean;revision:number;stepCount:number;steps:Step[];nextCursor?:string;app:string};
 const labels:Record<string,string> = {
   OPEN:"处理中",TRANSFERRED:"已转人工",SOLVED:"已解决",UNSOLVED:"未解决",REOPENED:"已重开",
   UNKNOWN:"待核",STARTED:"执行中",SUCCEEDED:"执行成功",FAILED:"执行失败",DENIED:"已拒绝",
@@ -56,24 +56,35 @@ export default function TaskTimeline({base,auth,close}:{base:string;auth:string;
     warn("");loading(false);setTask(undefined);
   }
   useEffect(()=>{reset();return ()=>active.current?.abort()},[auth,base]);
-  async function find({app,taskRef}:{app:string;taskRef:string}){
-    reset();
+  async function find({app,taskRef}:{app:string;taskRef:string},prior?:Task){
+    if(!prior)reset();
+    active.current?.abort();
     const source=new AbortController();
     active.current=source;
     loading(true);
     const config={signal:source.signal,timeout:6000,headers:{Authorization:auth,"X-Nexus":"console"}};
     try{
-      const list=await axios.get<{items:{taskId:string}[]}>(base+"/tasks",{...config,params:{app,taskRef}});
+      const row=prior??(await axios.get<{items:Task[]}>(base+"/tasks",{...config,params:{app,taskRef}})).data.items[0];
       if(source.signal.aborted)return;
-      const id=list.data.items[0]?.taskId;
-      if(!id){warn("当前应用下没有匹配的工单。");return}
-      const detail=await axios.get<Task>(base+"/tasks/"+encodeURIComponent(id),{...config,params:{app}});
+      if(!row){warn("当前应用下没有匹配的工单。");return}
+      if(row.taskRef!==taskRef || row.app!==app)throw Error();
+      const {data}=await axios.get<{revision:number;items:Step[];nextCursor?:string}>(
+        base+"/tasks/"+encodeURIComponent(row.taskId)+"/steps",{...config,params:{app,cursor:prior?.nextCursor}});
       if(source.signal.aborted)return;
-      if(detail.data.taskRef!==taskRef || detail.data.taskId!==id)throw Error();
-      setTask(detail.data);
+      const steps=[...(prior?.steps??[]),...data.items];
+      if(data.revision!==row.revision || !Number.isSafeInteger(data.revision) ||
+        (data.nextCursor?steps.length>=row.stepCount:steps.length!==row.stepCount)){
+        setTask(undefined);
+        warn("工单版本已变化，请重新查询。");
+        return;
+      }
+      setTask({...row,steps,nextCursor:data.nextCursor});
     }catch(e){
-      if(!source.signal.aborted)warn(axios.isAxiosError(e)&&e.response?.status===403?
-        "当前账号无权查看该应用的工单。":"工单读取失败，请重新查询。");
+      if(source.signal.aborted)return;
+      setTask(undefined);
+      const status=axios.isAxiosError(e)?e.response?.status:undefined;
+      warn(status===403?"当前账号无权查看该应用的工单。":status===409?
+        "查询已失效，请重新查询。":"工单读取失败，请重新查询。");
     }finally{
       if(!source.signal.aborted)loading(false);
     }
@@ -90,5 +101,9 @@ export default function TaskTimeline({base,auth,close}:{base:string;auth:string;
     </Form>
     {error&&<Alert showIcon type="warning" message={error}/>}
     {task&&<Runs task={task}/>}
+    {task?.nextCursor&&<Space wrap>
+      <Typography.Text type="secondary" aria-live="polite">已显示 {task.steps.length} / {task.stepCount} 步</Typography.Text>
+      <Button loading={busy} onClick={()=>find(task,task)}>加载更多步骤</Button>
+    </Space>}
   </Modal>;
 }
