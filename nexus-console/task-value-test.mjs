@@ -60,6 +60,7 @@ try{
   await dialog.getByText("0.024 USD").waitFor()
   for(const width of [1230,390]){
     await page.setViewportSize({width,height:1350})
+    await page.waitForFunction(n=>document.querySelectorAll("[role=dialog] .ant-descriptions-row").length===n,width===390?8:4)
     assert(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1))
     if(process.env.TASK_TEST_DIR)await dialog.screenshot({path:process.env.TASK_TEST_DIR+"/task-"+width+".png"})
   }

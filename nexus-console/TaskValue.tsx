@@ -68,7 +68,7 @@ export default function TaskValue({base,auth,close}:{base:string;auth:string;clo
       <Form.Item name="version" label="核算版本" rules={[{pattern:/^[a-f0-9]{64}$/,message:"请输入完整的 64 位版本摘要"}]}>
         <Input placeholder="留空读取最新版本" allowClear/>
       </Form.Item>
-      <Form.Item><Button htmlType="submit" type="primary" loading={busy}>查询工单费用</Button></Form.Item>
+      <Form.Item><Button aria-label="查询工单费用" htmlType="submit" type="primary" loading={busy}>查询工单费用</Button></Form.Item>
     </Form>
     {error && <Alert showIcon type="warning" message={error}/>}
     {report && <Space direction="vertical" style={{width:"100%"}} aria-live="polite">

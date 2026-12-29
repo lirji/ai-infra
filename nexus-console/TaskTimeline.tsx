@@ -86,7 +86,7 @@ export default function TaskTimeline({base,auth,close}:{base:string;auth:string;
       <Form.Item name="taskRef" label="工单引用" rules={[{required:true,pattern,message:"请输入完整的工单引用"}]}>
         <Input maxLength={128}/>
       </Form.Item>
-      <Form.Item><Button htmlType="submit" type="primary" loading={busy}>查询执行记录</Button></Form.Item>
+      <Form.Item><Button aria-label="查询执行记录" htmlType="submit" type="primary" loading={busy}>查询执行记录</Button></Form.Item>
     </Form>
     {error&&<Alert showIcon type="warning" message={error}/>}
     {task&&<Runs task={task}/>}
