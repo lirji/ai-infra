@@ -12,7 +12,8 @@ import org.postgresql.ds.PGSimpleDataSource;
 /** 独立受限作业入口。只接收同机复算程序通过私有管道传入的汇总，不启动 Web 服务。 */
 public final class TaskValueImport {
     record Entry(int project, String tenant, String app, long start, long end, long cutoff,
-                 long expected, String version, String windowVersion, String report) {}
+                 long expected, String version, String windowVersion, String report,
+                 String projection, String mapping, String source) {}
 
     /** 固定连接到已迁移的本地库，凭据只通过作业环境注入。 */
     private static SqlSessionFactory sessions() throws Exception {
@@ -49,6 +50,10 @@ public final class TaskValueImport {
             Long revision = mapper.replay(e);
             if (revision != null) return revision;
             if (mapper.append(e) != 1) throw new IllegalStateException("窗口版本冲突");
+            int count = report.path("counts").path("tasks").asInt();
+            if (count<1 || count>500 || mapper.identities(e)!=count || mapper.timelines(e)!=count)
+                throw new IllegalStateException("任务归属冲突");
+            if (mapper.events(e)!=mapper.eventCount(e)) throw new IllegalStateException("事件重投冲突");
             session.commit();
             return e.expected()+1;
         }
@@ -57,8 +62,8 @@ public final class TaskValueImport {
     /** 只输出修订号或统一错误，不回显 SQL、业务字段与账号。 */
     public static void main(String[] args) {
         try {
-            byte[] data = System.in.readNBytes(65537);
-            if (data.length > 65536) throw new IllegalArgumentException();
+            byte[] data = System.in.readNBytes(33554433);
+            if (data.length > 33554432) throw new IllegalArgumentException();
             Entry entry = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                     .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
                             DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,

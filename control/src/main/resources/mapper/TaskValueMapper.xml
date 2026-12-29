@@ -31,4 +31,57 @@
         where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
           and g.action='COST_READ' and g.valid_until > clock_timestamp()
     </select>
+    <insert id="identities" timeout="5">
+        insert into task_identity(project,tenant_ref,app,task_ref,mapping_revision,opened_at)
+        select #{project},#{tenant},#{app},item->>'taskRef',#{mapping},(item->>'openedAt')::bigint
+        from jsonb_array_elements(cast(#{projection} as jsonb)) item order by item->>'taskRef'
+        on conflict(tenant_ref,app,task_ref) do update set opened_at=excluded.opened_at
+        where task_identity.project=excluded.project and task_identity.opened_at=excluded.opened_at
+          and task_identity.mapping_revision=excluded.mapping_revision
+    </insert>
+    <sql id="projection">
+        from jsonb_array_elements(cast(#{projection} as jsonb)) item
+        join task_identity t on t.project=#{project} and t.tenant_ref=#{tenant}
+          and t.app=#{app} and t.task_ref=item->>'taskRef'
+    </sql>
+    <insert id="timelines" timeout="5">
+        insert into task_timeline(project,task_id,version,cutoff,business_state,assisted,complete,steps)
+        select t.project,t.id,#{version},#{cutoff},item->>'businessState',(item->>'assisted')::boolean,
+               (item->>'complete')::boolean,item->'steps'
+        <include refid="projection"/>
+    </insert>
+    <insert id="events" timeout="8">
+        insert into step_event(project,task_id,source_ref,event_id,stream_ref,sequence_no,payload_digest)
+        select t.project,t.id,#{source},e->>'eventId',e->>'streamRef',(e->>'sequence')::bigint,e->>'fingerprint'
+        <include refid="projection"/>
+        cross join lateral jsonb_array_elements(item->'events') e
+        on conflict(project,source_ref,event_id) do update set payload_digest=excluded.payload_digest
+        where step_event.task_id=excluded.task_id and step_event.payload_digest=excluded.payload_digest
+    </insert>
+    <select id="eventCount" resultType="int" timeout="5">
+        select count(*)::int from step_event e join task_timeline v
+          on v.project=e.project and v.task_id=e.task_id
+        where e.project=#{project} and v.version=#{version}
+    </select>
+    <select id="tasks" resultType="string" timeout="3">
+        select (select jsonb_build_object('items',coalesce(jsonb_agg(row_data order by opened_at desc,id desc),'[]'::jsonb))::text
+          from (
+            select t.opened_at,t.id,jsonb_build_object('taskId',t.id,'taskRef',t.task_ref,'app',t.app,
+              'businessState',v.business_state,'openedAt',t.opened_at,'assisted',v.assisted,
+              'complete',v.complete,'revision',v.revision,'cutoff',v.cutoff,'stepCount',jsonb_array_length(v.steps)
+              <if test="id != null">,'steps',v.steps</if>) row_data
+            from task_identity t join lateral (
+              select s.* from task_timeline s where s.project=t.project and s.task_id=t.id
+              order by s.cutoff desc,s.revision desc limit 1
+            ) v on true
+            where t.project=g.project and t.app=g.app and t.tenant_ref=g.tenant_ref
+            <if test="task != null">and t.task_ref=#{task}</if>
+            <if test="state != null">and v.business_state=#{state}</if>
+            <if test="id != null">and t.id=cast(#{id} as uuid)</if>
+            order by t.opened_at desc,t.id desc limit #{limit}
+          ) visible)
+        from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
+        where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
+          and g.action='TASK_READ' and g.valid_until > clock_timestamp()
+    </select>
 </mapper>

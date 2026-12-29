@@ -5,6 +5,16 @@ import org.apache.ibatis.annotations.Mapper;
 /** 仅供离线作业使用，锁与写入共用同一事务。 */
 @Mapper
 public interface TaskValueMapper {
+    /** 已登记任务只接受同一作用域和创建时刻。 */
+    int identities(TaskValueImport.Entry entry);
+    /** 保存任务投影。 */
+    int timelines(TaskValueImport.Entry entry);
+    /** 校验同号事件在后续导出中不可变。 */
+    int events(TaskValueImport.Entry entry);
+    /** 核对受影响行数，避免冲突被静默跳过。 */
+    int eventCount(TaskValueImport.Entry entry);
+    /** 查询当前应用可见的最近任务或指定任务。 */
+    String tasks(int project, String login, String app, String task, String state, String id, int limit);
     /** 同一查询快照校验附加授权及历史窗口，拒绝查询其他租户。 */
     String readValue(int project, String login, String app, long start, long end, String version);
     /** 按项目串行追加，校验归属，避免首次写入无行可锁。 */

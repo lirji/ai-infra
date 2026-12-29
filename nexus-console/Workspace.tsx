@@ -15,6 +15,7 @@ import axios from "axios";
 import {Alert,App,Button,Space,Form,Input,Modal,Pagination,Popconfirm,Select,Spin,Table,Tag,Typography} from "antd";
 import {Boxes,Terminal,Layers,RefreshCw,ArrowUpRight,ArrowRight,Plus} from "lucide-react";
 
+const TaskTimeline=React.lazy(()=>import("./TaskTimeline"))
 const ReleaseReadiness=React.lazy(()=>import("./ReleaseReadiness"))
 const Platform=React.lazy(async()=>({default:(await import("./Platform")).Platform}));
 const Chat=React.lazy(()=>import("./Chat"));
@@ -87,6 +88,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   const [rollout, setRollout] = useState<{project:number;revision:number;target:string;percent:number} | null>(null);
   const [provider, setProvider] = useState("mock");
   const { message } = App.useApp();
+  const [timeline,showTimeline]=useState(false);
   const base = "/admin/v1/projects/" + p;
   const headers = { Authorization: auth };
   const search=useLocation().search;
@@ -515,6 +517,8 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
               <p>
                 项目共 {t.requests} 条，未知用量 {t.unknown} 条。展开查看路由和分段耗时。
               </p></div>
+              <Button onClick={()=>showTimeline(true)}>查看工单步骤</Button>
+              {timeline && <TaskTimeline key={base} base={base} auth={auth} close={()=>showTimeline(false)}/>}
               <Input.Search
                 key={filter}
                 defaultValue={filter}

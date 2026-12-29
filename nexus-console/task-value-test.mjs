@@ -25,6 +25,10 @@ try{
     if(path==="tenancy")return route.fulfill({json:identity})
     const policy={version:1,ack:1,seen:new Date().toISOString()}
     if(path==="projects/1")return route.fulfill({json:{live:true,enabled:"mock",models:[{id:"a",model:"a",provider:"mock"}],history:[{id:"a",model:"a",revision:1}],policy,usage:[],keys:[],totals:{},billingActive:false}})
+    if(path==="projects/1/tasks")return route.fulfill({json:{items:[{taskId:"42"}]}})
+    if(path==="projects/1/tasks/42")return route.fulfill({json:{taskId:"42",taskRef:"t42",businessState:"OPEN",
+      assisted:null,complete:false,steps:[{runRef:"run-42",stepRef:"generate",kind:"INFERENCE",state:"SUCCEEDED",
+        startedAt:2,finishedAt:4,attempt:1,refs:{delivery:"NOT_DELIVERED",policyVersion:"returns-v2"}}]}})
     if(path==="projects/1/ops/billing")return route.fulfill({json:{invoices:[],costs:[],pending:[],anomalies:[],daily:[],periods:[]}})
     if(path==="projects/1/ops/billing/task-costs/value"){
       const params=new URL(url).searchParams
@@ -65,6 +69,17 @@ try{
   await dialog.getByText("当前账号无权查看该应用的工单费用。").waitFor()
   await page.keyboard.press("Escape")
   await dialog.waitFor({state:"hidden"})
+  await page.goto(root+"#/usage")
+  await button("查看工单步骤").click()
+  await dialog.getByLabel("应用代号").fill("support")
+  await dialog.getByLabel("工单引用").fill("t42")
+  await button("查询执行记录").click()
+  await dialog.getByText("交付状态 · 未交付").waitFor()
+  await dialog.getByText("处理中",{exact:true}).waitFor()
+  assert(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1))
+  if(process.env.TASK_TEST_DIR)await dialog.screenshot({path:process.env.TASK_TEST_DIR+"/timeline.png"})
+  await dialog.getByLabel("工单引用").fill("t43")
+  assert.equal(await dialog.getByText("交付状态 · 未交付").count(),0)
   assert.deepEqual(errors,[])
   assert.deepEqual(writes,[])
   console.log("PASS 财务核算日期、资料缺口、越权与窄屏")

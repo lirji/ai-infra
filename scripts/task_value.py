@@ -49,7 +49,7 @@ def finance(f, total, seconds):
                     roi=str(Decimal(net) / f["investmentNano"]) if f["investmentNano"] else None)
 
 
-def calculate(snapshot, spec, events):
+def calculate(snapshot, spec, events, timeline=None):
     fields(snapshot, "manifest data report")
     m, data = snapshot["manifest"], snapshot["data"]
     cost = versioned(m, data)
@@ -71,6 +71,7 @@ def calculate(snapshot, spec, events):
     for t in w["tasks"]:
         require((t["tenant"], t["project"], t["app"]) == (m["tenant"], m["project"], m["app"]))
         tasks[ref(t["task"])] = t["created"]
+    events = list(events)
     nodes = project(events, tasks)
     h = spec["handling"]
     fields(h, "source revision cutoff complete rows")
@@ -132,6 +133,22 @@ def calculate(snapshot, spec, events):
                 unknown.add(t)
     if unknown:
         reasons.add("OUTCOME_OR_STEP_GAP")
+    if timeline is not None:
+        # 只发送可展示的步骤引用。原文、工具参数、金额与完整凭据不进入任务投影。
+        projected = {}
+        for t in sorted(tasks):
+            state = history[t][-1]["status"] if history[t] else "UNKNOWN"
+            item = dict(taskRef=t, openedAt=tasks[t], businessState=state, complete=t not in unknown,
+                        assisted=True if t in human else (None if t in unknown else False), steps=[], events=[])
+            projected[t] = item
+            timeline.append(item)
+        for node in nodes:
+            row = {k:node.get(k) for k in ("runRef","stepRef","parentRef","attempt","kind","state","startedAt","finishedAt")}
+            row["refs"] = node["refs"]
+            projected[node["taskRef"]]["steps"].append(row)
+        for event in events:
+            projected[event["taskRef"]]["events"].append(dict(eventId=event["eventId"], streamRef=event["streamRef"],
+                                                               sequence=event["sequence"], fingerprint=digest(event)))
     total = sum(n or 0 for n in amounts.values())
     complete = not reasons
     metrics = dict(roi=None, actualNano=None, netNano=None)
@@ -159,10 +176,12 @@ def run(path, snapshot, pin, project_id, expected=None):
     data = read(snapshot, 4 * MAX_BYTES)
     require(raw_digest(data) == spec["snapshot"])
     bundle = parse(data)
-    report = calculate(bundle, spec, pages(path.parent / "steps", spec["steps"]))
+    timeline = []
+    report = calculate(bundle, spec, pages(path.parent / "steps", spec["steps"]), timeline if expected is not None else None)
     if expected is not None:
         w = bundle["data"]["window"]
-        entry = dict(project=project_id, tenant=spec["steps"]["tenantRef"], app=spec["steps"]["app"],
+        entry = dict(projection=canonical(timeline), mapping=spec["steps"]["mappingRevision"],
+                     source=spec["steps"]["source"], project=project_id, tenant=spec["steps"]["tenantRef"], app=spec["steps"]["app"],
                      start=w["start"], end=w["end"], cutoff=w["cutoff"], expected=integer(expected),
                      version=report["version"], windowVersion=report["windowVersion"], report=canonical(report))
         jar = Path(__file__).resolve().parents[1] / "control/target/control-1.0-SNAPSHOT.jar"

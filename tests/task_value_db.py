@@ -19,6 +19,7 @@ with temporary_database() as (port, password):
 
     sql("create table project(id int primary key,tenant text); insert into project values(1,'alpha');")
     sql(Path("control/src/main/resources/db/migration/V58__task_value.sql").read_text())
+    sql(Path("control/src/main/resources/db/migration/V60__task_timeline.sql").read_text())
     case = Value()
     case.setUp()
     try:
@@ -29,8 +30,17 @@ with temporary_database() as (port, password):
         args = case.prepare()
         case.assertRaises(ValueError, run, *args, expected=0)
         assert run(*args, expected=1)["revision"] == 2
+        assert sql("select count(*) from step_event") == "2"
+        assert sql("select count(*) from task_timeline") == "2"
+        case.events[-1]["occurredAt"] = 6
+        case.assertRaises(ValueError, run, *case.prepare(), expected=2)
+        assert sql("select count(*) from task_timeline") == "2"
+        case.events.pop()
+        case.assertRaises(ValueError, run, *case.prepare(), expected=2)
+        assert sql("select count(*) from task_timeline") == "2"
+        args = case.prepare()
         sql("update project set tenant='other';")
-        case.assertRaises(ValueError, run, *args, expected=1)
+        case.assertRaises(ValueError, run, *args, expected=2)
         assert sql("select report->>'decision' from task_value_snapshot order by revision") == "REVIEW\nHOLD"
     finally:
         case.doCleanups()

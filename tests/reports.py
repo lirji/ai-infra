@@ -257,8 +257,25 @@ def verify_task_value(sql):
     check.manage(path,p=1,user="finance",status=403)
     check.manage(path.replace("support","other"),user="finance",status=403)
     check.manage(path.replace("confirmed","estimated"),user="finance",status=400)
+    sql("""insert into feature_grant(project,tenant_ref,subject_ref,app,action,valid_until,revision)
+        select 2,'beta',s,'support','TASK_READ',now()+interval '1 hour',1 from unnest(array['admin','finance']) s;
+        insert into task_identity(project,tenant_ref,app,task_ref,mapping_revision,opened_at)
+        values(2,'beta','support','t42','r1',1);
+        insert into task_timeline(project,task_id,version,cutoff,business_state,assisted,complete,steps)
+        select 2,id,repeat('2',64),100,'SOLVED',false,true,'[]' from task_identity where project=2""")
+    task="/tasks?app=support"
+    check.manage(task,user="finance",status=403)
+    check.manage(task,p=1,user="admin",status=403)
+    check.manage(task+"&limit=51",user="admin",status=400)
+    row,=check.manage(task+"&taskRef=t42",user="admin")["items"]
+    assert "steps" not in row and "knownUsd" not in row
+    detail="/tasks/"+row["taskId"]+"?app=support"
+    assert check.manage(detail,user="admin")==dict(row,steps=[])
+    assert check.manage(task+"&state=OPEN",user="admin")==dict(items=[])
+    check.manage(detail.replace("support","other"),user="admin",status=403)
     sql("update feature_grant set valid_until=now() where project=2")
     check.manage(path,user="finance",status=403)
+    check.manage(detail,user="admin",status=403)
     print("PASS task value billing scope, grant expiry, application, history and latest HOLD")
 
 
