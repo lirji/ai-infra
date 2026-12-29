@@ -3,8 +3,14 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import time
+import os
+import subprocess
+import signal
+import sys
+import tempfile
+from .worker import OUTPUT_LIMIT
 
-from .__main__ import LIMIT, TOOLS, execute, unique
+from .__main__ import LIMIT, TOOLS, unique
 
 
 def fingerprint(raw):
@@ -15,7 +21,7 @@ def versions():
     """共同运行时或规则变动后使全部旧绑定失效。"""
     base = Path(__file__).parent
     artifact = sha256()
-    for file in ("__init__.py", "__main__.py", "core.py", "engineering.py", "business.py", "bound.py", "requirements.txt"):
+    for file in ("__init__.py", "__main__.py", "core.py", "engineering.py", "business.py", "bound.py", "worker.py", "../retrieval_evidence.py", "requirements.txt"):
         artifact.update(fingerprint((base / file).read_bytes()).encode())
     return {code: dict(code=code, revision=1, effect="READ", artifact=artifact.hexdigest(),
                        schema=fingerprint(json.dumps(model.model_json_schema(), sort_keys=True).encode()))
@@ -51,11 +57,33 @@ def invoke(task, load, current, clock=time.time):
         raise ValueError("invalid_export")
     if check() != binding:
         raise PermissionError()
-    try:
-        payload = json.loads(raw.decode(), object_pairs_hook=unique)
-    except (ValueError, RecursionError):
-        raise ValueError("invalid_export") from None
-    result = execute(original["code"], payload)
+    result = isolated(original["code"], version["artifact"], raw)
     if check() != binding:
         raise PermissionError()
     return result
+
+
+def isolated(code,artifact,raw):
+    """独立进程只传固定技能编号、登记摘要和标准输入，不继承服务环境与文件描述符。"""
+    worker=Path(__file__).resolve().with_name("worker.py")
+    with tempfile.TemporaryDirectory() as root, tempfile.TemporaryFile(dir=root) as output:
+        with subprocess.Popen([sys.executable,"-I","-B",str(worker),code,artifact],
+                cwd=root,env={"LANG":"C.UTF-8"},stdin=subprocess.PIPE,stdout=output,
+                stderr=subprocess.DEVNULL,start_new_session=True) as child:
+            try:
+                child.communicate(raw,timeout=10)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(child.pid,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait()
+                raise TimeoutError("skill_timeout") from None
+            output.seek(0)
+            data=output.read(OUTPUT_LIMIT+1)
+            if child.returncode not in (0,1,2) or not data or len(data)>OUTPUT_LIMIT:
+                raise RuntimeError("skill_runner_failed")
+            result=json.loads(data.decode(),object_pairs_hook=unique)
+            if type(result) is not dict or result.get("status")!=("pass","review","invalid")[child.returncode]:
+                raise RuntimeError("skill_protocol_failed")
+            return result
