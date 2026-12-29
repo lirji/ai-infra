@@ -7,7 +7,7 @@
 <a id="scope"></a>
 ## E1 两段事实齐全，但品类不同
 
-对应 [A03](QUALITY.md#a03)。给同版本的两段证据附加用于实验的 `scope` 元数据。第一段只有品类和期限，第二段只给拆封例外，先原样交给 [decide](../../scripts/evidence_pilot.py#L13)，再在检索回调模拟范围筛选。该字段是实验输入，当前判断器不会自行核对。
+对应 [A03](QUALITY.md#a03)。给同版本的两段证据附加用于实验的 `scope` 元数据。第一段只有品类和期限，第二段只给拆封例外，先原样交给 [decide](../../scripts/evidence_pilot.py#L13)，再在检索回调模拟范围筛选。当前判断器会隔离不同范围，另用退款规则登记验证来源。
 
 ```sh
 python3 -B - <<'PY'
@@ -35,8 +35,8 @@ def trial(scope, version, explicit, filtered):
 
 for inputs, expected in [
     (("clothing", "v2", False), ("ANSWER", "ANSWER")),
-    (("electronics", "v2", False), ("ANSWER", "NO_ANSWER")),
-    (("electronics", "v2", True), ("HANDOFF", "NO_ANSWER")),
+    (("electronics", "v2", False), ("NO_ANSWER", "NO_ANSWER")),
+    (("electronics", "v2", True), ("NO_ANSWER", "NO_ANSWER")),
     (("clothing", "v1", False), ("NO_ANSWER", "NO_ANSWER"))
 ]:
     actual = tuple(trial(*inputs, f) for f in (False, True))
@@ -45,7 +45,7 @@ for inputs, expected in [
 PY
 ```
 
-第二行原型返回 ANSWER，筛选后 NO_ANSWER。这个对照说明缺少范围信息的风险，不能证明线上读取链路已经拼错。正式实现应从受信规则登记反查适用范围，再验证变化日期、例外继承及授权，禁止信任请求传入的 scope。新测试把第二行不应合并写成断言。
+第二行在 6e7836e 原型返回 ANSWER，现已修正为 NO_ANSWER。这个对照说明缺少范围信息的风险，不能证明线上读取链路已经拼错。正式实现应从受信规则登记反查适用范围，再验证变化日期、例外继承及授权，禁止信任请求传入的 scope。新测试把第二行不应合并写成断言。
 
 <a id="cost"></a>
 ## E2 相同推理费和解决数，不同人工介入

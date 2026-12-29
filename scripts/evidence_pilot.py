@@ -6,7 +6,8 @@ import re
 
 from business_gate import require
 
-REQUIRED = {"RETURN_ELIGIBILITY": ("category", "deadline", "opened_exception"),
+REQUIRED = {"REFUND_CHANNEL": ("channel",),
+            "RETURN_ELIGIBILITY": ("category", "deadline", "opened_exception"),
             "REFUND_AMOUNT": ("amount", "unit", "exception")}
 
 
@@ -20,6 +21,7 @@ def decide(query, search, current):
     require(type(limit) is int and 0 < limit <= 100 and type(budget) is int and budget > 0, "无效预算")
     facts, groups, seen = {}, [], {}
     attempt = 0
+    scope = query.get("scope")
 
     def result(action, reason):
         deny = action == "DENY"
@@ -46,12 +48,17 @@ def decide(query, search, current):
             for hit in hits:
                 if hit["view"] != view or hit["allowed"] is not True:
                     return result("DENY", "UNAVAILABLE")
-                if hit["degraded"] or not hit["verified"]:
+                if hit["degraded"] or hit["verified"] is not True:
                     return result("NO_ANSWER", "SOURCE_INCOMPLETE")
                 if type(hit["tokens"]) is not int or hit["tokens"] <= 0 or hit["tokens"] > budget:
                     return result("NO_ANSWER", "BUDGET")
                 budget -= hit["tokens"]
                 if hit["policyVersion"] != query["policyVersion"]:
+                    continue
+                # 已标注适用范围时，缺少标注或跨品类的片段不能互补。
+                if scope is None and not seen:
+                    scope = hit.get("scope")
+                if hit.get("scope") != scope:
                     continue
                 group = hit["group"]
                 if group in seen and seen[group] != hit["facts"]:
