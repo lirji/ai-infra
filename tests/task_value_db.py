@@ -22,6 +22,7 @@ with temporary_database() as (port, password):
     sql(Path("control/src/main/resources/db/migration/V60__task_timeline.sql").read_text())
     sql(Path("control/src/main/resources/db/migration/V61__task_request_link.sql").read_text())
     sql(Path("control/src/main/resources/db/migration/V66__task_block.sql").read_text())
+    sql(Path("control/src/main/resources/db/migration/V68__task_source_checkpoint.sql").read_text())
     case = Value()
     case.setUp()
     try:
@@ -63,6 +64,38 @@ with temporary_database() as (port, password):
         sql("update project set tenant='other';")
         case.assertRaises(ValueError, run, *args, expected=2)
         assert sql("select report->>'decision' from task_value_snapshot order by revision") == "REVIEW\nHOLD"
+
+        # 旧应用切到受控封包后，完整窗投影、位点和提交回执只能同时成功。
+        sql("update project set tenant='alpha'")
+        stream="00000000-0000-4000-8000-000000000101"
+        sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,active)
+             values('{stream}',1,'alpha','support','support-app','m1',true)""")
+        publisher=Value()
+        publisher.setUp()
+        try:
+            publisher.assertRaises(ValueError,run,*publisher.prepare(),expected=2)
+            publication=publisher.spec["publication"]=dict(schema="task-publication/1",streamId=stream,batchRef="b1",
+                    sequence=1,fromExclusive=0,throughInclusive=2,previousDigest="0"*64,archiveRef="archive1")
+            initial=publisher.prepare()
+            first_pin=initial[2]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                assert list(pool.map(lambda _: run(*initial,expected=2)["revision"],range(2)))==[3,3]
+            publication.update(sequence=3,fromExclusive=2,throughInclusive=4,previousDigest=first_pin,batchRef="b2")
+            publisher.assertRaises(ValueError,run,*publisher.prepare(),expected=3)
+            publication.update(sequence=2,batchRef="b1")
+            publisher.assertRaises(ValueError,run,*publisher.prepare(),expected=3)
+            assert sql("select next_sequence,through_offset from task_source_checkpoint")=="2|2"
+            assert sql("select count(*) from task_value_snapshot")=="3"
+            publication.update(batchRef="b2",previousDigest="a"*64)
+            publisher.assertRaises(ValueError,run,*publisher.prepare(),expected=3)
+            publication.update(previousDigest=first_pin)
+            assert run(*publisher.prepare(),expected=3)["revision"]==4
+            publication.update(sequence=1,fromExclusive=0,throughInclusive=2,previousDigest="0"*64,batchRef="b1")
+            assert run(*publisher.prepare(),expected=2)["revision"]==3
+            assert sql("select count(*) from task_source_batch")=="2"
+            assert sql("select next_sequence,through_offset from task_source_checkpoint")=="3|4"
+        finally:
+            publisher.doCleanups()
     finally:
         case.doCleanups()
 print("PASS concurrent replay, stale revision, project reassignment and historical value")

@@ -13,7 +13,7 @@ import org.postgresql.ds.PGSimpleDataSource;
 public final class TaskValueImport {
     record Entry(int project, String tenant, String app, long start, long end, long cutoff,
                  long expected, String version, String windowVersion, String report,
-                 String projection, String mapping, String source) {}
+                 String projection, String mapping, String source, String publication, String inputDigest) {}
 
     /** 固定连接到已迁移的本地库，凭据只通过作业环境注入。 */
     private static SqlSessionFactory sessions() throws Exception {
@@ -54,14 +54,20 @@ public final class TaskValueImport {
             var mapper = session.getMapper(TaskValueMapper.class);
             if (mapper.lockProject(e.project(), e.tenant()) == null) throw new IllegalStateException("项目归属异常");
             if (mapper.blocked(e)) throw new IllegalStateException("任务来源停用");
+            boolean sequenced=!"{}".equals(e.publication());
+            if (!sequenced && mapper.registered(e)) throw new IllegalStateException("来源只接受有序封包");
             Long revision = mapper.replay(e);
+            if (revision!=null && sequenced && !mapper.receipted(e)) throw new IllegalStateException("批次摘要冲突");
             if (revision != null) return revision;
+            // 任何后续行冲突均回滚本次水位。已提交的历史批次在推进水位前返回原回执。
+            if (sequenced && mapper.advance(e)!=1) throw new IllegalStateException("来源水位冲突");
             if (mapper.append(e) != 1) throw new IllegalStateException("窗口版本冲突");
             int count = report.path("counts").path("tasks").asInt();
             if (count<1 || count>500 || mapper.identities(e)!=count || mapper.timelines(e)!=count)
                 throw new IllegalStateException("任务归属冲突");
             if (mapper.bindRequests(e)!=requests) throw new IllegalStateException("请求归属冲突");
             if (mapper.events(e)!=mapper.eventCount(e)) throw new IllegalStateException("事件重投冲突");
+            if (sequenced && mapper.receipt(e)!=1) throw new IllegalStateException("批次号冲突");
             session.commit();
             return e.expected()+1;
         }

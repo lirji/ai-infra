@@ -1,6 +1,8 @@
 """将受限 I07 快照与独立固定的步骤、人工和财务输入核对。标准输出只提供汇总。"""
 import argparse
 import subprocess
+import re
+from uuid import UUID
 from collections import defaultdict
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -85,6 +87,17 @@ def calculate(snapshot, spec, events, timeline=None):
     cost = versioned(m, data)
     require(cost == snapshot["report"] and cost["basis"] == "confirmed")
     extra = " receipts" if "receipts" in spec else ""
+    if "publication" in spec:
+        extra += " publication"
+        publication=spec["publication"]
+        fields(publication,"schema streamId batchRef sequence fromExclusive throughInclusive previousDigest archiveRef")
+        require(publication["schema"]=="task-publication/1")
+        require(str(UUID(ref(publication["streamId"])))==publication["streamId"])
+        ref(publication["batchRef"])
+        ref(publication["archiveRef"])
+        integer(publication["sequence"],1)
+        require(integer(publication["fromExclusive"])<integer(publication["throughInclusive"]))
+        require(re.fullmatch("[a-f0-9]{64}",publication["previousDigest"]))
     fields(spec, "schema snapshot version definitionRevision observationSeconds steps handling finance" + extra)
     require(type(spec.get("receipts", [])) is list)
     require(spec["schema"] == "task-value/1" and spec["version"] == cost["version"])
@@ -228,7 +241,8 @@ def run(path, snapshot, pin, project_id, expected=None):
     report = calculate(bundle, spec, pages(path.parent / "steps", spec["steps"]), timeline if expected is not None else None)
     if expected is not None:
         w = bundle["data"]["window"]
-        entry = dict(projection=canonical(timeline), mapping=spec["steps"]["mappingRevision"],
+        entry = dict(publication=canonical(spec.get("publication",{})),inputDigest=pin,
+                     projection=canonical(timeline), mapping=spec["steps"]["mappingRevision"],
                      source=spec["steps"]["source"], project=project_id, tenant=spec["steps"]["tenantRef"], app=spec["steps"]["app"],
                      start=w["start"], end=w["end"], cutoff=w["cutoff"], expected=integer(expected),
                      version=report["version"], windowVersion=report["windowVersion"], report=canonical(report))

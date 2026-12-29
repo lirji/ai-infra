@@ -29,6 +29,14 @@ public interface TaskValueMapper {
     Integer lockProject(int project, String tenant);
     /** 永久阻断在重投路径同样生效。 */
     boolean blocked(TaskValueImport.Entry entry);
+    /** 已登记流的应用不得绕过水位。 */
+    boolean registered(TaskValueImport.Entry entry);
+    /** 重投核对原始字节摘要。 */
+    boolean receipted(TaskValueImport.Entry entry);
+    /** 按代际和位点比较并推进。 */
+    int advance(TaskValueImport.Entry entry);
+    /** 回执与时间线一并提交。 */
+    int receipt(TaskValueImport.Entry entry);
     /** 校验重投时整个报告及作用域一致。 */
     Long replay(TaskValueImport.Entry entry);
     /** 只允许当前最新版本的后继进入窗口。 */

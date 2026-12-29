@@ -13,6 +13,32 @@
           where b.project=#{project} and b.tenant_ref=#{tenant} and b.app=#{app}
             and b.task_ref in (select item->>'taskRef' from jsonb_array_elements(cast(#{projection} as jsonb)) item))
     </select>
+    <select id="registered" resultType="boolean">
+        select exists(select 1 from task_source_checkpoint
+            where project=#{project} and tenant_ref=#{tenant} and app=#{app})
+    </select>
+    <select id="receipted" resultType="boolean">
+        select exists(select 1 from task_source_batch where project=#{project} and version=#{version}
+            and input_digest=#{inputDigest} and stream_id=(cast(#{publication} as jsonb)->>'streamId')::uuid)
+    </select>
+    <update id="advance" timeout="3">
+        update task_source_checkpoint set next_sequence=next_sequence+1,through_offset=(b->>'throughInclusive')::bigint,
+          coverage_until=#{cutoff},last_digest=#{inputDigest}
+        from (select cast(#{publication} as jsonb) b) input
+        where active and stream_id=(b->>'streamId')::uuid and project=#{project} and tenant_ref=#{tenant}
+          and app=#{app} and source_ref=#{source} and mapping_revision=#{mapping}
+          and next_sequence=(b->>'sequence')::bigint and last_digest=b->>'previousDigest'
+          and through_offset=(b->>'fromExclusive')::bigint and through_offset &lt; (b->>'throughInclusive')::bigint
+          and coverage_until &lt;= #{cutoff}
+    </update>
+    <insert id="receipt" timeout="3">
+        insert into task_source_batch(stream_id,batch_ref,sequence_no,from_offset,through_offset,
+                                      previous_digest,input_digest,archive_ref,project,version)
+        select (b->>'streamId')::uuid,b->>'batchRef',(b->>'sequence')::bigint,
+          (b->>'fromExclusive')::bigint,(b->>'throughInclusive')::bigint,
+          b->>'previousDigest',#{inputDigest},b->>'archiveRef',#{project},#{version}
+        from (select cast(#{publication} as jsonb) b) input
+    </insert>
     <select id="replay" resultType="long" timeout="5">
         select revision from task_value_snapshot where <include refid="scope"/>
         and cutoff=#{cutoff} and version=#{version} and report=cast(#{report} as jsonb)
