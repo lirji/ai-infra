@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ ${1:-} == review-export ]]; then
+  shift
+  exec python3 -B scripts/expansion_review.py "$@"
+fi
 if [[ ${1:-} == observation ]]; then
   shift
   exec python3 scripts/observation.py "$@"

@@ -1,0 +1,109 @@
+"""冻结材料复核入口。只读导出，不执行模型、工具、训练或集群切换。"""
+import argparse
+from pathlib import Path
+import time
+
+from agent_plan import inspect
+from experiment_checks import collaboration, training, placement, recovery
+from inference_review import KINDS
+from knowledge_review import memory, paths, visual_trial
+from quality_review import failures, boundary_cases, paired, draft, cost_change
+from refund_policy import compare, evaluate
+from v9_evaluation import array, canonical, digest, fields, integer, require, token
+from v9_readiness import digest as raw_digest, parse, read
+
+
+def graph(args, grant, now):
+    fields(args,"view seeds types at edges")
+    v = args["view"]
+    require(grant["view"]==v)
+    adj = {}
+    for edge in array(args["edges"],10000,0):
+        adj.setdefault(edge["fromRef"],[]).append(edge)
+    access = {kind:set(items) for kind,items in grant["visible"].items()}
+    return paths(v,args["seeds"],args["types"],integer(args["at"],0,now),
+                 lambda k,n:adj.get(k,[])[:n],lambda k,obj:digest(obj) in access[k],lambda:grant["view"])
+
+
+def refund(args, grant):
+    fields(args,"order registry rounds")
+    rounds = iter(array(args["rounds"],2,0))
+    return evaluate(args["order"],args["registry"],lambda *_:next(rounds,[]),lambda:grant["view"],lambda:1)
+
+
+def analyze(kind, data, grant, now):
+    if kind in KINDS:
+        require(data["schema"]==kind)
+        return KINDS[kind](data)
+    if kind=="refund":
+        return refund(data,grant)
+    if kind=="graph":
+        return graph(data,grant,now)
+    if kind=="memory":
+        return memory(data,lambda:grant["memory"],now)
+    if kind=="agent":
+        fields(data,"plan checkpoint manifest events domain")
+        return inspect(**data,now=now)
+    if kind=="cost-change":
+        fields(data,"base current")
+        return cost_change(data["base"],data["current"],lambda:grant["billing"] is True)
+    handlers={
+        "impact":(compare,"plan observations"), "failures":(failures,"signals reviews"),
+        "generate-dev":(boundary_cases,"rules"), "paired":(paired,"rows dev_families budget"),
+        "draft":(draft,"parent candidate reviewers"), "visual":(visual_trial,"cases"),
+        "collaboration":(collaboration,"plan rows"), "recovery":(recovery,"plan events"),
+        "training":(training,"plan manifest results"), "placement":(placement,"request sites"),
+    }
+    handler, keys = handlers[kind]
+    fields(data,keys)
+    if kind in ("training","placement"):
+        return handler(**data,now=now)
+    return handler(**data)
+
+
+def review(source, authorization, pin, project, clock=time.time):
+    """独立授权登记绑定一次复核的输入摘要及范围。输出前再读，过期或变化时不返回明细。"""
+    def current():
+        raw = read(authorization)
+        require(raw_digest(raw)==pin)
+        grant = parse(raw)
+        require(grant["schema"]=="review-grant/1" and grant["enabled"] is True)
+        require(integer(grant["project"],1)==project and integer(grant["expires"])>clock())
+        token(grant["purpose"])
+        return grant
+    grant=current()
+    raw=read(source,32*1024**2)
+    require(raw_digest(raw)==grant["inputDigest"])
+    m=parse(raw)
+    fields(m,"schema project kind purpose data")
+    require(m["schema"]=="expansion-review/1" and integer(m["project"],1)==project)
+    require(m["kind"]==grant["kind"] and m["purpose"]==grant["purpose"])
+    if m["kind"]=="route-coverage/1":
+        require(integer(m["data"]["project"],1)==project)
+    result=analyze(m["kind"],m["data"],grant,int(clock()))
+    current()
+    status = result.get("decision") if type(result) is dict else None
+    if m["kind"]=="agent":
+        status=result["receiptAudit"]["decision"] if result["action"]=="COMPLETE" else "HOLD"
+    if m["kind"]=="graph" and result["partial"]:
+        status="HOLD"
+    if m["kind"]=="refund" and result["action"]!="ANSWER":
+        status="HOLD"
+    return dict(schema="expansion-result/1",project=project,kind=m["kind"],inputDigest=grant["inputDigest"],
+                releaseAllowed=False,decision=status or "REVIEW",result=result)
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("input",type=Path)
+    p.add_argument("--grant",type=Path,required=True)
+    p.add_argument("--pin",required=True)
+    p.add_argument("--project",type=int,required=True)
+    args=p.parse_args()
+    try:
+        out=review(args.input,args.grant,args.pin,args.project)
+        print(canonical(out))
+    except (OSError,ValueError,TypeError,ArithmeticError,LookupError,AttributeError,RecursionError):
+        print('{"decision":"HOLD","reason":"INVALID_OR_UNAUTHORIZED_EXPORT","releaseAllowed":false}')
+        raise SystemExit(2)
+    raise SystemExit(int(out["decision"]=="HOLD"))
