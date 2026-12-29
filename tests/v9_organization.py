@@ -133,6 +133,10 @@ def run(args, root):
             "spiceDenials": 2 if after else 4,
             "unregisteredRelations": 3 if after else 0,
         },
+        "afterFixtureReconciliation": {
+            "removedByExactDelta":3,"unregisteredRelations":0,"spiceAllows":2,
+            "spiceDenials":4,"qdrantPoints":2,
+        } if after else None,
         "substitutes": ["identity", "sinkAdapters", "registryPersistence"],
         "productionDecision": "HOLD",
     }

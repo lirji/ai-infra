@@ -12,7 +12,7 @@ from v9_empty_indexes import indexes
 from v9_readiness import require
 
 
-def observe(bridge, pair, stores, stop, after):
+def observe(bridge, pair, stores, stop, after, receipt):
     steps = (
         "manual-VECTOR",
         "manual-AUTHORIZATION",
@@ -57,11 +57,19 @@ def observe(bridge, pair, stores, stop, after):
                         },
                     }
                 )
-            require(
-                stores.api("relationships/write", {"updates": updates})["writtenAt"][
-                    "token"
-                ]
-            )
+            request = {"updates": updates}
+            if doc == "transferred":
+                # 夹具独占写者。不存在任何旧关系才允许创建，禁止覆盖旧主体的授权。
+                direct(stores, False)
+                request["optionalPreconditions"] = [{
+                    "operation":"OPERATION_MUST_NOT_MATCH",
+                    "filter":{"resourceType":"document","optionalResourceId":"unit_transferred"},
+                }]
+            token = stores.api("relationships/write", request)["writtenAt"]["token"]
+            require(token)
+            if doc == "transferred":
+                receipt.update(writtenAt=token,added=[u["relationship"] for u in updates])
+                (bridge/"delta.json").write_text(json.dumps(receipt))
         else:
             check(pair, stores, 1)
         (bridge / (name + ".ack")).touch()
@@ -141,6 +149,27 @@ def check(pair, stores, count, after=False):
             )
 
 
+def reconcile_fixture(pair, stores, bridge, receipt):
+    """仅在单写者临时实例中验证增量核销。先读回，再按原三元组附带前置条件删除。"""
+    require(receipt and json.loads((bridge/"delta.json").read_text()) == receipt)
+    require(len(receipt["added"]) == 3)
+    direct(stores, True)
+    request = {"updates": [], "optionalPreconditions": []}
+    for rel in receipt["added"]:
+        require(rel["resource"] == {"objectType":"document","objectId":"unit_transferred"})
+        who = rel["subject"]["object"]
+        request["optionalPreconditions"].append({
+            "operation":"OPERATION_MUST_MATCH",
+            "filter":{"resourceType":"document","optionalResourceId":"unit_transferred",
+                      "optionalRelation":rel["relation"],
+                      "optionalSubjectFilter":{"subjectType":who["objectType"],"optionalSubjectId":who["objectId"]}},
+        })
+        request["updates"].append({"operation":"OPERATION_DELETE","relationship":rel})
+    # 模拟写后丢响应。重新取全量关系和两组 view 结果，不重放删除。
+    stores.api("relationships/write", request)
+    check(pair, stores, 2, False)
+
+
 @contextmanager
 def physical(bridge, auth, platform, after):
     with (
@@ -155,7 +184,8 @@ def physical(bridge, auth, platform, after):
         )
         stop = Event()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            pending = pool.submit(observe, bridge, pair, stores, stop, after)
+            receipt = {}
+            pending = pool.submit(observe, bridge, pair, stores, stop, after, receipt)
             try:
                 yield
             finally:
@@ -163,3 +193,5 @@ def physical(bridge, auth, platform, after):
                 done = pending.result(timeout=35)
             require(done)
         check(pair, stores, 2, after)
+        if after:
+            reconcile_fixture(pair, stores, bridge, receipt)
