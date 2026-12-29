@@ -31,7 +31,7 @@ def audit(manifest, events, domain):
         intents.add(intent)
         bindings[ref]=op
         states[ref]=(0,None,None,None)
-    for event in array(events,5000):
+    for event in array(events,5000,0):
         fields(event,EVENT)
         require(event["schema"]=="tool-observation/1")
         key=token(event["source"]),token(event["eventId"])
