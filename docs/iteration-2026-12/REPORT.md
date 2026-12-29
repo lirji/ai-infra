@@ -2,6 +2,8 @@
 
 2026-12-29 · 第一版提案 · 审查基线 [Ai-Infra e0933a0](https://github.com/lirji/ai-infra/tree/e0933a00ae8cea7491e0a6e9142aa2661dcd9516)
 
+[实施进度与验证边界](../../CODEX_PROGRESS.md) · [已实现功能的使用说明](../RUNBOOK.md#2026-年-12-月迭代的兼容顺序)
+
 [实施顺序与人日](IMPLEMENTATION.md) · [接口、数据与故障设计](DESIGN.md) · [可复现实验](REPRO.md) · [文档索引](../README.md)
 
 ## 下一轮先做什么

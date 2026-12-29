@@ -130,3 +130,22 @@ source scripts/env.sh
 ### 双端诊断的预期角色
 
 `scripts/nexus doctor --recent --deep --json` 默认要求 native 和 docker 同时可用。可附加 `--topology <文件>` 读取运维维护的清单，例如 `{"revision":"maintenance-1","roles":{"native":"required","docker":"planned-off"}}`。topology.nodes 下的 firstCheck 是排查顺序。先核对采集，再检查就绪，最后看身份。计划停用仅解释观测缺口，双端就绪和退出码仍要求全量通过。最近一小时结果独立列在 recent_ok。
+
+### 2026 年 12 月迭代的兼容顺序
+
+1. 先发布带 V55 至 V57 的控制面，再更新网关、巡检与控制台。V55 只追加可空决策列，V56 在手工路由事务中记录发布关系，V57 复核新巡检的参照。旧格式报告继续接受原有门禁，历史迁移不改写。控制面回退时保留新增表和列，停止依赖新路由记录的灰度转全量操作。旧网关没有回执摘要，不能将其旧记录当作同号同值。
+2. `GET /v1/capabilities` 与模型列表复用项目密钥和预期项目检查。客户端可把聊天别名对应的记录传给 `scripts/sandbox.py` 的 `chat_body(payload, capability)` 做本地校验。user 的长度按 UTF-8 字节计算，禁止截断。配置可能变化，服务端仍复查。旧实例缺探测接口时，不启用未知能力，不重发推理。
+3. 模型页按需请求 `GET /admin/v1/projects/{p}/release-readiness?deployment={uuid}&expected={revision}`。只读预检针对业务证明，最终发布另行检查项目、角色、模型、幂等号和版本。新灰度转全量要有相邻两次手工发布、同基线、同目标、同一评测号和摘要。撤回、缺记录和更换目标不能沿用旧证明。
+4. 新巡检首次成功只供观察。按前文复核冻结后重跑。口径变化时用 `scripts/business-watch sample --project 1` 取得新样本，这一轮会阻止准入。确认新数据集与成本口径后再用预期旧参照号执行 freeze。不要清空状态文件。原始报告保存在 business_review，复核历史保存在单机状态文件，不具备跨主机仲裁能力。
+5. `NEXUS_DECISION_RECEIPTS=1` 仅用于已接入平台库、有持久事件目录的隔离网关。它在路由决策阶段保存草稿，在请求结束时持久化元数据。使用现有网关数据库连接，未提供额外的 HTTP 写入口。每个网关的事件目录下有独立 decisions 目录，单文件最大 12 KiB，最多 10000 项，每秒最多扫描投递 64 项。监测 decision_pending、decision_gaps、decision_conflicts 和 decision_errors_total。缺失终态只留草稿，异值转 conflict，不允许推定成功、手工改文件或重发模型请求。切回前先停新评测，等投递排空，保留未决和冲突文件供核对。未完成自动摘要之前的持久化、跨节点接管和集中报警验收，禁止直接用于生产评测。
+
+### 离线 AI 与恢复验证
+
+这些入口仅处理已授权、按用途准备、按保留期管理的输入。样例为临时合成数据。输出不授予发布资格。
+
+| 入口 | 使用范围与停止条件 |
+| --- | --- |
+| [证据规则](../scripts/evidence_pilot.py)与[调用样例](../tests/evidence_pilot.py) | decide 接收受信视图、检索回调和当前视图复核回调。只在同一制度版本内核对已验证字段，最多补检一次。无权、超时、冲突或关键例外缺失均不输出答案依据。pages 只融合已有候选并复核原页，未生成页图或视觉嵌入。 |
+| `python3 -B scripts/router_pilot.py dataset.json` | [输入示例](../tests/router_pilot.py)。训练、校准、留出集按题族及时间隔离。只有可路由范围才计算费用机会。真实盲测与独立复核前不使用线上样本。隔离网关可把输出文件路径设为 NEXUS_ROUTER_SHADOW_FILE，随策略刷新读取。有效期用 UTC 秒，制品上限 32 KiB，仅匹配项目、模型对和证据号时计入 router_shadow_eligible_total 与 router_shadow_economy_total。撤下文件或清除开关后刷新策略。没有新增模型请求或实际换模。 |
+| `python3 -B scripts/tool_receipts.py manifest.json events.json domain.json` | [输入示例](../tests/tool_receipts.py)。三份文件分别来自受信工具清单及绑定、执行方和业务系统。不向工具发指令。UNKNOWN 只允许追查原号，禁止重新派发。缺领域回执、参数或授权修订冲突时维持 HOLD。 |
+| `python3 -B scripts/v9_evaluation.py recovery plan.json observations.json` | [输入示例](../tests/recovery_watermark.py)。时间均为毫秒，清单锁定硬件、版本、恢复点、责任人和删除样本，位点按连续记录计。复算 13 类存储与源站断开、权限、删除及计量证据。只检查导出，不执行主备切换。 |

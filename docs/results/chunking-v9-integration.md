@@ -75,3 +75,22 @@ python3 -B scripts/v9_annotation_import.py "$T/in/registry.json" "$T/in/batch.js
 - 隔离迁移用平台 5d7c8c1 与授权 48bbdc1，运行平台 `bash deploy/test-v9-migration.sh`。首次并发启动 ES 超时，后续使用 180 次启动重试并先打包授权服务。最终五次 Maven 测试共 261 次执行，零失败、错误或跳过。覆盖 Redis AOF、新 JVM、MinIO 条件写入、合成备份恢复、真实存储与会话端契约。独立复核第 6 版索引的 24 份导出、F01–F14 共 100 条映射及另存的执行证据通过。平台后续至 6355087 只改测试和进度，未将不同批次拼入同一索引。
 - 从 9fc0169 成品核对 Qdrant 客户端 1.19.0 和隔离服务 1.19.2。知识服务与迁移器 MySQL 驱动分别为 26.10.0 和 8.4.0，Flyway 11.14.1 提示 MySQL 8.4 超出已验证范围。打包检查无阻断，仍需分开验证两套驱动。
 - 本机忽略目录用 `python3 -B scripts/v9_readiness.py drill .local/v9-drills/5d7c8c1` 复核。索引摘要 `fdf052d792655c4d2b0104b422af22a75ff9e547277f595e61b8d2b41a1a976a`，批次摘要 `bac2caf22a0db29f26ae5bcf67a34269560a6e57f8a2953e8d69f53b088b9c85`。另验 `python3 -B scripts/v9_readiness.py execution .local/v9-drills/5d7c8c1-execution.json`。其他机器需从同批合成导出重建。
+
+### 2026-12-29 条件核销复验
+
+使用 Ai-Infra 5eb165a 的隔离观察器，授权仓 48bbdc1、平台仓 a24de00。两条命令均通过，写入目标均为测试新建的临时实例。
+
+```sh
+python3 -B tests/v9_organization.py 48bbdc1 a24de00
+python3 -B tests/v9_organization.py 48bbdc1 a24de00 --after-relation
+```
+
+| 观测时点 | Qdrant 点数 | 未登记文档关系 | 两文档三主体允许 / 拒绝 |
+| --- | ---: | ---: | ---: |
+| 向量写后调岗 | 2 | 0 | 2 / 4 |
+| 关系写后调岗，核销前 | 2 | 3 | 4 / 2 |
+| 仅核销本轮新增关系后 | 2 | 0 | 2 / 4 |
+
+临时实例只有一个写者。先查全量关系，要求目标没有旧关系，以不存在前置条件和 CREATE 记录增量。授权写成功后保留返回版本与精确关系。确认 worker 进入人工复核、重试受阻后，核销阶段再比对快照，给三条精确关系逐条附存在条件，同批删除。忽略删除响应，仅从全量关系和逐主体检查确认结果，正常文档和部门成员关系保留。未删除向量，未触碰常驻授权。
+
+正式系统仍须处理并发重授相同关系、租约改变、跨服务断连和未决操作归属。单写者实验无法区分相同关系被其他合法操作重新授予的情况，禁止把本夹具用作线上清理脚本。此处的 view 结果不代表九个读取入口均已联验。
