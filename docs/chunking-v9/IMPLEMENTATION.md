@@ -2,6 +2,8 @@
 
 [技术设计](../CHUNKING_V9.md) · [逐句证据](EVIDENCE.md) · [复合键](KEYS.md) · [续表](TABLES.md) · [代次](GENERATIONS.md) · [演练](MIGRATION.md)
 
+**当前接续点**　[身份与重放复验](../results/chunking-v9-physical.md#身份与重放复验)后，按[实施方案](READINESS_PLAN.md#实施顺序)从 R0–R2 开始。先覆盖后台自动重试时组织身份变化的反例，执行契约及失败处置见[详细设计](READINESS_DESIGN.md#后台执行身份)。R0–R8 用于拆分剩余工作，不改变原任务编号或验收状态。
+
 **当前范围**　[首批实现](../results/chunking-v9.md)、[第二批证据联验](../results/chunking-v9-evidence.md)、[第三批表格复验](../results/chunking-v9-tables.md)、[第四批表区复验](../results/chunking-v9-boundaries.md)、[第五批网格复验](../results/chunking-v9-grids.md)、[第六批合并格复验](../results/chunking-v9-spans.md)、[第七批模板审批与任务绑定](../results/chunking-v9-templates.md)和[第八批逐句回执与严格摘录](../results/chunking-v9-stream.md)覆盖早期契约和算法。[第九批隔离联验](../results/chunking-v9-runtime.md)覆盖内部接口、异步发布和目录往返，生产切换保持 HOLD。本文列出目标，实时进度见 [Ai-Infra 的 CODEX_PROGRESS.md](../../CODEX_PROGRESS.md)。不要从文档中的建议测试名推断代码已经存在。
 
 [第十批自动路由与接管预检](../results/chunking-v9-routing.md)推进 V9-10、11、13、17，覆盖已绑定的双目标、只读盘点和空目录保护。非空存量导入和可恢复重建仍需单独验收。
@@ -164,6 +166,8 @@ python3 -B tests/retrieval_evidence.py
 - **完成条件**。从隔离备份恢复、往返、重启、拒绝、正例、资源复扫与审计对账全部有结果。发布前更新平台 `docs/对话与检索/可靠入库接入.md`、`知识库文档支持范围.md`、接口示例和 Compose 影响，Ai-Infra 追加实际复验记录。保留前后提交和失败修复证据。任何真实组件跳过的验收项保持未完成。
 
 ### V9-18 真实资源验收
+
+- 先核对[真实验收输入](READINESS_PLAN.md#开始真实验收前需要的输入)。按[验收矩阵](READINESS_DESIGN.md#验收矩阵)区分合成、真实组件、真实组织与企业目标环境的结果。隔离补测不能抵扣真实资源验收，放行前核实[证据与放行](READINESS_DESIGN.md#证据与放行)中的范围和失效条件。
 
 - 依赖 17 与对应资源授权。冻结企业样本、授权和独立标注，在完全相同的业务版本上分组对照旧策略、结构切片、父文展开与语义策略。逐项评估 OCR、金额、例外、引用、真实模型质量、存储增长、冷/热性能、并发重建、租约与费用。测量真实恢复目标和安全余量。
 - **完成条件**。业务、权限和运维责任人核对[放行要求](MIGRATION.md#观测与放行)。证据不齐继续 `HOLD`。即使验收通过，实际部署、正式切换、历史清理也分别需要授权。
