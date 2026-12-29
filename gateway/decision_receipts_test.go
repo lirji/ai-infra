@@ -57,6 +57,12 @@ func TestDecisionDelivery(t *testing.T) {
 	}
 	defer db.Close()
 	v := decisionReceipt{ID: newRequestID(), Version: 1, Project: 1, Revision: 1, Node: "A", Model: "mock-chat", Source: "generation", Trace: "test", Status: 200, Created: time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)}
+	// 临时实例后续还有空流量断言，仅清理本用例产生的唯一编号。
+	defer func() {
+		if _, err := db.Exec(ctx, "delete from decision_log where id=$1", v.ID); err != nil {
+			t.Error(err)
+		}
+	}()
 	for i := 0; i < 2; i++ {
 		if conflict, err := v.deliver(db); conflict || err != nil {
 			t.Fatal(conflict, err)
