@@ -76,6 +76,9 @@ python3 -B tests/chunking_v9_held.py
 python3 -B tests/chunking_v9_cold.py
 python3 -B tests/chunking_v9_identity.py
 python3 -B tests/chunking_v9_drill.py
+python3 -B tests/v9_readiness.py
+python3 -B tests/v9_operations.py
+python3 -B tests/v9_evaluation.py
 python3 -B tests/business_publish.py
 python3 -B tests/business_operations.py
 python3 -B tests/business_ledger.py
@@ -111,6 +114,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
 fi
 if [[ -x .local/skill-tools/bin/python ]]; then
   .local/skill-tools/bin/python -B tests/agent_skills.py
+  .local/skill-tools/bin/python -B tests/v9_history.py
 else
   echo "未安装本地技能环境，初始化方法见 docs/AGENT_SKILLS.md。GitHub CI 强制运行技能检查。"
 fi
