@@ -75,6 +75,29 @@ class Refund(TestCase):
         plan["candidate"]["model"] = "m2"
         self.assertRaises(ValueError, compare, plan, dict(obs, plan=digest(plan)))
 
+    def test_impact_coverage(self):
+        policy=dict(kind="policy",ref="returns",version="v1")
+        consumer=dict(kind="case",ref="t",version="r1")
+        index=dict(assets=[policy,consumer],edges=[dict(source=digest(policy),consumer=digest(consumer))],
+                   count=1,expectedCases=["t","control"])
+        left=dict(policy=digest(policy),model="m",prompt="p")
+        plan=dict(schema="impact-plan/2",index=index,mode="PAIRED",base=left,
+                  candidate=dict(left,policy="v2"),changes=["policy"],complete=True,
+                  cases=dict(t=dict(base="no",candidate="yes"),control=dict(base="no",candidate="no")))
+        results={k:{side:dict(assets=digest(plan[side]),outcome=val,writes=0)
+                    for side,val in pair.items()} for k,pair in plan["cases"].items()}
+        def check():
+            return compare(plan,dict(plan=digest(plan),results=results))
+        self.assertEqual(check()["decision"],"REVIEW")
+        index["count"]=2
+        self.assertEqual(check()["coverage"]["reasons"],["EDGE_GAP"])
+        index["expectedCases"].append("unseen")
+        self.assertEqual(check()["decision"],"HOLD")
+        results["t"]["candidate"]["outcome"]="no"
+        self.assertEqual(check()["verdicts"]["t"],"MISSED_CHANGE")
+        results["t"]["base"]["outcome"]="invalid"
+        self.assertEqual(check()["verdicts"]["t"],"BOTH_WRONG")
+
     def test_revocation(self):
         result = trial(True, current=iter(["v1"] * 4 + ["revoked"] * 3).__next__)
         self.assertEqual(result, dict(action="DENY", reason="UNAVAILABLE", evidenceGroups=[]))
