@@ -119,6 +119,19 @@ def audit(registry, evidence, registry_digest):
                 or obs.iamDepartment != r.department
             ):
                 problems.add("OWNERSHIP_MISMATCH")
+        # 逐文档确认原所有者、同租户其他获准成员与无权者，避免仅用跨租户拒绝充数。
+        if key[0] == "document" and len(rows) == 1:
+            owner = rows[0].owner
+            allowed = {
+                p.subject for p in probes if p.expected and p.tenant == p.ownerTenant
+            }
+            denied = {
+                p.subject
+                for p in probes
+                if not p.expected and not p.afterRevoke and p.tenant == p.ownerTenant
+            }
+            if owner not in allowed or not allowed - {owner} or not denied - allowed:
+                problems.add("PROBES_INCOMPLETE")
         if len(rows) > 2000 or len(probes) > 2000:
             problems.add("OVERSIZE")
         else:

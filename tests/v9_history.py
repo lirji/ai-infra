@@ -36,6 +36,8 @@ class History(unittest.TestCase):
                 dict(p, expected=True),
                 dict(p, afterRevoke=True, expected=False),
                 dict(p, expected=False, tenant="neighbor"),
+                dict(p, subject="Bob", expected=True),
+                dict(p, subject="Carol", expected=False),
             ],
         }
         self.data = {
@@ -54,7 +56,7 @@ class History(unittest.TestCase):
             ],
             "results": [
                 {"position": i + 1, "decision": d}
-                for i, d in enumerate(["ALLOW", "DENY", "DENY"])
+                for i, d in enumerate(["ALLOW", "DENY", "DENY", "ALLOW", "DENY"])
             ],
         }
 
@@ -69,6 +71,11 @@ class History(unittest.TestCase):
         self.data["registryDigest"] = "b" * 64
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_incomplete_same_tenant(self):
+        self.plan["probes"].pop()
+        self.data["results"].pop()
+        self.assertEqual(self.check()["counts"]["UNRESOLVED"], 1)
 
     def test_access(self):
         self.assertTrue(self.check()["complete"])
