@@ -127,6 +127,19 @@ def verify(base,canary=False):
     try:evidence(1,db.sql)
     except ValueError:pass
     else:raise AssertionError("尚未切换的路由不得发布应用")
+    # 首次成功评测、错误参照号均不应使新口径获得准入。
+    ref=uuid.uuid4()
+    candidate=dict(portfolio,comparisonKey="a"*64,referenceStatus="UNBASELINED",reasons=[])
+    candidate["suite"]=dict(portfolio["suite"],operations=dict(usdPerTask="1.00"),p95Ms=100,
+                            quality=dict(portfolio["suite"]["quality"],mrr=1))
+    db.sql(statement(1,ref,"SANDBOX",candidate))
+    assert not admin(probe)["eligibleForReview"]
+    candidate.update(referenceRun=str(uuid.uuid4()),referenceStatus="FROZEN",
+                     reference=dict(usdPerTask="1.00",p95Ms=100,mrr=1,recall3=1))
+    db.sql(statement(1,uuid.uuid4(),"SANDBOX",candidate))
+    admin("/revisions",body,412)
+    candidate.update(referenceRun=str(ref))
+    db.sql(statement(1,uuid.uuid4(),"SANDBOX",candidate))
     assert admin(probe)["eligibleForReview"]
     if canary:
         assert admin("/revisions",dict(body,percent=10))["revision"]==3

@@ -136,6 +136,13 @@ def verify(folder):
     price="1.20"
     evaluate(True,1)
 
+    # 新口径采样不能替换既有正式参照，也不能充当上次成功值。
+    price="3.00"
+    evaluate(True,1,True)
+    sampled=json.loads(state.read_text())
+    assert sampled["metrics"]["usdPerTask"]=="1.20" and sampled["referenceRun"]==first and sampled["last"]==0
+    price="1.20"
+
     # 断连前尚未写入的旧成功结果不得在新基线上重获资格。旧状态没有完成时间也须兼容。
     for completed in ({},{"completedAt":1}):
         import uuid

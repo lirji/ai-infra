@@ -93,6 +93,9 @@ def freeze(project,run,expected):
              reviewedBy=os.getuid(),reviewedAt=int(time.time()),previous=expected,
              digest=hashlib.sha256(json.dumps(summary,sort_keys=True).encode()).hexdigest())
     state.setdefault("reviews",[]).append(ref)
+    # 换数据集后使用刚复核的成功轮作为上一轮，不能跨口径比较。
+    if state.get("metricsKey")!=ref["comparisonKey"]:
+        state.update(metrics=ref["reference"],metricsKey=ref["comparisonKey"])
     state.update(ref,last=0)
     save(state)
 
@@ -102,7 +105,7 @@ def regressions(state,key,suite,observed):
     reasons=[]
     def add(code,against,actual,limit,unit):
         reasons.append(dict(code=code,against=against,observed=actual,limit=limit,unit=unit))
-    if state.get("comparisonKey",key)!=key:
+    if state.get("comparisonKey") and state["comparisonKey"]!=key:
         add("INCOMPARABLE","reference",key,state["comparisonKey"],"digest")
     actual=observed["candidate"]["simulatedInputUnits"]
     limit=observed["oracle"]["simulatedInputUnits"]
@@ -128,12 +131,14 @@ def regressions(state,key,suite,observed):
     return sorted(reasons,key=lambda x:order.index(x["code"]))
 
 
-def evaluate(force,project):
+def evaluate(force,project,sample_only=False):
     state=json.loads(STATE.read_text()) if STATE.exists() else {}
     now=int(time.time())
     version=str(CATALOG.stat().st_mtime_ns)+":"+contract(CATALOG.parent)
     changed=state.get("catalog")!=version
     recovering=bool(state.get("pending"))
+    if sample_only and recovering:
+        raise ValueError("先按原编号核对未决评测")
     if recovering:
         item=state["pending"]
     else:
@@ -176,10 +181,12 @@ def evaluate(force,project):
                          suite=suite,paired=replay["paired"],observed=replay["observations"],
                          profiles=replay["profiles"]["calls"],agreement=replay["agreement"])
             key=comparison(project)
-            reasons=regressions(state,key,suite,summary["observed"])
-            summary.update(comparisonKey=key,referenceRun=state.get("referenceRun"),
-                           reference=state.get("reference"),reasons=reasons,
-                           referenceStatus="FROZEN" if state.get("referenceRun") else "UNBASELINED")
+            # 新口径采样只为复核提供数据。保留旧参照和上轮成功指标，数据库阻止此轮用于发布。
+            compared={} if sample_only else state
+            reasons=regressions(compared,key,suite,summary["observed"])
+            summary.update(comparisonKey=key,referenceRun=compared.get("referenceRun"),
+                           reference=compared.get("reference"),reasons=reasons,
+                           referenceStatus="FROZEN" if compared.get("referenceRun") else "UNBASELINED")
             reason=reasons[0]["code"] if reasons else None
         except (subprocess.SubprocessError,KeyError,ValueError,OSError,InvalidOperation,TypeError):
             reason=step
@@ -192,7 +199,7 @@ def evaluate(force,project):
         if reason:
             summary["firstSeenAt"]=state.get("firstSeenAt",now) if state.get("reason")==reason else now
             summary.setdefault("reasons",[dict(code=reason,against="evaluation")])
-        item=dict(run=str(uuid.uuid4()),catalog=version,completedAt=int(time.time()),decision="HOLD" if reason else "SANDBOX",summary=summary)
+        item=dict(run=str(uuid.uuid4()),catalog=version,sampleOnly=sample_only,completedAt=int(time.time()),decision="HOLD" if reason else "SANDBOX",summary=summary)
         state["pending"]=item
         save(state)
     # 数据库暂不可用时保留本轮唯一编号，先查是否已提交再重试。
@@ -210,13 +217,13 @@ def evaluate(force,project):
         raise RuntimeError("评测写入状态不一致")
     state.pop("pending")
     reason=item["summary"].get("reason")
-    if not reason:
+    if not reason and not item.get("sampleOnly"):
         suite=item["summary"]["suite"]
         state.setdefault("initial",metrics(suite))
-        state.update(metrics=metrics(suite),catalog=item["catalog"])
+        state.update(metrics=metrics(suite),metricsKey=item["summary"].get("comparisonKey"),catalog=item["catalog"])
     state["reasons"]=item["summary"].get("reasons",[])
     state["firstSeenAt"]=item["summary"].get("firstSeenAt")
-    completed=item.get("completedAt",0)
+    completed=0 if item.get("sampleOnly") else item.get("completedAt",0)
     state.update(last=completed if 0<completed<=int(time.time()) else 0,reason=reason,run=str(run))
     save(state)
     print(json.dumps(state))
@@ -239,14 +246,14 @@ def acquire(lock,action):
 if __name__=="__main__":
     os.umask(0o077)
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=["install","uninstall","run","tick","freeze"])
+    parser.add_argument("action",choices=["install","uninstall","run","tick","freeze","sample"])
     parser.add_argument("--project",type=int,default=1,help="手动为指定本机项目验证业务回归")
     parser.add_argument("--run",type=uuid.UUID)
     parser.add_argument("--expected-reference")
     args=parser.parse_args()
     action=args.action
     if args.project!=1:
-        if action not in ("run","freeze") or args.project<1:
+        if action not in ("run","freeze","sample") or args.project<1:
             parser.error("其他项目请显式 run")
         STATE=LOCAL/f"business-watch-{args.project}.json"
     if action in ("install","uninstall"):
@@ -260,10 +267,10 @@ if __name__=="__main__":
                 freeze(args.project,args.run,args.expected_reference)
                 sys.exit(0)
             try:
-                evaluate(action=="run",args.project)
+                evaluate(action in ("run","sample"),args.project,action=="sample")
             except StackBusy:
                 # 按实际命令的加锁结果顺延，避免预检查与执行之间的争用触发恢复。
-                if action=="run":
+                if action in ("run","sample"):
                     print("隔离栈忙，未生成评测记录",file=sys.stderr)
                     raise SystemExit(os.EX_TEMPFAIL)
             finally:
