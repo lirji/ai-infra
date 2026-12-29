@@ -12,6 +12,7 @@ def collaboration(plan, rows):
     stats={arm:Counter() for arm in "ABCD"}
     requests=set()
     ids=set()
+    paired=Counter()
     for case in array(rows,5000):
         fields(case,"case risk A B C D")
         require(token(case["case"]) not in ids and case["risk"] in ("LOW","CRITICAL"))
@@ -49,6 +50,12 @@ def collaboration(plan, rows):
             if arm in ("C","D"):
                 valid &= calls[-1]["verdict"]=="SUPPORTED"
             require(not row["accepted"] or valid)
+            counts["cases"]+=1
+            counts["incorrect"]+=int(not row["correct"])
+            counts["accepted"]+=int(row["accepted"])
+            if arm in ("C","D"):
+                counts["wrongSupported"]+=int(not row["correct"] and calls[-1]["state"]=="DONE"
+                                               and calls[-1]["verdict"]=="SUPPORTED")
             counts["nano"]+=cost
             counts["missedDeadline"]+=int(row["totalMs"]>plan["deadlineMs"])
             counts["unknown"]+=sum(c["state"]=="UNKNOWN" for c in calls)
@@ -56,11 +63,21 @@ def collaboration(plan, rows):
             counts["falseAccept"]+=int(not row["correct"] and row["accepted"])
             counts["falseReject"]+=int(row["correct"] and not row["accepted"])
             counts["critical"]+=int(case["risk"]=="CRITICAL" and not row["correct"] and row["accepted"])
+        # 独立真值决定对错。双模型的一致同意并不能抵消关键错答。
+        before = case["B"]["correct"] and case["B"]["accepted"]
+        after = case["D"]["correct"] and case["D"]["accepted"]
+        paired["rescued"]+=int(after and not before)
+        paired["regressed"]+=int(before and not after)
+        paired["bothWrong"]+=int(not case["B"]["correct"] and not case["D"]["correct"])
     total=sum(arm["nano"] for arm in stats.values())
     require(total<=integer(plan["budgetNano"]))
     gain=stats["D"]["correct"]-stats["B"]["correct"]
     ok=gain>0 and not any(m["critical"] or m["missedDeadline"] or m["unknown"] for m in stats.values())
-    return dict(decision="REVIEW" if ok else "HOLD",costNano=str(total),arms=stats,gain=gain,
+    require(gain==paired["rescued"]-paired["regressed"])
+    for counts in stats.values():
+        counts["falseAcceptanceRate"]=counts["falseAccept"]/counts["incorrect"] if counts["incorrect"] else None
+        counts["errorAmongAccepted"]=counts["falseAccept"]/counts["accepted"] if counts["accepted"] else None
+    return dict(decision="REVIEW" if ok else "HOLD",costNano=str(total),arms=stats,gain=gain,paired=paired,
                 extraNanoPerGain=(stats["D"]["nano"]-stats["B"]["nano"])/gain if gain>0 else None)
 
 
@@ -168,7 +185,8 @@ def placement(request, sites, now):
 
 
 def recovery(plan, events):
-    fields(plan,"source target epoch maxRto maxRpo")
+    extended = "confirmedAt" in plan
+    fields(plan,"source target epoch maxRto maxRpo"+(" confirmedAt confirmedSeq recoveredSeq maxMissing maxCapacity" if extended else ""))
     require(token(plan["source"])!=token(plan["target"]))
     stages=("OBSERVE","DRAIN","FENCED","RESTORED","VERIFIED","ACTIVE")
     previous=0
@@ -184,7 +202,17 @@ def recovery(plan, events):
         if stage in stages[4:]:
             require(e["authorized"] is True)
     rto=events[4]["at"]-events[0]["at"]
-    rpo=events[0]["at"]-integer(events[3]["recoveredThrough"],0,events[0]["at"])
-    ok=events[-1]["fullCapacity"] is True and rto<=integer(plan["maxRto"]) and rpo<=integer(plan["maxRpo"])
-    return dict(decision="REVIEW" if ok else "HOLD",rto=rto,rpo=rpo,capacityAfter=previous-events[0]["at"],
-                cutoverAllowed=False)
+    # 区分数据损失窗口和最后一次提交后的空闲时间。旧格式未提供确认水位。
+    failure=events[0]["at"]
+    restored=integer(events[3]["recoveredThrough"],0,failure)
+    capacity=previous-failure
+    rpo=missing=None
+    ok=events[-1]["fullCapacity"] is True and rto<=integer(plan["maxRto"])
+    max_rpo=integer(plan["maxRpo"])
+    if extended:
+        rpo=integer(plan["confirmedAt"],restored,failure)-restored
+        confirmed=integer(plan["confirmedSeq"])
+        missing=confirmed-integer(plan["recoveredSeq"],0,confirmed)
+        ok &= missing<=integer(plan["maxMissing"]) and rpo<=max_rpo and capacity<=integer(plan["maxCapacity"])
+    return dict(decision="REVIEW" if extended and ok else "HOLD",rto=rto,rpo=rpo,missing=missing,
+                recoveryPointAge=failure-restored,capacityAfter=capacity,cutoverAllowed=False)

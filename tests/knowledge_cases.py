@@ -6,6 +6,31 @@ from knowledge_review import memory,paths,visual_trial
 
 
 class Knowledge(TestCase):
+    def test_lineage(self):
+        from evidence_origin import lineage
+        scope=dict(tenant="t",app="a",purpose="evaluation")
+        grant=dict(scope=scope,generation=1,exposedFamilies=[],revoked=[])
+        source=dict(ref="original",family="manual",kind="ORIGINAL",parents=[],
+                    rights=["POLICY","TRAIN","DEV","BLIND"],expires=100)
+        answer=dict(source,ref="answer",kind="MODEL",parents=["original"],family="answer")
+        adoption=dict(answer,ref="adopted",kind="REVIEW",parents=["answer"],family="new")
+        summary=dict(adoption,ref="summary",kind="DERIVED",parents=["adopted"])
+        data=dict(scope=scope,generation=1,nodes=[summary,adoption,source,answer],
+                  uses=[dict(ref="summary",role="POLICY")])
+        self.assertEqual(lineage(data,grant,1)["decision"],"HOLD")
+        data["uses"]=[dict(ref="summary",role="TRAIN")]
+        self.assertEqual(lineage(data,grant,1)["decision"],"HOLD")
+        data["uses"]=[dict(ref="summary",role="DEV")]
+        self.assertEqual(lineage(data,grant,1)["decision"],"REVIEW")
+        data["uses"].append(dict(ref="original",role="BLIND"))
+        self.assertEqual(len(lineage(data,grant,1)["findings"]),2)
+        data["uses"].pop()
+        self.assertEqual(len(lineage(data,dict(grant,revoked=["original"]),1)["isolated"]),4)
+        self.assertRaises(ValueError,lineage,data,dict(grant,generation=2),1)
+        self.assertRaises(ValueError,lineage,dict(data,nodes=[summary]),grant,1)
+        answer["parents"]=["summary"]
+        self.assertRaises(ValueError,lineage,data,grant,1)
+
     def test_memory(self):
         scope=dict(tenant="t",app="a",subject="x",purpose="q",session="s")
         grant=dict(scope=scope,allowed=True,authRevision=1,through=10,latest={"k":2},expires=100,tombstones={"k":1})

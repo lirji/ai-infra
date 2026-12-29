@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import time
 
+from evidence_origin import lineage
 from agent_plan import inspect
 from experiment_checks import collaboration, training, placement, recovery
 from inference_review import KINDS
@@ -35,6 +36,9 @@ def analyze(kind, data, grant, now, directory=None):
     if kind in KINDS:
         require(data["schema"]==kind)
         return KINDS[kind](data)
+    if kind=="lineage":
+        require(data["scope"]["purpose"]==grant["purpose"])
+        return lineage(data,grant["lineage"],now)
     if kind=="refund":
         return refund(data,grant)
     if kind=="graph":

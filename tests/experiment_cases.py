@@ -14,7 +14,13 @@ class Experiments(TestCase):
                         verdict=("SUPPORTED" if i==3 else "CONTRADICTED") if i%2 else None,
                         evidence=["e"] if i%2 else []) for i in range(n)]
             case[name]=dict(correct=name=="D",accepted=name=="D",rule=True,calls=calls,totalMs=20,retrievalNano=1,writes=0)
-        self.assertEqual(collaboration(plan,[case])["gain"],1)
+        result=collaboration(plan,[case])
+        self.assertEqual(result["gain"],1)
+        self.assertEqual(result["paired"]["rescued"],1)
+        wrong=dict(case,risk="CRITICAL",D=dict(case["D"],correct=False))
+        result=collaboration(plan,[wrong])
+        self.assertEqual(result["arms"]["D"]["wrongSupported"],1)
+        self.assertEqual(result["decision"],"HOLD")
         self.assertRaises(ValueError,collaboration,dict(plan,budgetNano=19),[case])
         case["D"]["calls"][-1]["verdict"]="INSUFFICIENT"
         self.assertRaises(ValueError,collaboration,plan,[case])
@@ -69,7 +75,14 @@ class Experiments(TestCase):
         events=[dict(stage=s,at=10+i,site="b" if i>=3 else "a",epoch=1+int(i>=3),evidence=s,
                      pending=0,oldWriterRejected=True,isolated=True,recoveredThrough=9,authorized=True,fullCapacity=True)
                 for i,s in enumerate(stages)]
-        self.assertEqual(recovery(plan,events)["decision"],"REVIEW")
+        self.assertIsNone(recovery(plan,events)["rpo"])
+        self.assertEqual(recovery(plan,events)["decision"],"HOLD")
+        plan.update(confirmedAt=9,confirmedSeq=15,recoveredSeq=15,maxMissing=0,maxCapacity=5)
+        result=recovery(plan,events)
+        self.assertEqual((result["rpo"],result["recoveryPointAge"]),(0,1))
+        self.assertEqual(result["decision"],"REVIEW")
+        self.assertEqual(recovery(dict(plan,recoveredSeq=14),events)["decision"],"HOLD")
+        self.assertEqual(recovery(dict(plan,maxCapacity=4),events)["decision"],"HOLD")
         self.assertEqual(recovery(dict(plan,maxRto=3),events)["decision"],"HOLD")
         for patch in (dict(pending=1),dict(isolated=False),dict(oldWriterRejected=False),dict(authorized=False)):
             self.assertRaises(ValueError,recovery,plan,events[:-1]+[dict(events[-1],**patch)])
