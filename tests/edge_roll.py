@@ -55,14 +55,17 @@ class Fixture:
 class RollTest(unittest.TestCase):
     def setUp(self):
         self.app=Fixture()
-        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
-        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
-        self.enterContext(patch.object(roll,"idle",side_effect=lambda app:app.record("idle")))
-        self.enterContext(patch.object(roll,"file_hash",return_value="expected"))
-        self.enterContext(patch.object(roll,"read_local",return_value={"enabled":False}))
-        self.enterContext(patch.object(roll,"check_sso"))
-        self.enterContext(patch.object(roll.time,"sleep"))
-        self.probe=self.enterContext(patch.object(roll,"probe",side_effect=self.sample))
+        # Python 3.10 也要在异常退出时按获取的逆序释放锁和模拟对象。
+        stack=contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+        stack.enter_context(patch.object(roll,"idle",side_effect=lambda app:app.record("idle")))
+        stack.enter_context(patch.object(roll,"file_hash",return_value="expected"))
+        stack.enter_context(patch.object(roll,"read_local",return_value={"enabled":False}))
+        stack.enter_context(patch.object(roll,"check_sso"))
+        stack.enter_context(patch.object(roll.time,"sleep"))
+        self.probe=stack.enter_context(patch.object(roll,"probe",side_effect=self.sample))
 
     def sample(self,kind,headers,*,native,expected_edge=None,detail=False):
         if kind=="ready":return {"status":"ok","ms":12}

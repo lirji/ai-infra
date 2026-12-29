@@ -1,5 +1,6 @@
 """仅操作临时构建与回环 HTTP。覆盖候选完整性、滚动竞争、入口恢复和兼容保留。"""
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import contextlib
 import json
 from pathlib import Path
 import sys
@@ -22,7 +23,10 @@ class SiteTest(unittest.TestCase):
         self.release.jar.parent.mkdir(parents=True)
         self.package=self.root/"control.jar"
         self.package.write_bytes(b"new backend")
-        self.enterContext(self.release.locked())
+        # Python 3.10 也要在异常退出时按获取的逆序释放锁和模拟对象。
+        stack=contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(self.release.locked())
 
     def build(self,tag):
         site=self.root/tag

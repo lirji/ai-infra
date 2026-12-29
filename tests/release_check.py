@@ -27,11 +27,14 @@ APP=Container("fixture",RUNTIME,"edge","running","healthy","none",TOP,PLATFORM)
 class CutoverTest(unittest.TestCase):
     def setUp(self):
         self.clock=0
-        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
-        self.enterContext(patch.object(cutover.time,"monotonic",side_effect=lambda:self.clock))
-        self.enterContext(patch.object(cutover.Path,"read_text",return_value="native"))
-        self.enterContext(patch.object(cutover,"pulse_header",return_value={"Authorization":"private"}))
-        self.enterContext(patch.dict(cutover.os.environ,{},clear=True))
+        # Python 3.10 也要在异常退出时按获取的逆序释放锁和模拟对象。
+        stack=contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+        stack.enter_context(patch.object(cutover.time,"monotonic",side_effect=lambda:self.clock))
+        stack.enter_context(patch.object(cutover.Path,"read_text",return_value="native"))
+        stack.enter_context(patch.object(cutover,"pulse_header",return_value={"Authorization":"private"}))
+        stack.enter_context(patch.dict(cutover.os.environ,{},clear=True))
 
     def measure(self,change,step=1):
         def sample(kind,header,*,native,detail):

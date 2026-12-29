@@ -1,5 +1,6 @@
 """换版探针用合成响应模拟拒绝。没有真实账号、容器或运行工作区请求。"""
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -37,7 +38,10 @@ class Rejected(BaseHTTPRequestHandler):
 
 class ControlHealthTest(unittest.TestCase):
     def setUp(self):
-        self.sleep=self.enterContext(patch.object(health.time,"sleep"))
+        # Python 3.10 也要在异常退出时按获取的逆序释放锁和模拟对象。
+        stack=contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.sleep=stack.enter_context(patch.object(health.time,"sleep"))
 
     def test_native_rejection_or_redirect_once(self):
         with HTTPServer(("127.0.0.1",0),Rejected) as server:
