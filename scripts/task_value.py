@@ -54,7 +54,9 @@ def calculate(snapshot, spec, events, timeline=None):
     m, data = snapshot["manifest"], snapshot["data"]
     cost = versioned(m, data)
     require(cost == snapshot["report"] and cost["basis"] == "confirmed")
-    fields(spec, "schema snapshot version definitionRevision observationSeconds steps handling finance")
+    extra = " receipts" if "receipts" in spec else ""
+    fields(spec, "schema snapshot version definitionRevision observationSeconds steps handling finance" + extra)
+    require(type(spec.get("receipts", [])) is list)
     require(spec["schema"] == "task-value/1" and spec["version"] == cost["version"])
     observation = integer(spec["observationSeconds"], 1)
     ref(spec["definitionRevision"])
@@ -72,7 +74,7 @@ def calculate(snapshot, spec, events, timeline=None):
         require((t["tenant"], t["project"], t["app"]) == (m["tenant"], m["project"], m["app"]))
         tasks[ref(t["task"])] = t["created"]
     events = list(events)
-    nodes = project(events, tasks)
+    nodes = project(events, tasks, spec.get("receipts"))
     h = spec["handling"]
     fields(h, "source revision cutoff complete rows")
     require(ref(h["source"]) not in (s["source"], w["source"]))

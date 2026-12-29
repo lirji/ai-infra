@@ -99,6 +99,22 @@ class Value(TestCase):
         self.assertRaises(ValueError, run, *args[:2], "wrong", 1)
         self.assertRaises(ValueError, run, *self.prepare(b"trailing"))
 
+    def test_recovery(self):
+        end = self.events.pop()
+        self.events.append(dict(end, state="UNKNOWN", refs={}, eventId="unknown"))
+        self.assertEqual(self.check()["decision"], "HOLD")
+        self.events.append(dict(end, sequence=3, occurredAt=7))
+        self.assertRaises(ValueError,self.check)
+        receipt=dict(source="gateway", taskRef="t42",runRef="run",stepRef="step",attempt=1,
+                     operationRef="op",unknownEventId="unknown",finalEventId="e2",state="SUCCEEDED",evidenceRef="domain")
+        for patch in (dict(attempt=2),dict(source="support-app"),dict(unknownEventId="other"),dict(state="FAILED")):
+            self.spec["receipts"]=[dict(receipt,**patch)]
+            self.assertRaises(ValueError,self.check)
+        self.spec["receipts"]=[receipt]
+        self.assertEqual(self.check()["counts"]["aiOnly"],1)
+        self.events[-1]["refs"].pop("delivery")
+        self.assertEqual(self.check()["decision"],"HOLD")
+
     def test_pages(self):
         for i in range(3, 502):
             self.events.append(dict(self.events[0], sequence=i, eventId=str(i), stepRef=str(i), operationRef=str(i)))

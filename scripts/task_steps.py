@@ -95,9 +95,18 @@ def pages(folder, scope):
     require(previous == scope["sha256"] and through == integer(scope["through"]) and count == integer(scope["count"]))
 
 
-def project(events, tasks):
+def project(events, tasks, receipts=None):
     """单来源全量重算。无独立查单回执时禁止从 UNKNOWN 继续或发起重试。"""
     streams, nodes, latest, ids, operations = {}, {}, {}, set(), {}
+    confirmations = {}
+    for receipt in receipts or []:
+        fields(receipt, "source taskRef runRef stepRef attempt operationRef unknownEventId finalEventId state evidenceRef")
+        ref(receipt["source"])
+        ref(receipt["evidenceRef"])
+        integer(receipt["attempt"], 1)
+        key = ref(receipt["finalEventId"])
+        require(key not in confirmations and receipt["state"] in ("SUCCEEDED","FAILED"))
+        confirmations[key] = receipt
     for e in events:
         task, run, step, attempt = (e[k] for k in ("taskRef", "runRef", "stepRef", "attempt"))
         require(task in tasks and tasks[task] <= e["occurredAt"])
@@ -129,7 +138,16 @@ def project(events, tasks):
         else:
             require(state in TERMINAL | {"UNKNOWN"} and latest.get(key) == attempt)
             node = nodes[key, attempt]
-            require(node["state"] == "STARTED" and node["startedAt"] <= e["occurredAt"])
+            if node["state"] == "UNKNOWN":
+                # 只核销由独立领域来源固定的同一次操作。新尝试或换操作号不能绕过待查状态。
+                proof = confirmations.pop(e["eventId"], None)
+                require(proof and proof["source"] != e["source"] and proof["unknownEventId"] == node["unknownEventId"])
+                require(all(proof[k] == e[k] for k in ("taskRef","runRef","stepRef","attempt","operationRef","state")))
+                require(node["finishedAt"] <= e["occurredAt"])
+            else:
+                require(node["state"] == "STARTED" and node["startedAt"] <= e["occurredAt"])
+            if state == "UNKNOWN":
+                node["unknownEventId"] = e["eventId"]
             for k in ("parentRef", "operationRef", "streamRef", "kind"):
                 require(node[k] == e[k])
             for k, v in node["refs"].items():
@@ -137,4 +155,5 @@ def project(events, tasks):
                     require(e["refs"].get(k, v) == v)
             node["refs"].update(e["refs"])
             node.update(state=state, finishedAt=e["occurredAt"], lastDigest=digest(e))
+    require(not confirmations)
     return list(nodes.values())
