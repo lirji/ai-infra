@@ -273,6 +273,7 @@ def verify_task_value(sql):
     check.manage(task,p=1,user="admin",status=403)
     check.manage(task+"&limit=51",user="admin",status=400)
     row,=check.manage(task+"&taskRef=t42",user="admin")["items"]
+    verify_failure_cases(sql,row["taskId"])
     assert "steps" not in row and "knownUsd" not in row
     detail="/tasks/"+row["taskId"]+"?app=support"
     assert check.manage(detail,user="admin")==dict(row,steps=[])
@@ -297,6 +298,56 @@ def verify_task_value(sql):
     check.manage(path,user="finance",status=403)
     check.manage(detail,user="admin",status=403)
     print("PASS task value billing scope, grant expiry, application, history and latest HOLD")
+
+
+def verify_failure_cases(sql,task):
+    """复现重复转接、缺少权限、错误关单和复发。"""
+    from concurrent.futures import ThreadPoolExecutor
+    def post(data,path="",status=200,user="admin",key=None):
+        auth=user+":"+os.environ[user.upper()+"_PASSWORD"]
+        return check.call(check.admin+"2/failures"+path,data,{"X-Nexus":"console",
+            "Authorization":"Basic "+base64.b64encode(auth.encode()).decode(),
+            "Idempotency-Key":key or str(uuid.uuid4())},status)
+    def read():
+        row,=check.manage("/failures?app=support&topic=refund",user="admin")["items"]
+        return row
+    signal=dict(app="support",taskId=task,topic="refund",source="HANDOFF",eventId=str(uuid.uuid4()),
+                severity=3,observed=dict(authorized=True,available=True,sourceExists=False),evidence="ref")
+    post(signal,status=403)
+    sql("""insert into feature_grant(project,tenant_ref,subject_ref,app,action,valid_until,revision)
+        select 2,'beta',s,'support','CASE_REVIEW',now()+interval '1 hour',1 from unnest(array['admin','team']) s""")
+    with ThreadPoolExecutor(2) as pool:
+        a,b=pool.map(post,[signal,signal])
+    assert a==b and read()["revision"]==1
+    post(dict(signal,severity=2),status=409)
+    post(dict(signal,app="other"),status=403)
+    post(dict(signal,taskId=str(uuid.uuid4()),eventId=str(uuid.uuid4())),status=404)
+    review="/"+a["caseId"]+"/review"
+    verify="/"+a["caseId"]+"/verify"
+    body=dict(app="support",expectedRevision=1,action="TRIAGED",owner="admin",cause="MISSING_SOURCE",evidence="r")
+    key=str(uuid.uuid4())
+    for _ in range(2):
+        assert post(body,review,key=key)==a
+    post(body,review,409)
+    post(dict(body,expectedRevision=2,action="ASSIGNED"),review)
+    post(dict(body,expectedRevision=3,action="FIXED",fix="v2"),review)
+    decision=dict(body,expectedRevision=4,action="VERIFIED",fix="v2",beforeRun="old",afterRun="new",
+                  originalPassed=True,neighbors={"n1":True})
+    post(decision,verify,409)
+    post(dict(decision,neighbors={"n1":False}),verify,400,"team")
+    post(dict(decision,fix="other"),verify,409,"team")
+    post(decision,verify,200,"team")
+    assert read()["state"]=="VERIFIED"
+    post(signal)
+    assert read()["revision"]==5
+    post(dict(signal,eventId=str(uuid.uuid4()),severity=4))
+    row=read()
+    assert row["state"]=="REOPENED" and row["recurrences"]==1 and row["severity"]==4
+    other=post(dict(signal,eventId=str(uuid.uuid4()),observed=dict(authorized=True,available=False)))
+    post(body,"/"+other["caseId"]+"/review",409)
+    sql("delete from feature_grant where project=2 and action='CASE_REVIEW'")
+    check.manage("/failures?app=support",user="admin",status=403)
+    print("PASS failure intake, replay, independent verification, recurrence and revocation")
 
 
 def verify_analysis_jobs(db, task):

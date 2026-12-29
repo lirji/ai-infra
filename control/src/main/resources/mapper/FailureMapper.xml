@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.FailureMapper">
+    <select id="grant" resultType="string" timeout="3" useCache="false">
+        select p.tenant from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
+        where g.project=#{project} and g.app=#{app} and g.subject_ref=#{actor} and g.action='CASE_REVIEW'
+          and g.valid_until > clock_timestamp() for no key update of p for share of g
+    </select>
+    <select id="eligible" resultType="boolean">
+        select exists(select 1 from feature_grant where project=#{s.project} and tenant_ref=#{s.tenant}
+          and app=#{s.app} and subject_ref=#{owner} and action='CASE_REVIEW' and valid_until > clock_timestamp() for share)
+    </select>
+    <sql id="visible">
+        t.project=#{s.project} and t.tenant_ref=#{s.tenant} and t.app=#{s.app}
+    </sql>
+    <select id="prior" resultType="string">
+        select case when bool_and(e.payload=cast(#{payload} as jsonb) and <include refid="visible"/>)
+            then min(e.case_id::text) else '' end
+        from failure_event e join failure_case f on e.case_id=f.id join task_identity t on t.id=f.task_id
+        where e.project=#{s.project} and ((e.actor=#{s.actor} and e.command_key=cast(#{key} as uuid))
+          or (e.app=#{s.app} and e.source=#{source} and e.event_id=cast(#{event} as uuid)))
+        having count(*)>0
+    </select>
+    <select id="signal" resultType="string" affectData="true" flushCache="true">
+        insert into failure_case as f(project,task_id,topic,proposal,severity,state)
+        select t.project,t.id,#{input.topic},#{proposal},#{input.severity},'OPEN'
+          from task_identity t where <include refid="visible"/> and t.id=#{input.taskId}
+        on conflict(project,task_id,topic,proposal) do update set
+          revision=f.revision+1,severity=greatest(f.severity,excluded.severity),
+          state=case when f.state in ('VERIFIED','FIXED') then 'REOPENED' else f.state end,
+          recurrences=f.recurrences+case when f.state='VERIFIED' then 1 else 0 end,
+          opened_at=case when f.state='VERIFIED' then clock_timestamp() else f.opened_at end,
+          fix_ref=case when f.state in ('VERIFIED','FIXED') then null else f.fix_ref end
+        returning id::text
+    </select>
+    <select id="decide" resultType="string" affectData="true" flushCache="true">
+        update failure_case f set revision=f.revision+1,state=#{input.action},cause=#{input.cause},
+          owner_ref=#{input.owner},fix_ref=#{input.fix}
+        from task_identity t where t.id=f.task_id and <include refid="visible"/>
+          and f.id=cast(#{id} as uuid) and f.revision=#{input.expectedRevision}
+          and (#{input.cause}!='MISSING_SOURCE' or f.proposal='MISSING_SOURCE')
+          and (f.state='OPEN' or f.cause=#{input.cause})
+          and ((f.state='OPEN' and #{input.action}='TRIAGED')
+            or (f.state in ('TRIAGED','REOPENED') and #{input.action}='ASSIGNED')
+            or (f.state='ASSIGNED' and #{input.action}='FIXED' and f.owner_ref=#{s.actor} and f.owner_ref=#{input.owner})
+            or (f.state='FIXED' and #{input.action}='VERIFIED' and f.owner_ref!=#{s.actor}
+                and f.owner_ref=#{input.owner} and f.fix_ref=#{input.fix}))
+        returning f.id::text
+    </select>
+    <insert id="record">
+        with receipt as (
+          insert into failure_event(project,app,actor,command_key,source,event_id,case_id,revision,payload)
+          select f.project,#{s.app},#{s.actor},cast(#{key} as uuid),#{source},cast(#{event} as uuid),
+                 f.id,f.revision,cast(#{payload} as jsonb)
+          from failure_case f where f.id=cast(#{id} as uuid) and exists(
+            select 1 from feature_grant where project=#{s.project} and tenant_ref=#{s.tenant} and app=#{s.app}
+              and subject_ref=#{s.actor} and action='CASE_REVIEW' and valid_until>clock_timestamp())
+          returning project,case_id
+        ) insert into event_outbox(project,topic,reference) select project,'FAILURE_CASE',case_id::text from receipt
+    </insert>
+    <select id="list" resultType="string" timeout="3">
+        with page as (
+          select f.* from failure_case f join task_identity t on t.id=f.task_id
+          where <include refid="visible"/>
+          <if test="state != null">and f.state=#{state}</if>
+          <if test="topic != null">and f.topic=#{topic}</if>
+          <if test="cursor != null">and f.id>cast(#{cursor} as uuid)</if>
+          order by f.id limit 51
+        )
+        select jsonb_build_object('items',coalesce(jsonb_agg(jsonb_build_object(
+          'caseId',id,'topic',topic,'proposal',proposal,'cause',cause,'owner',owner_ref,'state',state,'revision',revision,
+          'severity',severity,'recurrences',recurrences,'openedAt',opened_at) order by id),'[]'::jsonb),
+          'nextCursor',case when (select count(*) from page)>50 then max(id::text) end)::text
+          from (select * from page order by id limit 50) limited
+    </select>
+</mapper>
