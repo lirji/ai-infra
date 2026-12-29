@@ -1,5 +1,10 @@
 # Ai-Infra 进度
 
+### 2026-12-29 全项目迭代审查与设计
+
+- 基于 e0933a0 交付[迭代报告](docs/iteration-2026-12/REPORT.md)、[实施方案](docs/iteration-2026-12/IMPLEMENTATION.md)、[详细设计](docs/iteration-2026-12/DESIGN.md)和[复现实验](docs/iteration-2026-12/REPRO.md)。I01–I12 为提案。先复验未登记版本的各读取入口，再核销授权增量。接续原 R0–R8，v9 生产仍为 HOLD。
+- 基线独立副本 scripts/ci 通过。隔离复现巡检累积退化、中文字段字节边界和任务成本口径差异。已重跑附录三组实验并核对文档链接及排期。只读诊断时备用栈部分容器退出，双端、预算归属和长期授权未通过验收。仅交付文档，未修改运行配置、业务代码、账目或生产环境。
+
 ### 2026-12-29 Chunking v9 第十七批实施
 
 - [实施与联验](docs/results/chunking-v9-integration.md)记录三仓版本、验证方法和未完成条件。授权服务 48bbdc1 配合平台网关及 JDBC worker，隔离调岗任务在向量写后失租，接管被拒并保留准备快照。Qdrant 仍有向量，SpiceDB 三个测试主体均无调岗文档读权，内存登记无该文档。

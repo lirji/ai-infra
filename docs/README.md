@@ -1,5 +1,7 @@
 # NexusAI 文档索引
 
+[全项目迭代报告（2026-12-29 提案）](iteration-2026-12/REPORT.md) · [实施方案与排期](iteration-2026-12/IMPLEMENTATION.md) · [详细设计与验收矩阵](iteration-2026-12/DESIGN.md) · [可复现实验](iteration-2026-12/REPRO.md)
+
 [企业 AI 应用联动方案与详细设计](AI_APPLICATION_INTEGRATION.md)
 
 [English home](../README.md) · [中文首页](../README_CN.md) · [首次运行](../README_CN.md#快速开始) · [API 速查（用浏览器打开本地 HTML）](API.html) · [API 定义](openapi.yaml)
