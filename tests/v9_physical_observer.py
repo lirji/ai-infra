@@ -1,0 +1,152 @@
+"""按 Java 写入检查点驱动隔离物理夹具。身份、向量和映射均为合成数据。"""
+
+import json
+import os
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from threading import Event
+from unittest.mock import patch
+
+from v9_empty_indexes import indexes
+from v9_readiness import require
+
+
+def observe(bridge, pair, stores, stop):
+    steps = (
+        "manual-VECTOR",
+        "manual-AUTHORIZATION",
+        "manual-REGISTRY",
+        "transferred-VECTOR",
+    )
+    for name in steps:
+        while not (bridge / name).exists():
+            if stop.wait(0.05):
+                return False
+        doc, sink = name.split("-")
+        if sink == "VECTOR":
+            number = 1 if doc == "manual" else 2
+            point = {"id": number, "vector": [1.0, 1.0], "payload": {"document": doc}}
+            response = pair.call(
+                "q", "/collections/v9/points?wait=true", {"points": [point]}, "PUT"
+            )
+            require(response["result"]["status"] == "completed")
+        elif sink == "AUTHORIZATION":
+            updates = []
+            for kind, obj, relation, subject, user in (
+                ("document", "unit_manual", "owner", "user", "alice"),
+                ("document", "unit_manual", "home_dept", "department", "unit_sales"),
+                ("document", "unit_manual", "parent_space", "space", "unit_default"),
+                ("department", "unit_sales", "member", "user", "bob"),
+            ):
+                updates.append(
+                    {
+                        "operation": "OPERATION_CREATE",
+                        "relationship": {
+                            "resource": {"objectType": kind, "objectId": obj},
+                            "relation": relation,
+                            "subject": {
+                                "object": {"objectType": subject, "objectId": user}
+                            },
+                        },
+                    }
+                )
+            require(
+                stores.api("relationships/write", {"updates": updates})["writtenAt"][
+                    "token"
+                ]
+            )
+        else:
+            check(pair, stores, 1)
+        (bridge / (name + ".ack")).touch()
+    return True
+
+
+def direct(stores):
+    # view 不覆盖兼容关系。全量流式读取，禁止出现额外文档关系或隐蔽的旧 parent_space。
+    body = {
+        "consistency": {"fullyConsistent": True},
+        "relationshipFilter": {"resourceType": "document"},
+    }
+    req = urllib.request.Request(
+        stores.url + "relationships/read",
+        json.dumps(body).encode(),
+        {"Authorization": "Bearer " + stores.key, "Content-Type": "application/json"},
+    )
+    rows = []
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+        req, timeout=10
+    ) as stream:
+        for line in stream:
+            rel = json.loads(line)["result"]["relationship"]
+            require(
+                rel["resource"] == {"objectType": "document", "objectId": "unit_manual"}
+            )
+            obj = rel["subject"]["object"]
+            rows.append((rel["relation"], obj["objectType"], obj["objectId"]))
+    require(
+        sorted(rows)
+        == [
+            ("home_dept", "department", "unit_sales"),
+            ("owner", "user", "alice"),
+            ("parent_space", "space", "unit_default"),
+        ]
+    )
+
+
+def check(pair, stores, count):
+    direct(stores)
+    result = pair.call(
+        "q",
+        "/collections/v9/points/query",
+        {"query": [1.0, 1.0], "limit": 3, "with_payload": True},
+    )
+    docs = ("manual", "transferred")
+    require(
+        sorted((p["id"], p["payload"]["document"]) for p in result["result"]["points"])
+        == list(enumerate(docs[:count], 1))
+    )
+    for doc in docs:
+        for user in ("alice", "bob", "neighbor"):
+            result = stores.api(
+                "permissions/check",
+                {
+                    "resource": {"objectType": "document", "objectId": "unit_" + doc},
+                    "subject": {"object": {"objectType": "user", "objectId": user}},
+                    "permission": "view",
+                    "consistency": {"fullyConsistent": True},
+                },
+            )
+            allowed = doc == "manual" and user != "neighbor"
+            require(
+                result["permissionship"]
+                == (
+                    "PERMISSIONSHIP_HAS_PERMISSION"
+                    if allowed
+                    else "PERMISSIONSHIP_NO_PERMISSION"
+                )
+            )
+
+
+@contextmanager
+def physical(bridge, auth, platform):
+    with (
+        patch.dict(os.environ, PLATFORM=str(platform), V9_AUTH_ROOT=str(auth)),
+        indexes(True) as (pair, _, stores),
+    ):
+        pair.call(
+            "q",
+            "/collections/v9",
+            {"vectors": {"size": 2, "distance": "Cosine"}},
+            "PUT",
+        )
+        stop = Event()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(observe, bridge, pair, stores, stop)
+            try:
+                yield
+            finally:
+                stop.set()
+                done = pending.result(timeout=35)
+            require(done)
+        check(pair, stores, 2)
