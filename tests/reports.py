@@ -279,9 +279,32 @@ def verify_task_value(sql):
     print("PASS task value billing scope, grant expiry, application, history and latest HOLD")
 
 
+def verify_task_pipeline(db):
+    from tempfile import TemporaryDirectory
+    from task_export import sample
+    from task_value import run
+    from unittest.mock import patch
+    with TemporaryDirectory() as tmp, patch.dict(os.environ,TASK_DB_PORT=db.cmd[db.cmd.index("-p")+1],
+            TASK_DB_USER="nexus",TASK_DB_NAME="postgres",TASK_DB_PASSWORD=db.env["PGPASSWORD"]):
+        report=run(*sample(Path(tmp)/"input"),1,expected=0)
+    db.sql("""insert into feature_grant(project,tenant_ref,subject_ref,app,action,valid_until,revision)
+              select 1,'alpha','admin','support',action,now()+interval '1 hour',1
+              from unnest(array['TASK_READ','COST_READ']) action""")
+    task,=check.manage("/tasks?app=support&taskRef=t42",user="admin",p=1)["items"]
+    detail=check.manage("/tasks/"+task["taskId"]+"?app=support",user="admin",p=1)
+    assert detail["businessState"]=="SOLVED" and detail["steps"][1]["refs"]["delivery"]=="DELIVERED"
+    assert detail["steps"][1]["parentRef"]=="plan" and "knownUsd" not in detail
+    value=check.manage("/ops/billing/task-costs/value?app=support&start=1798761600&end=1798848000&basis=confirmed",
+                       user="admin",p=1)
+    assert value==dict(report,cutoff=1798934400) and value["counts"]["aiOnly"]==1
+    assert value["roi"] is None and value["reasonCodes"]==["FINANCE_GAP"]
+    print("PASS pinned three exports + step tree + PostgreSQL + authorized HTTP timeline and value")
+
+
 def verify(base,db):
     check.admin=base+"/admin/v1/projects/"
     verify_task_value(db.sql)
+    verify_task_pipeline(db)
     verify_live(db.sql)
     verify_home(db.sql)
     verify_cursors(db.sql)
