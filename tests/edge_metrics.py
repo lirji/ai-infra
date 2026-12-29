@@ -4,6 +4,8 @@ import csv
 import http.client
 import json
 import math
+import time
+import uuid
 
 
 # 白名单输出，不保留 URL、错误文本或原始指标标签。各 JVM 的 CPU、编译和 GC 时间可重叠。
@@ -118,18 +120,32 @@ def delta(before,after):
         ms=diff.pop(name+"_ms",None)
         if (n is None)!=(ms is None):raise RuntimeError("计数与累计耗时不匹配")
         if n:diff[name+"_avg_ms"]=ms/n
+        if name=="identity_queue" and n:
+            ok=n-diff.get("identity_queue_error_count",0)
+            elapsed=ms-diff.get("identity_queue_error_ms",0)
+            if ok<0 or elapsed < -0.001:raise RuntimeError("排队失败计数超过总量")
+            if ok:diff["identity_queue_success_avg_ms"]=max(0,elapsed)/ok
     return {key:round(value,2) for key,value in sorted(diff.items())}
 
 
 class PhaseMetrics:
     """在一轮请求完整校验后采集，不把查询监控本身算入请求计时。"""
-    def __init__(self):
+    def __init__(self,each=False,profile="default",connections=32):
+        self.each=each
         self.previous=snapshot()
+        self.start=time.monotonic()
+        self.context=dict(runId=uuid.uuid4().hex,profile=profile,connections=connections,
+                          roles={port:("edge" if port==19100 else "proxy" if port in PROXIES else "control")
+                                 for port in PORTS+PROXIES})
 
     def __call__(self,n,index,rounds):
-        if index!=rounds and (n!=500 or index%4):return
+        if not self.each and index!=rounds and (n!=500 or index%4):return
         current=snapshot()
         values={port:delta(self.previous[port],current[port]) for port in PORTS}
         values.update({port:proxy_delta(self.previous[port],current[port]) for port in PROXIES})
+        now=time.monotonic()
+        if self.each:
+            values["context"]=dict(self.context,level=n,round=index,intervalMs=round(1000*(now-self.start),2))
+        self.start=now
         print("phase",n,index,json.dumps(values,separators=(",",":")),flush=True)
         self.previous=current

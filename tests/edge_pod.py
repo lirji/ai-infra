@@ -73,6 +73,8 @@ class Fixture:
             env["SPRING_APPLICATION_JSON"]=json.dumps({"nexus.http.virtual-threads":http_virtual})
         if getattr(self,"c1_only",False):
             env["JAVA_TOOL_OPTIONS"]="-XX:TieredStopAtLevel=1"
+        if name=="edge" and hasattr(self,"connections"):
+            env["SPRING_APPLICATION_JSON"]=json.dumps({"nexus.identity.max-connections":self.connections})
         heap=192
         if name=="control":
             heap=256
@@ -105,10 +107,12 @@ listen edge_stats
                      env=dict(CHECK_PORT=str(port)))
 
 
-def run(size,levels,rounds,*,diagnose=False,check_slo=False,export=False,c1_only=False):
+def run(size,levels,rounds,*,diagnose=False,check_slo=False,export=False,c1_only=False,connections=32):
     with ExitStack() as stack:
         db=Fixture(stack)
         db.c1_only=c1_only
+        db.connections=connections
+        print("identity connections",connections,flush=True)
         print("isolated JVM profile", "C1 experiment" if c1_only else "default",flush=True)
         db.wait(db.pg,"pg_isready","-h","127.0.0.1","-p","19432","-U","nexus")
         controls={}
@@ -131,7 +135,8 @@ def run(size,levels,rounds,*,diagnose=False,check_slo=False,export=False,c1_only
         edge=db.java("edge",19100)
         db.wait(edge,"curl","-fsS","--max-time","4","http://127.0.0.1:19100/actuator/health")
         def benchmark(levels,rounds,sample=False):
-            code=f"from edge_capacity import trial; trial('http://127.0.0.1:19100',{size},{levels},{rounds},diagnose={sample},check_slo={check_slo},export={export})"
+            profile="C1" if c1_only else "default"
+            code=f"from edge_capacity import trial; trial('http://127.0.0.1:19100',{size},{levels},{rounds},diagnose={sample},check_slo={check_slo},export={export},profile={profile!r},connections={connections})"
             db.launch("nexus-local/jobs:current","-B","-c",code,
                       opts=("--entrypoint","python3","-v",f"{Path('tests').resolve()}:/tests:ro","-w","/tests"),
                       env={k:db.auth[k] for k in ("ADMIN_PASSWORD","VIEWER_PASSWORD")})

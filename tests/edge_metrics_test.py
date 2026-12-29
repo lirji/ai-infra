@@ -25,10 +25,12 @@ class EdgeMetrics(unittest.TestCase):
 {timer}_count{{name="identity",status="ERROR"}} 1
 {timer}_sum{{name="identity",status="ERROR"}} 0.25
 {timer}_count{{name="identity",status="SUCCESS"}} 3
+{timer}_sum{{name="identity",status="SUCCESS"}} 0.03
 """)
         self.assertEqual(sample["identity_queue_count"],4)
         self.assertEqual(sample["identity_queue_error_count"],1)
         self.assertEqual(sample["identity_queue_error_ms"],250)
+        self.assertEqual(metrics.delta(metrics.parse(HEADER),sample)["identity_queue_success_avg_ms"],10)
 
     def test_units_aggregation_and_allowlist(self):
         start=metrics.parse(HEADER)
@@ -104,6 +106,13 @@ http_server_requests_seconds_sum{uri="/admin/v1/projects/{p}",status="429"} 2
             for n in (50,500):
                 for i in range(1,10):observe(n,i,9)
             self.assertEqual(read.call_count,5)
+        with patch.object(metrics,"snapshot",side_effect=frames),redirect_stdout(io.StringIO()) as log:
+            observe=metrics.PhaseMetrics(each=True,profile="C1",connections=24)
+            for i in (1,2):observe(500,i,8)
+        ctx=[json.loads(line.split(" ",3)[3])["context"] for line in log.getvalue().splitlines()]
+        self.assertEqual([r["round"] for r in ctx],[1,2])
+        self.assertEqual(ctx[0]["runId"],ctx[1]["runId"])
+        self.assertEqual((ctx[0]["connections"],ctx[0]["profile"]),(24,"C1"))
         rows=[line.split(" ",3) for line in lines.getvalue().splitlines()]
         self.assertEqual([(int(n),int(i)) for _,n,i,_ in rows],[(50,9),(500,4),(500,8),(500,9)])
         for *_,raw in rows:

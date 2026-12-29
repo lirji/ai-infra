@@ -44,8 +44,12 @@ public class Edge {
     }
     /** 身份检查的空闲连接先于上游代理淘汰。固定总连接数，禁止底层隐式叠加重试。 */
     @Bean(destroyMethod="dispose")
-    ConnectionProvider identityPool(){
-        return ConnectionProvider.builder("identity").maxConnections(32).pendingAcquireMaxCount(IdentityProbe.CAPACITY)
+    ConnectionProvider identityPool(@org.springframework.beans.factory.annotation.Value(
+            "${nexus.identity.max-connections:32}") int connections){
+        // 只接受受控档位。连接数不改变逐次鉴权和请求总期限。
+        if(!java.util.Set.of(16,24,32,40).contains(connections))
+            throw new IllegalArgumentException("身份连接数超出试验范围");
+        return ConnectionProvider.builder("identity").maxConnections(connections).pendingAcquireMaxCount(IdentityProbe.CAPACITY)
             .pendingAcquireTimeout(Duration.ofSeconds(3)).metrics(true)
             // 优先复用刚完成的热连接，空闲连接在后台释放，避免低负载循环唤醒整个池。
             .lifo().maxIdleTime(Duration.ofSeconds(2)).evictInBackground(Duration.ofSeconds(1)).build();

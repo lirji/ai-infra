@@ -101,7 +101,7 @@ async def measure(host,n,headers,rounds,size,observe=None,check_slo=False,export
     return counts
 
 
-def trial(portal,size,levels,rounds,*,diagnose=False,check_slo=False,export=False):
+def trial(portal,size,levels,rounds,*,diagnose=False,check_slo=False,export=False,profile="default",connections=32):
     headers=login(portal)
     def read_both():
         for label,path in (("home",WORKSPACE),("billing",BILLING)):
@@ -110,7 +110,7 @@ def trial(portal,size,levels,rounds,*,diagnose=False,check_slo=False,export=Fals
     observe=None
     if diagnose:
         from edge_metrics import PhaseMetrics
-        observe=PhaseMetrics()
+        observe=PhaseMetrics(each=True,profile=profile,connections=connections)
     counts=Counter()
     for n in levels:
         observed=asyncio.run(asyncio.wait_for(measure(portal,n,headers,rounds,size,observe,check_slo,export),30*rounds+20))
@@ -140,7 +140,10 @@ def main():
     parser.add_argument("--check-slo",action="store_true",help="双代理 500 并发每轮全成功且 P95 ≤ 1500 ms")
     parser.add_argument("--skill-samples",action="store_true",help="导出 500 并发原始延迟供容量技能复核")
     parser.add_argument("--c1-only",action="store_true",help="仅隔离双代理对照实验使用 C1 编译，禁止与默认样本混报")
+    parser.add_argument("--identity-connections",type=int,choices=(16,24,32,40))
     args=parser.parse_args()
+    if args.identity_connections and not (args.proxy or args.check_slo):
+        parser.error("连接对照只允许隔离双代理")
     if args.c1_only and not (args.proxy or args.check_slo):
         parser.error("编译策略对照只允许隔离双代理")
     if args.skill_samples and not args.check_slo:
@@ -157,7 +160,7 @@ def main():
     rounds=args.rounds or (3 if args.burst else 1)
     if args.proxy:
         from edge_pod import run
-        return run(size,levels,rounds,diagnose=args.diagnose,check_slo=args.check_slo,export=args.skill_samples,c1_only=args.c1_only)
+        return run(size,levels,rounds,diagnose=args.diagnose,check_slo=args.check_slo,export=args.skill_samples,c1_only=args.c1_only,connections=args.identity_connections or 32)
     def experiment(base):
         with edge(base) as portal:
             trial(portal,size,levels,rounds)

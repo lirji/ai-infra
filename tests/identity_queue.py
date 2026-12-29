@@ -32,7 +32,7 @@ class Control(BaseHTTPRequestHandler):
         with lock:
             self.clients.add(self.client_address)
             server.reads+=1
-            if server.reads==32:full.set()
+            if server.reads==connections:full.set()
         release.wait(10)
         self.send_response(204)
         self.end_headers()
@@ -55,28 +55,34 @@ def write(barrier=None):
 
 
 if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--connections",type=int,choices=(16,24,32,40))
+    n=parser.parse_args().connections
+    connections=n or 32
+    options=[f"--nexus.identity.max-connections={n}"] if n else []
     full,release,lock=Event(),Event(),Lock()
     with Server(("127.0.0.1",0),Control) as server:
         server.reads=server.writes=0
         Thread(target=server.serve_forever,daemon=True).start()
         try:
-            with edge(f"http://127.0.0.1:{server.server_port}") as portal, ThreadPoolExecutor(33) as pool:
-                # 首次加载认证过滤器和连接池不计入注入故障的时差。同步发出 33 次，不能预设排队的是哪条。
+            with edge(f"http://127.0.0.1:{server.server_port}",*options) as portal, ThreadPoolExecutor(connections+1) as pool:
+                # 首次加载认证过滤器和连接池不计入注入故障的时差。同步发出 N+1 次，不能预设排队的是哪条。
                 release.set()
                 for _ in range(5):assert write()==(204,None)
                 assert (server.reads,server.writes)==(5,5)
                 assert len(Control.clients)==1,Control.clients
                 release.clear()
                 server.reads=server.writes=0
-                barrier=Barrier(33)
-                calls=[pool.submit(write,barrier) for _ in range(33)]
+                barrier=Barrier(connections+1)
+                calls=[pool.submit(write,barrier) for _ in range(connections+1)]
                 assert full.wait(5)
                 results=Counter(call.result() for call in calls)
-                assert results=={(429,"1"):1,(503,None):32},results
-                assert (server.reads,server.writes)==(32,0)
+                assert results=={(429,"1"):1,(503,None):connections},results
+                assert (server.reads,server.writes)==(connections,0)
                 release.set()
                 assert write()==(204,None)
-                assert (server.reads,server.writes)==(33,1)
+                assert (server.reads,server.writes)==(connections+1,1)
                 with urlopen(portal+"/actuator/prometheus",timeout=5) as response:
                     rows=response.read().decode().splitlines()
                     counts={k:float(v) for row in rows if row.startswith("nexus_identity_") for k,v in [row.split()]}
@@ -84,10 +90,10 @@ if __name__=="__main__":
                     assert queue["identity_queue_error_count"]==1 and queue["identity_queue_error_ms"]>0,queue
                     assert queue["queue_timeouts"]==1
                     assert counts["nexus_identity_available"]==544
-                    assert counts["nexus_identity_verification_seconds_count"]==39
+                    assert counts["nexus_identity_verification_seconds_count"]==connections+7
                     assert counts["nexus_identity_queue_timeouts_total"]==1
                     assert counts['nexus_identity_rejected_total{reason="capacity"}']==1
-                    assert counts['nexus_identity_rejected_total{reason="unavailable"}']==32
+                    assert counts['nexus_identity_rejected_total{reason="unavailable"}']==connections
                 print("PASS identity acquisition timeout, total deadline, no write replay and recovery")
         finally:
             release.set()
