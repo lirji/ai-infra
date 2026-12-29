@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.TaskValueMapper">
+    <select id="lockProject" resultType="int" timeout="5">
+        select id from project where id=#{project} and tenant=#{tenant} for no key update
+    </select>
+    <sql id="scope">
+        project=#{project} and tenant_ref=#{tenant} and app=#{app}
+        and start_at=#{start} and end_at=#{end}
+    </sql>
+    <select id="replay" resultType="long" timeout="5">
+        select revision from task_value_snapshot where <include refid="scope"/>
+        and cutoff=#{cutoff} and version=#{version} and report=cast(#{report} as jsonb)
+    </select>
+    <insert id="append" timeout="5">
+        insert into task_value_snapshot(project,tenant_ref,app,start_at,end_at,cutoff,revision,version,window_version,report)
+        select #{project},#{tenant},#{app},#{start},#{end},#{cutoff},#{expected}+1,#{version},#{windowVersion},cast(#{report} as jsonb)
+        from task_value_snapshot where <include refid="scope"/>
+        having coalesce(max(revision),0)=#{expected} and coalesce(max(cutoff),0) &lt;= #{cutoff}
+    </insert>
+</mapper>

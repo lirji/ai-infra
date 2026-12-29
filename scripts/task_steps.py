@@ -1,0 +1,140 @@
+"""离线验证步骤来源。只接受独立登记清单固定的完整导出，不从步骤创建工单。"""
+import re
+from business_gate import UUID
+from v9_evaluation import MAX_BYTES, digest, fields, integer, require
+from v9_readiness import digest as raw_digest, parse, read
+
+SCOPE = "source project tenantRef app mappingRevision"
+EVENT = SCOPE + " schema eventId streamRef sequence taskRef runRef stepRef parentRef operationRef attempt kind state occurredAt refs"
+REFS = {
+    "PLAN": "planRevision",
+    "HUMAN": "outcomeEventId",
+    "RETRIEVAL": "viewRef policyVersion authRevision evidenceSetRef",
+    "INFERENCE": "requestId promptRevision policyVersion authRevision delivery",
+    "TOOL": "toolVersion toolOperationRef",
+    "SUMMARY": "requestId",
+    "CHECK": "checkRef",
+}
+TERMINAL = {"SUCCEEDED", "FAILED", "DENIED"}
+DELIVERY = {"DELIVERED", "PARTIAL", "NOT_DELIVERED", "UNKNOWN"}
+
+
+def ref(v):
+    require(type(v) is str and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", v))
+    return v
+
+
+def check_event(e, scope):
+    fields(e, EVENT)
+    require(e["schema"] == "task-step/1" and e["kind"] in REFS)
+    for k in SCOPE.split():
+        require(e[k] == scope[k])
+    integer(e["project"], 1)
+    for k in ("eventId", "streamRef", "runRef", "taskRef", "stepRef", "operationRef"):
+        ref(e[k])
+    if e["parentRef"] is not None:
+        ref(e["parentRef"])
+    integer(e["sequence"], 1)
+    integer(e["attempt"], 1)
+    integer(e["occurredAt"], 0, scope["cutoff"])
+    r = e["refs"]
+    keys = set(REFS[e["kind"]].split())
+    require(type(r) is dict and set(r) <= keys)
+    require(e["kind"] == "INFERENCE" or keys == set(r))
+    for k, v in r.items():
+        if k.endswith("Revision"):
+            integer(v, 1)
+        elif k == "requestId":
+            require(UUID.fullmatch(ref(v)))
+        elif k == "delivery":
+            require(v in DELIVERY)
+            if v == "DELIVERED":
+                require(e["state"] == "SUCCEEDED" and "requestId" in r)
+        else:
+            ref(v)
+
+
+def pages(folder, scope):
+    """仅在生成器耗尽后使用结果，尾页独立承诺失败时整份丢弃。"""
+    fields(scope, SCOPE + " pages through count sha256 cutoff")
+    require(folder.is_dir() and not folder.is_symlink())
+    integer(scope["project"], 1, 2147483647)
+    for k in ("source", "tenantRef", "app", "mappingRevision"):
+        ref(scope[k])
+    previous = None
+    seen = set()
+    through = size = count = 0
+    for i in range(1, integer(scope["pages"], 1, 1000) + 1):
+        p = folder / str(i)
+        require(p.is_dir() and not p.is_symlink())
+        require({x.name for x in p.iterdir()} == {"manifest.json", "events.jsonl"})
+        raw = read(p / "manifest.json", 65536)
+        m = parse(raw)
+        fields(m, SCOPE + " schema batchId pageNo previousDigest fromExclusive throughInclusive cutoff exportedAt rows eventsDigest")
+        require(m["schema"] == "task-steps/1" and integer(m["pageNo"]) == i)
+        for k in SCOPE.split():
+            require(m[k] == scope[k] and type(m[k]) is type(scope[k]))
+        require(integer(m["cutoff"]) == integer(scope["cutoff"]) <= integer(m["exportedAt"]))
+        require(ref(m["batchId"]) not in seen and m["previousDigest"] == previous)
+        seen.add(m["batchId"])
+        previous = raw_digest(raw)
+        n = integer(m["rows"], 0, 500)
+        require(integer(m["fromExclusive"]) == through)
+        end = integer(m["throughInclusive"])
+        require(end > through if n else end == through)
+        through = end
+        buf = read(p / "events.jsonl", 8 * 1024**2 - len(raw))
+        size += len(buf) + len(raw)
+        count += n
+        require(size <= MAX_BYTES and raw_digest(buf) == m["eventsDigest"])
+        require(b"\r" not in buf and buf.count(b"\n") == n and (not buf or buf.endswith(b"\n")))
+        for line in buf.split(b"\n")[:-1]:
+            e = parse(line)
+            check_event(e, scope)
+            yield e
+    require(previous == scope["sha256"] and through == integer(scope["through"]) and count == integer(scope["count"]))
+
+
+def project(events, tasks):
+    """单来源全量重算。无独立查单回执时禁止从 UNKNOWN 继续或发起重试。"""
+    streams, nodes, latest, ids, operations = {}, {}, {}, set(), {}
+    for e in events:
+        task, run, step, attempt = (e[k] for k in ("taskRef", "runRef", "stepRef", "attempt"))
+        require(task in tasks and tasks[task] <= e["occurredAt"])
+        require(e["eventId"] not in ids)
+        ids.add(e["eventId"])
+        stream = e["streamRef"]
+        require(streams.get(stream, (task, run, 0)) == (task, run, e["sequence"] - 1))
+        streams[stream] = (task, run, e["sequence"])
+        key = task, run, step
+        parent = e["parentRef"]
+        state = e["state"]
+        if state == "STARTED":
+            require(attempt == latest.get(key, 0) + 1)
+            if attempt > 1:
+                prev = nodes[key, attempt - 1]
+                require(prev["state"] == "FAILED" and prev["kind"] == e["kind"] and prev["parentRef"] == parent)
+                require(prev["finishedAt"] <= e["occurredAt"])
+            depth = 0
+            if parent is not None:
+                pk = task, run, parent
+                require(pk in latest and pk != key)
+                ancestor = nodes[pk, latest[pk]]
+                require(ancestor["state"] == "STARTED" and ancestor["startedAt"] <= e["occurredAt"])
+                depth = ancestor["depth"] + 1
+                require(depth < 32)
+            require(operations.setdefault(e["operationRef"], key) == key)
+            latest[key] = attempt
+            nodes[key, attempt] = dict(e, refs=dict(e["refs"]), startedAt=e["occurredAt"], depth=depth, firstDigest=digest(e))
+        else:
+            require(state in TERMINAL | {"UNKNOWN"} and latest.get(key) == attempt)
+            node = nodes[key, attempt]
+            require(node["state"] == "STARTED" and node["startedAt"] <= e["occurredAt"])
+            for k in ("parentRef", "operationRef", "streamRef", "kind"):
+                require(node[k] == e[k])
+            for k, v in node["refs"].items():
+                if k != "delivery":
+                    require(e["refs"].get(k, v) == v)
+            node["refs"].update(e["refs"])
+            node.update(state=state, finishedAt=e["occurredAt"], lastDigest=digest(e))
+    return list(nodes.values())

@@ -1,0 +1,115 @@
+"""从固定账单快照走完整复算，修改数据后重新固定摘要以独立验证语义。"""
+import sys
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from unittest import TestCase, main
+
+sys.path.insert(0, "scripts")
+from task_cost_import import versioned
+from task_value import run
+from v9_evaluation import canonical, digest
+from v9_readiness import digest as raw_digest
+
+
+class Value(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        k = dict(tenant="alpha", app="support", task="t42")
+        request = "00000000-0000-4000-8000-000000000042"
+        m = dict(project=1, tenant=k["tenant"], app=k["app"], mappingRevision="m1",
+                 start=0, end=50, source="orders", cutoff=100, policyRevision="p1", exports={})
+        w = dict(schema="task-outcome/1", source="orders", basis="confirmed", start=0, end=50,
+                 cutoff=100, tasks=[dict(k, created=1, project=1)], links=[dict(k, request=request, attempt=1)])
+        self.data = dict(window=w, usage=[dict(id=request, project=1, basis="confirmed", at=5,
+                                              nanoUsd=20, evidence="bill")],
+                         outcomes=[dict(k, source="orders", id=str(i), evidence="order", status=status,
+                                        version=i, at=i * 10) for i, status in enumerate(("OPEN", "SOLVED"), 1)])
+        self.snapshot = dict(manifest=m, data=self.data)
+        self.scope = dict(source="support-app", project=1, tenantRef=k["tenant"], app=k["app"], mappingRevision="m1")
+        self.spec = dict(schema="task-value/1", definitionRevision="v1", observationSeconds=10,
+                         handling=dict(complete=True, source="staff", revision="r1", cutoff=100, rows=[]),
+                         finance=dict(revision="f1", evidenceRef="f", toolNano=1, infraNano=2, allocatedNano=3,
+                                      laborNanoPerSecond=5, baselineNano=100, investmentNano=10))
+        e = dict(self.scope, schema="task-step/1", streamRef="run", taskRef="t42", runRef="run",
+                 stepRef="step", parentRef=None, operationRef="op", attempt=1, kind="INFERENCE")
+        self.events = [dict(e, eventId="e1", state="STARTED", refs={}, sequence=1, occurredAt=2),
+                       dict(e, eventId="e2", state="SUCCEEDED", refs=dict(requestId=request, delivery="DELIVERED"),
+                            sequence=2, occurredAt=4)]
+
+    def prepare(self, extra=b""):
+        cost = self.snapshot["report"] = versioned(self.snapshot["manifest"], self.data)
+        (self.root / "cost").write_text(canonical(self.snapshot))
+        prev = None
+        through = 0
+        for i, start in enumerate(range(0, len(self.events), 500), 1):
+            page = self.root / "steps" / str(i)
+            page.mkdir(parents=True, exist_ok=True)
+            rows = self.events[start:start + 500]
+            raw = b"".join(canonical(r).encode() + b"\n" for r in rows) + extra
+            (page / "events.jsonl").write_bytes(raw)
+            header = dict(self.scope, schema="task-steps/1", batchId=str(i), pageNo=i,
+                          previousDigest=prev, fromExclusive=through, throughInclusive=through + len(rows),
+                          cutoff=100, exportedAt=100, rows=len(rows), eventsDigest=raw_digest(raw))
+            (page / "manifest.json").write_text(canonical(header))
+            through += len(rows)
+            prev = digest(header)
+        self.spec.update(snapshot=digest(self.snapshot), version=cost["version"],
+                         steps=dict(self.scope, pages=i, count=through, through=through, sha256=prev, cutoff=100))
+        (self.root / "spec").write_text(canonical(self.spec))
+        return self.root / "spec", self.root / "cost", digest(self.spec), 1
+
+    def check(self):
+        return run(*self.prepare())
+
+    def test_value(self):
+        result = self.check()
+        self.assertEqual(result, self.check())
+        self.assertEqual((result["roi"], result["aiDirectNano"], result["counts"]["aiOnly"]), ("7.4", "20", 1))
+        h = self.spec["handling"]
+        h["rows"].append(dict(eventRef="a", taskRef="t42", actorKind="HUMAN", activity="QA",
+                              seconds=5, at=8, evidenceRef="proof"))
+        self.assertEqual(self.check()["counts"]["aiOnly"], 1)
+        h["rows"][0]["activity"] = "ANSWER"
+        result = self.check()
+        self.assertEqual((result["roi"], result["counts"]["assistedSolved"], result["usdPerAiOnly"]), ("4.9", 1, None))
+        h["complete"] = False
+        self.assertIsNone(self.check()["roi"])
+
+    def test_missing(self):
+        self.events[-1]["refs"].pop("delivery")
+        self.assertEqual(self.check()["counts"]["unknown"], 1)
+        self.assertIsNotNone(self.check()["usdPerSolved"])
+        self.data["usage"].clear()
+        self.assertIsNone(self.check()["usdPerSolved"])
+        self.data["outcomes"].append(dict(self.data["outcomes"][-1], id="3", version=3, at=25, status="REOPENED"))
+        self.assertEqual(self.check()["counts"]["reopened"], 1)
+
+    def test_invalid(self):
+        for patch in (dict(eventId="e1"), dict(sequence=4), dict(attempt=True), dict(parentRef="other"),
+                      dict(tenantRef="x"), dict(taskRef="other"), dict(state="STARTED"), dict(prompt="private"),
+                      dict(refs=dict(requestId="bad")), dict(refs=dict(delivery="DELIVERED")), dict(sequence=2.0)):
+            original = self.events[-1]
+            self.events[-1] = dict(original, **patch)
+            self.assertRaises(ValueError, self.check)
+            self.events[-1] = original
+        args = self.prepare()
+        self.assertRaises(ValueError, run, *args[:3], 2)
+        self.assertRaises(ValueError, run, *args[:2], "wrong", 1)
+        self.assertRaises(ValueError, run, *self.prepare(b"trailing"))
+
+    def test_pages(self):
+        for i in range(3, 502):
+            self.events.append(dict(self.events[0], sequence=i, eventId=str(i), stepRef=str(i), operationRef=str(i)))
+        args = self.prepare()
+        self.assertEqual(run(*args)["counts"]["steps"], 500)
+        first = self.root / "steps/1/manifest.json"
+        first.write_bytes(first.read_bytes() + b" ")
+        self.assertRaises(ValueError, run, *args)
+        first.unlink()
+        self.assertRaises(ValueError, run, *args)
+
+
+if __name__ == "__main__":
+    main()

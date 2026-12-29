@@ -26,6 +26,7 @@ if [[ -x "$pg_bin/initdb" && -x "$pg_bin/postgres" ]]; then
   mkdir -p .local
   NEXUS_TEST_PG_BIN="$pg_bin" scripts/verify-evolution --receipt
   if command -v psql >/dev/null || [[ -x /opt/homebrew/opt/libpq/bin/psql || -x "$pg_bin/psql" ]]; then
+    PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/task_value_db.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/performance.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/login_branding.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 tests/rollup.py
@@ -84,6 +85,7 @@ python3 -B tests/v9_annotation_import.py
 python3 -B tests/business_publish.py
 python3 -B tests/business_operations.py
 python3 -B tests/task_cost.py
+python3 -B tests/task_value_cases.py
 python3 -B tests/evidence_pilot.py
 python3 -B tests/router_pilot.py
 python3 -B tests/recovery_watermark.py

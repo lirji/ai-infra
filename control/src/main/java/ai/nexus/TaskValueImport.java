@@ -1,0 +1,74 @@
+package ai.nexus;
+
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.*;
+import java.io.InputStream;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.*;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.postgresql.ds.PGSimpleDataSource;
+
+/** 独立受限作业入口。只接收同机复算程序通过私有管道传入的汇总，不启动 Web 服务。 */
+public final class TaskValueImport {
+    record Entry(int project, String tenant, String app, long start, long end, long cutoff,
+                 long expected, String version, String windowVersion, String report) {}
+
+    /** 固定连接到已迁移的本地库，凭据只通过作业环境注入。 */
+    private static SqlSessionFactory sessions() throws Exception {
+        var ds = new PGSimpleDataSource();
+        ds.setServerNames(new String[]{"127.0.0.1"});
+        ds.setPortNumbers(new int[]{Integer.parseInt(System.getenv("TASK_DB_PORT"))});
+        ds.setUser(System.getenv("TASK_DB_USER"));
+        ds.setDatabaseName(System.getenv("TASK_DB_NAME"));
+        ds.setPassword(System.getenv("TASK_DB_PASSWORD"));
+        ds.setConnectTimeout(5);
+        ds.setSocketTimeout(15);
+        var cfg = new Configuration(new Environment("offline", new JdbcTransactionFactory(), ds));
+        String path = "mapper/TaskValueMapper.xml";
+        try (InputStream xml = TaskValueImport.class.getClassLoader().getResourceAsStream(path)) {
+            new XMLMapperBuilder(xml, cfg, path, cfg.getSqlFragments()).parse();
+        }
+        return new SqlSessionFactoryBuilder().build(cfg);
+    }
+
+    /** 只接受明确匹配的项目、窗口与版本。异常关闭会话回滚，提交回执丢失可按原版本查验。 */
+    static long save(SqlSessionFactory sessions, Entry e) throws Exception {
+        var json = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        var report = json.readTree(e.report());
+        if (!"task-value-report/1".equals(report.path("schema").textValue())
+                || !e.version().equals(report.path("version").textValue())
+                || !e.windowVersion().equals(report.path("windowVersion").textValue())
+                || !java.util.Set.of("HOLD","REVIEW").contains(report.path("decision").textValue())
+                || !e.app().matches("[a-zA-Z0-9_.:-]{1,128}") || e.expected()<0)
+            throw new IllegalArgumentException("汇总格式异常");
+        try (var session = sessions.openSession(false)) {
+            var mapper = session.getMapper(TaskValueMapper.class);
+            if (mapper.lockProject(e.project(), e.tenant()) == null) throw new IllegalStateException("项目归属异常");
+            Long revision = mapper.replay(e);
+            if (revision != null) return revision;
+            if (mapper.append(e) != 1) throw new IllegalStateException("窗口版本冲突");
+            session.commit();
+            return e.expected()+1;
+        }
+    }
+
+    /** 只输出修订号或统一错误，不回显 SQL、业务字段与账号。 */
+    public static void main(String[] args) {
+        try {
+            byte[] data = System.in.readNBytes(65537);
+            if (data.length > 65536) throw new IllegalArgumentException();
+            Entry entry = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                    .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                            DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,
+                            DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES)
+                    .readValue(data, Entry.class);
+            long revision = save(sessions(), entry);
+            System.out.println(revision);
+        } catch (Exception failed) {
+            System.err.println("TASK_VALUE_IMPORT_FAILED");
+            System.exit(2);
+        }
+    }
+}
