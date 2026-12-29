@@ -38,6 +38,10 @@ try{
       const params=new URL(url).searchParams
       assert.equal(params.get("start"),"1798761600")
       assert.equal(params.get("end"),"1798848000")
+      if(params.get("app")==="accounted")return route.fulfill({json:{decision:"REVIEW",revision:4,reasonCodes:[],
+        cutoff:1798848000,knownUsd:"0.024",usdPerSolved:"0.012",usdPerAiOnly:"0.024",roi:"0.25",
+        counts:{tasks:4,aiOnly:1,assistedSolved:1,unknown:0},
+        economics:{costPerResolutionUsd:"3.42",aiOnlyRate:"0.25",reopenRate:"0.5",severePerThousand:"0"}}})
       if(params.get("app")!=="support")return route.fulfill({status:403})
       return route.fulfill({json:{decision:"HOLD",reasonCodes:["HANDLING_GAP"],revision:3,cutoff:1798848000,
         knownUsd:"0.024",usdPerSolved:"0.012",usdPerAiOnly:null,roi:null,
@@ -68,6 +72,12 @@ try{
     assert(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1))
     if(process.env.TASK_TEST_DIR)await dialog.screenshot({path:process.env.TASK_TEST_DIR+"/task-"+width+".png"})
   }
+  await dialog.getByLabel("应用代号").fill("accounted")
+  await button("查询工单费用").click()
+  await dialog.getByText("3.42 USD").waitFor()
+  await dialog.getByText("50.00%").waitFor()
+  assert(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1))
+  if(process.env.TASK_TEST_DIR)await dialog.screenshot({path:process.env.TASK_TEST_DIR+"/economics.png"})
   await dialog.getByLabel("应用代号").fill("other")
   assert.equal(await dialog.getByText("0.024 USD").count(),0)
   await button("查询工单费用").click()

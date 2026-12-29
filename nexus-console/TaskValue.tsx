@@ -6,14 +6,18 @@ type Filters = {app:string; from:string; until:string; version?:string};
 type Value = {
   decision:"REVIEW"|"HOLD"; cutoff:number; revision:number; reasonCodes:string[];
   knownUsd:string; usdPerSolved:string|null; usdPerAiOnly:string|null; roi:string|null;
+  economics?:{costPerResolutionUsd:string|null;aiOnlyRate:string|null;reopenRate:string|null;severePerThousand:string|null};
   counts:{tasks:number; aiOnly:number|null; assistedSolved:number|null; unknown:number|null};
 };
 const reasons:Record<string,string> = {
   LEGACY_RECALC_REQUIRED:"旧版结单归因和工时需重新核算",
   LABOR_UNVERIFIED:"工时来源或分摊待核",
+  EXPENSE_GAP:"成本项覆盖不全", CONTROL_MISSING:"缺少同类对照", QUALITY_GAP:"质量对照未通过",
+  INVESTMENT_GAP:"缺少新增投入", CRITICAL_ERROR:"出现关键错误", LABOR_RATE_GAP:"缺少工时单价",
   FINANCE_GAP:"缺少财务基线", HANDLING_GAP:"人工记录不完整",
   COST_GAP:"费用或工单尚未核齐", OUTCOME_OR_STEP_GAP:"结单观察期或步骤凭证不完整",
 };
+const percent = (s:string|null) => s===null ? "待核实" : (Number(s)*100).toFixed(2)+"%";
 const money = (s:string|null) => s===null ? "暂不可算" : s+" USD";
 
 export default function TaskValue({base,auth,close}:{base:string;auth:string;close:()=>void}) {
@@ -88,7 +92,13 @@ export default function TaskValue({base,auth,close}:{base:string;auth:string;clo
         <Descriptions.Item label="每解决一单">{money(report.usdPerSolved)}</Descriptions.Item>
         <Descriptions.Item label="每独立解决一单">{money(report.usdPerAiOnly)}</Descriptions.Item>
       </Descriptions>
-      <Typography.Text type="secondary">两项单均费用都使用窗口内全部推理费，分别除以解决总数和 AI 独立解决数。</Typography.Text>
+      <Typography.Text type="secondary">以上两项单均费用使用全部推理费，分别除以解决总数和 AI 独立解决数。</Typography.Text>
+      {report.economics&&<Descriptions title="综合成本与质量" size="small" column={1} bordered>
+        <Descriptions.Item label="每解决一单的总成本">{money(report.economics.costPerResolutionUsd)}</Descriptions.Item>
+        <Descriptions.Item label="AI 独立解决率">{percent(report.economics.aiOnlyRate)}</Descriptions.Item>
+        <Descriptions.Item label="观察期重开率">{percent(report.economics.reopenRate)}</Descriptions.Item>
+        <Descriptions.Item label="每千单严重错误">{report.economics.severePerThousand??"待核实"}</Descriptions.Item>
+      </Descriptions>}
     </Space>}
   </Modal>;
 }

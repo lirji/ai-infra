@@ -348,7 +348,19 @@ def verify_task_pipeline(db):
     from unittest.mock import patch
     with TemporaryDirectory() as tmp, patch.dict(os.environ,TASK_DB_PORT=db.cmd[db.cmd.index("-p")+1],
             TASK_DB_USER="nexus",TASK_DB_NAME="postgres",TASK_DB_PASSWORD=db.env["PGPASSWORD"]):
-        report=run(*sample(Path(tmp)/"input"),1,expected=0)
+        from v9_evaluation import canonical,digest
+        from task_economics import CATEGORIES
+        import json
+        spec,snapshot,pin=sample(Path(tmp)/"input")
+        report=run(spec,snapshot,pin,1,expected=0)
+        source=json.loads(spec.read_text())
+        source["finance"]=dict(schema="task-economics/1",currency="USD",revision="f1",evidenceRef="book",
+            coverage=sorted(CATEGORIES),laborNanoPerSecond=100,investmentNano=1000000,
+            qualityRef="control",qualityPassed=True,lines=[],
+            cohort=[dict(taskRef="t42",stratum="normal",severity="NONE",evidenceRef="ticket")],
+            controls=[dict(stratum="normal",nanoPerTask=13000000,evidenceRef="sample")])
+        spec.write_text(canonical(source))
+        full=run(spec,snapshot,digest(source),1,expected=1)
     db.sql("""insert into feature_grant(project,tenant_ref,subject_ref,app,action,valid_until,revision)
               select 1,'alpha','admin','support',action,now()+interval '1 hour',1
               from unnest(array['TASK_READ','COST_READ']) action""")
@@ -364,8 +376,11 @@ def verify_task_pipeline(db):
     check.manage(after,user="admin",p=1,status=409)
     assert detail["businessState"]=="SOLVED" and detail["steps"][1]["refs"]["delivery"]=="DELIVERED"
     assert detail["steps"][1]["parentRef"]=="plan" and "knownUsd" not in detail
-    value=check.manage("/ops/billing/task-costs/value?app=support&start=1798761600&end=1798848000&basis=confirmed",
-                       user="admin",p=1)
+    path="/ops/billing/task-costs/value?app=support&start=1798761600&end=1798848000&basis=confirmed"
+    current=check.manage(path,user="admin",p=1)
+    assert current==dict(full,cutoff=1798934400) and current["roi"]=="1"
+    assert current["economics"]["costPerResolutionUsd"]=="0.012"
+    value=check.manage(path+"&version="+report["version"],user="admin",p=1)
     assert value==dict(report,cutoff=1798934400) and value["counts"]["aiOnly"]==1
     assert value["roi"] is None and value["reasonCodes"]==["FINANCE_GAP"]
     verify_analysis_jobs(db,task)

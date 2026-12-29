@@ -35,12 +35,19 @@ public class TaskValueApi {
         var report = json.readValue(value,ObjectNode.class);
         report.retain("schema","calculator","version","windowVersion","definitionRevision","decision","reasonCodes",
                 "knownUsd","usdPerSolved","counts","assistedSeconds","usdPerAiOnly","aiDirectNano","actualNano",
-                "netNano","roi","revision","cutoff");
+                "netNano","roi","revision","cutoff","economics");
+        if (report.get("economics") instanceof ObjectNode economics) {
+            economics.retain("costPerResolutionUsd","baselineNano","severe","severePerThousand","aiOnlyRate",
+                    "reopenRate","knownExpensesNano");
+            if (economics.get("knownExpensesNano") instanceof ObjectNode amounts)
+                amounts.retain("TOOLS","INFRA","KNOWLEDGE","REWORK","SYSTEM","LOSS");
+        }
         if (report.get("counts") instanceof ObjectNode counts) {
             counts.retain("tasks","aiOnly","assistedSolved","human","reopened","observed","unknown","steps");
         }
         // 老版本缺少轮次和人时校验。保留原账和金额，但不让历史查询重新展示失真的收益。
         if (!"episode-2".equals(report.path("calculator").asText())) {
+            report.remove("economics");
             report.put("decision","HOLD");
             report.putArray("reasonCodes").add("LEGACY_RECALC_REQUIRED");
             for (String field : java.util.List.of("assistedSeconds","usdPerAiOnly","aiDirectNano","actualNano","netNano","roi"))

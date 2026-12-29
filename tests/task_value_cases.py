@@ -106,6 +106,28 @@ class Value(TestCase):
         self.assertEqual(self.check()["assistedSeconds"],180)
         self.assertEqual(self.check()["roi"],"-82.6")
 
+    def test_economics(self):
+        from task_economics import CATEGORIES
+        f = self.spec["finance"] = dict(schema="task-economics/1",revision="r",evidenceRef="ledger",
+            currency="USD",coverage=sorted(CATEGORIES),laborNanoPerSecond=1,investmentNano=10,
+            qualityRef="paired",qualityPassed=True,
+            cohort=[dict(taskRef="t42",stratum="standard",severity="NONE",evidenceRef="case")],
+            controls=[dict(stratum="standard",nanoPerTask=100,evidenceRef="control")],
+            lines=[dict(id="a",category="LOSS",nano=90,reverses=None,evidenceRef="claim")])
+        self.assertEqual(self.check()["roi"],"-1")
+        f["lines"].append(dict(id="b",category="LOSS",nano=20,reverses="a",evidenceRef="credit"))
+        r = self.check()
+        self.assertEqual((r["roi"],r["actualNano"],r["economics"]["aiOnlyRate"]),("1","90","1"))
+        f["lines"][-1]["nano"]=91
+        self.assertRaises(ValueError,self.check)
+        f["lines"].pop()
+        f["cohort"][0]["severity"]="CRITICAL"
+        self.assertIsNone(self.check()["roi"])
+        f["controls"]=[]
+        self.assertIn("CONTROL_MISSING",self.check()["reasonCodes"])
+        f["coverage"].remove("SYSTEM")
+        self.assertIsNone(self.check()["actualNano"])
+
     def test_missing(self):
         self.events[-1]["refs"].pop("delivery")
         self.assertEqual(self.check()["counts"]["unknown"], 1)

@@ -6,6 +6,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 
 from task_cost_import import versioned
+from task_economics import economics
 from task_steps import pages, project, ref, TERMINAL
 from v9_evaluation import canonical, digest, fields, integer, require, MAX_BYTES
 from v9_readiness import parse, read, digest as raw_digest
@@ -192,6 +193,10 @@ def calculate(snapshot, spec, events, timeline=None):
     metrics = dict(roi=None, actualNano=None, netNano=None)
     if spec["finance"] is None:
         reasons.add("FINANCE_GAP")
+    elif "schema" in spec["finance"]:
+        metrics, gaps = economics(spec["finance"], tasks, total, seconds, len(ai)+len(assisted),
+                                  len(ai), len(reopened), len(mature), complete)
+        reasons.update(gaps)
     else:
         checked = finance(spec["finance"], total, seconds or 0)
         if complete:
