@@ -407,6 +407,43 @@ def capacity(plan, observations):
     }
 
 
+def recovery(plan, observations):
+    """按共同水位对照各存储。源站隔离、删除追平、账务和权限均为硬条件。"""
+    fields(plan, "schema source destination hardware build owner frozenAt maxRtoMs maxRpoMs maxMissing deleted")
+    for k in ("source","destination","hardware","build","owner"):
+        token(plan[k])
+    require(plan["source"] != plan["destination"])
+    deleted = {token(k) for k in array(plan["deleted"], 100000)}
+    require(len(deleted)==len(plan["deleted"]))
+    stores = {"originals","jobs","registry","catalog","vectors","search","graph","iam",
+              "approvals","keyRefs","ledger","receipts","deletions"}
+    rows = array(pair(plan, observations, "recovery"), 1)
+    row = rows[0]
+    fields(row,"source destination hardware build offline failureAt backupAt confirmedAt recoveredAt confirmedSeq recoveredSeq "
+               "firstValidAt fullCapacityAt authMatches contentMatches billingMatches stores")
+    require(all(plan[k]==row[k] for k in ("hardware","build","source","destination")))
+    require(integer(plan["frozenAt"]) < integer(row["backupAt"]) <= integer(row["recoveredAt"])
+            <= integer(row["confirmedAt"]) <= integer(row["failureAt"])
+            <= integer(row["firstValidAt"]) <= integer(row["fullCapacityAt"]))
+    require(set(row["stores"])==stores)
+    missing=integer(row["confirmedSeq"])-integer(row["recoveredSeq"])
+    require(missing>=0)
+    integrity=all(row[k] is True for k in ("offline","authMatches","contentMatches","billingMatches"))
+    for name,source in row["stores"].items():
+        fields(source,"through digest expectedDigest absent")
+        require(re.fullmatch("[0-9a-f]{64}",source["digest"]) and re.fullmatch("[0-9a-f]{64}",source["expectedDigest"]))
+        integrity &= integer(source["through"]) == row["recoveredSeq"] and source["digest"]==source["expectedDigest"]
+        if name in ("originals","registry","catalog","vectors","search","graph","iam"):
+            absent={token(k) for k in array(source["absent"],100000,0)}
+            integrity &= deleted <= absent
+    rto=row["firstValidAt"]-row["failureAt"]
+    rpo=row["confirmedAt"]-row["recoveredAt"]
+    limits=rto<=integer(plan["maxRtoMs"]) and rpo<=integer(plan["maxRpoMs"]) and missing<=integer(plan["maxMissing"])
+    return dict(passed=bool(integrity and limits),integrity=integrity,rtoMs=rto if integrity else None,
+                fullCapacityMs=row["fullCapacityAt"]-row["failureAt"] if integrity else None,
+                rpoMs=rpo,missing=missing,productionDecision="HOLD")
+
+
 def unique(items):
     result = dict(items)
     require(len(result) == len(items))
@@ -423,14 +460,14 @@ def read(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("quality", "capacity"))
+    parser.add_argument("kind", choices=("quality", "capacity", "recovery"))
     parser.add_argument("plan", type=Path)
     parser.add_argument("observations", type=Path)
     args = parser.parse_args()
     try:
-        fn = quality if args.kind == "quality" else capacity
+        fn = {"quality":quality,"capacity":capacity,"recovery":recovery}[args.kind]
         report = fn(read(args.plan), read(args.observations))
-        report.update(scope="OFFLINE", package="R6" if fn is quality else "R7")
+        report.update(scope="OFFLINE", package={"quality":"R6","capacity":"R7","recovery":"R5"}[args.kind])
         print(canonical(report))
         return 0 if report["passed"] else 1
     except (ValueError, TypeError, AttributeError, KeyError, OSError, RecursionError, OverflowError):
