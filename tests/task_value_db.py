@@ -29,6 +29,7 @@ with temporary_database() as (port, password):
     sql(Path("control/src/main/resources/db/migration/V72__task_recovery.sql").read_text())
     sql(Path("control/src/main/resources/db/migration/V75__task_staged_events.sql").read_text())
     sql(Path("control/src/main/resources/db/migration/V76__task_packs.sql").read_text())
+    sql(Path("control/src/main/resources/db/migration/V78__task_projection_delta.sql").read_text())
     sql("create table event_outbox(project int,topic text,reference text)")
     case = Value()
     case.setUp()

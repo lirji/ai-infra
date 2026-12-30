@@ -14,7 +14,7 @@ def verify(db,case):
     sql=db.sql
     sql("""create table project(id int primary key,tenant text); insert into project values(1,'alpha');
            create table event_outbox(project int,topic text,reference text);""")
-    for version in (58,59,60,61,64,66,68,69,70,72,75,76):
+    for version in (58,59,60,61,64,66,68,69,70,72,75,76,78):
         file,=Path("control/src/main/resources/db/migration").glob(f"V{version}__*.sql")
         sql(file.read_text())
     stream="00000000-0000-4000-8000-000000000177"

@@ -39,6 +39,10 @@ public interface TaskValueMapper {
     int stageEvents(TaskValueImport.Entry entry);
     /** 验证整窗投影包含且只包含已登记事件。 */
     boolean matchesStaged(TaskValueImport.Entry entry);
+    /** 按独立清单固化一页步骤变更。 */
+    int saveDelta(TaskValueImport.Entry entry);
+    /** 仅供内部管道按原清单和范围获取受限变更。 */
+    String loadDelta(TaskValueImport.Entry entry);
     /** 登记单页原始凭据。 */
     int stage(TaskValueImport.Entry entry);
     /** 核实全部页已按独立清单验收。 */

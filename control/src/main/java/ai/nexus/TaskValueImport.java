@@ -16,7 +16,7 @@ public final class TaskValueImport {
                  String projection, String mapping, String source, String publication, String inputDigest, String action) {}
 
     /** 固定连接到已迁移的本地库，凭据只通过作业环境注入。 */
-    private static SqlSessionFactory sessions() throws Exception {
+    static SqlSessionFactory sessions() throws Exception {
         var ds = new PGSimpleDataSource();
         ds.setServerNames(new String[]{"127.0.0.1"});
         ds.setPortNumbers(new int[]{Integer.parseInt(System.getenv("TASK_DB_PORT"))});
@@ -38,8 +38,8 @@ public final class TaskValueImport {
         var json = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         var report = json.readTree(e.report());
-        boolean paged=java.util.Set.of("task-publication/2","task-publication/3")
-                .contains(json.readTree(e.publication()).path("schema").asText());
+        String schema=json.readTree(e.publication()).path("schema").asText();
+        boolean paged=java.util.Set.of("task-publication/2","task-publication/3","task-publication/4").contains(schema);
         if ("STAGE".equals(e.action()) || "PROGRESS".equals(e.action())) {
             if (!paged) throw new IllegalArgumentException("缺少分页登记");
             try (var session=sessions.openSession(false)) {
@@ -55,6 +55,8 @@ public final class TaskValueImport {
                 if (mapper.stageRequired(e) && (!report.path("events").isArray()
                         || mapper.stageEvents(e)!=report.path("rows").asInt(-1)))
                     throw new IllegalStateException("页内指纹或连续性冲突");
+                if ("task-publication/4".equals(schema) && mapper.saveDelta(e)!=1)
+                    throw new IllegalStateException("增量不一致");
                 session.commit();
                 return report.path("number").asText();
             }
@@ -133,16 +135,21 @@ public final class TaskValueImport {
         return failure instanceof IllegalStateException ? "TASK_IMPORT_REJECTED" : "TASK_VALUE_IMPORT_FAILED";
     }
 
+    /** 仅接收同机管道输入，禁止大包及重复字段。 */
+    static Entry input() throws Exception {
+        byte[] data = System.in.readNBytes(33554433);
+        if (data.length > 33554432) throw new IllegalArgumentException();
+        return new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                        DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,
+                        DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES)
+                .readValue(data, Entry.class);
+    }
+
     /** 只输出受限回执或固定错误码，不回显 SQL、业务字段与账号。 */
     public static void main(String[] args) {
         try {
-            byte[] data = System.in.readNBytes(33554433);
-            if (data.length > 33554432) throw new IllegalArgumentException();
-            Entry entry = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
-                    .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
-                            DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,
-                            DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES)
-                    .readValue(data, Entry.class);
+            Entry entry=input();
             System.out.println(save(sessions(),entry));
         } catch (Exception failed) {
             System.err.println(failureCode(failed));

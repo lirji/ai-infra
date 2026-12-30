@@ -6,14 +6,14 @@ from uuid import uuid4
 from private_database import temporary_database
 from rollup import Database
 from task_value_cases import Value,canonical,digest,raw_digest,run
-from task_steps import validate_packs
+from task_steps import StepProjection,validate_packs
 
 
-def verify(db,case):
+def verify(db,case,incremental=False):
     sql=db.sql
     sql("""create table project(id int primary key,tenant text); insert into project values(1,'alpha');
         create table event_outbox(project int,topic text,reference text)""")
-    for v in (58,59,60,61,64,66,68,69,70,72,75,76):
+    for v in (58,59,60,61,64,66,68,69,70,72,75,76,78):
         migration,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
         sql(migration.read_text())
     stream=str(uuid4())
@@ -59,11 +59,49 @@ def verify(db,case):
     assert sql("select count(*) from task_ingest_page")=="0"
     pub["packs"]=packs
     args=entry()
+    if incremental:
+        sql("update task_source_checkpoint set delta_required=true")
+        case.assertRaises(ValueError,run,*args,stage=1)
+        state=StepProjection({"t42":1})
+        deltas=[digest(state.page([event],i,pins[i-1])) for i,event in enumerate(case.events,1)]
+        pub.update(schema="task-publication/4",projectionDigests=["0"*64,deltas[1]])
+        case.assertRaises(ValueError,run,*entry(),stage=1)
+        assert sql("select count(*) from task_ingest_page")=="0"
+        pub["projectionDigests"]=deltas
+        args=entry()
+        baseline=run(*args)
+        sql("alter table task_projection_delta add constraint fail_test check(false)")
+        case.assertRaises(ValueError,run,*args,stage=1)
+        assert sql("select count(*) from task_staged_event")=="0"
+        assert sql("select count(*) from task_ingest_page")=="0"
+        sql("alter table task_projection_delta drop constraint fail_test")
     assert run(*args,stage=1)["page"]==1
     first=folder/"pack-1"
     offline=case.root/"offline"
     first.rename(offline)
     assert run(*args,stage="RESUME")["acceptedPages"]==2
+    if incremental:
+        assert sql("select count(*) from task_projection_delta")=="2"
+        second=folder/"pack-2"
+        second.rename(case.root/"offline2")
+        # 完整性校验不允许使用库中自报的新摘要。
+        sql("""create table saved_delta as select * from task_projection_delta;
+            update task_projection_delta set payload='{}',digest=encode(sha256(convert_to('{}','UTF8')),'hex')
+            where page_no=2""")
+        case.assertRaises(ValueError,run,*args,expected=0)
+        assert sql("select count(*) from task_timeline")=="0"
+        sql("update task_projection_delta d set payload=s.payload,digest=s.digest from saved_delta s where d.page_no=s.page_no")
+        assert run(*args,expected=0)==dict(baseline,revision=1)
+        assert run(*args,expected=0)==dict(baseline,revision=1)
+        case.assertRaises(ValueError,run,*args,projection_action="REBUILD")
+        offline.rename(first)
+        (case.root/"offline2").rename(second)
+        assert run(*args,projection_action="CHECK")["affected"]==0
+        assert sql("select count(*) from event_outbox")=="1"
+        sql("select block_task(1,'alpha','support','t42',gen_random_uuid(),1)")
+        case.assertRaises(ValueError,run,*args,expected=0)
+        print("PASS projection deltas, atomic rollback, offline publication, full archive comparison and blocking")
+        return
     case.assertRaises(ValueError,run,*args,expected=0)
     assert sql("select count(*) from task_timeline")=="0"
     first.symlink_to(offline,target_is_directory=True)
@@ -79,12 +117,17 @@ def verify(db,case):
     print("PASS packed stream, offline resume, digest coverage, byte mismatch and one publication")
 
 
-if __name__=="__main__":
+def exercise(incremental):
     with temporary_database() as private:
         os.environ.update(TASK_DB_PORT=str(private[0]),TASK_DB_USER="nexus",TASK_DB_NAME="postgres",TASK_DB_PASSWORD=private[1])
         case=Value()
         case.setUp()
         try:
-            verify(Database(private),case)
+            verify(Database(private),case,incremental)
         finally:
             case.doCleanups()
+
+
+if __name__=="__main__":
+    exercise(True)
+    exercise(False)

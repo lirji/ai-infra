@@ -11,7 +11,7 @@ from task_cost_import import versioned
 from work_allocation import allocate
 from task_delivery import confirmed_deliveries
 from task_economics import economics
-from task_steps import pages, checked_page, validate_packs, locate_pack, SCOPE, project, ref, TERMINAL
+from task_steps import StepProjection, event_stamps, pages, checked_page, validate_packs, locate_pack, SCOPE, project, ref, TERMINAL
 from v9_evaluation import canonical, digest, fields, integer, require, MAX_BYTES
 from v9_readiness import parse, read, digest as raw_digest
 
@@ -82,7 +82,8 @@ def finance(f, total, seconds):
                     roi=str(Decimal(net) / f["investmentNano"]) if f["investmentNano"] else None)
 
 
-PAGED = ("task-publication/2", "task-publication/3")
+DELTA = "task-publication/4"
+PAGED = ("task-publication/2", "task-publication/3", DELTA)
 
 
 def validate_source(snapshot,spec):
@@ -96,9 +97,10 @@ def validate_source(snapshot,spec):
         extra += " publication"
         publication=spec["publication"]
         paged=publication["schema"] in PAGED
-        packed=publication["schema"]=="task-publication/3"
+        packed=publication["schema"] in ("task-publication/3",DELTA)
+        incremental=publication["schema"]==DELTA
         fields(publication,"schema streamId batchRef sequence fromExclusive throughInclusive previousDigest archiveRef"+
-               (" pageDigests" if paged else "")+(" packs" if packed else ""))
+               (" pageDigests" if paged else "")+(" packs" if packed else "")+(" projectionDigests" if incremental else ""))
         require(paged or publication["schema"]=="task-publication/1")
         if paged:
             if "delivery" in spec:
@@ -110,6 +112,10 @@ def validate_source(snapshot,spec):
             require(all(re.fullmatch("[a-f0-9]{64}",pin) for pin in pins) and pins[-1]==scope["sha256"])
             integer(scope["through"])
             integer(scope["count"])
+            if incremental:
+                changes=publication["projectionDigests"]
+                require(type(changes) is list and len(changes)==len(pins))
+                require(all(re.fullmatch("[a-f0-9]{64}",d) for d in changes))
             if packed:
                 validate_packs(publication["packs"],pins,scope["count"])
             for k in ("source","tenantRef","app","mappingRevision"):
@@ -141,13 +147,18 @@ def validate_source(snapshot,spec):
     return cost,tasks
 
 
-def calculate(snapshot, spec, events, timeline=None):
+def calculate(snapshot, spec, events, timeline=None, *, restored=None):
     cost,tasks=validate_source(snapshot,spec)
     m,data=snapshot["manifest"],snapshot["data"]
     w,s=data["window"],spec["steps"]
     observation=spec["observationSeconds"]
-    events = list(events)
-    nodes = project(events, tasks, spec.get("receipts"))
+    if restored is None:
+        events = list(events)
+        nodes = project(events, tasks, spec.get("receipts"))
+    else:
+        # 仅内部封口路径允许使用已经逐页验过的状态，检查与重建始终走原始归档。
+        require(spec["publication"]["schema"]==DELTA and restored.tasks==tasks)
+        nodes = restored.finish()
     h = spec["handling"]
     fields(h, "source revision cutoff complete rows"+(" schema allocations" if "schema" in h else ""))
     require(ref(h["source"]) not in (s["source"], w["source"]))
@@ -249,7 +260,7 @@ def calculate(snapshot, spec, events, timeline=None):
             projected[node["taskRef"]]["steps"].append(row)
         for event in events:
             projected[event["taskRef"]]["events"].append(dict(eventId=event["eventId"], streamRef=event["streamRef"],
-                                                               sequence=event["sequence"], fingerprint=digest(event)))
+                                                               sequence=event["sequence"], fingerprint=event["fingerprint"] if restored else digest(event)))
     total = sum(n or 0 for n in amounts.values())
     complete = not reasons
     metrics = dict(roi=None, actualNano=None, netNano=None)
@@ -284,13 +295,15 @@ class ImportFailure(ValueError):
 
 
 def submit(entry):
-    """受限本地入口，标准输出仅接受修订、页号或核对差异条数。"""
+    """只有内部读取子进程返回一页变更，公开命令只输出摘要和回执。"""
     jar=Path(__file__).resolve().parents[1]/"control/target/control-1.0-SNAPSHOT.jar"
+    reader=entry.get("action")=="LOAD_DELTA"
+    main="TaskDeltaRead" if reader else "TaskValueImport"
     encoded=canonical(entry).encode()
     if len(encoded)>MAX_BYTES:
         raise ImportFailure("TASK_IMPORT_REJECTED")
     try:
-        proc=subprocess.run(["java","-Dloader.main=ai.nexus.TaskValueImport","-cp",str(jar),
+        proc=subprocess.run(["java","-Dloader.main=ai.nexus."+main,"-cp",str(jar),
                              "org.springframework.boot.loader.launch.PropertiesLauncher"],
                             input=encoded,capture_output=True,timeout=35)
     except subprocess.TimeoutExpired:
@@ -301,6 +314,9 @@ def submit(entry):
         lines=proc.stderr.decode(errors="replace").splitlines()
         reason=lines[-1] if lines and lines[-1] in known else "TASK_COMMIT_UNKNOWN"
         raise ImportFailure(reason)
+    if reader:
+        require(len(proc.stdout)<=8*1024**2)
+        return parse(proc.stdout)
     if entry["action"]=="PROGRESS":
         result=parse(proc.stdout)
         fields(result,"acceptedPages publishedRevision")
@@ -329,24 +345,25 @@ def run(path, snapshot, pin, project_id, expected=None, *, stage=None, projectio
     common=dict(publication=canonical(pub),inputDigest=pin,mapping=scope["mappingRevision"],
                 source=scope["source"],project=project_id,tenant=scope["tenantRef"],app=scope["app"],
                 cutoff=scope["cutoff"])
-    if stage is not None:
+    incremental=pub.get("schema")==DELTA
+    if stage is not None or (incremental and expected is not None):
         _,tasks=validate_source(bundle,spec)
-        if stage in ("STATUS","RESUME"):
-            progress=submit(dict(common,action="PROGRESS",report="{}",version="",windowVersion="",
-                                 start=0,end=0,expected=0,projection=canonical([dict(taskRef=t) for t in sorted(tasks)])))
-            received=progress["acceptedPages"]
-            require(received<=len(pins))
-            if progress["publishedRevision"] is not None:
-                require(received==len(pins))
-                return dict(progress,decision="PUBLISHED",nextPage=None,inputDigest=pin)
-            if stage=="RESUME":
-                # 每页独立提交，重启只补连续缺口。封口时仍从头核对归档。
-                for number in range(received+1,len(pins)+1):
-                    run(path,snapshot,pin,project_id,stage=number)
-                    received=number
-            return dict(decision="STAGED" if received==len(pins) else "HOLD",acceptedPages=received,
-                        nextPage=received+1 if received<len(pins) else None,inputDigest=pin,publishedRevision=None)
-        i=integer(stage,1,len(pins))
+        members=canonical([dict(taskRef=t) for t in sorted(tasks)])
+
+    def resume(count,collect=False):
+        if not incremental:
+            return None, []
+        state=StepProjection(tasks,spec.get("receipts"))
+        stamps=[]
+        for i in range(1,count+1):
+            delta=submit(dict(common,action="LOAD_DELTA",report="{}",version="",windowVersion="",
+                              start=0,end=0,expected=i,projection=members))
+            state.restore(delta,i,pins[i-1],pub["projectionDigests"][i-1])
+            if collect:
+                stamps.extend(delta["events"])
+        return state,stamps
+
+    def accept(i,state):
         root,pack=locate_pack(path.parent/"steps",pub.get("packs"),i)
         header,page_pin,size,rows=checked_page(root,scope,i,pins[i-2] if i>1 else None)
         require(page_pin==pins[i-1])
@@ -354,21 +371,52 @@ def run(path, snapshot, pin, project_id, expected=None, *, stage=None, projectio
         for e in rows:
             require(tasks[e["taskRef"]]<=e["occurredAt"] and e["state"] in TERMINAL|{"STARTED","UNKNOWN"})
         # 指纹仅覆盖已校验的原件，不向数据库传递步骤正文。
-        stamps=[dict(taskRef=e["taskRef"],runRef=e["runRef"],streamRef=e["streamRef"],
-                     eventId=e["eventId"],sequence=e["sequence"],fingerprint=digest(e)) for e in rows]
+        delta=state.page(rows,i,page_pin) if state else None
+        stamps=delta["events"] if state else event_stamps(rows)
         page=dict(events=stamps,number=i,ref=header["batchId"],digest=page_pin,size=size,rows=len(rows),
                   start=header["fromExclusive"],end=header["throughInclusive"],
                   total=scope["count"],through=scope["through"])
+        if state:
+            require(digest(delta)==pub["projectionDigests"][i-1])
+            page["delta"]=canonical(delta)
+            require(len(page["delta"].encode())<=8*1024**2)
+            if i==len(pins):
+                state.finish()
         if pack:
             page.update(packFirst=pack["firstPage"],packLast=pack["lastPage"],
                         packBytes=pack["bytes"],packRows=pack["rows"])
         index=submit(dict(common,action="STAGE",report=canonical(page),version="",windowVersion="",
-                          start=0,end=0,expected=0,projection=canonical([dict(taskRef=t) for t in sorted(tasks)])))
+                          start=0,end=0,expected=0,projection=members))
         require(index==i)
+
+    if stage is not None:
+        if stage in ("STATUS","RESUME"):
+            progress=submit(dict(common,action="PROGRESS",report="{}",version="",windowVersion="",
+                                 start=0,end=0,expected=0,projection=members))
+            received=progress["acceptedPages"]
+            require(received<=len(pins))
+            if progress["publishedRevision"] is not None:
+                require(received==len(pins))
+                return dict(progress,decision="PUBLISHED",nextPage=None,inputDigest=pin)
+            if stage=="RESUME" and received<len(pins):
+                state,_=resume(received)
+                for number in range(received+1,len(pins)+1):
+                    accept(number,state)
+                    received=number
+            return dict(decision="STAGED" if received==len(pins) else "HOLD",acceptedPages=received,
+                        nextPage=received+1 if received<len(pins) else None,inputDigest=pin,publishedRevision=None)
+        i=integer(stage,1,len(pins))
+        state,_=resume(i-1)
+        accept(i,state)
         return dict(decision="STAGED",page=i,inputDigest=pin)
     timeline=[]
     writing=expected is not None or projection_action is not None
-    report=calculate(bundle,spec,pages(path.parent/"steps",scope,pins,pub.get("packs")),timeline if writing else None)
+    if incremental and expected is not None:
+        state,stamps=resume(len(pins),True)
+        require(len(stamps)==scope["count"])
+        report=calculate(bundle,spec,stamps,timeline,restored=state)
+    else:
+        report=calculate(bundle,spec,pages(path.parent/"steps",scope,pins,pub.get("packs")),timeline if writing else None)
     if writing:
         w=bundle["data"]["window"]
         entry=dict(common,action=projection_action or "APPEND",projection=canonical(timeline),

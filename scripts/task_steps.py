@@ -141,65 +141,118 @@ def pages(folder, scope, pins=None, packs=None):
     require(previous == scope["sha256"] and through == integer(scope["through"]) and count == integer(scope["count"]))
 
 
-def project(events, tasks, receipts=None):
-    """单来源全量重算。无独立查单回执时禁止从 UNKNOWN 继续或发起重试。"""
-    streams, nodes, latest, ids, operations = {}, {}, {}, set(), {}
-    confirmations = {}
-    for receipt in receipts or []:
-        fields(receipt, "source taskRef runRef stepRef attempt operationRef unknownEventId finalEventId state evidenceRef")
-        ref(receipt["source"])
-        ref(receipt["evidenceRef"])
-        integer(receipt["attempt"], 1)
-        key = ref(receipt["finalEventId"])
-        require(key not in confirmations and receipt["state"] in ("SUCCEEDED","FAILED"))
-        confirmations[key] = receipt
-    for e in events:
-        task, run, step, attempt = (e[k] for k in ("taskRef", "runRef", "stepRef", "attempt"))
-        require(task in tasks and tasks[task] <= e["occurredAt"])
-        require(e["eventId"] not in ids)
-        ids.add(e["eventId"])
-        stream = e["streamRef"]
-        require(streams.get(stream, (task, run, 0)) == (task, run, e["sequence"] - 1))
-        streams[stream] = (task, run, e["sequence"])
-        key = task, run, step
-        parent = e["parentRef"]
-        state = e["state"]
-        if state == "STARTED":
-            require(attempt == latest.get(key, 0) + 1)
-            if attempt > 1:
-                prev = nodes[key, attempt - 1]
-                require(prev["state"] == "FAILED" and prev["kind"] == e["kind"] and prev["parentRef"] == parent)
-                require(prev["finishedAt"] <= e["occurredAt"])
-            depth = 0
-            if parent is not None:
-                pk = task, run, parent
-                require(pk in latest and pk != key)
-                ancestor = nodes[pk, latest[pk]]
-                require(ancestor["state"] == "STARTED" and ancestor["startedAt"] <= e["occurredAt"])
-                depth = ancestor["depth"] + 1
-                require(depth < 32)
-            require(operations.setdefault(e["operationRef"], key) == key)
-            latest[key] = attempt
-            nodes[key, attempt] = dict(e, refs=dict(e["refs"]), startedAt=e["occurredAt"], depth=depth, firstDigest=digest(e))
-        else:
-            require(state in TERMINAL | {"UNKNOWN"} and latest.get(key) == attempt)
-            node = nodes[key, attempt]
-            if node["state"] == "UNKNOWN":
-                # 只核销由独立领域来源固定的同一次操作。新尝试或换操作号不能绕过待查状态。
-                proof = confirmations.pop(e["eventId"], None)
-                require(proof and proof["source"] != e["source"] and proof["unknownEventId"] == node["unknownEventId"])
-                require(all(proof[k] == e[k] for k in ("taskRef","runRef","stepRef","attempt","operationRef","state")))
-                require(node["finishedAt"] <= e["occurredAt"])
+class StepProjection:
+    """在分页边界保留步骤树、重试、流序和待核查单。归档复算与增量接收使用相同状态转换。"""
+
+    def __init__(self, tasks, receipts=None):
+        self.tasks = tasks
+        self.streams, self.nodes, self.latest, self.ids, self.operations = {}, {}, {}, set(), {}
+        confirmations = {}
+        for receipt in receipts or []:
+            fields(receipt, "source taskRef runRef stepRef attempt operationRef unknownEventId finalEventId state evidenceRef")
+            ref(receipt["source"])
+            ref(receipt["evidenceRef"])
+            integer(receipt["attempt"], 1)
+            key = ref(receipt["finalEventId"])
+            require(key not in confirmations and receipt["state"] in ("SUCCEEDED","FAILED"))
+            confirmations[key] = receipt
+        self.confirmations = confirmations
+
+    def apply(self, events):
+        """一页全部通过后才能保存。失败时调用方丢弃当前实例。"""
+        streams, nodes, latest = self.streams, self.nodes, self.latest
+        ids, operations, confirmations, tasks = self.ids, self.operations, self.confirmations, self.tasks
+        changed = {}
+        consumed = []
+        for e in events:
+            task, run, step, attempt = (e[k] for k in ("taskRef", "runRef", "stepRef", "attempt"))
+            require(task in tasks and tasks[task] <= e["occurredAt"])
+            require(e["eventId"] not in ids)
+            ids.add(e["eventId"])
+            stream = e["streamRef"]
+            require(streams.get(stream, (task, run, 0)) == (task, run, e["sequence"] - 1))
+            streams[stream] = (task, run, e["sequence"])
+            key = task, run, step
+            parent = e["parentRef"]
+            state = e["state"]
+            if state == "STARTED":
+                require(attempt == latest.get(key, 0) + 1)
+                if attempt > 1:
+                    prev = nodes[key, attempt - 1]
+                    require(prev["state"] == "FAILED" and prev["kind"] == e["kind"] and prev["parentRef"] == parent)
+                    require(prev["finishedAt"] <= e["occurredAt"])
+                depth = 0
+                if parent is not None:
+                    pk = task, run, parent
+                    require(pk in latest and pk != key)
+                    ancestor = nodes[pk, latest[pk]]
+                    require(ancestor["state"] == "STARTED" and ancestor["startedAt"] <= e["occurredAt"])
+                    depth = ancestor["depth"] + 1
+                    require(depth < 32)
+                require(operations.setdefault(e["operationRef"], key) == key)
+                latest[key] = attempt
+                nodes[key, attempt] = dict(e, refs=dict(e["refs"]), startedAt=e["occurredAt"], depth=depth, firstDigest=digest(e))
             else:
-                require(node["state"] == "STARTED" and node["startedAt"] <= e["occurredAt"])
-            if state == "UNKNOWN":
-                node["unknownEventId"] = e["eventId"]
-            for k in ("parentRef", "operationRef", "streamRef", "kind"):
-                require(node[k] == e[k])
-            for k, v in node["refs"].items():
-                if k != "delivery":
-                    require(e["refs"].get(k, v) == v)
-            node["refs"].update(e["refs"])
-            node.update(state=state, finishedAt=e["occurredAt"], lastDigest=digest(e))
-    require(not confirmations)
-    return list(nodes.values())
+                require(state in TERMINAL | {"UNKNOWN"} and latest.get(key) == attempt)
+                node = nodes[key, attempt]
+                if node["state"] == "UNKNOWN":
+                    # 只核销由独立领域来源固定的同一次操作。新尝试或换操作号不能绕过待查状态。
+                    consumed.append(e["eventId"])
+                    proof = confirmations.pop(e["eventId"], None)
+                    require(proof and proof["source"] != e["source"] and proof["unknownEventId"] == node["unknownEventId"])
+                    require(all(proof[k] == e[k] for k in ("taskRef","runRef","stepRef","attempt","operationRef","state")))
+                    require(node["finishedAt"] <= e["occurredAt"])
+                else:
+                    require(node["state"] == "STARTED" and node["startedAt"] <= e["occurredAt"])
+                if state == "UNKNOWN":
+                    node["unknownEventId"] = e["eventId"]
+                for k in ("parentRef", "operationRef", "streamRef", "kind"):
+                    require(node[k] == e[k])
+                for k, v in node["refs"].items():
+                    if k != "delivery":
+                        require(e["refs"].get(k, v) == v)
+                node["refs"].update(e["refs"])
+                node.update(state=state, finishedAt=e["occurredAt"], lastDigest=digest(e))
+            changed[key,attempt] = nodes[key,attempt]
+        return list(changed.values()), consumed
+
+    def page(self, rows, number, pin):
+        """从已校验的原件生成变更。跨页更新不改变步骤首次出现的次序。"""
+        changes, consumed = self.apply(rows)
+        return dict(page=number, pageDigest=pin, events=event_stamps(rows), consumed=consumed,
+                    changes=[dict(node,refs=dict(node["refs"])) for node in changes])
+
+    def restore(self, delta, number, pin, expected):
+        """只合并与独立清单完全相同的变更，不从数据库自行推断预期值。"""
+        require(delta["page"]==number and delta["pageDigest"]==pin and digest(delta)==expected)
+        for event in delta["events"]:
+            task, run, stream = event["taskRef"], event["runRef"], event["streamRef"]
+            require(task in self.tasks and event["eventId"] not in self.ids)
+            self.ids.add(event["eventId"])
+            require(self.streams.get(stream,(task,run,0))==(task,run,event["sequence"]-1))
+            self.streams[stream]=(task,run,event["sequence"])
+        for event in delta["consumed"]:
+            require(self.confirmations.pop(event,None) is not None)
+        for node in delta["changes"]:
+            key = node["taskRef"],node["runRef"],node["stepRef"]
+            attempt = node["attempt"]
+            require(key[0] in self.tasks and self.operations.setdefault(node["operationRef"],key)==key)
+            self.latest[key]=attempt
+            self.nodes[key,attempt]=node
+
+    def finish(self):
+        require(not self.confirmations)
+        return list(self.nodes.values())
+
+
+def event_stamps(rows):
+    """仅传递原始事件的稳定引用和规范摘要。"""
+    return [dict(taskRef=e["taskRef"],runRef=e["runRef"],streamRef=e["streamRef"],
+                 eventId=e["eventId"],sequence=e["sequence"],fingerprint=digest(e)) for e in rows]
+
+
+def project(events, tasks, receipts=None):
+    """兼容归档重算路径。"""
+    state=StepProjection(tasks,receipts)
+    state.apply(events)
+    return state.finish()
