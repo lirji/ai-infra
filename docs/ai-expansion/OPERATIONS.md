@@ -343,3 +343,9 @@ review-export 的 placement/2 由独立 placementPlan 登记应用、请求号�
 review-export 的 delivery-trace/1 按 tests/delivery_trace_cases.py 格式导入 J1–J8 各一组 CONTROL、SINGLE、COMBINED 及 MIGRATION。每轮不同业务键，每步独立回执，按 UTC 秒记录监控到达、当班确认、止损、对账、负例重验、批准与恢复。按审批规定填写 maxAckSeconds。迁移逐步核对兼容读取、影子对账、单写、实际流量、停用、未决可查和回退。保管方 traceApproval 按修订、环境、轮次名和整行组成数组登记规范摘要及期限。若存在未决、超时、关键判据失败或材料只有合成数据则 HOLD。该命令不触发演练，不变更生产。
 
 delivery-audit 增加 coverageGaps。每个证据组至少需有效的非合成通过回执，六个维度继续分别检查正式目标环境。组内有失败仍按原优先级处理。演练轨迹须经独立保管方核对原始记录后再登记，命令不会生成签名或自动签结。
+
+### W09.05–08 训练阶段和加载清单核验
+
+review-export 的 training-custody/1 使用同级 checkpoint 的三臂双构建实物。另由保管方在 grant.custody 登记应用、任务、生产者、按样本摘要绑定的独立支持人、各阶段水位及凭据、派生物和按制品摘要登记的加载清单。PLAN、START、READ、CHECKPOINT、EVALUATE、REGISTER、PRELOAD 顺序固定。各次登记绑定应用、任务、冻结计划和阶段观察，逐来源核对用途、期限、支持证据、撤回标记和不倒退的水位。失权按依赖传播至适配器和缓存，输出待隔离对象，禁止用其他臂的通过覆盖撤回。
+
+加载前核对有序分片、运行环境、评测登记和任务，重新读取实际文件，完成后再查授权及到期时间。格式见 tests/training_trial_cases.py。离线报告不授训练或加载权限。生产方仍须在各生效点执行权威查询和实际隔离，独立确认清理与重训。

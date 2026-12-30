@@ -55,6 +55,85 @@ class Trial(TestCase):
     def check(self,data,grant,now=1):
         return analyze("training-trial",data,grant,now,self.root)
 
+    def custody(self):
+        from training_custody import STAGES
+        d,g=sample(self.root)
+        plan=g["trainingPlan"]
+        row=plan["sources"]["DISTILL"]["samples"][0]
+        c=g["custody"]=dict(app="shop",job="job",producer="teacher",reviewers={digest(row):"reviewer"},
+                  snapshots={},loads={},derived=[],trial=digest(plan))
+        data=dict(trial=d,stages=[])
+        for i,stage in enumerate(STAGES,1):
+            watermark=dict.fromkeys(plan["rights"],i)
+            step=dict(stage=stage,at=i,watermark=digest(watermark),receipt="proof"+stage)
+            data["stages"].append(step)
+            c["snapshots"][stage]=dict(binding=digest(["shop","job",c["trial"],step]),watermark=watermark,
+                        rights={k:dict(v,revision=i) for k,v in plan["rights"].items()})
+        for regs in g["registrations"].values():
+            for reg in regs:
+                a=reg["artifact"]
+                c["loads"][digest(a)]=dict(job="job",artifact=digest(a),evaluation=reg["evaluationDigest"],
+                                     runtime="runtime",files=list(a["files"]),approval="approval")
+        target=digest(g["registrations"]["DISTILL"][0]["artifact"])
+        c["derived"]=[dict(id="adapter",parents=[target]),dict(id="cache",parents=["adapter"])]
+        return data,g
+
+    def test_stages(self):
+        from training_custody import custody,STAGES
+        data,g=self.custody()
+        def run():
+            return custody(data,lambda:g,self.root,lambda:10)
+        self.assertEqual(run()["decision"],"REVIEW")
+        for stage in STAGES:
+            right=g["custody"]["snapshots"][stage]["rights"]["teacher"]
+            for key,value in (("revoked",True),("expires",10),("revision",0)):
+                old=right[key]
+                right[key]=value
+                if key=="revision":
+                    self.assertRaises(ValueError,run)
+                else:
+                    r=run()
+                    self.assertEqual(r["stage"],stage)
+                    self.assertIn("cache",r["blocked"])
+                    self.assertEqual(len(r["blocked"]),4)
+                    self.assertFalse(r["loadAllowed"])
+                right[key]=old
+        self.assertRaises(PermissionError,custody,data,iter([g,g,{}]).__next__,self.root,lambda:10)
+        times=iter([10]*8+[50])
+        self.assertEqual(custody(data,lambda:g,self.root,times.__next__)["decision"],"HOLD")
+        g["custody"]["producer"]="REVIEWER"
+        self.assertRaises(ValueError,run)
+
+    def test_custody_export(self):
+        from expansion_review import review,canonical
+        parent=self.root
+        self.root=parent/"checkpoint"
+        data,g=self.custody()
+        scope=dict(project=1,purpose="qa",kind="training-custody/1")
+        source,authorization=parent/"input",parent/"grant"
+        body=dict(scope,schema="expansion-review/1",data=data)
+        g.update(scope,schema="review-grant/1",inputDigest=digest(body),enabled=True,expires=49)
+        source.write_text(canonical(body))
+        authorization.write_text(canonical(g))
+        result=review(source,authorization,digest(g),1,lambda:10)
+        self.assertEqual(result["result"]["stages"],7)
+        self.assertFalse(result["releaseAllowed"])
+        self.assertFalse(result["result"]["loadAllowed"])
+
+    def test_load_binding(self):
+        from training_custody import custody
+        data,g=self.custody()
+        def run():
+            return custody(data,lambda:g,self.root,lambda:10)
+        load=next(iter(g["custody"]["loads"].values()))
+        for key in ("evaluation","artifact","job","runtime","files"):
+            old=load[key]
+            load[key]=old[::-1] if key=="files" else "other"
+            self.assertRaises(ValueError,run)
+            load[key]=old
+        (self.root/"DISTILL"/"1"/"ADAPTER").write_bytes(b"other")
+        self.assertRaises(ValueError,run)
+
     def test_recovery(self):
         d,g=sample(self.root)
         report=self.check(d,g)

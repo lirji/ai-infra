@@ -169,7 +169,10 @@ def review(source, authorization, pin, project, clock=time.time):
         require(integer(grant["expires"])<=integer(grant["context"]["expires"]))
     if m["kind"]=="route-coverage/1":
         require(integer(m["data"]["project"],1)==project)
-    if m["kind"]=="diagnosis/1":
+    if m["kind"]=="training-custody/1":
+        from training_custody import custody
+        result=custody(m["data"],current,authorization.parent/"checkpoint",lambda:int(clock()))
+    elif m["kind"]=="diagnosis/1":
         result=diagnose(m["data"],grant,current,clock())
     elif m["kind"]=="incident-trial/1":
         result=trial(m["data"],grant["trial"])
