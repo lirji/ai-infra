@@ -55,6 +55,30 @@ comment on column clearance.target is '批准接管的登录';
 comment on column clearance.valid_until is '凭据到期时刻';
 comment on column clearance.issuer is '独立核实登录';
 
+alter table stage_receipt add column entered_at timestamptz not null default clock_timestamp();
+comment on column stage_receipt.entered_at is '前序阶段生效时刻，早于此刻的观测不得推进下一阶段';
+
+-- 排空可以随时请求。排空后的各阶段必须从独立观察登录取得当期双向探测和六处拒写证据。
+create table isolation_witness (
+    evidence uuid primary key references clearance(evidence),
+    observer name not null default session_user,
+    observed_at timestamptz not null default clock_timestamp(),
+    quorum boolean not null,
+    forward_ok boolean not null,
+    reverse_ok boolean not null,
+    old_writer_blocked text[] not null,
+    probe uuid not null unique
+);
+comment on table isolation_witness is '独立观察方出具的本阶段仲裁与写隔离回执';
+comment on column isolation_witness.evidence is '单次切换许可，固定分区、目标、代际和阶段';
+comment on column isolation_witness.observer is '与签发、执行和站点分离的观察登录';
+comment on column isolation_witness.observed_at is '数据库接收观察时刻';
+comment on column isolation_witness.quorum is '观察方确认仲裁仍有效';
+comment on column isolation_witness.forward_ok is '源至目标的控制通道探测可达';
+comment on column isolation_witness.reverse_ok is '目标至源的控制通道探测可达';
+comment on column isolation_witness.old_writer_blocked is '原代际实测拒写的生效点';
+comment on column isolation_witness.probe is '独立保管的完整探测记录编号';
+
 create function advance(receipt uuid) returns bigint language plpgsql security definer
 set search_path=pg_catalog,site_guard as $$
 declare c clearance; a authority; expected text;
@@ -67,7 +91,16 @@ begin
        or c.target=a.writer or (a.phase<>'ACTIVE' and c.target is distinct from a.next_writer)
        or session_user in (c.issuer,a.writer,c.target) or c.issuer in (a.writer,c.target)
     then raise exception 'STALE_OR_UNAPPROVED'; end if;
-    insert into stage_receipt values(a.partition_ref,a.epoch,c.phase,c.target,receipt,session_user);
+    if c.phase<>'DRAIN' and not exists(
+        select from isolation_witness w join stage_receipt prev
+            on prev.partition_ref=a.partition_ref and prev.epoch=a.epoch and prev.phase=a.phase
+        where w.evidence=receipt and w.observer not in (session_user,c.issuer,a.writer,c.target)
+            and w.observed_at>=prev.entered_at and w.observed_at>clock_timestamp()-interval '30 seconds'
+            and w.quorum and w.forward_ok and w.reverse_ok
+            and w.old_writer_blocked @> array['api','job','workflow','billing','budget','domain'])
+        then raise exception 'ISOLATION_UNPROVEN'; end if;
+    insert into stage_receipt(partition_ref,epoch,phase,target,evidence,operator)
+        values(a.partition_ref,a.epoch,c.phase,c.target,receipt,session_user);
     update authority set phase=c.phase,
         next_writer=case when c.phase='ACTIVE' then null else c.target end,
         writer=case when c.phase='ACTIVE' then c.target else a.writer end,
