@@ -11,6 +11,8 @@ public interface AnalysisJobMapper {
     Long grant(Scope scope);
     /** 同一受理键只对应一组任务和版本。 */
     String submitted(Scope scope,String key,String task,long target);
+    /** 在本次短事务内锁住开放的只读通道，停用操作等待当前提交完成。 */
+    Long activeGeneration();
     /** 核查待运行容量。 */
     int queued(int project);
     /** 受理和事件在同一事务内保存。 */

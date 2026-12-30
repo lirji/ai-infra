@@ -442,6 +442,18 @@ def verify_analysis_jobs(db, task):
     post(stale,"/"+stale+"/run",dict(app,expectedRevision=2),409)
     assert read(stale)["revision"]==3
     assert post(stale,"/"+stale+"/run",dict(app,expectedRevision=3),200)["state"]=="COMPLETED"
+    frozen=post(str(uuid.uuid4()))["jobId"]
+    stop=f"select change_execution_switch('ANALYSIS',1,false,'{uuid.uuid4()}')"
+    assert db.sql(stop)==db.sql(stop)=="2"
+    post(str(uuid.uuid4()),status=503)
+    post(frozen,"/"+frozen+"/run",action,503)
+    assert read(frozen)["state"]=="EXPIRED"
+    assert read(job)["state"]=="COMPLETED"
+    assert db.sql("select change_execution_switch('ANALYSIS',2,true,gen_random_uuid())")=="3"
+    assert db.sql(stop)=="2"
+    post(frozen,"/"+frozen+"/run",action,409)
+    assert post(str(uuid.uuid4()),"/"+frozen+"/cancel",action,200)["state"]=="CANCELED"
+    assert db.sql("select count(*) from execution_switch_log where channel='ANALYSIS'")=="2"
     db.sql("update feature_grant set revision=revision+1 where project=1 and action='TASK_READ'")
     read(job,404)
     post(key,status=409)

@@ -35,6 +35,7 @@ public class AnalysisJobService {
             require(!previous.isEmpty(),CONFLICT);
             return previous;
         }
+        require(db.activeGeneration()!=null,SERVICE_UNAVAILABLE);
         require(db.queued(project)<20,TOO_MANY_REQUESTS);
         var id=db.submit(scope,key,task,target);
         require(id!=null,NOT_FOUND);
@@ -46,6 +47,7 @@ public class AnalysisJobService {
     @Transactional(timeout=5)
     public Long claim(Principal actor,int project,String app,String id,long revision){
         var scope=scope(actor,project,app);
+        require(db.activeGeneration()!=null,SERVICE_UNAVAILABLE);
         db.expire(project);
         return db.claim(scope,id,revision);
     }
@@ -54,6 +56,7 @@ public class AnalysisJobService {
     @Transactional(timeout=10)
     public void finish(Principal actor,int project,String app,String id,long epoch){
         var scope=scope(actor,project,app);
+        require(db.activeGeneration()!=null,SERVICE_UNAVAILABLE);
         require(db.finish(scope,id,epoch)==1,CONFLICT);
         db.notifyChange(project,id);
     }
