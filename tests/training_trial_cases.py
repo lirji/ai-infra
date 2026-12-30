@@ -144,6 +144,17 @@ class Trial(TestCase):
         self.assertEqual(self.check(d,g)["decision"],"HOLD")
         self.assertRaises(ValueError,self.check,d,g,50)
 
+    def test_shared_inode(self):
+        d,g=sample(self.root)
+        path=self.root/"DISTILL"/"1"/"ADAPTER"
+        alias=self.root/"BASE"/"alias"
+        alias.hardlink_to(path)
+        # 根目录外保留同一 inode，不改变被测目录清单。
+        with TemporaryDirectory(dir=self.root.parent) as temp:
+            alias.rename(Path(temp)/"alias")
+            self.assertRaises(ValueError,self.check,d,g)
+        self.assertEqual(self.check(d,g)["decision"],"REVIEW")
+
     def test_substitution(self):
         d,g=sample(self.root)
         (self.root/"DISTILL"/"1"/"ADAPTER").write_bytes(b"other")

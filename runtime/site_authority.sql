@@ -95,9 +95,9 @@ begin
         select from isolation_witness w join stage_receipt prev
             on prev.partition_ref=a.partition_ref and prev.epoch=a.epoch and prev.phase=a.phase
         where w.evidence=receipt and w.observer not in (session_user,c.issuer,a.writer,c.target)
-            and w.observed_at>=prev.entered_at and w.observed_at>clock_timestamp()-interval '30 seconds'
+            and w.observed_at<=clock_timestamp() and w.observed_at>=prev.entered_at and w.observed_at>clock_timestamp()-interval '30 seconds'
             and w.quorum and w.forward_ok and w.reverse_ok
-            and w.old_writer_blocked @> array['api','job','workflow','billing','budget','domain'])
+            and cardinality(w.old_writer_blocked)=6 and w.old_writer_blocked @> array['api','job','workflow','billing','budget','domain'])
         then raise exception 'ISOLATION_UNPROVEN'; end if;
     insert into stage_receipt(partition_ref,epoch,phase,target,evidence,operator)
         values(a.partition_ref,a.epoch,c.phase,c.target,receipt,session_user);

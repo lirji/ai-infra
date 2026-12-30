@@ -35,6 +35,8 @@ def verify(db):
             sql(f"""set session authorization observer;
                     insert into site_guard.isolation_witness(evidence,quorum,forward_ok,reverse_ok,old_writer_blocked,probe)
                     values('{receipt}',{probe!="split"},{probe!="forward"},{probe!="reverse"},array{blocked},'{uuid4()}')""")
+            if probe=="future":
+                sql(f"update site_guard.isolation_witness set observed_at=now()+interval '1 minute' where evidence='{receipt}'")
             if probe=="expired":
                 sql(f"update site_guard.isolation_witness set observed_at=now()-interval '1 minute' where evidence='{receipt}'")
         return f"set session authorization coordinator; select site_guard.advance('{receipt}')"
@@ -51,7 +53,7 @@ def verify(db):
             for site in (old,new):
                 attempt(db,write(site,epoch,op=5),"WRITER_FENCED")
             if stage in ("FENCED","ACTIVE"):
-                for probe in ("missing","forward","reverse","split","partial","expired"):
+                for probe in ("missing","forward","reverse","split","partial","expired","future"):
                     attempt(db,permit(epoch,stage,new,probe),"ISOLATION_UNPROVEN")
                     attempt(db,write(new,epoch+1,op=4),"WRITER_FENCED")
             step=permit(epoch,stage,new)

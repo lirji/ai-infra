@@ -1,6 +1,8 @@
 """核对多模型记录、训练来源与故障域演练。仅处理独立导出，结果不能启动作业或切流。"""
 from collections import Counter
 import hashlib
+import os
+import stat
 import re
 from v9_evaluation import array, fields, digest, integer, require, token
 
@@ -81,6 +83,12 @@ def collaboration(plan, rows):
                 extraNanoPerGain=(stats["D"]["nano"]-stats["B"]["nano"])/gain if gain>0 else None)
 
 
+def file_identity(info):
+    """拒绝共享可变硬链接，在读前、读后及最终目录复核时检查同一文件版本。"""
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink==1)
+    return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+
 def verify_checkpoint(registration, directory, plan, results):
     """在独立只读制品目录核对获准清单、所有分片和实测评估的绑定。"""
     if registration is None:
@@ -96,27 +104,30 @@ def verify_checkpoint(registration, directory, plan, results):
     require(registration["evaluationDigest"] == digest(results))
     require(results["checkpoint"] == digest(artifact))
     require(directory is not None and directory.is_dir() and not directory.is_symlink())
-    names, kinds = set(), set()
+    names, kinds = {}, set()
     for item in array(artifact["files"],4096):
         fields(item,"name kind size sha256")
         name = token(item["name"])
         require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*",name) and name not in names)
-        names.add(name)
         kinds.add(token(item["kind"]))
         path = directory/name
         require(path.is_file() and not path.is_symlink())
         size = integer(item["size"],1)
-        require(path.stat().st_size == size)
+        version=names[name]=file_identity(path.lstat())
+        require(version[2]==size)
         checksum = hashlib.sha256()
         count = 0
-        with path.open("rb") as source:
+        with open(path,"rb",opener=lambda name,flags:os.open(name,flags|os.O_NOFOLLOW|os.O_NONBLOCK)) as source:
+            require(file_identity(os.fstat(source.fileno()))==version)
             for chunk in iter(lambda:source.read(1024*1024), b""):
                 count += len(chunk)
                 require(count <= size)
                 checksum.update(chunk)
+            require(file_identity(os.fstat(source.fileno()))==version)
         require(count == size and checksum.hexdigest() == item["sha256"])
     require({"BASE","WEIGHTS","TOKENIZER","CONFIG"} <= kinds)
-    require(names == {path.name for path in directory.iterdir()})
+    require(not directory.is_symlink())
+    require(names == {path.name:file_identity(path.lstat()) for path in directory.iterdir()})
     return True
 
 

@@ -78,6 +78,40 @@ class Bound(TestCase):
             self.assertFalse(roots[-1].exists())
         self.assertEqual(len(set(roots)),3)
 
+    def test_os_boundaries(self):
+        """真实加载技能运行器的系统限制，仅尝试读取自建标记、写临时文件、连接回环和创建子进程。"""
+        import socket
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+        code="""
+import os,socket,sys
+sys.path.insert(0,sys.argv[1])
+from skills.worker import restrict
+sock=socket.socket()
+address=("127.0.0.1",int(sys.argv[2]))
+restrict()
+def spawn():
+    if os.fork()==0:
+        os._exit(0)
+for probe in (lambda:open("source","rb"), lambda:open("output","wb"), lambda:sock.connect(address),spawn):
+    try:
+        probe()
+    except PermissionError:
+        continue
+    os._exit(1)
+os._exit(0)
+"""
+        with tempfile.TemporaryDirectory() as root,socket.socket() as listener:
+            listener.bind(("127.0.0.1",0))
+            listener.listen()
+            Path(root,"source").write_text("synthetic")
+            subprocess.run([sys.executable,"-I","-B","-c",code,str(Path("scripts").resolve()),
+                            str(listener.getsockname()[1])],cwd=root,env={"LANG":"C.UTF-8"},
+                           timeout=10,check=True)
+            self.assertFalse(Path(root,"output").exists())
+
     def test_binding(self):
         catalog = versions()
         self.assertEqual(len(catalog), 11)
