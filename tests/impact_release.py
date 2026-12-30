@@ -64,6 +64,15 @@ def verify(sql):
     prompt(first)
     member("team",4,"bob")
     prompt(first)
+    # 缺少第 5 版身份时，即使收到第 6 版的在职状态，审批也不可用。
+    gap=register()
+    vote(gap)
+    for revision,active,frontier in ((6,True,4),(5,False,6)):
+        assert sql(f"""select receive_task_membership(2,'beta','team',{revision},'bob','team','ops',
+                     {active},now()+interval '1 hour',gen_random_uuid())""")==str(frontier)
+        if revision==6:
+            vote(gap,"team",status=409)
+    vote(gap,"team")
     denied=register()
     vote(denied)
     vote(denied,"team",False)

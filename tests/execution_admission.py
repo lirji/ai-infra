@@ -13,7 +13,7 @@ def verify(private):
     sql=db.sql
     sql("""create table project(id integer primary key,tenant text); insert into project values(1,'alpha');
         create table event_outbox(project int,topic text,reference text);""")
-    for v in (58,59,60,61,63,66,67,68,69,70,72,73,74,77):
+    for v in (58,59,60,61,63,66,67,68,69,70,72,73,74,77,85):
         migration,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
         sql(migration.read_text())
     task,trial=uuid4(),uuid4()
@@ -112,6 +112,26 @@ def verify(private):
     sql("update feature_grant set org_revision=5")
     assert sql("select count(*) from task_live_grant")=="1"
     assert sql("select count(*) from event_outbox where topic='TASK_MEMBERSHIP_CHANGED'")=="4"
+    attempt(worker,admit,"ADMISSION_DENIED")
+    # 用 V77 的末次完整快照作为起点，乱序重放不能提前恢复授予。
+    def delta(revision,active=True):
+        return directory(revision,active).replace("sync_task_membership","receive_task_membership")
+    missing=delta(8)
+    attempt(worker,missing,"permission denied")
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(sql,[missing,missing]))==["5","5"]
+    attempt(db,missing.replace("'support'","'other'"),"MEMBERSHIP_CONFLICT")
+    attempt(db,"update feature_grant set org_revision=8","MEMBERSHIP_NOT_CURRENT")
+    assert sql("select count(*) from impact_voter")=="0"
+    assert sql(delta(7))=="5"
+    assert sql(directory(9))=="9"
+    assert sql("select count(*) from task_live_grant")=="0"
+    assert sql(delta(6,False))=="9"
+    assert sql(missing)=="9"
+    assert sql("select count(*) from task_live_grant")=="0"
+    assert sql("select count(*) from event_outbox where topic='TASK_DIRECTORY_GAP'")=="1"
+    assert sql("select count(*) from event_outbox where topic='TASK_DIRECTORY_READY'")=="1"
+    sql("update feature_grant set org_revision=9")
     attempt(worker,admit,"ADMISSION_DENIED")
     fresh,_,close=prepare()
     assert attempt(worker,fresh)=="ADMITTED"

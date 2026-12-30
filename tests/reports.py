@@ -535,6 +535,18 @@ def verify_task_pipeline(db):
     check.manage(steps+"&cursor="+cursor,user="admin",p=1,status=409)
     check.manage("/analysis-jobs/"+active+"?app=support",user="admin",p=1,status=404)
     cursor=check.manage(steps,user="admin",p=1)["nextCursor"]
+    # 先收到调入，迟到的调出只补齐水位，不恢复旧授权或游标。
+    def receive(revision,active):
+        return db.sql(f"""select receive_task_membership(1,'alpha','admin',{revision},'person','member','ops',
+                           {active},now()+interval '1 hour',gen_random_uuid())""")
+    assert receive(3,True)=="1"
+    for url in (steps,path):
+        check.manage(url,user="admin",p=1,status=403)
+    assert receive(2,False)=="3"
+    check.manage(steps,user="admin",p=1,status=403)
+    db.sql("update feature_grant set org_revision=3 where project=1 and subject_ref='admin' and tenant_ref='alpha'")
+    check.manage(steps+"&cursor="+cursor,user="admin",p=1,status=409)
+    cursor=check.manage(steps,user="admin",p=1)["nextCursor"]
     request=str(uuid.uuid4())
     for _ in range(2):
         db.sql(f"select block_task(1,'alpha','support','t42','{request}',1)")
