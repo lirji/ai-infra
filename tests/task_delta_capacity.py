@@ -68,7 +68,7 @@ try:
         os.environ.update(TASK_DB_PORT=str(private[0]),TASK_DB_USER="nexus",TASK_DB_NAME="postgres",TASK_DB_PASSWORD=private[1])
         sql=Database(private).sql
         sql("""create table project(id int primary key,tenant text);insert into project values(1,'alpha');create table event_outbox(project int,topic text,reference text);""")
-        for v in (58,59,60,61,64,66,68,69,70,72,75,76,78,79):
+        for v in (58,59,60,61,64,66,68,69,70,72,75,76,78,79,81):
             file,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
             sql(file.read_text())
         sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,active,page_required,stage_events,pack_required,delta_required)

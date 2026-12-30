@@ -16,7 +16,7 @@ def verify(db,case,incremental=False):
     sql=db.sql
     sql("""create table project(id int primary key,tenant text); insert into project values(1,'alpha');
         create table event_outbox(project int,topic text,reference text)""")
-    for v in (58,59,60,61,64,66,68,69,70,72,75,76,78,79):
+    for v in (58,59,60,61,64,66,68,69,70,72,75,76,78,79,81):
         migration,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
         sql(migration.read_text())
     stream=str(uuid4())
@@ -79,12 +79,33 @@ def verify(db,case,incremental=False):
         assert sql("select count(*) from task_staged_event")=="0"
         assert sql("select count(*) from task_ingest_page")=="0"
         sql("alter table task_projection_delta drop constraint fail_test")
-    assert run(*args,stage=1)["page"]==1
+        sql("update task_source_checkpoint set scheduled=true")
+        case.assertRaises(ValueError,run,*args,stage=1)
+        def schedule(op,n):
+            assert sql(f"select enqueue_task_work('{uuid4()}','{stream}','{args[2]}','{op}',{n},now()+interval '1 hour')")=="WAITING"
+            kind="IMPORT" if op in ("STAGE","APPEND") else "REPAIR"
+            return patch.dict(os.environ,TASK_WORK_LEASE=sql(f"select token from claim_task_work('{kind}')"))
+        with schedule("STAGE",1):
+            sql("""create function inject_expiry() returns trigger language plpgsql as $$
+                 begin update task_work set expires=now() where state='RUNNING'; return new; end $$;
+                 create trigger lose_lease after insert on task_ingest_page for each row execute function inject_expiry()""")
+            case.assertRaises(ValueError,run,*args,stage=1)
+            assert sql("select count(*) from task_ingest_page")=="0"
+            sql("drop trigger lose_lease on task_ingest_page")
+            assert run(*args,stage=1)["page"]==1
+            case.assertRaises(ValueError,run,*args,stage=2)
+        assert sql("select state from task_work")=="DONE"
+    else:
+        assert run(*args,stage=1)["page"]==1
     first=folder/"pack-1"
     offline=case.root/"offline"
     first.rename(offline)
-    assert run(*args,stage="RESUME")["acceptedPages"]==2
+    if not incremental:
+        assert run(*args,stage="RESUME")["acceptedPages"]==2
     if incremental:
+        with schedule("STAGE",2):
+            assert run(*args,stage="RESUME")["acceptedPages"]==2
+        sql("update task_source_checkpoint set scheduled=false")
         assert sql("select count(*) from task_projection_delta")=="2"
         second=folder/"pack-2"
         second.rename(case.root/"offline2")
@@ -105,7 +126,15 @@ def verify(db,case,incremental=False):
                 case.assertRaises(ValueError,run,*args,expected=0)
             assert sql("select count(*) from event_outbox")=="0"
             assert sql("select next_sequence from task_source_checkpoint")=="1"
-        assert run(*args,expected=0)==dict(baseline,revision=1)
+        sql("update task_source_checkpoint set scheduled=true")
+        with schedule("APPEND",0):
+            assert run(*args,expected=0)==dict(baseline,revision=1)
+        with schedule("APPEND",0):
+            assert run(*args,expected=0)==dict(baseline,revision=1)
+        with schedule("CHECK",0):
+            run(*args,projection_action="CHECK")
+        assert sql("select count(*) from task_work where state='DONE'")=="5"
+        sql("update task_source_checkpoint set scheduled=false")
 
         def compare():
             return run(*args,projection_action="COMPARE")

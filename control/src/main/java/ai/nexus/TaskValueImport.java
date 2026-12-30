@@ -33,6 +33,12 @@ public final class TaskValueImport {
         return new SqlSessionFactoryBuilder().build(cfg);
     }
 
+    /** 用相同的来源、输入和操作在开工及提交前分别向数据库核验租约。 */
+    private static void work(TaskValueMapper mapper, Entry e, long part, boolean finish) {
+        if (!mapper.checkWork(new TaskValueMapper.Work(e,part,System.getenv("TASK_WORK_LEASE"),finish)))
+            throw new IllegalStateException("调度票据失效");
+    }
+
     /** 只接受明确匹配的项目、窗口与版本。异常关闭会话回滚，提交回执丢失可按原版本查验。 */
     static String save(SqlSessionFactory sessions, Entry e, TaskProjectionFrames frames) throws Exception {
         var json = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
@@ -57,12 +63,15 @@ public final class TaskValueImport {
                     if (received==null) throw new IllegalStateException("不可用的来源代际");
                     return received;
                 }
+                long page=report.path("number").asLong();
+                work(mapper,e,page,false);
                 if (mapper.stage(e)!=1) throw new IllegalStateException("页拒绝");
                 if (mapper.stageRequired(e) && (!report.path("events").isArray()
                         || mapper.stageEvents(e)!=report.path("rows").asInt(-1)))
                     throw new IllegalStateException("页内指纹或连续性冲突");
                 if ("task-publication/4".equals(schema) && mapper.saveDelta(e)!=1)
                     throw new IllegalStateException("增量不一致");
+                work(mapper,e,page,true);
                 session.commit();
                 return report.path("number").asText();
             }
@@ -76,6 +85,7 @@ public final class TaskValueImport {
         // 在取项目锁前核对管道中应绑定的总数，冲突时整窗回滚。
         try (var session = sessions.openSession(false)) {
             var mapper = session.getMapper(TaskValueMapper.class);
+            if (paged) work(mapper,e,e.expected(),false);
             int requests = 0;
             if (frames!=null) {
                 requests=frames.load(mapper,json,report.path("counts").path("tasks").asInt());
@@ -107,17 +117,23 @@ public final class TaskValueImport {
                 int drift=mapper.differences(e);
                 if (comparing) {
                     if (mapper.compareProjection(e,drift)!=1) throw new IllegalStateException("历史比对摘要冲突");
-                    session.commit();
                 }
                 if (drift>0 && "REBUILD".equals(e.action())) {
                     // 不推进来源和计费版本，保留原始排序，复核失败则整个版本回滚。
                     if (mapper.restore(e)!=drift || mapper.differences(e)!=0 || mapper.auditRepair(e,drift)!=1)
                         throw new IllegalStateException("重建核对失败");
-                    session.commit();
                 }
+                work(mapper,e,e.expected(),true);
+                session.commit();
                 return Integer.toString(drift);
             }
-            if (revision != null) return revision.toString();
+            if (revision != null) {
+                if (paged) {
+                    work(mapper,e,e.expected(),true);
+                    session.commit();
+                }
+                return revision.toString();
+            }
             // 任何后续行冲突均回滚本次水位。已提交的历史批次在推进水位前返回原回执。
             if (sequenced && mapper.advance(e)!=1) throw new IllegalStateException("来源水位冲突");
             if (mapper.append(e) != 1) throw new IllegalStateException("窗口版本冲突");
@@ -133,6 +149,7 @@ public final class TaskValueImport {
             if (sequenced && mapper.receipt(e)!=1) throw new IllegalStateException("批次号冲突");
             if (paged && (mapper.seal(e)!=count || mapper.publishNotice(e)!=1))
                 throw new IllegalStateException("投影封口失败");
+            if (paged) work(mapper,e,e.expected(),true);
             session.commit();
             return Long.toString(e.expected()+1);
         }

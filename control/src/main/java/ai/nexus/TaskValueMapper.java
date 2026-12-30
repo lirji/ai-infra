@@ -5,6 +5,9 @@ import org.apache.ibatis.annotations.Mapper;
 /** 仅供离线作业使用，锁与写入共用同一事务。 */
 @Mapper
 public interface TaskValueMapper {
+    record Work(TaskValueImport.Entry entry,long part,String lease,boolean finish) {}
+    /** 检查当前租约，结束时原子核销。 */
+    boolean checkWork(Work work);
     /** 任务与步骤共享分页范围，原始主体由登录态注入。 */
     record Page(int project,String login,String app,String task,String state,String id,String run,String cursor,int limit,Long from,Long to) {}
     /** 按首屏的修订水位读取任务。 */

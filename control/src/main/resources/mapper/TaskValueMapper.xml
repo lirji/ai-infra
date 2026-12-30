@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.TaskValueMapper">
+    <select id="checkWork" resultType="boolean" timeout="3" useCache="false" flushCache="true" affectData="true">
+        select check_task_work((cast(#{entry.publication} as jsonb)->>'streamId')::uuid,
+            #{entry.inputDigest},#{entry.action},#{part},cast(#{lease,jdbcType=VARCHAR} as uuid),#{finish})
+    </select>
     <update id="createInput" timeout="3">
         create temporary table task_projection_input(
             item jsonb not null,

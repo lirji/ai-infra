@@ -25,7 +25,7 @@ python3 -B scripts/task_value.py "$tmp/t42/value.json" "$tmp"/t42/archive/*/1.js
 
 1. 先按 [I07 导入程序](../../scripts/task_cost_import.py) 产生受限快照，核对实例、项目及租户。当前 I07 小窗每类最多 500 行。步骤页按 [步骤契约](CORE.md#a01) 输出，单页最多 500 行、8 MiB，整个步骤包最多 32 MiB。只使用受控只读目录和独立作业身份。
 2. 按 [样例](../../tests/task_export.py) 提供 `task-value/1`。snapshot 为 I07 快照字节摘要，version 为 I07 核算版本。steps 固定来源、项目、应用、映射、覆盖截止、页数、末页摘要、位点与累计条数。handling 单独给出来源、修订、覆盖及人工事件。finance 可为空，有值时以纳美元计入工具、增量设施、分摊、人工、对照基线与投入。人工实质处理与质检分开。可选 receipts 的字段见[查单反例](../../tests/task_value_cases.py)，原尝试必须与未知事件和独立回执一致。
-3. 默认只复算。显式追加、分页验收、查证及投影维护会使用控制面打包产物连接回环 PostgreSQL。先核对目标库已按 Flyway 执行 V58–V80。由受限作业环境注入 TASK_DB_PORT、TASK_DB_USER、TASK_DB_NAME、TASK_DB_PASSWORD。首次 N 为 0，其后填同一项目、应用和窗口的上次修订。不要通过浏览器暴露作业。导入输出 0 为待复核，1 为待补齐，2 为输入、连接或提交异常。1 也可能已追加，检查 revision。丢失回执时保留原命令重查，禁止改号重发业务操作。
+3. 默认只复算。显式追加、分页验收、查证及投影维护会使用控制面打包产物连接回环 PostgreSQL。先核对目标库已按 Flyway 执行 V58–V81。由受限作业环境注入 TASK_DB_PORT、TASK_DB_USER、TASK_DB_NAME、TASK_DB_PASSWORD。首次 N 为 0，其后填同一项目、应用和窗口的上次修订。不要通过浏览器暴露作业。导入输出 0 为待复核，1 为待补齐，2 为输入、连接或提交异常。1 也可能已追加，检查 revision。丢失回执时保留原命令重查，禁止改号重发业务操作。
 4. 目前每次重算一个应用、一个步骤生产者和一个完整小窗。原件、末页承诺和重建依据继续由受限归档保存。数据库同事务保存指纹、工单、时间线和费用汇总。历史事件不可删减或改值，重复导入保持原修订。禁止把不同来源混成同一事件流。停用时先停止导入再撤销对应 feature_grant 授权，保留历史。没有公共导入端点或自动部署。
 5. 授权默认空。管理端在原项目权限之上校验当前租户、登录主体、应用、动作和授权期限。工作区 TASK_READ 可在请求明细中选择“查看工单步骤”，输入应用和工单引用。财务 COST_READ 可在费用对账中选择“核算工单费用”，输入应用和完整 UTC 创建日范围。示例应用 support、工单 t42、起止日均为 2027-01-01。没有财务基线时不显示收益。
 
@@ -91,6 +91,12 @@ task_window --check-projection
 2. 单独提交 V66 阻断。调用 `task_purge_command(project,tenant,app,requestId,command)`，command 使用 JSON 对象。SEAL 权限提交 action=SEAL、evidenceRef 和 targets 数组，每项为 store、objectRef、revision、ownerRef。核对独立盘点结果，空清单、缺项、重复或额外目标不能结案。
 3. RECORD 权限按目标提交 action=PURGED 或 RESTRICTED_PENDING_EXPIRY、receiptId、store、objectRef、revision、evidenceRef。保留时另传含时区的未来 recheckAt。按 task_purge_status.overdue 和 task_purge_targets.recheck_at 查到期项。实际清除后用新票号补交 PURGED，保留旧回执。提交结果未知时用原票号及相同内容重投。
 4. VERIFY 权限的另一登录核对每个存储的反查结果，提交 action=VERIFY 和独立 evidenceRef。CLOSED 只覆盖已登记的清单，阻断继续有效。未接入的外仓、原账本、共享副本和训练制品仍需另行处置。参考[双登录演练](../../tests/task_purge.py)。
+
+**分页调度 V81**　只对停旧写者后显式设置 scheduled=true 的活动分页流强制启用。部署前确认 public 模式仅受信所有者可创建对象。函数已撤销 PUBLIC 执行权，分开授予受限入队、领取核销与取消角色，普通浏览器及查询角色不授予。留足在线连接后再设置 task_work_pool 的 slots、tenant_slots、backlog、tenant_backlog。默认导入与维护分别 2 和 1 槽，每池每项目最多一个。该限制只约束已登记作业，外部实例数和数据库连接仍需单独限制。
+
+1. 按[轮转测试](../../tests/task_work.py)调用 enqueue_task_work(稳定 UUID, 流 UUID, 输入摘要, 操作, 参数, 绝对截止)，截止在一天内。STAGE 参数为页码，APPEND 为预期修订，CHECK、COMPARE、REBUILD 填 0。队满、暂停或截止异常返回 REJECTED，禁止忙重试。相同 UUID 和参数可查原状态。调度方私有记录作业号对应的原始命令，队列不存路径及正文。
+2. 用独立短事务 claim_task_work('IMPORT') 或 claim_task_work('REPAIR')，提交后才运行对应命令。仅在该子进程环境注入返回的 TASK_WORK_LEASE，数据库登录与领取者相同。每页单独调度，不用一票连续补多页。进度查询无需票。参考[事务故障测试](../../tests/task_packs.py)。
+3. 每票最长 120 秒，领取或入队时回收过期票，最多领取三次。提交未知先查原号和来源回执。DONE 与业务同时提交。cancel_task_work(作业号) 终止待办或撤销未提交租约。紧急时先暂停维护池，再压低导入槽。paused 期间禁止核销，恢复前取消不应继续的未决票。不能以暂停替代撤权或撤销已提交的版本。
 
 **跨窗分摊 V80**　按[完整双窗样例](../../tests/task_pool_allocation.py)使用 `task-economics/2`。保留原直接费用行，共享费用仅在 pools 申报一次，同一应用的池号固定类别与账期。每版提交全账期驱动量、原币纳单位、冲销审批、除外审批和汇率依据。numerator/denominator 表示单位原币折合美元数。记录净额及可分配额时分别向偶数舍入，以两者差值记录除外。按计量整除后依次给余数较大者补一个纳美元，同余按工单引用升序。无有效驱动量且有余额时保留 ALLOCATION_GAP，禁止确认 ROI。
 
