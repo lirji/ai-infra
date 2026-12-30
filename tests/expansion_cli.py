@@ -91,3 +91,12 @@ with TemporaryDirectory() as tmp:
     submit("diagnosis/1",data,2,ops=False)
     submit("diagnosis/1",data,2,**dict(scope(data,"COST"),billing=False))
 print("PASS diagnosis template, app and billing scope")
+
+with TemporaryDirectory() as tmp:
+    from incident_trial_cases import fixture
+    source,auth=Path(tmp)/"input.json",Path(tmp)/"grant.json"
+    data,plan=fixture()
+    submit("incident-trial/1",data,2,ops=True,billing=True,custodian=False,trial=plan)
+    result=submit("incident-trial/1",data,0,custodian=True)
+    assert result["cases"]==30 and not result["stopRequired"]
+print("PASS incident trial requires independent custody")

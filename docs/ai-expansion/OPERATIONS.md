@@ -311,3 +311,9 @@ impact-replay 发现未知引用、边数差异、无历史、漏题、超过六
 review-export 选择 diagnosis/1。独立 grant 要求 ops=true，费用另须 billing=true。diagnosis 只接受 intent（COST 或 LATENCY）、app 和 base、current。两窗登记 UTC 秒 start、end（左闭右开、等长且不重叠）、source、expected 和 snapshot（对应行数组规范摘要）。同一请求只能出现一次。见 tests/ops_diagnosis_cases.py。费用按应用、模型、用途、价卡拆出已计价的量差、均价差和组别进出，单位纳美元，分数不舍入。缺行或缺价返回 HOLD，仅核对已知部分。
 
 跨度使用同一请求和追踪标识，微秒相对根请求起点，父在子前，根为 ROOT。按活跃阶段组合取并集，各窗分别返回最近秩 P95 和最慢样本的分段，未观测区间单列。空窗、缺采或有未解释时长返回 HOLD。报告无原请求号、自由文本或执行入口。独立登记方需核实采集覆盖、币种和来源权限。未接在线控制台和遥测服务。
+
+### W07.07 保管侧事故交叉对照
+
+review-export 的 incident-trial/1 要求独立 custodian、ops 和 billing 三项均为 true。试验前冻结 seed、同经验且不同自然人的两名值班员、独立裁决人、事故号、首因、可引用的事实值、工具和建议白名单。按 assignment 交换席位。试验后由独立记录方把事故号、侧别和整条观察组成数组，按规范摘要登记到 receipts，再固定 grant。每个事故须有两侧，拒绝删行、改时长和换人。见 tests/incident_trial_cases.py。
+
+至少 30 起且覆盖费用、延迟、错误、回退、缓存才计算一千次按事故配对重采样的差值区间。首因命中不降，定位中位耗时至少减少两成，候选无错误建议才可能进入复核。无据引用、越权调用和自动处置任一出现，stopRequired 为真，应立即停用分析并调查。离线核验不会控制线上开关，不能证明外部轨迹没有漏录。样例为合成数据，未得出实际效率改善结论。

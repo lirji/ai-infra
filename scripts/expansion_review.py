@@ -5,6 +5,7 @@ import time
 
 from context_blocks import assemble
 from ops_diagnosis import authorize,diagnose
+from incident_trial import trial
 from blind_review import seal, adjudicate
 from evidence_origin import lineage
 from agent_plan import inspect
@@ -150,6 +151,8 @@ def review(source, authorization, pin, project, clock=time.time):
     grant=current()
     if grant["kind"]=="diagnosis/1":
         authorize(grant)
+    if grant["kind"]=="incident-trial/1":
+        require(grant["custodian"] is True and grant["ops"] is True and grant["billing"] is True)
     raw=read(source,32*1024**2)
     require(raw_digest(raw)==grant["inputDigest"])
     m=parse(raw)
@@ -162,6 +165,8 @@ def review(source, authorization, pin, project, clock=time.time):
         require(integer(m["data"]["project"],1)==project)
     if m["kind"]=="diagnosis/1":
         result=diagnose(m["data"],grant,current,clock())
+    elif m["kind"]=="incident-trial/1":
+        result=trial(m["data"],grant["trial"])
     elif m["kind"]=="page-search":
         from evidence_search import search
         result=search(m["data"],lambda:current()["pagePlan"])
