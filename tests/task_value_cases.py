@@ -122,6 +122,35 @@ class Value(TestCase):
         del self.spec["delivery"]
         self.assertEqual(self.check()["counts"]["aiOnly"],0)
 
+    def test_same_second_order(self):
+        context,receipt=self.delivery_sample()
+        context["schema"]=self.spec["delivery"]["schema"]="task-delivery/2"
+        self.events[0]["occurredAt"]=10
+        receipt["deliveredAt"]=20
+        order=dict(authority="causal",evidenceRef="p1",positions=[11,12,14,15,16],
+                   openEventId="1",closeEventId="2",startDigest=digest(self.events[0]),finishDigest=digest(self.events[1]))
+        self.prepare()
+        self.spec["publication"]=dict(schema="task-publication/2",streamId="00000000-0000-4000-8000-000000000001",
+            batchRef="p",sequence=1,fromExclusive=0,throughInclusive=2,previousDigest="0"*64,archiveRef="a",
+            pageDigests=[self.spec["steps"]["sha256"]])
+
+        def evaluate(proof):
+            receipt["order"]=proof
+            self.data["outcomes"][-1]["evidence"]=digest(dict(context=context,receipt=receipt))
+            return self.check()
+
+        good=evaluate(order)
+        self.assertEqual((good["calculator"],good["counts"]["aiOnly"]),("episode-4",1))
+        for invalid in (None,dict(order,positions=[1,2,3,5,4]),dict(order,positions=[1,2,3,4,4]),
+                        dict(order,authority="orders"),dict(order,startDigest="0"*64),dict(order,finishDigest="0"*64),
+                        dict(order,openEventId="old"),dict(order,closeEventId="old")):
+            report=evaluate(invalid)
+            self.assertEqual(report["counts"]["aiOnly"],0)
+            self.assertIn("DELIVERY_UNVERIFIED",report["reasonCodes"])
+        self.assertRaises(ValueError,evaluate,dict(order,positions=[True,2,3,4,5]))
+        receipt["deliveredAt"]=21
+        self.assertEqual(evaluate(order)["counts"]["aiOnly"],0)
+
     def test_delivery_episode(self):
         for when in (20, 35):
             self.events[-1]["occurredAt"] = when

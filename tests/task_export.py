@@ -22,10 +22,20 @@ def sample(root, stream_id=None):
         "gateway":dict(LINKS=[dict(key,request=request,attempt=1)]),
         "settlement":dict(USAGE=[dict(id=request,project=1,at=at+14,basis="confirmed",nanoUsd=12000000,evidence="synthetic")]),
     }
+    scope=dict(source="support-app",project=1,tenantRef="alpha",app="support",mappingRevision="m1")
+    base=dict(scope,schema="task-step/1",taskRef="t42",runRef="run-42",streamRef="run-42",attempt=1)
+    plan=dict(base,stepRef="plan",parentRef=None,operationRef="plan-op",kind="PLAN",refs=dict(planRevision=1))
+    infer=dict(base,stepRef="generate",parentRef="plan",operationRef="infer-op",kind="INFERENCE")
+    events=[dict(plan,state="STARTED"),dict(infer,state="STARTED",refs=dict(policyVersion="v2")),
+            dict(infer,state="SUCCEEDED",refs=dict(requestId=request,delivery="DELIVERED")),dict(plan,state="SUCCEEDED")]
+    recorded=[dict(e,sequence=i,eventId="e"+str(i),occurredAt=at+10+i)
+              for i,e in enumerate(events,1)]
     if stream_id:
-        domain=dict(schema="task-delivery/1",source="messaging",project=1,tenantRef="alpha",app="support",mappingRevision="m1")
+        domain=dict(schema="task-delivery/2",source="messaging",project=1,tenantRef="alpha",app="support",mappingRevision="m1")
         row=dict(taskRef="t42",receiptRef="delivery-42",requestId=request,operationRef="infer-op",attempt=1,
-                 openVersion=1,closeVersion=2,recipientRef="contact-42",deliveredAt=at+15,authorized=True)
+                 openVersion=1,closeVersion=2,recipientRef="contact-42",deliveredAt=at+20,authorized=True,
+                 order=dict(authority="causal",evidenceRef="proof-42",positions=[1,2,3,4,5],
+                            openEventId="o1",closeEventId="o2",startDigest=digest(recorded[1]),finishDigest=digest(recorded[2])))
         exports["orders"]["OUTCOMES"][-1]["evidence"]=digest(dict(context=domain,receipt=row))
     for role,parts in exports.items():
         directory=root/role/"1"
@@ -44,14 +54,7 @@ def sample(root, stream_id=None):
     source.write_text(canonical(m))
     report=ingest(source,digest(m),root/"archive",1)
     snapshot,=(root/"archive").glob("*/1.json")
-    scope=dict(source="support-app",project=1,tenantRef="alpha",app="support",mappingRevision="m1")
-    base=dict(scope,schema="task-step/1",taskRef="t42",runRef="run-42",streamRef="run-42",attempt=1)
-    plan=dict(base,stepRef="plan",parentRef=None,operationRef="plan-op",kind="PLAN",refs=dict(planRevision=1))
-    infer=dict(base,stepRef="generate",parentRef="plan",operationRef="infer-op",kind="INFERENCE")
-    events=[dict(plan,state="STARTED"),dict(infer,state="STARTED",refs=dict(policyVersion="v2")),
-            dict(infer,state="SUCCEEDED",refs=dict(requestId=request,delivery="DELIVERED")),dict(plan,state="SUCCEEDED")]
-    raw="".join(canonical(dict(e,sequence=i,eventId="e"+str(i),occurredAt=at+10+i))+"\n"
-                for i,e in enumerate(events,1)).encode()
+    raw="".join(canonical(e)+"\n" for e in recorded).encode()
     folder=root/"steps/1"
     folder.mkdir(parents=True)
     header=dict(scope,schema="task-steps/1",batchId="s1",pageNo=1,previousDigest=None,fromExclusive=0,

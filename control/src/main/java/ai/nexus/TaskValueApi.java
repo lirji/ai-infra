@@ -47,7 +47,7 @@ public class TaskValueApi {
                     "matureSolved","matureUnsolved","immatureOrMissing","unattributed");
         }
         // 老版本缺少轮次和人时校验。保留原账和金额，但不让历史查询重新展示失真的收益。
-        if (!java.util.Set.of("episode-2","episode-3").contains(report.path("calculator").asText())) {
+        if (!java.util.Set.of("episode-2","episode-3","episode-4").contains(report.path("calculator").asText())) {
             report.remove("economics");
             report.put("decision","HOLD");
             report.putArray("reasonCodes").add("LEGACY_RECALC_REQUIRED");

@@ -70,7 +70,9 @@ task_window --check-projection
 - `--check-projection` 只比较指定版本。差异行数 affected 大于零时返回 HOLD。核实原件、原库身份和删除清单后，受限恢复作业可执行 `task_window --rebuild-projection`，再运行核对命令。仅修复缺失或内容偏离的时间线，保留原修订，审计落库失败则修复回滚。重建不增加账单、来源位点或待发通知。恢复结果只描述投影一致性，不能解除原财务 HOLD。原指纹、请求、已绑定送达凭据、修订或归属不一致时拒绝修复。应用已有游标失效，须从首屏重查。
 - 只允许当前有效来源和未阻断工单。恢复依赖完整外部归档、原投影封存记录和数据库事实。上述操作不能用于空库恢复或重放领域写入。错误摘要已占位时保持隔离，核查独立来源后按新代登记，禁止覆盖历史收据。
 
-**独立送达依据**　新版使用 episode-3。参考[隔离生成器](../../tests/task_export.py)的 stream_id 分支，delivery 的 schema 为 task-delivery/1，来源须区别于工单、步骤和人时。业务结单事件 evidence 承诺 `digest(dict(context=context,receipt=row))`，context 为 delivery 中去掉 rows 和 cutoff 的作用域。凭据包含票号、工单、操作、请求、尝试、起止业务版本、接收方引用、送达时间和授权结论。缺证、旧轮、晚送达或字段不符均不能单靠推理成功计为独立解决。matureSolved、matureUnsolved、immatureOrMissing 分列成熟解决、成熟未解决和终态待核，unattributed 是成熟解决中方式未核实的子集。接收方不出现在管理响应中。原件真实性和授权仍由独立来源保证。
+**独立送达依据**　第一版送达凭据 task-delivery/1 使用 episode-3，来源须区别于工单、步骤和人时。业务结单事件 evidence 承诺 `digest(dict(context=context,receipt=row))`，context 为 delivery 中去掉 rows 和 cutoff 的作用域。凭据包含票号、工单、操作、请求、尝试、起止业务版本、接收方引用、送达时间和授权结论。缺证、旧轮、晚送达或字段不符均不能单靠推理成功计为独立解决。matureSolved、matureUnsolved、immatureOrMissing 分列成熟解决、成熟未解决和终态待核，unattributed 是成熟解决中方式未核实的子集。接收方不出现在管理响应中。原件真实性和授权仍由独立来源保证。
+
+**同秒顺序核验**　task-delivery/2 对应 episode-4。[隔离生成器](../../tests/task_export.py)的 stream_id 分支提供样例。每行增加 order，连同回执一起由结单 evidence 绑定。authority 须区别于工单、步骤、人时与送达来源。evidenceRef 为该顺序依据的独立引用，openEventId、closeEventId 对应本轮开单和结单，startDigest、finishDigest 固定本次推理的首尾事件。positions 为同一权威序列中的五个严格递增正整数，依次对应开单、推理开始、推理结束、送达和结单。序号允许跨越其他事件，不能推翻相反的时间顺序。order 为空或内容不匹配时不计 AI 独立解决。形状错误拒绝导入。旧回执仍要求开单与启动、送达与结单严格分秒。独立来源的真实性、证据跨窗唯一性及即时撤销需由实际接入方保证。
 
 通过 `python3 -B tests/task_page_replay.py` 在临时库执行双进程登记、断点恢复、发布失败、丢失回执、重建与删除阻断演练。满窗复验用 `python3 -B tests/task_projection_recovery.py --windows 4`，每窗 15 页、250 单，独立核对 25 条受损时间线、恢复后差异及首次发布次数。随后用 [HTTP 测试](../../tests/reports.py)验证历史版本和分页权限。
 

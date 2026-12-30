@@ -220,7 +220,10 @@ def calculate(snapshot, spec, events, timeline=None):
             elif strict and t not in proofs:
                 reasons.add("DELIVERY_UNVERIFIED")
                 unknown.add(t)
-            elif opened is not None and t not in unknown and any(
+            elif strict and t in proofs and t not in unknown:
+                # 这里的凭据已经核对本轮实际请求，不能再用另一个成功请求代替。
+                ai.add(t)
+            elif not strict and opened is not None and t not in unknown and any(
                     opened < n["startedAt"] <= n["finishedAt"] < end["at"] for n in delivered[t].values()):
                 ai.add(t)
             else:
@@ -261,6 +264,8 @@ def calculate(snapshot, spec, events, timeline=None):
         if complete:
             metrics = checked
     calculator="episode-3" if strict else "episode-2"
+    if strict and (spec.get("delivery") or {}).get("schema")=="task-delivery/2":
+        calculator="episode-4"
     outcomes=dict(matureSolved=len(solved),matureUnsolved=len(unsolved),
                   immatureOrMissing=len(tasks)-len(solved)-len(unsolved),
                   unattributed=len(solved-ai-assisted)) if strict else {}

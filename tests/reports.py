@@ -520,8 +520,9 @@ def verify_task_pipeline(db):
         assert run(*args,1,stage="RESUME")["decision"]=="STAGED"
         updated=run(*args,1,expected=2)
     published=check.manage(path,user="admin",p=1)
-    assert published==dict(updated,cutoff=1798934400) and published["calculator"]=="episode-3"
+    assert published==dict(updated,cutoff=1798934400) and published["calculator"]=="episode-4"
     assert published["counts"]["aiOnly"]==published["counts"]["matureSolved"]==1
+    assert "proof-42" not in json.dumps(published)
     assert published["counts"]["unattributed"]==0 and "contact-42" not in json.dumps(published)
     assert check.manage(path+"&version="+full["version"],user="admin",p=1)["roi"]=="1"
     active=verify_analysis_jobs(db,task)
