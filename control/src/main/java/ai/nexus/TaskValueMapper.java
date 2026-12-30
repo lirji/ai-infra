@@ -6,7 +6,7 @@ import org.apache.ibatis.annotations.Mapper;
 @Mapper
 public interface TaskValueMapper {
     /** 任务与步骤共享分页范围，原始主体由登录态注入。 */
-    record Page(int project,String login,String app,String task,String state,String id,String run,String cursor,int limit) {}
+    record Page(int project,String login,String app,String task,String state,String id,String run,String cursor,int limit,Long from,Long to) {}
     /** 按首屏的修订水位读取任务。 */
     String taskPage(Page query);
     /** 按原始执行顺序读取冻结的步骤页。 */

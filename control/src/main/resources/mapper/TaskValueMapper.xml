@@ -265,7 +265,11 @@
         with permitted as (
             select g.project,g.tenant_ref,g.app,
                 jsonb_build_array(g.tenant_ref,g.app,g.subject_ref,g.revision,g.created_at,
-                    cast(#{task} as text),cast(#{state} as text),cast(#{id} as text),cast(#{run} as text)) scope
+                    cast(#{task} as text),cast(#{state} as text),cast(#{id} as text),cast(#{run} as text),
+                    cast(#{from} as bigint),cast(#{to} as bigint),
+                    (select coalesce(max(r.repair_id),0) from task_projection_repair r
+                       join task_value_snapshot v on v.project=r.project and v.version=r.version
+                       where r.project=g.project and v.tenant_ref=g.tenant_ref and v.app=g.app)) scope
             from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
             where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
               and g.action='TASK_READ' and g.valid_until > clock_timestamp()
@@ -316,6 +320,8 @@
           join lateral (select s.* from task_timeline s where s.project=t.project and s.task_id=t.id
             and s.revision &lt;= b.watermark order by s.cutoff desc,s.revision desc limit 1) v on true
           where (b.last_id is null or (t.opened_at,t.id) &lt; (b.position,b.last_id))
+          <if test="from != null">and t.opened_at >= #{from}</if>
+          <if test="to != null">and t.opened_at &lt; #{to}</if>
           <if test="task != null">and t.task_ref=#{task}</if>
           <if test="state != null">and v.business_state=#{state}</if>
           order by t.opened_at desc,t.id desc limit (#{limit}+1)

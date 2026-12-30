@@ -291,6 +291,15 @@ def verify_task_value(sql):
     page=task+"&cursor="+first["nextCursor"]
     assert check.manage(page,user="admin")["items"]==[row]
     check.manage(page+"&state=OPEN",user="admin",status=409)
+    for params in ("&from=-1","&to=0","&from=4&to=4","&from=5&to=3"):
+        check.manage(task+params,user="admin",status=400)
+    interval=task+"&from=1&to=4&limit=1"
+    scoped=check.manage(interval,user="admin")
+    assert scoped["items"][0]["taskRef"]=="between"
+    nxt="&cursor="+scoped["nextCursor"]
+    assert check.manage(interval+nxt,user="admin")==dict(items=[row])
+    check.manage(task+nxt,user="admin",status=409)
+    check.manage(interval.replace("to=4","to=5")+nxt,user="admin",status=409)
     sql("update feature_grant set revision=revision+1 where project=2")
     check.manage(page,user="admin",status=409)
     verify_deep_pages(sql,first["items"][0]["taskId"])
@@ -473,6 +482,11 @@ def verify_task_pipeline(db):
     second=check.manage(after,user="admin",p=1)
     assert "nextCursor" not in second and first["items"]+second["items"]==detail["steps"]
     check.manage(after+"&runRef=other",user="admin",p=1,status=409)
+    # 原修订号在重建后保持不变，翻页必须另外核对该应用的修复水位。
+    db.sql("insert into task_projection_repair(project,version,input_digest,affected) "
+           "select project,version,repeat('a',64),1 from task_value_snapshot where project=1 limit 1")
+    check.manage(after,user="admin",p=1,status=409)
+    after=steps+"&cursor="+check.manage(steps,user="admin",p=1)["nextCursor"]
     db.sql("update task_page set expires_at=now() where project=1")
     check.manage(after,user="admin",p=1,status=409)
     assert detail["businessState"]=="SOLVED" and detail["steps"][1]["refs"]["delivery"]=="DELIVERED"

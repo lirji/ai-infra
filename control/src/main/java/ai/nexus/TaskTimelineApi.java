@@ -21,14 +21,16 @@ public class TaskTimelineApi {
         this.json=json;
     }
 
-    private JsonNode read(Principal user,int p,String app,String task,String state,String id,String run,UUID cursor,int limit,boolean detail) throws Exception {
+    private JsonNode read(Principal user,int p,String app,String task,String state,String id,String run,UUID cursor,int limit,boolean detail,Long from,Long to) throws Exception {
         auth.access(user,p);
         require(app.matches("[a-zA-Z0-9_.:-]{1,128}") && limit>0 && limit<=50
                 && (task==null || task.matches("[a-zA-Z0-9_.:-]{1,128}"))
                 && (state==null || state.matches("OPEN|TRANSFERRED|SOLVED|UNSOLVED|REOPENED|UNKNOWN")),HttpStatus.BAD_REQUEST);
         require(run==null || run.matches("[a-zA-Z0-9_.:-]{1,128}"),HttpStatus.BAD_REQUEST);
+        require((from==null || from>=0) && (to==null || to>0) &&
+                (from==null || to==null || from<to),HttpStatus.BAD_REQUEST);
         var page=new TaskValueMapper.Page(p,user.getName(),app,task,state,id,run,
-                cursor==null?null:cursor.toString(),limit);
+                cursor==null?null:cursor.toString(),limit,from,to);
         String result;
         if (detail) result=mapper.tasks(p,user.getName(),app,task,state,id,limit);
         else if (id==null) result=mapper.taskPage(page);
@@ -43,12 +45,13 @@ public class TaskTimelineApi {
         return data;
     }
 
-    /** 最近工单列表。可按脱敏工单号定位更早的记录。 */
+    /** 创建时间按 UTC 秒左闭右开过滤，续页须保留原始条件。 */
     @GetMapping
     public JsonNode list(Principal user,@PathVariable int p,@RequestParam String app,
                          @RequestParam(required=false) String taskRef,@RequestParam(required=false) String state,
+                         @RequestParam(required=false) Long from,@RequestParam(required=false) Long to,
                          @RequestParam(required=false) UUID cursor,@RequestParam(defaultValue="20") int limit) throws Exception {
-        return read(user,p,app,taskRef,state,null,null,cursor,limit,false);
+        return read(user,p,app,taskRef,state,null,null,cursor,limit,false,from,to);
     }
 
     /** 在同一冻结版本内逐页展开步骤，可限定运行。 */
@@ -56,13 +59,13 @@ public class TaskTimelineApi {
     public JsonNode steps(Principal user,@PathVariable int p,@PathVariable UUID id,@RequestParam String app,
             @RequestParam(required=false) String runRef,@RequestParam(required=false) UUID cursor,
             @RequestParam(defaultValue="20") int limit) throws Exception {
-        return read(user,p,app,null,null,id.toString(),runRef,cursor,limit,false);
+        return read(user,p,app,null,null,id.toString(),runRef,cursor,limit,false,null,null);
     }
 
     /** 返回同一导出修订内的工单状态与执行步骤。 */
     @GetMapping("/{id}")
     public JsonNode detail(Principal user,@PathVariable int p,@PathVariable UUID id,@RequestParam String app) throws Exception {
-        var rows=read(user,p,app,null,null,id.toString(),null,null,1,true).path("items");
+        var rows=read(user,p,app,null,null,id.toString(),null,null,1,true,null,null).path("items");
         require(!rows.isEmpty(),HttpStatus.NOT_FOUND);
         return rows.get(0);
     }
