@@ -244,11 +244,54 @@ type scheduler struct {
 	lastTenant string
 	sync.Mutex
 	active, last, interactive int
+	background                int
 	limit, pressure, stable   int
 	pending                   []*ticket
 }
 
 var gate scheduler
+
+// 后台只占用交互保留量之外的名额。等待期也占后台额度，防止排队挤满交互队列。
+// 配置缺省沿用旧调度。无效值只暂停后台，不影响前台及已在途的请求。
+func (g *scheduler) admitWork(ctx context.Context, r Rules, c Chat) func() {
+	_, internal := ctx.Value(ownerContext{}).(ticketOwner)
+	raw := os.Getenv("NEXUS_INTERACTIVE_RESERVE")
+	if raw == "" || !(internal || backgroundProject(r.Project)) {
+		if !g.admit(ctx, r, c) {
+			return nil
+		}
+		return func() { g.leave(r) }
+	}
+	reserve, err := strconv.Atoi(raw)
+	g.Lock()
+	if err != nil || reserve < 1 || reserve >= g.capacityLocked() || g.background >= g.capacityLocked()-reserve {
+		g.Unlock()
+		projectQueueRejected.Add(1)
+		return nil
+	}
+	g.background++
+	g.Unlock()
+	release := func() {
+		g.Lock()
+		g.background--
+		g.Unlock()
+	}
+	if !g.admit(ctx, r, c) {
+		release()
+		return nil
+	}
+	// 等待期间可能收缩。只拒绝尚未派发的请求，原在途请求自然排空。
+	g.Lock()
+	over := g.background > g.capacityLocked()-reserve
+	g.Unlock()
+	leave := func() { g.leave(r); release() }
+	if over {
+		leave()
+		projectQueueRejected.Add(1)
+		return nil
+	}
+	return leave
+}
 
 // 只为已拿到全局名额的请求计数。压力收缩时给其他租户保留最后一席。
 func (g *scheduler) admit(ctx context.Context, r Rules, c Chat) bool {

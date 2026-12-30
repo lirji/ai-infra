@@ -39,6 +39,12 @@ def refund(args, grant):
 
 
 def analyze(kind, data, grant, now, directory=None):
+    if kind=="pool-advice":
+        from engine_trial import capacity
+        return capacity(data,grant["capacityPlan"],now)
+    if kind=="engine-trial":
+        from engine_trial import compare
+        return compare(data,grant["enginePlan"])
     if kind=="claim-trial":
         from claim_trial import trial
         return trial(data,grant["verificationPlan"])

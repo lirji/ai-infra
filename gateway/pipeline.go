@@ -248,14 +248,14 @@ func (h *inference) schedule(s *Snapshot, k Key, route Route, c Chat, policy str
 	queued := time.Now()
 	rules := s.rules(k.Project)
 	queueDone := startStage(parent, "gateway.queue")
-	admitted := gate.admit(r.Context(), rules, c)
-	queueDone(admitted)
-	if !admitted {
+	leave := gate.admitWork(r.Context(), rules, c)
+	queueDone(leave != nil)
+	if leave == nil {
 		w.Header().Set("Retry-After", "1")
 		fail(w, 429, errConcurrency)
 		return
 	}
-	defer gate.leave(rules)
+	defer leave()
 	queueMS := time.Since(queued).Milliseconds()
 	if s.Until <= time.Now().Unix() || !k.Expires.After(time.Now()) || current.Load().Version != s.Version {
 		fail(w, 503, errPolicyUnavailable)
