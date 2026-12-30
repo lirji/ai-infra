@@ -13,6 +13,71 @@ class Bound(TestCase):
         self.assertEqual(isolated(code,artifact,b'{"a":1,"a":2}')["status"],"invalid")
         self.assertEqual(isolated(code,artifact,b'{}')["status"],"invalid")
 
+    def test_business_matrix(self):
+        """用真实隔离进程逐技能核对合格、差异、非法和撤权。"""
+        def order(x):
+            x["orders"][0].update(quantity=10,unitPrice="8")
+            x["receipts"][1]["quantity"]=5
+            x["invoices"][0].update(quantity=7,amount="56")
+        changes={
+            "rag-evidence-evaluation":lambda x:x["cases"][0].update(citations=[]),
+            "document-fidelity":lambda x:x.update(parsed=x["source"]),
+            "trace-diagnosis":lambda x:x.update(budgetUs=100),
+            "knowledge-permission-audit":lambda x:x["probes"][1].update(observed=False),
+            "capacity-benchmark":lambda x:x["rounds"][0].update(failures=1),
+            "policy-conflict":lambda x:x["rules"][1].update(scope="分部"),
+            "procurement-match":order,
+            "bid-response":lambda x:x["responses"].append(dict(x["responses"][0],point="审计")),
+            "quality-trace":lambda x:(x["lots"][1].update(shipped=False),
+                                      x["defects"][0].update(disposition="verified",verification="V")),
+            "knowledge-gaps":lambda x:x["tickets"][0].update(resolved=True,evidenceFound=True,escalated=False),
+            "ai-task-cost":lambda x:x["tasks"][0].update(solved=False),
+        }
+        self.assertEqual(changes.keys(),versions().keys())
+        for code,version in versions().items():
+            with self.subTest(code=code):
+                clean=sample(code)
+                changed=sample(code)
+                changes[code](changed)
+                if code not in ("rag-evidence-evaluation","capacity-benchmark","procurement-match","ai-task-cost"):
+                    clean,changed=changed,clean
+                for payload,status in ((clean,"pass"),(changed,"review"),(dict(clean,secret="hidden_marker"),"invalid")):
+                    raw=dump(payload).encode()
+                    result=isolated(code,version["artifact"],raw)
+                    self.assertEqual(result["status"],status,result)
+                    self.assertNotIn("hidden_marker",dump(result))
+                    if status=="review":
+                        self.assertGreater(result["findingCount"],0)
+                        if code=="procurement-match":
+                            self.assertEqual(result["metrics"]["balances"],[dict(order=1,openDelivery=4,openInvoice=-1)])
+                raw=dump(clean).encode()
+                task=dict(project=1, app="support", subject="u", purpose="review", scope="a",
+                          code=code,inputDigest=fingerprint(raw),taskRef="t")
+                grant={**task,**version,"state":"APPROVED","enabled":True,"expires":100}
+                grants=iter([grant,dict(grant,state="DISABLED")])
+                self.assertRaises(PermissionError,invoke,task,lambda _:raw,grants.__next__,lambda:1)
+
+    def test_runner_faults(self):
+        """仅替换测试子进程入口，真实创建临时目录、关闭日志、强杀和回收。"""
+        import subprocess
+        import sys
+        from pathlib import Path
+        from unittest.mock import patch
+        popen=subprocess.Popen
+        roots=[]
+        for command,error in (("import time; time.sleep(20)",TimeoutError),
+                              ("import sys; print('hidden_marker',file=sys.stderr); raise MemoryError",RuntimeError),
+                              ("print('x'*1048577)",RuntimeError)):
+            def launch(argv,**kw):
+                roots.append(Path(kw["cwd"]))
+                self.assertEqual(set(kw["env"]),{"LANG"})
+                return popen([sys.executable,"-I","-B","-c",command],**kw)
+            with patch("skills.bound.subprocess.Popen",launch),self.assertRaises(error) as failure:
+                isolated("knowledge-gaps","fixture",b"{}")
+            self.assertNotIn("hidden_marker",str(failure.exception))
+            self.assertFalse(roots[-1].exists())
+        self.assertEqual(len(set(roots)),3)
+
     def test_binding(self):
         catalog = versions()
         self.assertEqual(len(catalog), 11)
