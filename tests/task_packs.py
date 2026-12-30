@@ -2,11 +2,13 @@
 import os
 from pathlib import Path
 from uuid import uuid4
+from unittest.mock import patch
 
 from private_database import temporary_database
 from rollup import Database
 from task_value_cases import Value,canonical,digest,raw_digest,run
-from task_steps import StepProjection,validate_packs
+from task_steps import StepProjection,validate_packs,projection_digests
+import task_value
 
 
 def verify(db,case,incremental=False):
@@ -64,6 +66,7 @@ def verify(db,case,incremental=False):
         case.assertRaises(ValueError,run,*args,stage=1)
         state=StepProjection({"t42":1})
         deltas=[digest(state.page([event],i,pins[i-1])) for i,event in enumerate(case.events,1)]
+        assert projection_digests(folder,case.spec["steps"],pins,packs,{"t42":1})==deltas
         pub.update(schema="task-publication/4",projectionDigests=["0"*64,deltas[1]])
         case.assertRaises(ValueError,run,*entry(),stage=1)
         assert sql("select count(*) from task_ingest_page")=="0"
@@ -91,6 +94,13 @@ def verify(db,case,incremental=False):
         case.assertRaises(ValueError,run,*args,expected=0)
         assert sql("select count(*) from task_timeline")=="0"
         sql("update task_projection_delta d set payload=s.payload,digest=s.digest from saved_delta s where d.page_no=s.page_no")
+        # 首次发布前模拟工单帧截断及多余字节。临时数据、发布位点与待发消息都不能遗留。
+        encode=task_value.projection_frames
+        for fault in (lambda buf:buf[:-1],lambda buf:buf+b"x"):
+            with patch.object(task_value,"projection_frames",lambda h,t:fault(encode(h,t))):
+                case.assertRaises(ValueError,run,*args,expected=0)
+            assert sql("select count(*) from event_outbox")=="0"
+            assert sql("select next_sequence from task_source_checkpoint")=="1"
         assert run(*args,expected=0)==dict(baseline,revision=1)
         assert run(*args,expected=0)==dict(baseline,revision=1)
         case.assertRaises(ValueError,run,*args,projection_action="REBUILD")

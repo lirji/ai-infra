@@ -1,6 +1,21 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.TaskValueMapper">
+    <update id="createInput" timeout="3">
+        create temporary table task_projection_input(
+            item jsonb not null,
+            task_ref text generated always as (item->>'taskRef') stored primary key
+        ) on commit drop
+    </update>
+    <insert id="addInput" timeout="5">
+        insert into pg_temp.task_projection_input(item) values(cast(#{row} as jsonb))
+    </insert>
+    <sql id="taskInput">
+        <choose>
+            <when test='projection == "@frames"'>pg_temp.task_projection_input</when>
+            <otherwise>jsonb_array_elements(cast(#{projection} as jsonb)) item</otherwise>
+        </choose>
+    </sql>
     <select id="lockProject" resultType="int" timeout="5">
         select id from project where id=#{project} and tenant=#{tenant} for no key update
     </select>
@@ -12,7 +27,7 @@
         select exists(select 1 from task_isolation where project=#{project} and tenant_ref=#{tenant} and app=#{app})
           or exists(select 1 from task_block b
           where b.project=#{project} and b.tenant_ref=#{tenant} and b.app=#{app}
-            and b.task_ref in (select item->>'taskRef' from jsonb_array_elements(cast(#{projection} as jsonb)) item))
+            and b.task_ref in (select item->>'taskRef' from <include refid="taskInput"/>))
     </select>
     <select id="registered" resultType="boolean">
         select exists(select 1 from task_source_checkpoint
@@ -167,8 +182,8 @@
             select task_ref,event_id,stream_ref,event_sequence,fingerprint from input,task_staged_event
             where stream_id=(b->>'streamId')::uuid and sequence_no=(b->>'sequence')::bigint
         ), projected as materialized (
-            select t->>'taskRef',e->>'eventId',e->>'streamRef',(e->>'sequence')::bigint,e->>'fingerprint'
-            from jsonb_array_elements(cast(#{projection} as jsonb)) t cross join lateral jsonb_array_elements(t->'events') e
+            select item->>'taskRef',e->>'eventId',e->>'streamRef',(e->>'sequence')::bigint,e->>'fingerprint'
+            from <include refid="taskInput"/> cross join lateral jsonb_array_elements(item->'events') e
         )
         select not exists(select * from stored except all select * from projected)
            and not exists(select * from projected except all select * from stored)
@@ -307,13 +322,13 @@
     <insert id="identities" timeout="5">
         insert into task_identity(project,tenant_ref,app,task_ref,mapping_revision,opened_at)
         select #{project},#{tenant},#{app},item->>'taskRef',#{mapping},(item->>'openedAt')::bigint
-        from jsonb_array_elements(cast(#{projection} as jsonb)) item order by item->>'taskRef'
+        from <include refid="taskInput"/> order by item->>'taskRef'
         on conflict(tenant_ref,app,task_ref) do update set opened_at=excluded.opened_at
         where task_identity.project=excluded.project and task_identity.opened_at=excluded.opened_at
           and task_identity.mapping_revision=excluded.mapping_revision
     </insert>
     <sql id="projection">
-        from jsonb_array_elements(cast(#{projection} as jsonb)) item
+        from <include refid="taskInput"/>
         join task_identity t on t.project=#{project} and t.tenant_ref=#{tenant}
           and t.app=#{app} and t.task_ref=item->>'taskRef'
     </sql>

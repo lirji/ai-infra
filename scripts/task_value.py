@@ -294,18 +294,34 @@ class ImportFailure(ValueError):
     """只携带允许对外返回的固定错误码。"""
 
 
-def submit(entry):
+def projection_frames(entry, timeline):
+    """管道用四字节网络序长度隔开每个工单。头部总数来自核算结果。"""
+    payload=bytearray()
+    total=0
+    for index,item in enumerate([entry,*timeline]):
+        part=canonical(item).encode()
+        if index:
+            total+=len(part)
+        if not part or len(part)>8*1024**2 or total>4*MAX_BYTES or index>500:
+            raise ImportFailure("TASK_IMPORT_REJECTED")
+        payload.extend(len(part).to_bytes(4,"big"))
+        payload.extend(part)
+    return payload
+
+
+def submit(entry, timeline=None):
     """只有内部读取子进程返回一页变更，公开命令只输出摘要和回执。"""
     jar=Path(__file__).resolve().parents[1]/"control/target/control-1.0-SNAPSHOT.jar"
     reader=entry.get("action")=="LOAD_DELTA"
     main="TaskDeltaRead" if reader else "TaskValueImport"
-    encoded=canonical(entry).encode()
-    if len(encoded)>MAX_BYTES:
+    framed=timeline is not None
+    encoded=projection_frames(entry,timeline) if framed else canonical(entry).encode()
+    if not framed and len(encoded)>MAX_BYTES:
         raise ImportFailure("TASK_IMPORT_REJECTED")
     try:
         proc=subprocess.run(["java","-Dloader.main=ai.nexus."+main,"-cp",str(jar),
-                             "org.springframework.boot.loader.launch.PropertiesLauncher"],
-                            input=encoded,capture_output=True,timeout=35)
+                             "org.springframework.boot.loader.launch.PropertiesLauncher"]+(["--frames"] if framed else []),
+                            input=encoded,capture_output=True,timeout=90 if framed else 35)
     except subprocess.TimeoutExpired:
         raise ImportFailure("TASK_COMMIT_UNKNOWN") from None
     if proc.returncode:
@@ -315,8 +331,10 @@ def submit(entry):
         reason=lines[-1] if lines and lines[-1] in known else "TASK_COMMIT_UNKNOWN"
         raise ImportFailure(reason)
     if reader:
-        require(len(proc.stdout)<=8*1024**2)
-        return parse(proc.stdout)
+        rows=proc.stdout.splitlines()
+        require(len(rows)==entry["expected"]-entry["start"]+1)
+        require(all(len(row)<=8*1024**2 for row in rows))
+        return (parse(row) for row in rows)
     if entry["action"]=="PROGRESS":
         result=parse(proc.stdout)
         fields(result,"acceptedPages publishedRevision")
@@ -355,12 +373,13 @@ def run(path, snapshot, pin, project_id, expected=None, *, stage=None, projectio
             return None, []
         state=StepProjection(tasks,spec.get("receipts"))
         stamps=[]
-        for i in range(1,count+1):
-            delta=submit(dict(common,action="LOAD_DELTA",report="{}",version="",windowVersion="",
-                              start=0,end=0,expected=i,projection=members))
-            state.restore(delta,i,pins[i-1],pub["projectionDigests"][i-1])
-            if collect:
-                stamps.extend(delta["events"])
+        for start in range(1,count+1,8):
+            deltas=submit(dict(common,action="LOAD_DELTA",report="{}",version="",windowVersion="",
+                               start=start,end=0,expected=min(start+7,count),projection=members))
+            for i,delta in enumerate(deltas,start):
+                state.restore(delta,i,pins[i-1],pub["projectionDigests"][i-1])
+                if collect:
+                    stamps.extend(delta["events"])
         return state,stamps
 
     def accept(i,state):
@@ -419,10 +438,10 @@ def run(path, snapshot, pin, project_id, expected=None, *, stage=None, projectio
         report=calculate(bundle,spec,pages(path.parent/"steps",scope,pins,pub.get("packs")),timeline if writing else None)
     if writing:
         w=bundle["data"]["window"]
-        entry=dict(common,action=projection_action or "APPEND",projection=canonical(timeline),
+        entry=dict(common,action=projection_action or "APPEND",projection="@frames" if incremental else canonical(timeline),
                    start=w["start"],end=w["end"],expected=integer(expected) if expected is not None else 0,
                    version=report["version"],windowVersion=report["windowVersion"],report=canonical(report))
-        value=submit(entry)
+        value=submit(entry,timeline) if incremental else submit(entry)
         if projection_action:
             return dict(decision="HOLD" if projection_action=="CHECK" and value else "REVIEW",
                         action=projection_action,affected=value,version=report["version"])

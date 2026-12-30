@@ -264,6 +264,35 @@ class Value(TestCase):
         self.events[-1]["refs"].pop("delivery")
         self.assertEqual(self.check()["decision"],"HOLD")
 
+    def test_delta_restart(self):
+        from task_steps import StepProjection,project
+        from copy import deepcopy
+        start,end=self.events
+        tasks={"t42":1}
+        proof=dict(source="gateway",taskRef="t42",runRef="run",stepRef="step",attempt=1,
+                   operationRef="op",unknownEventId="unknown",finalEventId="e2",state="SUCCEEDED",evidenceRef="d")
+        examples=[
+            ([start,dict(end,state="UNKNOWN",refs={},eventId="unknown"),dict(end,sequence=3)], [proof]),
+            ([start,dict(end,state="FAILED",refs={}),
+              dict(start,sequence=3,eventId="retry",attempt=2,occurredAt=14),
+              dict(end,sequence=4,eventId="done",attempt=2,occurredAt=15)],[]),
+            ([start,dict(start,stepRef="child",parentRef="step",eventId="c1",sequence=2,operationRef="child"),
+              dict(end,stepRef="child",parentRef="step",eventId="c2",sequence=3,operationRef="child"),
+              dict(end,sequence=4)],[])
+        ]
+        for rows,proofs in examples:
+            expected=project(rows,tasks,proofs)
+            for boundary in range(1,len(rows)+1):
+                delta=StepProjection(tasks,proofs).page(rows[:boundary],1,"pin")
+                restored=StepProjection(tasks,proofs)
+                self.assertRaises(ValueError,restored.restore,delta,1,"other",digest(delta))
+                restored.restore(deepcopy(delta),1,"pin",digest(delta))
+                restored.apply(rows[boundary:])
+                self.assertEqual(restored.finish(),expected)
+        active=StepProjection(tasks)
+        active.apply([start])
+        self.assertRaises(ValueError,active.apply,[dict(end,operationRef="different")])
+
     def test_pages(self):
         for i in range(3, 502):
             self.events.append(dict(self.events[0], sequence=i, eventId=str(i), stepRef=str(i), operationRef=str(i)))

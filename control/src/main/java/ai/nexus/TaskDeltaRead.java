@@ -9,17 +9,24 @@ public final class TaskDeltaRead {
         try {
             if (System.console()!=null) throw new IllegalArgumentException();
             var entry=TaskValueImport.input();
-            if (!"LOAD_DELTA".equals(entry.action()) || entry.expected()<1 || entry.expected()>1000)
+            if (!"LOAD_DELTA".equals(entry.action()) || entry.start()<1 || entry.expected()>1000
+                    || entry.expected()<entry.start() || entry.expected()-entry.start()>=8)
                 throw new IllegalArgumentException();
-            String payload;
             try (var session=TaskValueImport.sessions().openSession(false)) {
                 var mapper=session.getMapper(TaskValueMapper.class);
-                if (mapper.lockProject(entry.project(),entry.tenant())==null || mapper.blocked(entry))
-                    throw new IllegalStateException();
-                payload=mapper.loadDelta(entry);
-                if (payload==null) throw new IllegalStateException();
+                for (long page=entry.start();page<=entry.expected();page++) {
+                    if (mapper.lockProject(entry.project(),entry.tenant())==null || mapper.blocked(entry))
+                        throw new IllegalStateException();
+                    var current=new TaskValueImport.Entry(entry.project(),entry.tenant(),entry.app(),0,0,
+                            entry.cutoff(),page,"","","{}",entry.projection(),entry.mapping(),entry.source(),
+                            entry.publication(),entry.inputDigest(),entry.action());
+                    String payload=mapper.loadDelta(current);
+                    if (payload==null) throw new IllegalStateException();
+                    session.commit(true);
+                    System.out.write(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    System.out.write(10);
+                }
             }
-            System.out.write(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             System.out.flush();
         } catch (Exception failure) {
             System.err.println("TASK_IMPORT_REJECTED");

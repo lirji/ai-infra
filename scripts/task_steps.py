@@ -1,7 +1,7 @@
 """离线验证步骤来源。只接受独立登记清单固定的完整导出，不从步骤创建工单。"""
 import re
 from business_gate import UUID
-from v9_evaluation import MAX_BYTES, digest, fields, integer, require
+from v9_evaluation import MAX_BYTES, canonical, digest, fields, integer, require
 from v9_readiness import digest as raw_digest, parse, read
 
 SCOPE = "source project tenantRef app mappingRevision"
@@ -114,7 +114,7 @@ def locate_pack(folder, packs, page):
     raise ValueError("归档缺页")
 
 
-def pages(folder, scope, pins=None, packs=None):
+def verified_pages(folder, scope, pins=None, packs=None):
     """仅在生成器耗尽后使用结果，尾页独立承诺失败时整份丢弃。"""
     fields(scope, SCOPE + " pages through count sha256 cutoff")
     integer(scope["project"], 1, 2147483647)
@@ -137,8 +137,27 @@ def pages(folder, scope, pins=None, packs=None):
         if pack and i==pack["lastPage"]:
             require(size==pack["bytes"] and pack_rows==pack["rows"])
             size=pack_rows=0
-        yield from rows
+        yield rows
     require(previous == scope["sha256"] and through == integer(scope["through"]) and count == integer(scope["count"]))
+
+
+def pages(folder, scope, pins=None, packs=None):
+    """保留原逐事件复算接口。"""
+    for rows in verified_pages(folder,scope,pins,packs):
+        yield from rows
+
+
+def projection_digests(folder, scope, pins, packs, tasks, receipts=None):
+    """供独立导出端从原件固定第四版摘要。接收端只能核验已登记值。"""
+    validate_packs(packs,pins,scope["count"])
+    state=StepProjection(tasks,receipts)
+    result=[]
+    for number,rows in enumerate(verified_pages(folder,scope,pins,packs),1):
+        delta=state.page(rows,number,pins[number-1])
+        require(len(canonical(delta).encode())<=8*1024**2)
+        result.append(digest(delta))
+    state.finish()
+    return result
 
 
 class StepProjection:

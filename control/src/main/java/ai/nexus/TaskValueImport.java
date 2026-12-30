@@ -34,11 +34,12 @@ public final class TaskValueImport {
     }
 
     /** 只接受明确匹配的项目、窗口与版本。异常关闭会话回滚，提交回执丢失可按原版本查验。 */
-    static String save(SqlSessionFactory sessions, Entry e) throws Exception {
+    static String save(SqlSessionFactory sessions, Entry e, TaskProjectionFrames frames) throws Exception {
         var json = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         var report = json.readTree(e.report());
         String schema=json.readTree(e.publication()).path("schema").asText();
+        if (frames!=null && !"task-publication/4".equals(schema)) throw new IllegalArgumentException();
         boolean paged=java.util.Set.of("task-publication/2","task-publication/3","task-publication/4").contains(schema);
         if ("STAGE".equals(e.action()) || "PROGRESS".equals(e.action())) {
             if (!paged) throw new IllegalArgumentException("缺少分页登记");
@@ -68,13 +69,17 @@ public final class TaskValueImport {
                 || !e.app().matches("[a-zA-Z0-9_.:-]{1,128}") || e.expected()<0)
             throw new IllegalArgumentException("汇总格式异常");
         // 在取项目锁前核对管道中应绑定的总数，冲突时整窗回滚。
-        int requests = 0;
-        for (var task : json.readTree(e.projection())) {
-            if (!task.path("requests").isArray()) throw new IllegalArgumentException("缺少请求清单");
-            requests = Math.addExact(requests,task.path("requests").size());
-        }
         try (var session = sessions.openSession(false)) {
             var mapper = session.getMapper(TaskValueMapper.class);
+            int requests = 0;
+            if (frames!=null) {
+                requests=frames.load(mapper,json,report.path("counts").path("tasks").asInt());
+            } else {
+                for (var task : json.readTree(e.projection())) {
+                    if (!task.path("requests").isArray()) throw new IllegalArgumentException("缺少请求清单");
+                    requests = Math.addExact(requests,task.path("requests").size());
+                }
+            }
             if (mapper.lockProject(e.project(), e.tenant()) == null) throw new IllegalStateException("项目归属异常");
             if (mapper.blocked(e)) throw new IllegalStateException("任务来源停用");
             boolean sequenced=!"{}".equals(e.publication());
@@ -139,6 +144,11 @@ public final class TaskValueImport {
     static Entry input() throws Exception {
         byte[] data = System.in.readNBytes(33554433);
         if (data.length > 33554432) throw new IllegalArgumentException();
+        return decode(data);
+    }
+
+    /** 普通调用和分帧头部共用严格字段检查。 */
+    static Entry decode(byte[] data) throws Exception {
         return new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
                         DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,
@@ -149,8 +159,9 @@ public final class TaskValueImport {
     /** 只输出受限回执或固定错误码，不回显 SQL、业务字段与账号。 */
     public static void main(String[] args) {
         try {
-            Entry entry=input();
-            System.out.println(save(sessions(),entry));
+            var frames=args.length==1 && "--frames".equals(args[0]) ? new TaskProjectionFrames() : null;
+            Entry entry=frames==null ? input() : frames.header();
+            System.out.println(save(sessions(),entry,frames));
         } catch (Exception failed) {
             System.err.println(failureCode(failed));
             System.exit(2);

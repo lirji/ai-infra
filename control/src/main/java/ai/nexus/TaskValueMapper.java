@@ -11,6 +11,10 @@ public interface TaskValueMapper {
     String taskPage(Page query);
     /** 按原始执行顺序读取冻结的步骤页。 */
     String stepPage(Page query);
+    /** 创建当前事务独占的有界投影输入表。 */
+    void createInput();
+    /** 逐工单写入临时表，工单键不得重复。 */
+    int addInput(String row);
     /** 已登记任务只接受同一作用域和创建时刻。 */
     int identities(TaskValueImport.Entry entry);
     /** 跨创建窗口锁定相同请求的唯一归属。 */
