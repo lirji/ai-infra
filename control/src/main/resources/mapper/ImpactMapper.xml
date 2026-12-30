@@ -19,17 +19,18 @@
     select kind,fingerprint,percent,target_digest as "targetDigest",evaluation,expires,expected_cases as "cases",
            route_revision as "routeRevision",prompt_version as "promptVersion",policy_version as "policyVersion",
            scope_digest as "scopeDigest",generation
-    from current_impact where project=#{p} and trial=#{trial}::uuid
+    from current_impact t where project=#{p} and trial=#{trial}::uuid
+      and exists(select from impact_review_scope m where m.trial=t.trial and m.subject_ref=#{login})
   </select>
   <insert id="vote" timeout="3">
-    insert into impact_vote as old(trial,person_ref,subject_ref,org_revision,fingerprint,approved)
-    select t.trial,m.person_ref,m.subject_ref,m.org_revision,t.fingerprint,#{approved}
-    from current_impact t join impact_voter m using(project,tenant_ref)
+    insert into impact_vote as old(trial,person_ref,subject_ref,org_revision,fingerprint,approved,review_stamps)
+    select t.trial,m.person_ref,m.subject_ref,m.org_revision,t.fingerprint,#{approved},m.review_stamps
+    from current_impact t join impact_review_scope m using(trial)
     where t.project=#{p} and t.trial=#{trial}::uuid and t.fingerprint=#{fingerprint}
       and m.subject_ref=#{login} and m.person_ref!=t.author_ref
     on conflict(trial,person_ref) do update set approved=old.approved
     where old.subject_ref=excluded.subject_ref and old.org_revision=excluded.org_revision
-      and old.fingerprint=excluded.fingerprint and old.approved=excluded.approved
+      and old.fingerprint=excluded.fingerprint and old.approved=excluded.approved and old.review_stamps=excluded.review_stamps
   </insert>
   <select id="reviewers" resultType="string">
     select v.subject_ref from impact_vote v join impact_trial t using(trial)
@@ -41,7 +42,7 @@
     where t.project=#{p} and t.trial=#{trial}::uuid and t.kind=#{kind} and t.percent=#{percent}
       and t.target_digest=encode(sha256(convert_to(#{target},'UTF8')),'hex')
       and (select count(*)>=2 and bool_and(v.approved and v.fingerprint=t.fingerprint and m.person_ref is not null)
-          from impact_vote v left join impact_voter m on m.project=t.project and m.tenant_ref=t.tenant_ref
+          from impact_vote v left join impact_review_scope m on m.trial=t.trial and m.review_stamps=v.review_stamps
            and m.subject_ref=v.subject_ref and m.person_ref=v.person_ref and m.org_revision=v.org_revision
           where v.trial=t.trial)
     on conflict do nothing

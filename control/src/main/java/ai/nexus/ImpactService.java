@@ -19,7 +19,7 @@ public class ImpactService {
     @Transactional(readOnly=true,timeout=5)
     public Map<String,Object> summary(Principal actor,int p,UUID trial){
         auth.permit(actor,p,AuthorizationService.Action.RELEASE,false);
-        var row=db.summary(p,trial.toString());
+        var row=db.summary(p,trial.toString(),actor.getName());
         require(row!=null,NOT_FOUND);
         return row;
     }
