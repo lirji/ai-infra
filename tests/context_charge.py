@@ -19,9 +19,9 @@ def verify(db,worker,task,trial):
     def permit(child):
         ticket=tickets[child]=uuid4()
         sql(f"""insert into execution_permit(ticket,project,tenant_ref,intent,attempt,app,subject_ref,
-            action,grant_revision,grant_created,worker,epoch,lease_until)
+            action,grant_revision,grant_created,worker,epoch,lease_until,writer_generation)
             select '{ticket}',project,tenant_ref,'{child}',1,app,subject_ref,action,revision,created_at,
-            'worker',7,now()+interval '1 minute' from task_live_grant where action='SKILL_RUN'""")
+            'worker',7,now()+interval '1 minute',3 from task_live_grant where action='SKILL_RUN'""")
         return f"select admit_execution('{ticket}',7,repeat('c',64),10)"
     def close(child,cost):
         receipt=uuid4()
@@ -55,6 +55,12 @@ def verify(db,worker,task,trial):
     assert attempt(worker,publish)==attempt(worker,publish)=="READY"
     attempt(worker,publish.replace("'f'","'a'"),"CONTEXT_CONFLICT")
     assert sql("select count(*) from event_outbox where topic='CONTEXT_READY'")=="1"
+    assert sql(visible)=="1"
+    child=uuid4()
+    assert sql(reserve(3,child))=="RESERVED"
+    assert attempt(worker,permit(child))=="ADMITTED"
+    sql("update execution_writer set generation=4")
+    attempt(worker,close(child,0),"WRITER_STALE")
     assert sql(visible)=="1"
     sql("delete from feature_grant where action='TASK_READ'")
     assert sql(visible)=="0"

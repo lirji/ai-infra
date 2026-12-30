@@ -31,16 +31,18 @@ def verify(private):
     def reserve(op):
         return f"select reserve_execution(1,'alpha','{task}','{trial}','{op}',1,repeat('a',64),10)"
 
-    def prepare():
+    def prepare(generation=3,reason=None,cost=3):
         op,ticket=uuid4(),uuid4()
         assert sql(reserve(op))=="RESERVED"
-        sql(f"""insert into execution_permit(ticket,project,tenant_ref,intent,attempt,app,subject_ref,
-            action,grant_revision,grant_created,worker,epoch,lease_until)
+        column=",writer_generation" if generation is not None else ""
+        value=f",{generation}" if generation is not None else ""
+        attempt(db,f"""insert into execution_permit(ticket,project,tenant_ref,intent,attempt,app,subject_ref,
+            action,grant_revision,grant_created,worker,epoch,lease_until{column})
             select '{ticket}',project,tenant_ref,'{op}',1,app,subject_ref,action,revision,created_at,
-            'worker',7,now()+interval '1 minute' from task_live_grant""")
+            'worker',7,now()+interval '1 minute'{value} from task_live_grant""",reason)
         return (f"select admit_execution('{ticket}',7,repeat('a',64),10)",
                 f"select cancel_execution('{ticket}')",
-                f"select settle_execution(1,'alpha','{op}',1,gen_random_uuid(),3)")
+                f"select settle_execution(1,'alpha','{op}',1,gen_random_uuid(),{cost})")
 
     def switch(revision,enabled):
         return f"select change_execution_switch('PAID',{revision},{enabled},gen_random_uuid())"
@@ -49,6 +51,35 @@ def verify(private):
     assert sql("select sum(pending) from execution_budget")=="0"
     assert sql(switch(1,True))=="2"
     attempt(db,switch(1,True),"SWITCH_CONFLICT")
+    # 迁移前已签出但尚未执行的旧票不得在新环境首次放行，原费用键继续可结算。
+    legacy,_,reconcile=prepare(None,cost=0)
+    migration,=Path("control/src/main/resources/db/migration").glob("V95__*.sql")
+    sql(migration.read_text())
+    attempt(worker,legacy,"WRITER_STALE")
+    assert sql(reconcile)=="SETTLED"
+    assert attempt(worker,legacy)=="CHECK_REQUIRED"
+    _,_,missing=prepare(None,"WRITER_STALE",0)
+    assert sql(missing)=="SETTLED"
+    lane="""insert into execution_writer(project,tenant_ref,app,action,worker,generation,valid_until)
+        values(1,'alpha','app','SKILL_RUN','worker',1,now()+interval '1 hour')"""
+    attempt(worker,lane,"permission denied")
+    sql(lane)
+    _,_,future=prepare(3,"WRITER_STALE",0)
+    assert sql(future)=="SETTLED"
+    old,_,release=prepare(1,cost=0)
+    # 同名重建登录不能继承旧实例的执行权，必须由授权方另行推进代际。
+    sql(f"""revoke execute on function admit_execution(uuid,bigint,text,bigint) from worker;
+            drop role worker;
+            create role worker login password '{private[1]}';
+            grant execute on function admit_execution(uuid,bigint,text,bigint) to worker""")
+    attempt(worker,old,"WRITER_STALE")
+    sql("update execution_writer set generation=2,valid_until=now()")
+    attempt(worker,old,"WRITER_STALE")
+    attempt(db,"update execution_writer set generation=1","WRITER_GENERATION")
+    attempt(db,"delete from execution_writer","WRITER_HISTORY")
+    sql("update execution_writer set generation=3,valid_until=now()+interval '1 hour'")
+    attempt(worker,old,"WRITER_STALE")
+    assert sql(release)=="SETTLED"
     admit,cancel,settle=prepare()
     attempt(db,admit,"ADMISSION_DENIED")
     attempt(worker,admit.replace(",7,",",6,"),"ADMISSION_CONFLICT")
