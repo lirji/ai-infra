@@ -179,7 +179,7 @@ def draft(parent, candidate, reviewers):
     return dict(state="DRAFT",identityVerified=False,decision="HOLD",parent=digest(parent),candidate=digest(candidate),review=digest(sorted(reviewers)))
 
 
-def cost_change(base, current, allowed):
+def cost_change(base, current, allowed, *, priced=False):
     """总额按精确分数对账，新增和消失组单列，不把均价变化冒充供应商调价。"""
     if allowed() is not True:
         raise PermissionError()
@@ -188,13 +188,15 @@ def cost_change(base, current, allowed):
         seen = set()
         missing = 0
         for r in array(rows,100000,0):
-            fields(r,"request app model purpose nano")
+            fields(r,"request app model purpose nano"+(" rate" if priced else ""))
             require(token(r["request"]) not in seen)
             seen.add(r["request"])
             if r["nano"] is None:
                 missing += 1
                 continue
             tup = tuple(token(r[k]) for k in ("app","model","purpose"))
+            if priced:
+                tup+=(token(r["rate"]),)
             totals[tup][0]+=1
             totals[tup][1]+=integer(r["nano"])
         return totals, missing
@@ -209,6 +211,9 @@ def cost_change(base, current, allowed):
         price = s1-s0-volume-scope
         facts.append(dict(id=digest([key,n0,s0,n1,s1]),group=key,volumeNano=str(volume),averageNano=str(price),
                           scopeNano=str(scope),deltaNano=str(s1-s0)))
+        if priced:
+            facts[-1].update(baseCount=n0,currentCount=n1,baseNano=str(s0),currentNano=str(s1),
+                             change="COMMON" if n0 and n1 else "ADDED" if n1 else "REMOVED")
     delta = sum(v for _,v in b.values()) - sum(v for _,v in a.values())
     require(sum(int(f["deltaNano"]) for f in facts)==delta)
     if allowed() is not True:

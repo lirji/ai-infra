@@ -110,6 +110,7 @@ python3 -B tests/refund_policy.py
 python3 -B tests/impact_replay_cases.py
 python3 -B tests/refund_delivery_cases.py
 python3 -B tests/quality_cases.py
+python3 -B tests/ops_diagnosis_cases.py
 python3 -B tests/quality_trial_cases.py
 python3 -B tests/prompt_experiment_cases.py
 python3 -B tests/knowledge_cases.py

@@ -305,3 +305,9 @@ review-export 使用 task-portfolio。授权文件同级 windows/0、windows/1 �
 impact-replay 发现未知引用、边数差异、无历史、漏题、超过六层或一万边时，必须由独立登记方在 grant 指定 app 和 applicationRegression。后者包含 project、app、revision（正整数）、plan（原 impactPlan 的规范摘要）、count 和 cases（完整应用题号到 base、candidate 两侧真值的映射）。登记方须按同一应用与修订从权威题库导出，保留原计划真值、业务对照和全部已知引用。程序只能核对已登记清单，无法发现来源本身遗漏的未知题。
 
 按完整题集重新固定输入摘要、检索预算和截至时间。缺全量登记、输入不等、超预算时不启动。正常完成补跑仍返回 HOLD（命令退出 1），核对 coverage.reasons、application 摘要、sourcePlan 和扩大后的 plan，修复原索引后重新登记。样例见 tests/impact_replay_cases.py 和 tests/expansion_cli.py。未连接外部事件流和正式题库。
+
+### W07.06 运维只读核验
+
+review-export 选择 diagnosis/1。独立 grant 要求 ops=true，费用另须 billing=true。diagnosis 只接受 intent（COST 或 LATENCY）、app 和 base、current。两窗登记 UTC 秒 start、end（左闭右开、等长且不重叠）、source、expected 和 snapshot（对应行数组规范摘要）。同一请求只能出现一次。见 tests/ops_diagnosis_cases.py。费用按应用、模型、用途、价卡拆出已计价的量差、均价差和组别进出，单位纳美元，分数不舍入。缺行或缺价返回 HOLD，仅核对已知部分。
+
+跨度使用同一请求和追踪标识，微秒相对根请求起点，父在子前，根为 ROOT。按活跃阶段组合取并集，各窗分别返回最近秩 P95 和最慢样本的分段，未观测区间单列。空窗、缺采或有未解释时长返回 HOLD。报告无原请求号、自由文本或执行入口。独立登记方需核实采集覆盖、币种和来源权限。未接在线控制台和遥测服务。

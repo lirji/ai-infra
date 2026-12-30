@@ -81,3 +81,13 @@ with TemporaryDirectory() as tmp:
     assert result["cases"]["T04"]["verdict"]=="UNCHANGED"
     submit("impact-replay",data,2,app="another")
 print("PASS application regression stays on hold and respects the independent app scope")
+
+with TemporaryDirectory() as tmp:
+    from ops_diagnosis_cases import sample,scope
+    source,auth=Path(tmp)/"input.json",Path(tmp)/"grant.json"
+    data=sample()
+    result=submit("diagnosis/1",data,0,**scope(data,"LATENCY"))
+    assert result["windows"]["current"]["slowest"]["durationUs"]==100
+    submit("diagnosis/1",data,2,ops=False)
+    submit("diagnosis/1",data,2,**dict(scope(data,"COST"),billing=False))
+print("PASS diagnosis template, app and billing scope")
