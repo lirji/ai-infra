@@ -27,11 +27,15 @@
         and c.page_required and c.active and b->>'schema'='task-publication/2'
     </sql>
     <!-- 只返回当前清单已登记的连续页数，不泄露其他包的摘要与任务。 -->
-    <select id="progress" resultType="int" timeout="3">
-        select coalesce((select min(pos)-1 from jsonb_array_elements_text(b->'pageDigests') with ordinality pins(pin,pos)
+    <select id="progress" resultType="string" timeout="3">
+        select jsonb_build_object('acceptedPages',coalesce((select min(pos)-1 from jsonb_array_elements_text(b->'pageDigests') with ordinality pins(pin,pos)
             where not exists(select 1 from task_ingest_page pg where pg.stream_id=c.stream_id
               and pg.sequence_no=(b->>'sequence')::bigint and pg.input_digest=#{inputDigest}
-              and pg.page_no=pos and pg.page_digest=pin)),jsonb_array_length(b->'pageDigests'))::int
+              and pg.page_no=pos and pg.page_digest=pin)),jsonb_array_length(b->'pageDigests'))::int,
+          'publishedRevision',(select v.revision from task_source_batch r join task_value_snapshot v
+            on v.project=r.project and v.version=r.version
+            where r.stream_id=c.stream_id and r.sequence_no=(b->>'sequence')::bigint
+              and r.input_digest=#{inputDigest} and r.project=c.project and v.tenant_ref=c.tenant_ref and v.app=c.app))::text
         from (select cast(#{publication} as jsonb) b) input
         join task_source_checkpoint c on <include refid="pageSource"/>
         where ((c.next_sequence=(b->>'sequence')::bigint and c.last_digest=b->>'previousDigest'

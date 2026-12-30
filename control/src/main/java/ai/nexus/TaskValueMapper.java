@@ -30,7 +30,7 @@ public interface TaskValueMapper {
     /** 永久阻断在重投路径同样生效。 */
     boolean blocked(TaskValueImport.Entry entry);
     /** 查询连续页数，失权或清单冲突返回空。 */
-    Integer progress(TaskValueImport.Entry entry);
+    String progress(TaskValueImport.Entry entry);
     /** 单页仅增加归档凭据。 */
     int stage(TaskValueImport.Entry entry);
     /** 核实全部页已按独立清单验收。 */

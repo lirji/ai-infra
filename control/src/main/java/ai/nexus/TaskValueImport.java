@@ -34,7 +34,7 @@ public final class TaskValueImport {
     }
 
     /** 只接受明确匹配的项目、窗口与版本。异常关闭会话回滚，提交回执丢失可按原版本查验。 */
-    static long save(SqlSessionFactory sessions, Entry e) throws Exception {
+    static String save(SqlSessionFactory sessions, Entry e) throws Exception {
         var json = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         var report = json.readTree(e.report());
@@ -46,13 +46,13 @@ public final class TaskValueImport {
                 if (mapper.lockProject(e.project(),e.tenant())==null || mapper.blocked(e))
                     throw new IllegalStateException("来源停用");
                 if ("PROGRESS".equals(e.action())) {
-                    Integer received=mapper.progress(e);
+                    String received=mapper.progress(e);
                     if (received==null) throw new IllegalStateException("不可用的来源代际");
                     return received;
                 }
                 if (mapper.stage(e)!=1) throw new IllegalStateException("页拒绝");
                 session.commit();
-                return report.path("number").asLong();
+                return report.path("number").asText();
             }
         }
         if (!"task-value-report/1".equals(report.path("schema").textValue())
@@ -88,9 +88,9 @@ public final class TaskValueImport {
                         throw new IllegalStateException("重建核对失败");
                     session.commit();
                 }
-                return drift;
+                return Integer.toString(drift);
             }
-            if (revision != null) return revision;
+            if (revision != null) return revision.toString();
             // 任何后续行冲突均回滚本次水位。已提交的历史批次在推进水位前返回原回执。
             if (sequenced && mapper.advance(e)!=1) throw new IllegalStateException("来源水位冲突");
             if (mapper.append(e) != 1) throw new IllegalStateException("窗口版本冲突");
@@ -103,11 +103,31 @@ public final class TaskValueImport {
             if (paged && (mapper.seal(e)!=count || mapper.publishNotice(e)!=1))
                 throw new IllegalStateException("投影封口失败");
             session.commit();
-            return e.expected()+1;
+            return Long.toString(e.expected()+1);
         }
     }
 
-    /** 只输出修订号或统一错误，不回显 SQL、业务字段与账号。 */
+    /** 连接中断或事务结束异常不能据此认定回滚，必须按原号查证。 */
+    private static String failureCode(Exception failure) {
+        Throwable cause=failure;
+        for(int depth=0;depth<12 && cause!=null;depth++,cause=cause.getCause()){
+            if(cause instanceof java.sql.SQLException sql){
+                String state=sql.getSQLState();
+                if(state==null) return "TASK_DB_UNKNOWN";
+                if(state.startsWith("23")) return "TASK_DB_CONSTRAINT";
+                if(state.startsWith("08")) return "TASK_DB_UNKNOWN";
+                return switch(state){
+                    case "57014" -> "TASK_DB_CANCELED";
+                    case "55P03" -> "TASK_DB_LOCK";
+                    case "40P01","40001" -> "TASK_DB_CONCURRENCY";
+                    default -> "TASK_DB_FAILED";
+                };
+            }
+        }
+        return failure instanceof IllegalStateException ? "TASK_IMPORT_REJECTED" : "TASK_VALUE_IMPORT_FAILED";
+    }
+
+    /** 只输出受限回执或固定错误码，不回显 SQL、业务字段与账号。 */
     public static void main(String[] args) {
         try {
             byte[] data = System.in.readNBytes(33554433);
@@ -117,10 +137,9 @@ public final class TaskValueImport {
                             DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,
                             DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES)
                     .readValue(data, Entry.class);
-            long revision = save(sessions(), entry);
-            System.out.println(revision);
+            System.out.println(save(sessions(),entry));
         } catch (Exception failed) {
-            System.err.println("TASK_VALUE_IMPORT_FAILED");
+            System.err.println(failureCode(failed));
             System.exit(2);
         }
     }

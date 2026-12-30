@@ -57,7 +57,9 @@ def verify(db,case):
     data.write_bytes(original)
     # 故意使待发事件写入失败，验收水位和所有投影必须一起回滚。
     sql("alter table event_outbox add constraint no_events check (false)")
-    rejected(expected=0)
+    with case.assertRaisesRegex(ValueError,"TASK_DB_CONSTRAINT"):
+        run(*args,expected=0)
+    assert run(*args,stage="STATUS")["publishedRevision"] is None
     assert sql("select next_sequence,through_offset from task_source_checkpoint")=="1|0"
     for table in ("task_projection_seal","task_value_snapshot","task_identity","task_source_batch","step_event"):
         assert sql(f"select count(*) from {table}")=="0"
@@ -65,6 +67,12 @@ def verify(db,case):
     with ThreadPoolExecutor(2) as pool:
         assert list(pool.map(lambda _:run(*args,expected=0)["revision"],range(2)))==[1,1]
     assert run(*args,stage=1)["page"]==1
+    # 即使归档步骤暂时离线，也可在原范围查明提交结果，不触发重新投递。
+    folder.rename(case.root/"offline")
+    status=run(*args,stage="STATUS")
+    assert status["decision"]=="PUBLISHED" and status["publishedRevision"]==1
+    assert run(*args,stage="RESUME")==status
+    (case.root/"offline").rename(folder)
     assert sql("select count(*) from event_outbox")=="1"
     assert sql("select next_sequence,through_offset from task_source_checkpoint")=="2|2"
     def check():

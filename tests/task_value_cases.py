@@ -63,6 +63,20 @@ class Value(TestCase):
     def check(self):
         return run(*self.prepare())
 
+    def test_import_failures(self):
+        from subprocess import CompletedProcess,TimeoutExpired
+        from unittest.mock import patch
+        from task_value import submit,ImportFailure
+        for error,code in ((b"ref=private\nTASK_DB_LOCK\n","TASK_DB_LOCK"),
+                           (b"raw error ref=private","TASK_COMMIT_UNKNOWN")):
+            with patch("task_value.subprocess.run",return_value=CompletedProcess([],2,b"",error)):
+                with self.assertRaises(ImportFailure) as failure:
+                    submit({})
+                self.assertEqual(str(failure.exception),code)
+        with patch("task_value.subprocess.run",side_effect=TimeoutExpired(["java"],35)):
+            with self.assertRaisesRegex(ImportFailure,"TASK_COMMIT_UNKNOWN"):
+                submit({})
+
     def test_value(self):
         result = self.check()
         self.assertEqual(result, self.check())

@@ -250,13 +250,32 @@ def calculate(snapshot, spec, events, timeline=None):
                 **metrics)
 
 
+class ImportFailure(ValueError):
+    """只携带允许对外返回的固定错误码。"""
+
+
 def submit(entry):
     """受限本地入口，标准输出仅接受修订、页号或核对差异条数。"""
     jar=Path(__file__).resolve().parents[1]/"control/target/control-1.0-SNAPSHOT.jar"
-    proc=subprocess.run(["java","-Dloader.main=ai.nexus.TaskValueImport","-cp",str(jar),
-                         "org.springframework.boot.loader.launch.PropertiesLauncher"],
-                        input=canonical(entry).encode(),capture_output=True,timeout=35)
-    require(proc.returncode==0)
+    try:
+        proc=subprocess.run(["java","-Dloader.main=ai.nexus.TaskValueImport","-cp",str(jar),
+                             "org.springframework.boot.loader.launch.PropertiesLauncher"],
+                            input=canonical(entry).encode(),capture_output=True,timeout=35)
+    except subprocess.TimeoutExpired:
+        raise ImportFailure("TASK_COMMIT_UNKNOWN") from None
+    if proc.returncode:
+        known={"TASK_DB_CONSTRAINT","TASK_DB_UNKNOWN","TASK_DB_LOCK","TASK_DB_CONCURRENCY","TASK_DB_CANCELED",
+               "TASK_DB_FAILED","TASK_IMPORT_REJECTED","TASK_VALUE_IMPORT_FAILED"}
+        lines=proc.stderr.decode(errors="replace").splitlines()
+        reason=lines[-1] if lines and lines[-1] in known else "TASK_COMMIT_UNKNOWN"
+        raise ImportFailure(reason)
+    if entry["action"]=="PROGRESS":
+        result=parse(proc.stdout)
+        fields(result,"acceptedPages publishedRevision")
+        integer(result["acceptedPages"],0,1000)
+        if result["publishedRevision"] is not None:
+            integer(result["publishedRevision"],1)
+        return result
     return integer(int(proc.stdout.strip()))
 
 
@@ -281,16 +300,20 @@ def run(path, snapshot, pin, project_id, expected=None, *, stage=None, projectio
     if stage is not None:
         _,tasks=validate_source(bundle,spec)
         if stage in ("STATUS","RESUME"):
-            received=submit(dict(common,action="PROGRESS",report="{}",version="",windowVersion="",
+            progress=submit(dict(common,action="PROGRESS",report="{}",version="",windowVersion="",
                                  start=0,end=0,expected=0,projection=canonical([dict(taskRef=t) for t in sorted(tasks)])))
+            received=progress["acceptedPages"]
             require(received<=len(pins))
+            if progress["publishedRevision"] is not None:
+                require(received==len(pins))
+                return dict(progress,decision="PUBLISHED",nextPage=None,inputDigest=pin)
             if stage=="RESUME":
                 # 每页独立提交，重启只补连续缺口。封口时仍从头核对归档。
                 for number in range(received+1,len(pins)+1):
                     run(path,snapshot,pin,project_id,stage=number)
                     received=number
             return dict(decision="STAGED" if received==len(pins) else "HOLD",acceptedPages=received,
-                        nextPage=received+1 if received<len(pins) else None,inputDigest=pin)
+                        nextPage=received+1 if received<len(pins) else None,inputDigest=pin,publishedRevision=None)
         i=integer(stage,1,len(pins))
         header,page_pin,size,rows=checked_page(path.parent/"steps",scope,i,pins[i-2] if i>1 else None)
         require(page_pin==pins[i-1])
@@ -336,6 +359,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         report = run(args.manifest, args.snapshot, args.pin, args.project, args.append_after,stage=args.stage_page,projection_action=args.action)
+    except ImportFailure as failure:
+        print(canonical(dict(decision="HOLD",reasonCodes=[str(failure)])))
+        raise SystemExit(2)
     except (subprocess.SubprocessError, ValueError, KeyError, AttributeError, TypeError, OSError, ArithmeticError, RecursionError):
         print('{"decision":"HOLD","reasonCodes":["INVALID_VALUE_EXPORT"]}')
         raise SystemExit(2)
