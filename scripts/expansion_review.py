@@ -66,6 +66,9 @@ def analyze(kind, data, grant, now, directory=None):
     if kind=="task-portfolio":
         from task_portfolio import consolidate
         return consolidate(data,grant,directory.parent/"windows")
+    if kind=="delivery-trace/2":
+        from delivery_trace import verify_migration
+        return verify_migration(data,grant["migrationApproval"],now)
     if kind=="delivery-trace/1":
         from delivery_trace import verify_trace
         return verify_trace(data,grant["traceApproval"],now)

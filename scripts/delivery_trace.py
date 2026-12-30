@@ -94,3 +94,56 @@ def verify_trace(data,plan,now):
     return dict(decision="HOLD" if failures or plan["environment"]=="SYNTHETIC" else "REVIEW",
                 failed=failures,pending=pending,runs=len(keys),receipts=len(evidence),
                 revision=plan["revision"],releaseAllowed=False)
+
+
+def verify_migration(data,plan,now):
+    """原 25 轮记录之外，独立复核灰度与回退的逐节点实际命中，禁止复用自报两节点标记。"""
+    fields(data,"trace observations")
+    fields(plan,"trace nodes pilot fallback observationDigest minimumSamples minimumSeconds")
+    result=verify_trace(data["trace"],plan["trace"],now)
+    require(digest(data["observations"])==plan["observationDigest"])
+    nodes={token(n) for n in array(plan["nodes"],128,2)}
+    require(len(nodes)==len(plan["nodes"]))
+    events={e["stage"]:e["at"] for e in data["trace"]["runs"]["MIGRATION"]["events"]}
+    used={e["receipt"] for row in data["trace"]["runs"].values() for e in row["events"]}
+    fields(data["observations"],"pilot fallback")
+    failures=result["failed"].setdefault("MIGRATION",[])
+    reports={}
+    prior=0
+    for phase,start,end in (("pilot","PILOT","STOP"),("fallback","FALLBACK","RETEST")):
+        spec=plan[phase]
+        fields(spec,"build snapshot route authority")
+        token(spec["build"])
+        token(spec["snapshot"])
+        prior=integer(spec["route"],prior+1)
+        integer(spec["authority"],1)
+        hits={node:0 for node in nodes}
+        times={node:[] for node in nodes}
+        for row in array(data["observations"][phase],100000):
+            fields(row,"node at request build snapshot route authority writes charges expectedNano actualNano")
+            node=token(row["node"])
+            ref=token(row["request"])
+            require(node in nodes and ref not in used)
+            used.add(ref)
+            at=integer(row["at"],events[start],events[end])
+            if phase=="pilot":
+                require(at<events["STOP"])
+            if (any(type(row[k])!=type(v) or row[k]!=v for k,v in spec.items())
+                    or integer(row["writes"])!=0 or integer(row["charges"])>1
+                    or integer(row["actualNano"])!=integer(row["expectedNano"])
+                    or (row["actualNano"] and not row["charges"])):
+                failures.append(phase.upper()+"_MISMATCH")
+            else:
+                hits[node]+=1
+                times[node].append(at)
+        span=min(max(t)-min(t) if t else 0 for t in times.values())
+        if min(hits.values())<integer(plan["minimumSamples"],1) or span<integer(plan["minimumSeconds"],1):
+            failures.append(phase.upper()+"_SHORT")
+        reports[phase]=dict(nodes=len(nodes),minimumHits=min(hits.values()),minimumSpan=span)
+    require(plan["fallback"]["authority"]>=plan["pilot"]["authority"])
+    if failures:
+        result["failed"]["MIGRATION"]=sorted(set(failures))
+        result["decision"]="HOLD"
+    else:
+        del result["failed"]["MIGRATION"]
+    return dict(result,observed=reports)

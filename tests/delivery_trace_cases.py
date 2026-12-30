@@ -43,6 +43,31 @@ class Trace(TestCase):
         self.assertEqual(result["pending"],8)
         self.assertEqual(result["failed"]["MIGRATION"],["oldWriterRejected"])
 
+    def test_observed_migration(self):
+        trace=fixture()
+        for e in trace["runs"]["MIGRATION"]["events"]:
+            e["at"]*=5
+        frozen=dict(environment="SYNTHETIC",revision="r",executor="dev",reviewer="ops",maxAckSeconds=300)
+        frozen["runs"]={k:dict(binding=digest(["r","SYNTHETIC",k,row]),expires=101) for k,row in trace["runs"].items()}
+        plan=dict(trace=frozen,nodes=["east","west"],minimumSamples=2,minimumSeconds=1)
+        observations={}
+        for phase,route,start in (("pilot",5,25),("fallback",6,45)):
+            spec=plan[phase]=dict(build=phase,snapshot="s"+str(route),route=route,authority=7)
+            observations[phase]=[dict(spec,node=node,at=start+i,request=phase+node+str(i),writes=0,
+                charges=1,expectedNano=4,actualNano=4) for node in plan["nodes"] for i in range(2)]
+        def audit():
+            plan["observationDigest"]=digest(observations)
+            return analyze("delivery-trace/2",dict(trace=trace,observations=observations),dict(migrationApproval=plan),100)
+        self.assertEqual(audit()["failed"],{})
+        row=observations["fallback"][0]
+        for field,value in (("build","pilot"),("actualNano",5),("charges",2),("writes",1),("node","west")):
+            old=row[field]
+            row[field]=value
+            self.assertIn("MIGRATION",audit()["failed"])
+            row[field]=old
+        row["request"]=observations["pilot"][0]["request"]
+        self.assertRaises(ValueError,audit)
+
     def test_order(self):
         data=fixture()
         events=data["runs"]["J3-COMBINED"]["events"]
