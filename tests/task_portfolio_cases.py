@@ -6,6 +6,8 @@ from uuid import uuid4
 import task_value_cases
 from expansion_review import analyze,canonical,digest,review
 from task_economics import CATEGORIES
+from task_charges import reconcile
+import json
 from work_allocation import allocate
 
 USD=10**9
@@ -69,7 +71,51 @@ def window(root,index,*,same_worker=False,duplicate=False):
         case.doCleanups()
 
 
+def entry(request,minor,version=1,mode="DELTA"):
+    return dict(provider="cloud",account="tenant",line=request,version=version,request=request,
+                currency="USD",scale=2,bookedAt=5,price="p",fx="usd",mode=mode,minor=minor,
+                reverses=None,approval=None)
+
+
+def freeze(groups):
+    plan=dict(project=1,cutoff=100,rates=dict(usd=dict(currency="USD",numerator=1,denominator=1)),seals=[])
+    rows=[]
+    previous=None
+    for i,group in enumerate(groups,1):
+        batch=dict(revision=i,previous=previous,through=100*i//len(groups),rows=group)
+        rows.append(batch)
+        previous=digest(batch)
+        plan["seals"].append(dict(digest=previous,author="billing",reviewer="review",reason="adjust",receipt=str(i)))
+    return rows,plan
+
+
 class Portfolio(TestCase):
+    def test_adjustments(self):
+        for mode in ("DELTA","REPLACE"):
+            a=entry("r",1200,mode=mode)
+            b=entry("r",300 if mode=="DELTA" else 1500,2,mode)
+            c=dict(entry("r",-200 if mode=="DELTA" else 1300,3,mode),reverses=2,approval="credit")
+            def audit(groups):
+                return reconcile(*freeze(groups),1,100,dict(r=13*USD))
+            result=audit([[a],[a,b],[c,c]])
+            self.assertEqual([v["knownNano"] for v in result["revisions"]],[str(v*USD) for v in (12,15,13)])
+            self.assertEqual(result["differences"],0)
+            for patch in (dict(approval=None),dict(reverses=1),dict(minor=-2000),dict(price="other"),
+                          dict(currency="EUR"),dict(request="unknown"),dict(version=4)):
+                self.assertRaises(ValueError,audit,[[a],[b],[dict(c,**patch)]])
+            self.assertRaises(ValueError,audit,[[a],[b],[c,dict(c,minor=99)]])
+            self.assertEqual(audit([[a]])["decision"],"HOLD")
+
+    def test_fx(self):
+        rows,plan=freeze([[dict(entry("r",3),currency="X",fx="x",scale=9)]])
+        plan["rates"]["x"]=dict(currency="X",numerator=1,denominator=2)
+        self.assertEqual(reconcile(rows,plan,1,100,dict(r=2))["differences"],0)
+        rows[0]["rows"][0]["minor"]=5
+        self.assertRaises(ValueError,reconcile,rows,plan,1,100,dict(r=2))
+        rows[0]["rows"][0]["minor"]=3
+        plan["seals"][0]["reviewer"]="billing"
+        self.assertRaises(ValueError,reconcile,rows,plan,1,100,dict(r=2))
+
     def test_labor(self):
         a=dict(workerRef="w",workRef="a",taskRef="t42",activity="ANSWER",at=10,seconds=60,recordedAt=80,
                revision=1,voided=False,evidenceRef="log")
@@ -116,6 +162,18 @@ class Portfolio(TestCase):
             metrics=r["economics"]
             self.assertEqual((metrics["severePerThousand"],metrics["aiOnlyRate"],metrics["reopenRate"]),("2","0.6","0.05"))
             self.assertAlmostEqual(float(metrics["costPerResolutionUsd"]),9600/900)
+            bills=[entry(link["request"],240) for i in range(5)
+                   for link in json.loads((root/str(i)/"cost").read_text())["data"]["window"]["links"]]
+            def charged():
+                batches,scope=freeze([bills])
+                return analyze("task-portfolio",dict(finance=source,charges=batches),
+                               dict(grant,chargePlan=scope),100,root.parent/"checkpoint")
+            self.assertEqual(charged()["roi"],"2")
+            bills[0]["minor"]=239
+            mismatch=charged()
+            self.assertEqual(mismatch["chargeAudit"]["differences"],1)
+            self.assertIsNone(mismatch["roi"])
+            self.assertIn("CHARGE_DIFFERENCE",mismatch["reasonCodes"])
             source["lines"].append(dict(id="loss2",category="LOSS",nano=3000*USD,reverses=None,evidenceRef="loss2"))
             r=check()
             self.assertEqual((r["actualNano"],r["netNano"],r["roi"]),(str(12600*USD),str(-600*USD),"-0.5"))

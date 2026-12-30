@@ -17,7 +17,8 @@ def pinned(path,pin,limit):
 def consolidate(data,grant,root):
     plan=grant["portfolio"]
     fields(plan,"project tenant app start end cutoff windows tasks financeDigest")
-    fields(data,"finance")
+    audited="chargePlan" in grant
+    fields(data,"finance charges" if audited else "finance")
     source=data["finance"]
     require(digest(source)==plan["financeDigest"] and source["schema"]=="task-economics/1")
     require(integer(plan["project"],1)==grant["project"])
@@ -25,6 +26,7 @@ def consolidate(data,grant,root):
     through=integer(plan["start"])
     cutoff=integer(plan["cutoff"])
     ids=set()
+    expected={}
     tasks={}
     receipts=set()
     outcomes=set()
@@ -73,6 +75,7 @@ def consolidate(data,grant,root):
             seen.update(values)
         # 原单窗允许同号同体重投。按请求号取一次，异体已由单窗核对拒绝。
         bills={r["id"]:r["nanoUsd"] for r in snap["data"]["usage"]}
+        expected.update(bills)
         total+=sum(integer(n) for n in bills.values() if n is not None)
         seconds+=report["assistedSeconds"] or 0
         logs["rows"].extend(handling["rows"])
@@ -82,8 +85,15 @@ def consolidate(data,grant,root):
     _,unknown,totals=allocate(logs,tasks,cutoff)
     if unknown or totals is None or sum(totals.values())!=seconds:
         gaps.add("LABOR_CONFLICT")
+    extra={}
+    if audited:
+        from task_charges import reconcile
+        bill=reconcile(data["charges"],grant["chargePlan"],plan["project"],cutoff,{k:expected.get(k) for k in ids})
+        extra["chargeAudit"]=bill
+        if bill["differences"]:
+            gaps.add("CHARGE_DIFFERENCE")
     metrics,reasons=economics(source,tasks,total,seconds,counts["matureSolved"],counts["aiOnly"],
                               counts["reopened"],counts["observed"],not gaps,portfolio=True)
     gaps.update(reasons)
     return dict(decision="HOLD" if gaps else "REVIEW",reasonCodes=sorted(gaps),counts=counts,
-                versions=versions,requestCount=len(ids),**metrics)
+                versions=versions,requestCount=len(ids),**extra,**metrics)
