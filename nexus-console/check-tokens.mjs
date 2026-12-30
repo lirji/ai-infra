@@ -8,3 +8,5 @@ for(const key of ["ink","muted","accent","line","gutter","gap","pad","heading","
 const accent=css.match(/--accent:([^;]+)/)[1]
 assert(read("src.tsx").includes('colorPrimary:"'+accent+'"'))
 assert(!/#[0-9a-f]{3,8}\b|style=\{/i.test(read("ReleaseReadiness.tsx")))
+
+assert(!/#[0-9a-f]{3,8}\b|style=\{/i.test(read("ImpactReview.tsx")))

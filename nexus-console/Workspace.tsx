@@ -1,3 +1,4 @@
+import {ImpactReview,useImpact} from "./ImpactReview";
 import {Navigation, pageContext} from "./Navigation";
 import type {Model, Route} from "./ModelRoute";
 export type {Route} from "./ModelRoute";
@@ -150,6 +151,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
     retry: false,
   });
   const data = q.data;
+  const impact=useImpact(base,auth,"MODEL",data?.history[0]?.revision??0,path);
   const refreshProject = q.refetch;
   useEffect(() => {
     if (needsPulse && !pulse.isError && data && pulse.data && pulse.data.policy.version > data.policy.version)
@@ -158,7 +160,9 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
   async function change(url: string, payload: object) {
     setBusy(true);
     try {
-      const r = await http.post(base + url, payload, { headers });
+      const body=url==="/revisions"?{...payload,impactId:impact.id}:payload;
+      const r = await http.post(base + url, body, { headers });
+      if(url==="/revisions") impact.select();
       open("");
       setRollout(null);
       chooseKey(undefined);
@@ -167,7 +171,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
       await q.refetch();
     } catch (e) {
       message.error(
-        axios.isAxiosError(e) && e.response?.status === 412 ? "缺少有效的正式业务双跑，请核对评测历史与候选版本" : axios.isAxiosError(e) && e.response?.status === 409
+        axios.isAxiosError(e) && e.response?.status === 412 ? "发布检查未通过，请核对正式业务双跑、影响评审与候选版本" : axios.isAxiosError(e) && e.response?.status === 409
           ? "记录重复或版本已变化，请刷新确认"
           : "操作失败，请检查权限和服务状态",
       );
@@ -371,6 +375,7 @@ export default function Workspace({auth,p,selector,scope,platform,login,logout,r
                     onClick={() => setRollout({project:p,revision:active.revision,target:options[0].id,percent:10})}
                   >灰度发布</Button>}
                 </h2>
+                {canRelease && <ImpactReview key={reviewScope+active.revision} {...impact}/>}
                 {canPublish && <BusinessHistory scope={reviewScope} base={base} auth={auth}/>}
                 <BusinessReview scope={reviewScope} value={attached} onChange={setEvidence} target={target}/>
                 {active.baseline && <Alert type="info" showIcon

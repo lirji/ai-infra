@@ -1,3 +1,4 @@
+import {ImpactReview,useImpact} from "./ImpactReview";
 import {PromptDraft} from "./PromptDraft";
 import {ReadError} from "./Shell";
 import axios from "axios";
@@ -52,14 +53,16 @@ export function Platform({ base, auth, path, version }: Props) {
       return { rows: response.data, next: response.headers["x-nexus-next"] as string | undefined };
     },
   });
+  const impact=useImpact(base,auth,"PROMPT",q.data?.prompts[0]?.version||0,path);
   async function save(action: string, body: Row) {
     setBusy(true);
     try {
       await axios.post(url + "/" + action, body, { headers, timeout: 8000 });
       message.success("已保存，网关将在下一轮同步");
-      if (action === "prompt") form.resetFields();
+      if (action === "prompt") { form.resetFields();impact.select() }
     } catch (e) {
       message.error(
+        axios.isAxiosError(e) && e.response?.status === 412 ? "请核对影响评审、候选正文、比例和审批有效期" :
         axios.isAxiosError(e) && e.response?.status === 409
           ? "版本冲突或灰度尚未结束，请核对最新配置"
           : "保存失败，请检查参数与权限",
@@ -377,12 +380,13 @@ export function Platform({ base, auth, path, version }: Props) {
             时生效。按密钥分流，灰度期间须先全量发布才能再次灰度。回滚时载入旧版，按
             100% 重发。
           </p>
+          <ImpactReview key={base+latest} {...impact}/>
           <PromptDraft key={base+"-"+latest} apply={body=>form.setFieldValue("body",body)} />
           <Form
             form={form}
             key={latest}
             initialValues={{ percent: 100 }}
-            onFinish={(v) => save("prompt", { ...v, version: latest })}
+            onFinish={(v) => save("prompt", { ...v, version: latest, impactId: impact.id })}
           >
             <Form.Item
               name="body"
