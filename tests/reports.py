@@ -527,6 +527,14 @@ def verify_task_pipeline(db):
     assert check.manage(path+"&version="+full["version"],user="admin",p=1)["roi"]=="1"
     active=verify_analysis_jobs(db,task)
     cursor=check.manage(steps,user="admin",p=1)["nextCursor"]
+    # 调岗必须重新授予功能权限。即便原授权修订未变，旧游标和核查作业也不得复活。
+    db.sql("""select sync_task_membership(1,'alpha','admin',1,'person','member','support',true,
+            now()+interval '1 hour',gen_random_uuid())""")
+    check.manage(steps,user="admin",p=1,status=403)
+    db.sql("update feature_grant set org_revision=1 where project=1 and subject_ref='admin' and tenant_ref='alpha'")
+    check.manage(steps+"&cursor="+cursor,user="admin",p=1,status=409)
+    check.manage("/analysis-jobs/"+active+"?app=support",user="admin",p=1,status=404)
+    cursor=check.manage(steps,user="admin",p=1)["nextCursor"]
     request=str(uuid.uuid4())
     for _ in range(2):
         db.sql(f"select block_task(1,'alpha','support','t42','{request}',1)")

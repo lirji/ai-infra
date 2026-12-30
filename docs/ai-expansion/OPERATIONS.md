@@ -25,7 +25,7 @@ python3 -B scripts/task_value.py "$tmp/t42/value.json" "$tmp"/t42/archive/*/1.js
 
 1. 先按 [I07 导入程序](../../scripts/task_cost_import.py) 产生受限快照，核对实例、项目及租户。当前 I07 小窗每类最多 500 行。步骤页按 [步骤契约](CORE.md#a01) 输出，单页最多 500 行、8 MiB，整个步骤包最多 32 MiB。只使用受控只读目录和独立作业身份。
 2. 按 [样例](../../tests/task_export.py) 提供 `task-value/1`。snapshot 为 I07 快照字节摘要，version 为 I07 核算版本。steps 固定来源、项目、应用、映射、覆盖截止、页数、末页摘要、位点与累计条数。handling 单独给出来源、修订、覆盖及人工事件。finance 可为空，有值时以纳美元计入工具、增量设施、分摊、人工、对照基线与投入。人工实质处理与质检分开。可选 receipts 的字段见[查单反例](../../tests/task_value_cases.py)，原尝试必须与未知事件和独立回执一致。
-3. 默认只复算。显式追加、分页验收、查证及投影维护会使用控制面打包产物连接回环 PostgreSQL。先核对目标库已按 Flyway 执行 V58–V76。由受限作业环境注入 TASK_DB_PORT、TASK_DB_USER、TASK_DB_NAME、TASK_DB_PASSWORD。首次 N 为 0，其后填同一项目、应用和窗口的上次修订。不要通过浏览器暴露作业。导入输出 0 为待复核，1 为待补齐，2 为输入、连接或提交异常。1 也可能已追加，检查 revision。丢失回执时保留原命令重查，禁止改号重发业务操作。
+3. 默认只复算。显式追加、分页验收、查证及投影维护会使用控制面打包产物连接回环 PostgreSQL。先核对目标库已按 Flyway 执行 V58–V77。由受限作业环境注入 TASK_DB_PORT、TASK_DB_USER、TASK_DB_NAME、TASK_DB_PASSWORD。首次 N 为 0，其后填同一项目、应用和窗口的上次修订。不要通过浏览器暴露作业。导入输出 0 为待复核，1 为待补齐，2 为输入、连接或提交异常。1 也可能已追加，检查 revision。丢失回执时保留原命令重查，禁止改号重发业务操作。
 4. 目前每次重算一个应用、一个步骤生产者和一个完整小窗。原件、末页承诺和重建依据继续由受限归档保存。数据库同事务保存指纹、工单、时间线和费用汇总。历史事件不可删减或改值，重复导入保持原修订。禁止把不同来源混成同一事件流。停用时先停止导入再撤销对应 feature_grant 授权，保留历史。没有公共导入端点或自动部署。
 5. 授权默认空。管理端在原项目权限之上校验当前租户、登录主体、应用、动作和授权期限。工作区 TASK_READ 可在请求明细中选择“查看工单步骤”，输入应用和工单引用。财务 COST_READ 可在费用对账中选择“核算工单费用”，输入应用和完整 UTC 创建日范围。示例应用 support、工单 t42、起止日均为 2027-01-01。没有财务基线时不显示收益。
 
@@ -91,6 +91,14 @@ task_window --check-projection
 2. 目标先迁移到 V72，核对项目归属。由受限登记方写 task_recovery 的 recovery_id、project、tenant_ref、app、image_revision、image_digest、control_revision、manifest_digest、valid_until，提交 ISOLATED 后才装载数据。删除清单由独立来源按 task 排序提供，形如 `{"project":1,"tenant":"alpha","app":"desk","revision":9,"blocks":[{"task":"deleted","request":"00000000-0000-4000-8000-000000000001","revision":9}]}`。按 `encode(sha256(convert_to(manifest::jsonb::text,'UTF8')),'hex')` 预登记摘要。严禁用待恢复库自行推断当前水位。
 3. 仅向受信作业授予同步函数执行权。提交 sync_task_recovery(batch,manifest)，核实 SYNCHRONIZED 和旧授权已清空。复核者重新向独立来源确认水位未变，使用另一登录执行 verify_task_recovery(batch,denied,allowed,evidence)，传入同一镜像中应被删除和合法可见的工单引用。七表摘要不符、样本缺失、凭据过期或核查失败均保持隔离。提交结果未知先查 task_recovery。控制源变化或已过期时在新的隔离空库重新登记。
 4. VERIFIED 后才按当前组织权限重新签发授权。另行检查修订序列、来源断点、衍生索引、服务账号权限与旧主隔离，再决定是否接流。不得回退至忽略隔离的程序。[双库测试](../../tests/task_cold_recovery.py)需要与服务端兼容的 psql、pg_dump、pg_restore。它验证本地工单事实回灌，未覆盖异地切流、外仓或生产恢复时限。
+
+### 组织修订与重新授权
+
+V77 由受限目录作业按项目、租户和登录映射调用 sync_task_membership(project,tenant,login,revision,person,member,department,active,expiration,ticket)。只接受完整快照，修订须严格递增，ticket 是全局唯一通知 UUID。精确重放返回当前水位，与同票不同内容、迟到旧修订分开处理。任职信息仅保存引用。TASK_MEMBERSHIP_CHANGED 待发记录只携带通知号。
+
+首次登记、调岗、离职及账号重新映射立即使该范围的旧功能授权失效。功能授权方按当前任职重新审核后才可写 feature_grant.org_revision。当前快照过期、撤销或修订不符均拒绝，功能有效期同时受组织有效期限制。重新绑定会更新授权创建时间，需从第一页重新查询并重新受理工作。旧票不自动换代，原费用仍可受限结算。
+
+未登记主体沿用旧流程。切换时先暂停业务，逐项目核对完整目录，再同步有效和已撤销的主体。恢复库须从独立来源同步组织修订，不能从业务备份推断任职。不要把该表当作会话认证或外仓撤权完成证明。外部通知接入、全租户覆盖核查、会话和缓存撤销回执仍需单独验收。
 
 ### 受限接口
 

@@ -13,7 +13,7 @@ def verify(private):
     sql=db.sql
     sql("""create table project(id integer primary key,tenant text); insert into project values(1,'alpha');
         create table event_outbox(project int,topic text,reference text);""")
-    for v in (58,59,60,61,63,66,67,68,69,70,72,73,74):
+    for v in (58,59,60,61,63,66,67,68,69,70,72,73,74,77):
         migration,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
         sql(migration.read_text())
     task,trial=uuid4(),uuid4()
@@ -84,14 +84,46 @@ def verify(private):
     attempt(worker,admit,"ADMISSION_DENIED")
     assert sql(switch(3,True))=="4"
     attempt(worker,admit,"ADMISSION_DENIED")
+    # 组织修订一旦接入，原登录名和功能修订相同也必须重新授权，旧票不能复活。
+    admit,_,_=prepare()
+    def directory(revision,active=True,dept="support",person="u1",hours=1):
+        return (f"select sync_task_membership(1,'alpha','agent',{revision},'{person}','member','{dept}',"
+                f"{active},'{sql('select now()')}'::timestamptz+interval '{hours} hours','{uuid4()}')")
+
+    initial=directory(1)
+    attempt(db,initial.replace("'alpha'","'other'"),"MEMBERSHIP_SCOPE")
+    assert sql(initial)=="1"
+    attempt(worker,admit,"ADMISSION_DENIED")
+    sql("update feature_grant set org_revision=1")
+    attempt(worker,admit,"ADMISSION_DENIED")
+    assert sql("select count(*) from task_live_grant")=="1"
+    leave=directory(3,False)
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(sql,[leave,leave]))==["3","3"]
+    assert sql(initial)=="3"
+    assert sql("select count(*) from task_live_grant")=="0"
+    attempt(db,directory(2),"MEMBERSHIP_STALE")
+    attempt(db,leave.replace("'support'","'other'"),"MEMBERSHIP_CONFLICT")
+    assert sql(directory(4,hours=-1))=="4"
+    sql("update feature_grant set org_revision=4")
+    assert sql("select count(*) from task_live_grant")=="0"
+    assert sql(directory(5,dept="ops",person="u2"))=="5"
+    assert sql("select count(*) from task_live_grant")=="0"
+    sql("update feature_grant set org_revision=5")
+    assert sql("select count(*) from task_live_grant")=="1"
+    assert sql("select count(*) from event_outbox where topic='TASK_MEMBERSHIP_CHANGED'")=="4"
+    attempt(worker,admit,"ADMISSION_DENIED")
+    fresh,_,close=prepare()
+    assert attempt(worker,fresh)=="ADMITTED"
+    assert sql(close)=="SETTLED"
     admit,_,settle=prepare()
     sql("select block_task(1,'alpha','app','t',gen_random_uuid(),1)")
     attempt(worker,admit,"ADMISSION_DENIED")
     sql("delete from feature_grant")
     sql(switch(4,False))
     assert sql(settle)=="SETTLED"
-    assert sql("select sum(pending),sum(spent) from execution_budget")=="120|18"
-    print("PASS stop generations, single admission, cancellation, expiry, revocation, rollback and settlement")
+    assert sql("select sum(pending),sum(spent) from execution_budget")=="150|27"
+    print("PASS stop generations, single admission, cancellation, expiry, membership changes, revocation, rollback and settlement")
 
 
 if __name__=="__main__":
