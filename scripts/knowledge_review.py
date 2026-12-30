@@ -63,7 +63,9 @@ def paths(view, seeds, types, at, adjacent, allowed, current):
     if not all(allowed("node",s) is True for s in seeds):
         raise PermissionError()
     work = deque((s,[]) for s in seeds)
-    visited = set(seeds)
+    distance = dict.fromkeys(seeds,0)
+    expanded = {}
+    seen_paths = set()
     output = []
     total = 0
     partial = False
@@ -74,16 +76,19 @@ def paths(view, seeds, types, at, adjacent, allowed, current):
         check()
         if allowed("node",key) is not True:
             raise PermissionError()
-        for index,edge in enumerate(islice(adjacent(key,11),11)):
-            if index==10 or total>=50:
-                partial=True
-                break
-            total+=1
+        # 同一中间节点只读一次。多条等长前缀共用已核边，不重复占用扫描额度。
+        if key not in expanded:
+            edges=list(islice(adjacent(key,11),11))
+            take=min(len(edges),10,50-total)
+            partial |= len(edges)>take
+            expanded[key]=edges[:take]
+            total+=take
+        for edge in expanded[key]:
             fields(edge,"tenant partition generation fromRef toRef type validFrom validTo sourceVersion spanRef reviewState")
             if not all(edge[k]==view[k] for k in ("tenant","partition","generation")) or edge["fromRef"]!=key:
                 raise PermissionError()
             target = token(edge["toRef"])
-            if edge["type"] not in permitted or edge["reviewState"]!="APPROVED" or target in visited:
+            if edge["type"] not in permitted or edge["reviewState"]!="APPROVED" or distance.get(target,3)<len(prefix)+1:
                 continue
             if not integer(edge["validFrom"])<=at<integer(edge["validTo"]):
                 continue
@@ -92,8 +97,12 @@ def paths(view, seeds, types, at, adjacent, allowed, current):
                     or allowed("source",evidence) is not True):
                 continue
             path=prefix+[dict(edge)]
+            identity=digest(path)
+            if identity in seen_paths:
+                continue
+            seen_paths.add(identity)
             output.append(path)
-            visited.add(target)
+            distance[target]=len(path)
             work.append((target,path))
     for path in output:
         for e in path:
@@ -102,7 +111,7 @@ def paths(view, seeds, types, at, adjacent, allowed, current):
                     ("source",(e["sourceVersion"],e["spanRef"])))):
                 raise PermissionError()
     check()
-    return dict(paths=output,partial=partial,depth=2,examined=total)
+    return dict(paths=output,partial=partial,complete=not partial,depth=2,examined=total)
 
 
 def visual_trial(cases):

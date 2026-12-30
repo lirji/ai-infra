@@ -24,12 +24,28 @@ def graph(args, grant, now):
     fields(args,"view seeds types at edges")
     v = args["view"]
     require(grant["view"]==v)
-    adj = {}
-    for edge in array(args["edges"],10000,0):
-        adj.setdefault(edge["fromRef"],[]).append(edge)
+    # 必须在扇出和全局限额前剔除不可见关系，否则截断位会暴露无权节点。
     access = {kind:set(items) for kind,items in grant["visible"].items()}
-    return paths(v,args["seeds"],args["types"],integer(args["at"],0,now),
-                 lambda k,n:adj.get(k,[])[:n],lambda k,obj:digest(obj) in access[k],lambda:grant["view"])
+    def allowed(kind,obj):
+        return digest(obj) in access[kind]
+    adj = {}
+    at=integer(args["at"],0,now)
+    types={token(k) for k in array(args["types"],10)}
+    if "types" in grant:
+        require(types<=set(grant["types"]))
+    for edge in array(args["edges"],10000,0):
+        if not allowed("edge",digest(edge)):
+            continue
+        if (edge["reviewState"]!="APPROVED" or edge["type"] not in types
+                or not integer(edge["validFrom"])<=at<integer(edge["validTo"])
+                or not allowed("node",edge["fromRef"]) or not allowed("node",edge["toRef"])
+                or not allowed("source",(edge["sourceVersion"],edge["spanRef"]))):
+            continue
+        adj.setdefault(edge["fromRef"],{})[digest(edge)]=edge
+    def adjacent(key,n):
+        rows=adj.get(key,{})
+        return [rows[k] for k in sorted(rows)[:n]]
+    return paths(v,args["seeds"],args["types"],at,adjacent,allowed,lambda:grant["view"])
 
 
 def refund(args, grant):
@@ -39,6 +55,12 @@ def refund(args, grant):
 
 
 def analyze(kind, data, grant, now, directory=None):
+    if kind=="page-trial":
+        from evidence_search import page_trial
+        return page_trial(data,grant["pageTrial"])
+    if kind=="trace-trial":
+        from evidence_search import trace_trial
+        return trace_trial(data,grant["tracePlan"],now,graph)
     if kind=="training-trial":
         from training_trial import compare
         return compare(data,grant,directory,now)
@@ -126,7 +148,10 @@ def review(source, authorization, pin, project, clock=time.time):
         require(integer(grant["expires"])<=integer(grant["context"]["expires"]))
     if m["kind"]=="route-coverage/1":
         require(integer(m["data"]["project"],1)==project)
-    if m["kind"]=="impact-replay":
+    if m["kind"]=="page-search":
+        from evidence_search import search
+        result=search(m["data"],lambda:current()["pagePlan"])
+    elif m["kind"]=="impact-replay":
         result=replay(m["data"],grant,current,clock)
     elif m["kind"]=="refund-delivery":
         # 只模拟受限接收方的摘要回执，不在离线复核中发送正文。

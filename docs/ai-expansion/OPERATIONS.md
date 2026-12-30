@@ -257,3 +257,9 @@ review-export 的 pool-advice 使用 capacityPlan，按副本数而非进程槽�
 [runtime/model_registry.sql](../../runtime/model_registry.sql) 仅供独立 PostgreSQL 登记库初始化。由登记库所有者分配 registry_scope 和 registry_actor。按职责授予 schema 使用及相应函数执行权，不授表写权。用独立数据库登录，禁止共用代理登录。RIGHT 输入基础、教师和各来源许可。BUILD 登记 JOB 和 ARTIFACT，独立 EVALUATION 核验实物，CANDIDATE 同时引用该制品和对应评测，CACHE 继承完整加载摘要。授权方负责逐项比对 JOB 父项与批准清单，登记库核对传入的依赖关系和期限。CHECK 在每次读取、检查点、加载前用 available 复核原代际、范围和绑定。只在同事务内有效。WITHDRAW 按原登记号撤销整条衍生链，旧代际拒绝，未受影响对象须重新获取水位。实际设备卸载和对象删除需另行核销。示例见[撤回测试](../../tests/model_registry.py)。
 
 review-export 的 training-trial 要求授权文件同级 checkpoint 下有 BASE、DISTILL、SUPERVISED 三个目录，各有 0、1 两个独立构建。每份清单绑定相同父制品实物、指定种子、构建号、环境、代码和独立评测摘要。输入使用[三臂夹具格式](../../tests/training_trial_cases.py)。每题族一题，保留集与盲集互斥，任一构建丢失原本答对的保留题计入遗忘风险。overheadNano 为同一盲集任务量的增量运营费用，包含托管；失败消耗计入一次性费用。按基线两次较低费用与候选较高费用求净节省，向上取整回收量。复核不会训练、加载或授予上线资格。
+
+### 授权页图与关系路径
+
+[输入样例](../../tests/evidence_search_cases.py)使用 review-export。page-search 以 pagePlan 绑定查询、目标单元格、原页元数据摘要及授权视图。原页先裁剪、后顺时针旋转，回读逆向还原到原页。按授权页去重，文本与视觉各取五页，倒数排名融合后最多回读两页。页内表头、行列、脚注和方向必须唯一匹配，输出只含区域与受限引用。停用视觉时不接受页图或视觉排名。page-trial 使用独立 pageTrial，按版面损失与负对照分开计分。输入必须是获准导出，程序不读取真实页图或调用模型。
+
+graph 在扇出计数前按可见范围与时点过滤，保留并列最短证据链。trace-trial 使用 tracePlan 固定场景类型、起点和独立金标路径摘要，直接关系与文本结果只允许引用可核路径。图组汇总所有可达路径，包括中间节点。对比中出现额外扩散、遗漏或截断一律 HOLD。要验证真实查询时延与召回仍需各检索服务独立导出。
