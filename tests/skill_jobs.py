@@ -38,9 +38,16 @@ def verify(db,root):
         raw=dump(sample(code)).encode()
         ref=str(uuid4())
         (root/ref).write_bytes(raw)
-        sql(f"""insert into skill_binding select gen_random_uuid(),2,'{task}',g.subject_ref,'review','desk',
+        bind=f"""insert into skill_binding select gen_random_uuid(),2,'{task}',g.subject_ref,'review','desk',
             '{code}',1,'{ref}','{fingerprint(raw)}',g.revision,g.created_at,e.generation,true,g.valid_until
-            from feature_grant g cross join execution_switch e where g.app='desk' and e.channel='ANALYSIS'""")
+            from feature_grant g cross join execution_switch e where g.app='desk' and g.action='TASK_READ' and e.channel='ANALYSIS'"""
+        if code==next(iter(versions())):
+            attempt(db,bind,"SKILL_GRANT_REQUIRED")
+            sql("""insert into feature_grant(project,tenant_ref,subject_ref,app,action,valid_until,revision)
+                   values(2,'beta','team','other','SKILL_RUN',now()+interval '1 hour',1)""")
+            attempt(db,bind,"SKILL_GRANT_REQUIRED")
+            sql("update feature_grant set app='desk' where action='SKILL_RUN' and subject_ref='team' and project=2")
+        sql(bind)
     assert catalog()==[]
     attempt(db,"update skill_version set state='APPROVED'","SKILL_TRANSITION")
     sql("set session authorization validator;update skill_version set state='VERIFIED'")
@@ -79,6 +86,25 @@ def verify(db,root):
     lease=str(uuid4())
     assert sql(f"select skill_ticket('{job2}','{lease}',true)")
     assert sql(f"select finish_skill('{job2}','{expired}','PASS',0,false,repeat('a',64))")=="f"
+    # 只撤执行权，保留工单读取。结果、旧票、未派发任务均须立刻失效。
+    waiting=post(body,str(uuid4()))["runId"]
+    sql("""create temporary table saved as select * from feature_grant where project=2 and subject_ref='team'
+            and app='desk' and action='SKILL_RUN';
+            delete from feature_grant where skill_stamp in (select skill_stamp from saved);
+            insert into feature_grant select * from saved""")
+    assert not catalog()
+    check.manage(url,status=404)
+    post(body,str(uuid4()),409)
+    assert not sql(f"select skill_ticket('{waiting}',gen_random_uuid(),true)")
+    assert not sql(f"select skill_ticket('{job2}','{lease}',false)")
+    assert sql(f"select finish_skill('{job2}','{lease}','PASS',0,false,repeat('a',64))")=="f"
+    sql(bind)
+    fresh,=catalog()
+    assert fresh["binding"]!=body["binding"]
+    rebound=dict(body,binding=fresh["binding"],code=fresh["code"])
+    job2=post(rebound,str(uuid4()))["runId"]
+    lease=str(uuid4())
+    assert sql(f"select skill_ticket('{job2}','{lease}',true)")
     sql("update execution_switch set enabled=false,generation=generation+1 where channel='ANALYSIS'")
     assert not catalog() and not sql(f"select skill_ticket('{job2}','{lease}',false)")
     assert sql(f"select finish_skill('{job2}','{lease}','PASS',0,false,repeat('a',64))")=="f"
