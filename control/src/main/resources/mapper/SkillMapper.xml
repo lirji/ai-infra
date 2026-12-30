@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.SkillMapper">
+  <select id="lockProject" resultType="int" timeout="3">
+    select id from project where id=#{p} for no key update
+  </select>
+  <select id="catalog" resultType="map">
+    select id::text as binding,code,revision,purpose,schema_digest as "schemaDigest",artifact,
+      extract(epoch from valid_until)::bigint as expires
+    from available_skill where project=#{p} and actor=#{login} and app=#{app} and task_id=#{task}::uuid
+    order by code,revision,id limit 100
+  </select>
+  <select id="submit" affectData="true" flushCache="true" useCache="false" resultType="string" timeout="3">
+    insert into skill_run as old(binding,project,actor,idem)
+    select b.id,b.project,b.actor,#{key}::uuid from available_skill b
+    where b.id=#{target.binding}::uuid and b.task_id=#{target.taskId}::uuid and b.project=#{p} and b.actor=#{login}
+      and b.app=#{target.app} and b.purpose=#{target.purpose} and b.code=#{target.code} and b.revision=#{target.revision}
+      and (exists(select from skill_run where project=#{p} and actor=#{login} and idem=#{key}::uuid)
+        or (select count(*) from skill_run j join available_skill v on v.id=j.binding
+            where j.project=#{p} and j.status in ('QUEUED','RUNNING')
+            and (j.attempts&lt;3 or j.lease_until>clock_timestamp()))&lt;32)
+    on conflict(project,actor,idem) do update set idem=old.idem where old.binding=excluded.binding
+    returning id::text
+  </select>
+  <select id="result" resultType="map">
+    select j.id::text as "runId",b.code,b.revision,b.purpose,j.finding_count as "findingCount",j.truncated,
+           j.result_digest as "resultDigest",case when j.status='RUNNING' and j.lease_until&lt;=clock_timestamp()
+             then case when j.attempts>=3 then 'FAILED' else 'QUEUED' end else j.status end as status
+    from skill_run j join available_skill b on b.id=j.binding and b.project=j.project and b.actor=j.actor
+    where j.id=#{id}::uuid and j.project=#{p} and j.actor=#{login}
+  </select>
+</mapper>

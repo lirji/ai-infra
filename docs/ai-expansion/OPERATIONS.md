@@ -224,3 +224,10 @@ SDK 使用固定项目和配置源，调用 discover 取得能力，validate 校
 ### 受保护提示词开发对照
 
 `prompt-experiment` 由保管侧提供 templatePlan，须有已复验缺陷、父正文 SHA-256、授权、工具、引用、出站、输出段、变量类型及预算、独立评审名单与六种真值。输入只提交父版结果和最多三组可编辑指令、作者与观察值。按[模板试验](../../tests/prompt_experiment_cases.py)重建正文、限制变量重复次数和 Java UTF-16 长度，并核对零值、正常金额、缺单位、多币种冲突、互斥原件及指令性材料。选中候选只返回摘要供受控编辑方比对，退出 1 是预期草稿状态。行为输入来自外部开发对照，身份未独立核准，不能跳过盲测和 V83 审批。
+
+### V84 受限技能作业
+
+控制面迁移后没有默认技能权限。受信登记方按 [11 项技能演练](../../tests/skill_jobs.py)用 scripts/skills/bound.py 的 versions() 固定 code、revision、artifact 与 schema_digest。数据库按不同登录顺序执行 DRAFT、VERIFIED、APPROVED，同一技能只允许一个生效版。DISABLED 为终态。仅给指定登录相应列权限，外部身份方仍须核对登录背后的独立自然人。代码或依赖变化须重新构建、提升版本及复审。skill_binding 固定工单、主体、用途、导出 UUID、内容摘要、原 TASK_READ 授权修订与创建时间、ANALYSIS 代际、截止。撤销时只允许关闭绑定，不复活旧号。
+
+- 项目管理接口 GET `/skills?app=…&taskId=…` 查询当前绑定，POST `/skill-runs` 带 Idempotency-Key 和 app、taskId、binding、code、revision、purpose。GET `/skill-runs/{id}` 仅返回仍有权读取的运行摘要。导出只放在受信只读目录下，以规范 UUID 为文件名，禁止混合主体。提交端不提供脚本、文件路径与正文。
+- 受限执行者使用技能虚拟环境及 psql，配置回环 TASK_DB_* 和 SKILL_EXPORT_ROOT，按派发的运行号执行 `.local/skill-tools/bin/python -B scripts/skill_job.py "$RUN_ID"`。仅授予 skill_ticket 和 finish_skill 所需执行权。作业租约 30 秒，失租最多重领至三次。进程退出或回执丢失先查原号。控制面只保留状态、发现数、截断标志及结果摘要，不落输入和明细。当前按单作业运行，生产资源池、派发服务和明细回查由宿主接入。

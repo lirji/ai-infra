@@ -153,6 +153,9 @@ fi
 if [[ -x .local/skill-tools/bin/python ]]; then
   .local/skill-tools/bin/python -B tests/agent_skills.py
   .local/skill-tools/bin/python -B tests/bound_skills.py
+  if [[ -x "$pg_bin/initdb" && -x "$pg_bin/postgres" ]]; then
+    PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" .local/skill-tools/bin/python -B tests/skill_jobs.py
+  fi
   .local/skill-tools/bin/python -B tests/v9_history.py
   .local/skill-tools/bin/python -B tests/v9_history_import.py
 else
