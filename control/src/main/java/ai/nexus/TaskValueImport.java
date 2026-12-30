@@ -96,6 +96,9 @@ public final class TaskValueImport {
             Long revision = mapper.replay(e);
             if (revision!=null && sequenced && !mapper.receipted(e)) throw new IllegalStateException("批次摘要冲突");
             if (paged && (!mapper.sealedPages(e) || (mapper.stageRequired(e) && !mapper.matchesStaged(e)))) throw new IllegalStateException("分页未封口");
+            boolean pooled=report.path("economics").has("poolCount");
+            if (pooled && revision!=null && !mapper.verifiedPools(e))
+                throw new IllegalStateException("费用池分摊依据异常");
             if (!"APPEND".equals(e.action())) {
                 if (!paged || revision==null || !java.util.Set.of("CHECK","REBUILD","COMPARE").contains(e.action()))
                     throw new IllegalArgumentException("仅核对已发布的分页窗口");
@@ -121,6 +124,8 @@ public final class TaskValueImport {
             int count = report.path("counts").path("tasks").asInt();
             if (count<1 || count>500 || mapper.identities(e)!=count || mapper.timelines(e)!=count)
                 throw new IllegalStateException("任务归属冲突");
+            if (pooled && (!mapper.savePools(e) || !mapper.verifiedPools(e)))
+                throw new IllegalStateException("费用池分配冲突");
             if (mapper.bindRequests(e)!=requests) throw new IllegalStateException("请求归属冲突");
             if (paged && mapper.bindDelivery(e)!=report.path("counts").path("aiOnly").asInt())
                 throw new IllegalStateException("送达归属冲突");

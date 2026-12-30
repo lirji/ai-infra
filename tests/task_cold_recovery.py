@@ -12,7 +12,7 @@ from task_purge import attempt
 def setup(private):
     db=Database(private)
     db.sql("create table project(id int primary key,tenant text); insert into project values(1,'alpha')")
-    for version in (58,59,60,61,66,68,69,70,72):
+    for version in (58,59,60,61,66,68,69,70,72,80):
         file,=Path("control/src/main/resources/db/migration").glob(f"V{version}__*.sql")
         db.sql(file.read_text())
     return db
@@ -34,9 +34,17 @@ def verify(source,target,private,archive):
         insert into task_delivery_link select project,task_id,'ops',task_id::text,request_id,repeat('c',64) from task_request_link;
         insert into task_projection_seal select project,version,task_id,revision,repeat('d',64) from task_timeline;
         insert into step_event select project,id,'app',id::text,id::text,1,repeat('e',64) from task_identity;
+        insert into task_cost_pool(project,tenant_ref,app,pool_ref,revision,category,period_start,period_end,
+            fingerprint,net,excluded,unallocated) values(1,'alpha','desk','pool',1,'INFRA',0,3,repeat('c',64),10,0,0);
+        insert into task_cost_pool(project,tenant_ref,app,pool_ref,revision,category,period_start,period_end,
+            fingerprint,net,excluded,unallocated,previous_digest)
+            values(1,'alpha','desk','pool',2,'INFRA',0,3,repeat('d',64),12,0,0,repeat('c',64));
+        insert into task_cost_share select 1,'alpha','desk','pool',1,id,5 from task_identity;
+        insert into task_window_pool values(1,'alpha','desk',repeat('a',64),'pool',1);
         insert into feature_grant values(1,'alpha','old','desk','TASK_READ',now()+interval '1 year',8);""")
     image=source.sql("select task_image_digest(1,'alpha','desk')")
     transfer(source,"pg_dump","-Fc","-f",archive,"-t","task_identity","-t","task_value_snapshot",
+             "-t","task_cost_pool","-t","task_cost_share","-t","task_window_pool",
              "-t","task_request_link","-t","task_delivery_link","-t","step_event","-t","task_projection_seal",
              "-t","task_timeline","-t","task_timeline_revision_seq","-t","feature_grant")
     source.sql(f"select block_task(1,'alpha','desk','deleted','{uuid4()}',9)")
@@ -51,6 +59,7 @@ def verify(source,target,private,archive):
     attempt(target,register.replace(",8,9,",",8,7,"),"check constraint")
     sql(register)
     transfer(target,"pg_restore","--single-transaction","--exit-on-error",archive)
+    assert sql("select previous_revision from task_cost_pool where revision=2")=="1"
     assert sql("select count(*) from task_timeline")=="2"
     assert sql("select nextval('task_timeline_revision_seq')")=="3"
     assert sql("select subject_ref from feature_grant")=="old"
@@ -92,6 +101,9 @@ def verify(source,target,private,archive):
     attempt(reviewer,probe,"RECOVERY_IMAGE")
     assert sql("select count(*) from visible_task_identity")=="0"
     sql("update task_delivery_link set evidence_digest=repeat('c',64)")
+    sql("update task_cost_share set amount=4")
+    attempt(reviewer,probe,"RECOVERY_IMAGE")
+    sql("update task_cost_share set amount=5")
     assert attempt(reviewer,probe)=="VERIFIED"
     assert sql("select task_ref from visible_task_identity")=="kept"
     assert sql("select count(*) from task_live_grant")=="0"

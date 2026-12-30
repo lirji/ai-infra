@@ -2,16 +2,18 @@
 from collections import Counter
 from decimal import Decimal, localcontext
 from task_steps import ref
+from task_pools import allocate_pools
 from v9_evaluation import array, fields, integer, require
 
 CATEGORIES = {"TOOLS", "INFRA", "KNOWLEDGE", "REWORK", "SYSTEM", "LOSS"}
 
 
-def economics(source, tasks, total, seconds, solved, automatic, reopened, observed, complete):
+def economics(source, tasks, total, seconds, solved, automatic, reopened, observed, complete, *, window=None, projected=None):
     """按冻结任务集合配平原账，证据不全时只保留已核实的数字。"""
+    pooled=source["schema"]=="task-economics/2"
     fields(source, "schema revision evidenceRef currency coverage lines laborNanoPerSecond investmentNano "
-                   "cohort controls qualityRef qualityPassed")
-    require(source["schema"] == "task-economics/1" and source["currency"] == "USD")
+                   "cohort controls qualityRef qualityPassed"+(" pools" if pooled else ""))
+    require((pooled or source["schema"] == "task-economics/1") and source["currency"] == "USD")
     ref(source["revision"])
     ref(source["evidenceRef"])
     reasons = set()
@@ -36,6 +38,15 @@ def economics(source, tasks, total, seconds, solved, automatic, reopened, observ
             n = -n
         amounts[category] += n
         entries[key] = line
+
+    if pooled:
+        extra,bindings,pending=allocate_pools(source["pools"],window,tasks,covered,entries)
+        amounts.update(extra)
+        if pending:
+            reasons.add("ALLOCATION_GAP")
+        if projected is not None:
+            for task,items in bindings.items():
+                projected[task]["allocations"]=items
 
     weights, seen = Counter(), set()
     severe = critical = 0
@@ -88,7 +99,9 @@ def economics(source, tasks, total, seconds, solved, automatic, reopened, observ
                        aiOnlyRate=ratio(automatic,len(seen)) if complete else None,
                        reopenRate=ratio(reopened,observed) if complete else None,
                        knownExpensesNano={k:str(amounts[k]) for k in sorted(covered)})
-        if complete and not reasons.intersection({"EXPENSE_GAP","LABOR_RATE_GAP"}):
+        if pooled:
+            details.update(poolCount=len(source["pools"]),shareCount=sum(map(len,bindings.values())))
+        if complete and not reasons.intersection({"EXPENSE_GAP","LABOR_RATE_GAP","ALLOCATION_GAP"}):
             actual = total + seconds*(rate or 0) + sum(amounts.values())
             require(actual < 10**38)
             result["actualNano"] = str(actual)

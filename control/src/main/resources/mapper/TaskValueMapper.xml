@@ -362,6 +362,58 @@
         join task_identity t on t.project=#{project} and t.tenant_ref=#{tenant}
           and t.app=#{app} and t.task_ref=<include refid="inputKey"/>
     </sql>
+    <!-- 按原始工单键提取分配，金额只进入受限费用表，步骤查询不返回分配数据。 -->
+    <sql id="poolInput">
+        select t.id task_id, x->>'pool' pool_ref,(x->>'revision')::bigint rev,x->>'previous' previous_digest,
+            x->>'category' category,(x->>'start')::bigint period_start,(x->>'end')::bigint period_end,
+            x->>'fingerprint' fp,(x->>'net')::numeric net,(x->>'excluded')::numeric excluded_nano,
+            (x->>'unallocated')::numeric unallocated,(x->>'amount')::numeric amount
+        <include refid="projection"/>
+        cross join lateral jsonb_array_elements(item->'allocations') x
+    </sql>
+    <select id="savePools" resultType="boolean" affectData="true" flushCache="true" timeout="8">
+        with incoming as materialized (<include refid="poolInput"/>), basis as (
+            insert into task_cost_pool as old(project,tenant_ref,app,pool_ref,revision,previous_digest,
+                category,period_start,period_end,fingerprint,net,excluded,unallocated)
+            select distinct #{project}::int,#{tenant}::text,#{app}::text,pool_ref,rev,previous_digest,
+                category,period_start,period_end,fp,net,excluded_nano,unallocated from incoming
+            on conflict(project,tenant_ref,app,pool_ref,revision) do update set fingerprint=excluded.fingerprint
+            where old.fingerprint=excluded.fingerprint
+              and (old.net,old.excluded,old.unallocated)=(excluded.net,excluded.excluded,excluded.unallocated)
+            returning pool_ref,revision
+        ), shares as (
+            insert into task_cost_share as old(project,tenant_ref,app,pool_ref,revision,task_id,amount)
+            select #{project},#{tenant},#{app},i.pool_ref,i.rev,i.task_id,i.amount
+            from incoming i join basis b on b.pool_ref=i.pool_ref and b.revision=i.rev
+            on conflict(project,tenant_ref,app,pool_ref,revision,task_id) do update set amount=excluded.amount
+            where old.amount=excluded.amount returning 1
+        ), links as (
+            insert into task_window_pool(project,tenant_ref,app,version,pool_ref,revision)
+            select #{project},#{tenant},#{app},#{version},pool_ref,revision from basis returning 1
+        )
+        select (select count(*) from shares)=(cast(#{report} as jsonb)->'economics'->>'shareCount')::int
+           and (select count(*) from links)=(cast(#{report} as jsonb)->'economics'->>'poolCount')::int
+    </select>
+    <select id="verifiedPools" resultType="boolean" timeout="8">
+        with incoming as materialized (<include refid="poolInput"/>)
+        select (select count(*) from task_window_pool where project=#{project} and version=#{version})
+                 =(cast(#{report} as jsonb)->'economics'->>'poolCount')::int
+            and (select count(*) from incoming i
+                join task_window_pool w on w.project=#{project} and w.version=#{version}
+                    and w.pool_ref=i.pool_ref and w.revision=i.rev and w.tenant_ref=#{tenant} and w.app=#{app}
+                join task_cost_pool p on (p.project,p.tenant_ref,p.app,p.pool_ref,p.revision)
+                  =(w.project,w.tenant_ref,w.app,w.pool_ref,w.revision)
+                join task_cost_share s on (s.project,s.tenant_ref,s.app,s.pool_ref,s.revision)
+                  =(w.project,w.tenant_ref,w.app,w.pool_ref,w.revision)
+                where s.task_id=i.task_id and s.amount=i.amount and p.fingerprint=i.fp
+                  and (p.net,p.excluded,p.unallocated,p.category,p.period_start,p.period_end)
+                    =(i.net,i.excluded_nano,i.unallocated,i.category,i.period_start,i.period_end)
+                  and p.previous_digest is not distinct from i.previous_digest
+            )=(cast(#{report} as jsonb)->'economics'->>'shareCount')::int
+            and not exists(select 1 from task_window_pool w join task_pool_balance p
+                using(project,tenant_ref,app,pool_ref,revision)
+                where w.project=#{project} and w.version=#{version} and p.outstanding&lt;0)
+    </select>
     <insert id="bindRequests" timeout="5">
         insert into task_request_link(request_id,project,task_id,attempt)
         select cast(r->>'id' as uuid),t.project,t.id,(r->>'attempt')::bigint

@@ -268,7 +268,8 @@ def calculate(snapshot, spec, events, timeline=None, *, restored=None):
         reasons.add("FINANCE_GAP")
     elif "schema" in spec["finance"]:
         metrics, gaps = economics(spec["finance"], tasks, total, seconds, len(ai)+len(assisted),
-                                  len(ai), len(reopened), len(mature), complete)
+                                  len(ai), len(reopened), len(mature), complete,
+                                  window=w,projected=projected if timeline is not None else None)
         reasons.update(gaps)
     else:
         checked = finance(spec["finance"], total, seconds or 0)

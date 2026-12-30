@@ -38,7 +38,7 @@ public class TaskValueApi {
                 "netNano","roi","revision","cutoff","economics");
         if (report.get("economics") instanceof ObjectNode economics) {
             economics.retain("costPerResolutionUsd","baselineNano","severe","severePerThousand","aiOnlyRate",
-                    "reopenRate","knownExpensesNano");
+                    "reopenRate","knownExpensesNano","poolCount","shareCount");
             if (economics.get("knownExpensesNano") instanceof ObjectNode amounts)
                 amounts.retain("TOOLS","INFRA","KNOWLEDGE","REWORK","SYSTEM","LOSS");
         }
