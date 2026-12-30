@@ -25,9 +25,10 @@ def temporary_database():
             try:
                 for _ in range(100):
                     if service.poll() is not None:raise RuntimeError("独立 PostgreSQL 启动失败")
-                    try:
-                        with socket.create_connection(("127.0.0.1",port),timeout=1):break
-                    except OSError:time.sleep(.1)
+                    # 监听端口先于恢复完成。按 pg_ctl 使用的实例状态等待，避免首笔 SQL 遇到 starting up。
+                    pid=path/"db/postmaster.pid"
+                    if pid.exists() and pid.read_text().rstrip().endswith("\nready"):break
+                    time.sleep(.1)
                 else:raise TimeoutError("数据库未就绪")
                 yield port,password
             finally:

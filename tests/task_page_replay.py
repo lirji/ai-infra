@@ -141,6 +141,54 @@ def verify(db,case):
     rejected(projection_action="REBUILD")
 
 
+def boundary(db,case):
+    """501 条跨页导入。两个解释器竞争第一页，末页提交后丢响应再按原号恢复。"""
+    from unittest.mock import patch
+    import task_value
+    stream="00000000-0000-4000-8000-000000000178"
+    from task_ingest_capacity import generate
+    generate(case,9,1,250)
+    sql=db.sql
+    sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,active,page_required,stage_events)
+         values('{stream}',1,'alpha','load-9','support-app','m1',true,true,true)""")
+    case.events.append(dict(case.events[0],sequence=501,eventId="501",stepRef="501",operationRef="501"))
+    case.prepare()
+    folder=case.root/"steps"
+    pins=[raw_digest((folder/str(i)/"manifest.json").read_bytes()) for i in (1,2)]
+    case.spec["publication"]=dict(schema="task-publication/2",streamId=stream,batchRef="edge",
+        sequence=1,fromExclusive=0,throughInclusive=501,previousDigest="0"*64,archiveRef="edge",pageDigests=pins)
+    args=case.prepare()
+    spec,snapshot,pin,project=args
+    def stage(_):
+        return subprocess.run([sys.executable,"-B","scripts/task_value.py",str(spec),str(snapshot),
+            "--pin",pin,"--project",str(project),"--stage-page","1"],capture_output=True,timeout=50)
+    with ThreadPoolExecutor(2) as pool:
+        for attempt in pool.map(stage,range(2)):
+            assert attempt.returncode==0,(attempt.stdout,attempt.stderr)
+    where=f" where stream_id='{stream}'"
+    assert sql("select count(*) from task_staged_event"+where)=="500"
+    data=folder/"2/events.jsonl"
+    raw=data.read_bytes()
+    data.unlink()
+    case.assertRaises((OSError,ValueError),run,*args,stage=2)
+    data.write_bytes(raw.replace(b'"501"',b'"502"'))
+    case.assertRaises(ValueError,run,*args,stage=2)
+    assert run(*args,stage="STATUS")["nextPage"]==2
+    data.write_bytes(raw)
+    execute=subprocess.run
+    def lose_reply(*cmd,**kwargs):
+        result=execute(*cmd,**kwargs)
+        if result.returncode==0 and b'"action":"STAGE"' in kwargs["input"]:
+            raise subprocess.TimeoutExpired("java",35)
+        return result
+    with patch.object(task_value.subprocess,"run",lose_reply),case.assertRaisesRegex(ValueError,"TASK_COMMIT_UNKNOWN"):
+        run(*args,stage=2)
+    assert run(*args,stage="STATUS")["acceptedPages"]==2
+    assert run(*args,stage=2)["page"]==2
+    assert sql("select count(*),count(distinct event_id),max(row_no) from task_staged_event"+where)=="501|501|500"
+    assert sql("select count(*) from task_ingest_page"+where)=="2"
+
+
 if __name__=="__main__":
     with temporary_database() as private:
         port,password=private
@@ -149,6 +197,12 @@ if __name__=="__main__":
         case.setUp()
         try:
             verify(Database(private),case)
+            other=Value()
+            other.setUp()
+            try:
+                boundary(Database(private),other)
+            finally:
+                other.doCleanups()
         finally:
             case.doCleanups()
     print("PASS page checkpoints, atomic publication, exact revision recovery and blocked replay")

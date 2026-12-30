@@ -50,11 +50,21 @@ with temporary_database() as private:
             assert result["counts"]["aiOnly"]==250 and result["decision"]=="REVIEW"
             assert run(*args,expected=0)==result
             d=time.monotonic()
+            def projection():
+                # 按稳定键排序，独立于修复器比较原修订、键集和每条完整投影。
+                raw=sql(f"""select t.task_id,t.revision,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex')
+                       from task_timeline t join task_identity i on t.task_id=i.id
+                       where i.app='{app}' order by t.task_id,t.revision""")
+                keys=[tuple(line.split("|")[:2]) for line in raw.splitlines()]
+                assert len(keys)==len(set(keys))==250
+                return keys,raw_digest(raw.encode())
+            before=projection()
             # 仅破坏临时实例中本应用的部分投影，核对前后差异和副作用数量。
             sql(f"""update task_timeline set steps='[]' where task_id in (select id from task_identity where app='{app}' order by task_ref limit 25)""")
             assert run(*args,projection_action="CHECK")["affected"]==25
             assert run(*args,projection_action="REBUILD")["affected"]==25
             assert run(*args,projection_action="CHECK")["affected"]==0
+            assert projection()==before
             print(json.dumps(dict(window=batch+1,stagingPublishReplaySeconds=round(d-start,3),checkRepairCheckSeconds=round(time.monotonic()-d,3))),flush=True)
         finally:
             c.doCleanups()
