@@ -1,0 +1,99 @@
+"""隔离验证付费开关、原授权与单次放行。没有模型调用或外部副作用。"""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
+
+from private_database import temporary_database
+from rollup import Database
+from task_purge import attempt
+
+
+def verify(private):
+    db=Database(private)
+    sql=db.sql
+    sql("""create table project(id integer primary key,tenant text); insert into project values(1,'alpha');
+        create table event_outbox(project int,topic text,reference text);""")
+    for v in (58,59,60,61,63,66,67,68,69,70,72,73,74):
+        migration,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
+        sql(migration.read_text())
+    task,trial=uuid4(),uuid4()
+    sql(f"""insert into task_identity values('{task}',1,'alpha','app','t','v1',100);
+        insert into execution_budget(project,tenant_ref,kind,ref,cap,expires_at) values
+        (1,'alpha','PROJECT','00000000-0000-0000-0000-000000000000',1000,now()+interval '1 hour'),
+        (1,'alpha','TASK','{task}',1000,now()+interval '1 hour'),
+        (1,'alpha','TRIAL','{trial}',1000,now()+interval '1 hour');
+        insert into feature_grant values(1,'alpha','agent','app','SKILL_RUN',now()+interval '1 hour',1);
+        create role worker login password '{private[1]}';
+        grant execute on function admit_execution(uuid,bigint,text,bigint) to worker;""")
+    worker=Database(private)
+    worker.cmd[worker.cmd.index("nexus")]="worker"
+
+    def reserve(op):
+        return f"select reserve_execution(1,'alpha','{task}','{trial}','{op}',1,repeat('a',64),10)"
+
+    def prepare():
+        op,ticket=uuid4(),uuid4()
+        assert sql(reserve(op))=="RESERVED"
+        sql(f"""insert into execution_permit(ticket,project,tenant_ref,intent,attempt,app,subject_ref,
+            action,grant_revision,grant_created,worker,epoch,lease_until)
+            select '{ticket}',project,tenant_ref,'{op}',1,app,subject_ref,action,revision,created_at,
+            'worker',7,now()+interval '1 minute' from task_live_grant""")
+        return (f"select admit_execution('{ticket}',7,repeat('a',64),10)",
+                f"select cancel_execution('{ticket}')",
+                f"select settle_execution(1,'alpha','{op}',1,gen_random_uuid(),3)")
+
+    def switch(revision,enabled):
+        return f"select change_execution_switch('PAID',{revision},{enabled},gen_random_uuid())"
+
+    attempt(db,reserve(uuid4()),"EXECUTION_STOPPED")
+    assert sql("select sum(pending) from execution_budget")=="0"
+    assert sql(switch(1,True))=="2"
+    attempt(db,switch(1,True),"SWITCH_CONFLICT")
+    admit,cancel,settle=prepare()
+    attempt(db,admit,"ADMISSION_DENIED")
+    attempt(worker,admit.replace(",7,",",6,"),"ADMISSION_CONFLICT")
+    attempt(worker,admit.replace(",10)",",11)"),"ADMISSION_CONFLICT")
+    attempt(worker,admit.replace("'a'","'b'"),"ADMISSION_CONFLICT")
+    attempt(worker,cancel,"permission denied")
+    sql("update execution_budget set stopped=true where kind='TASK'")
+    attempt(worker,admit,"ADMISSION_DENIED")
+    sql("update execution_budget set stopped=false")
+    # 待发事件与放行同事务，事件写失败后不留下已放行状态。
+    sql("alter table event_outbox add constraint fail_notice check(topic<>'EXECUTION_ADMITTED')")
+    attempt(worker,admit,"fail_notice")
+    sql("alter table event_outbox drop constraint fail_notice")
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(lambda _:attempt(worker,admit),range(2)))==["ADMITTED","CHECK_REQUIRED"]
+    assert sql(cancel)==sql(cancel)=="CHECK_REQUIRED"
+    assert attempt(worker,admit)=="CHECK_REQUIRED"
+    assert sql("select count(*) from event_outbox where topic='EXECUTION_ADMITTED'")=="1"
+    assert sql("select count(*) from event_outbox where topic='EXECUTION_CANCELED'")=="1"
+    assert sql("select sum(pending) from execution_budget")=="30"
+    assert sql(settle)=="SETTLED"
+    admit,cancel,_=prepare()
+    assert sql(cancel)=="CANCELED"
+    attempt(worker,admit,"ADMISSION_DENIED")
+    admit,_,_=prepare()
+    sql("update execution_permit set lease_until=now() where canceled_at is null")
+    attempt(worker,admit,"ADMISSION_DENIED")
+    admit,_,_=prepare()
+    sql("update feature_grant set revision=revision+1")
+    attempt(worker,admit,"ADMISSION_DENIED")
+    admit,_,_=prepare()
+    assert sql(switch(2,False))=="3"
+    attempt(worker,admit,"ADMISSION_DENIED")
+    assert sql(switch(3,True))=="4"
+    attempt(worker,admit,"ADMISSION_DENIED")
+    admit,_,settle=prepare()
+    sql("select block_task(1,'alpha','app','t',gen_random_uuid(),1)")
+    attempt(worker,admit,"ADMISSION_DENIED")
+    sql("delete from feature_grant")
+    sql(switch(4,False))
+    assert sql(settle)=="SETTLED"
+    assert sql("select sum(pending),sum(spent) from execution_budget")=="120|18"
+    print("PASS stop generations, single admission, cancellation, expiry, revocation, rollback and settlement")
+
+
+if __name__=="__main__":
+    with temporary_database() as instance:
+        verify(instance)
