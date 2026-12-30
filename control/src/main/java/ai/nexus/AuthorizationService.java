@@ -92,6 +92,11 @@ public class AuthorizationService {
         require(action.allowed(grants),HttpStatus.FORBIDDEN);
         return (String)scope.get("role");
     }
+    /** 发布时在租户锁内重查审批人当前权限，不接受调用方自报的角色。 */
+    boolean mayReviewRelease(String login,int p){
+        var scope=tenants.role(login,p);
+        return scope!=null && Action.RELEASE.allowed(permissions(scope));
+    }
     /** 对照时记录差异，强制模式由中央和本地同时允许。 */
     void monitor(Principal user,int project,String route){
         var scope=tenants.role(user.getName(),project);

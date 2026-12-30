@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ai.nexus.ImpactMapper">
+  <select id="lockProject" resultType="int" timeout="3">
+    select id from project where id=#{p} for no key update
+  </select>
+  <select id="consumedModel" resultType="string">
+    select t.trial::text from impact_trial t join impact_consumption c using(trial)
+    where t.project=#{p} and t.kind='MODEL' and t.route_revision=#{revision}
+  </select>
+  <select id="enrolled" resultType="boolean">
+    select exists(select from impact_scope where project=#{p})
+  </select>
+  <select id="lockTrial" resultType="boolean" timeout="3">
+    select exists(select from impact_trial t join routing_policy r using(project)
+        where t.project=#{p} and t.trial=#{trial}::uuid for share of t,r)
+  </select>
+  <select id="summary" resultType="map" timeout="3">
+    select kind,fingerprint,percent,target_digest as "targetDigest",evaluation,expires,expected_cases as "cases",
+           route_revision as "routeRevision",prompt_version as "promptVersion",policy_version as "policyVersion",
+           scope_digest as "scopeDigest",generation
+    from current_impact where project=#{p} and trial=#{trial}::uuid
+  </select>
+  <insert id="vote" timeout="3">
+    insert into impact_vote as old(trial,person_ref,subject_ref,org_revision,fingerprint,approved)
+    select t.trial,m.person_ref,m.subject_ref,m.org_revision,t.fingerprint,#{approved}
+    from current_impact t join impact_voter m using(project,tenant_ref)
+    where t.project=#{p} and t.trial=#{trial}::uuid and t.fingerprint=#{fingerprint}
+      and m.subject_ref=#{login} and m.person_ref!=t.author_ref
+    on conflict(trial,person_ref) do update set approved=old.approved
+    where old.subject_ref=excluded.subject_ref and old.org_revision=excluded.org_revision
+      and old.fingerprint=excluded.fingerprint and old.approved=excluded.approved
+  </insert>
+  <select id="reviewers" resultType="string">
+    select v.subject_ref from impact_vote v join impact_trial t using(trial)
+    where t.project=#{p} and t.trial=#{trial}::uuid and v.approved order by v.subject_ref
+  </select>
+  <insert id="consume" timeout="3">
+    insert into impact_consumption(trial,fingerprint,publisher)
+    select t.trial,t.fingerprint,#{login} from current_impact t
+    where t.project=#{p} and t.trial=#{trial}::uuid and t.kind=#{kind} and t.percent=#{percent}
+      and t.target_digest=encode(sha256(convert_to(#{target},'UTF8')),'hex')
+      and (select count(*)>=2 and bool_and(v.approved and v.fingerprint=t.fingerprint and m.person_ref is not null)
+          from impact_vote v left join impact_voter m on m.project=t.project and m.tenant_ref=t.tenant_ref
+           and m.subject_ref=v.subject_ref and m.person_ref=v.person_ref and m.org_revision=v.org_revision
+          where v.trial=t.trial)
+    on conflict do nothing
+  </insert>
+</mapper>

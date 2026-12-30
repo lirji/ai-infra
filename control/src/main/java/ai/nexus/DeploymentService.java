@@ -12,9 +12,11 @@ import static ai.nexus.AccessChecks.require;
 @Service
 public class DeploymentService {
     private final Store db;
+    private final ImpactService impact;
     private final AuditService audit;
     private final AuthorizationService authorization;
-    DeploymentService(Store db,AuditService audit,AuthorizationService authorization){
+    DeploymentService(Store db,AuditService audit,AuthorizationService authorization,ImpactService impact){
+        this.impact=impact;
         this.db=db;
         this.audit=audit;
         this.authorization=authorization;
@@ -70,7 +72,7 @@ public class DeploymentService {
             "eligibleForReview",Boolean.TRUE.equals(row.get("LINKED_EVIDENCE")),"checks",checks);
     }
 
-    record Publish(UUID deployment,long expected,UUID idem,Integer percent){}
+    record Publish(UUID deployment,long expected,UUID idem,Integer percent,UUID impactId){}
     /** 比较并交换。若部署不属于本项目，整个事务回滚。 */
     @Transactional
     public Map<String,Object> publish(Principal user,int p,Publish body){
@@ -82,6 +84,7 @@ public class DeploymentService {
         var prior=db.previous(p,idem);
         if(prior!=null){
             require(((Number)prior.get("percent")).intValue()==percent && target.equals(prior.get("deployment"))&&((Number)prior.get("revision")).longValue()==body.expected()+1,HttpStatus.CONFLICT);
+            impact.verifyReplay(p,body.expected(),body.impactId());
             return prior;
         }
         // 未开启的外部渠道不能覆盖已有的可用路由。
@@ -91,6 +94,7 @@ public class DeploymentService {
         require("mock".equals(selected.get("provider")) || selected.get("provider").equals(System.getenv("NEXUS_PROVIDER")),HttpStatus.FORBIDDEN);
         // 历史记录可追溯，但当前账号不可用的模型不能再发布。
         require(!"openai".equals(selected.get("provider")) || OPENAI_MODELS.contains(selected.get("model")),HttpStatus.FORBIDDEN);
+        impact.consume(user,p,body.impactId(),"MODEL",target,percent);
         require(db.cas(p,body.expected())==1,HttpStatus.CONFLICT);
         // 在项目行锁内复核。仅初始模拟路由建档和灰度撤回可免评测，失败回滚 CAS。
         if ("openai".equals(selected.get("provider")) && !db.businessReady(p,body.expected(),target,percent))

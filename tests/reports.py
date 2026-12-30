@@ -560,6 +560,8 @@ def verify(base,db):
     verify_billing(db)
     verify_anomalies(db)
     verify_revocation(db)
+    from impact_release import verify as verify_impact
+    verify_impact(db.sql)
 
 
 if __name__=="__main__":

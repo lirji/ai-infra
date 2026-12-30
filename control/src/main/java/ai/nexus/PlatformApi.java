@@ -15,8 +15,10 @@ public class PlatformApi {
     private final PlatformMapper data;
     private final FleetMapper fleet;
     private final Store store;
+    private final ImpactService impact;
     private final SampleCatalog samples;
-    public PlatformApi(AuthorizationService authorization,PlatformMapper data,FleetMapper fleet,Store store,SampleCatalog samples){
+    public PlatformApi(AuthorizationService authorization,PlatformMapper data,FleetMapper fleet,Store store,SampleCatalog samples,ImpactService impact){
+        this.impact=impact;
         this.samples=samples;
         this.authorization=authorization;this.data=data;this.fleet=fleet;this.store=store;
     }
@@ -68,13 +70,15 @@ public class PlatformApi {
         policy(user,p,new Policy(version,old.gap(),old.cutoff(),old.shadow(),old.warning(),
             old.run()==null?null:UUID.fromString(old.run())));
     }
-    public record Template(int version,String body,int percent){}
+    public record Template(int version,String body,int percent,UUID impactId){}
     /** 发布新版本。回滚通过重发历史正文完成，不改写旧记录。 */
     @PostMapping(value="/prompt",headers="X-Nexus=console")
     @Transactional
     public void prompt(Principal user,@PathVariable int p,@RequestBody Template r){
+        authorization.permit(user,p,AuthorizationService.Action.RELEASE,true);
         admin(user,p);
         AccessChecks.require(r.body!=null&&!r.body.isBlank()&&r.body.length()<=1200&&r.percent>=1&&r.percent<=100,BAD_REQUEST);
+        impact.consume(user,p,r.impactId(),"PROMPT",r.body.strip(),r.percent);
         AccessChecks.require(data.publish(p,r.version,r.body.strip(),r.percent,user.getName())==1,CONFLICT);
         store.change(p,user.getName(),"PROMPT_PUBLISH",UUID.randomUUID().toString());
     }
