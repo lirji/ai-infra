@@ -159,29 +159,78 @@ def training(plan, manifest, results, now, registration=None, directory=None):
                 recoveryTasks=recovery,costNano=str(cost),trainingAllowed=False)
 
 
-def placement(request, sites, now):
-    """只为全新请求给出只读建议。已出站或状态不明时保留原请求查单。"""
+def placement(request, sites, now, *, explain=False):
+    """先核准入，再按登记偏好稳定排序。已出站或状态不明时保留原请求查单。"""
     fields(request,"state purpose regions artifact authWatermark deleteWatermark demand epoch priorities")
     if request["state"]!="NEW":
         return dict(decision="HOLD",reason="LOOKUP_ONLY")
     require(type(request["priorities"]) is dict)
     regions={token(r) for r in array(request["regions"],30)}
     candidates=[]
-    seen=set()
+    reasons={}
     for site in array(sites,100,0):
         fields(site,"ref epoch region artifact purpose healthy budgetReachable authWatermark deleteWatermark "
                     "headroom queueAge sampledAt expires")
         ref=token(site["ref"])
-        require(ref not in seen)
-        seen.add(ref)
-        if (ref in request["priorities"] and site["region"] in regions and site["healthy"] is True
-                and site["budgetReachable"] is True and token(site["artifact"])==request["artifact"]
-                and token(site["purpose"])==request["purpose"] and integer(site["epoch"],1)==integer(request["epoch"],1)
-                and integer(site["sampledAt"])<=integer(now)<integer(site["expires"])
-                and all(integer(site[k])>=integer(request[k]) for k in ("authWatermark","deleteWatermark"))
-                and integer(site["headroom"])>=integer(request["demand"],1)):
+        require(ref not in reasons)
+        checks=[
+            ("UNREGISTERED",ref in request["priorities"]),
+            ("REGION",site["region"] in regions),
+            ("UNHEALTHY",site["healthy"] is True),
+            ("BUDGET",site["budgetReachable"] is True),
+            ("ARTIFACT",token(site["artifact"])==request["artifact"]),
+            ("PURPOSE",token(site["purpose"])==request["purpose"]),
+            ("EPOCH",integer(site["epoch"],1)==integer(request["epoch"],1)),
+            ("EXPIRED",integer(site["sampledAt"])<=integer(now)<integer(site["expires"])),
+            ("AUTH_LAG",integer(site["authWatermark"])>=integer(request["authWatermark"])),
+            ("DELETE_LAG",integer(site["deleteWatermark"])>=integer(request["deleteWatermark"])),
+            ("CAPACITY",integer(site["headroom"])>=integer(request["demand"],1))]
+        reasons[ref]=[k for k,ok in checks if not ok]
+        if not reasons[ref]:
             candidates.append((integer(request["priorities"][ref]),integer(site["queueAge"]),-site["headroom"],ref))
-    return dict(decision="REVIEW",suggestion=min(candidates)[-1]) if candidates else dict(decision="HOLD",reason="NO_SITE")
+    result=dict(decision="REVIEW",suggestion=min(candidates)[-1]) if candidates else dict(decision="HOLD",reason="NO_SITE")
+    if explain:
+        result.update(excluded=reasons,dispatchAllowed=False)
+    return result
+
+
+def preview(data,plan,now):
+    """请求历史、会话及权威代际均取自独立登记，站点无权自证是全新请求。"""
+    fields(data,"request sites")
+    fields(plan,"request app revision approval policy history budget authority maxAge snapshots")
+    require(token(data["request"])==token(plan["request"]))
+    token(plan["app"])
+    token(plan["approval"])
+    integer(plan["revision"],1)
+    history=plan["history"]
+    fields(history,"dispatched session kv pending checkedAt expires")
+    policy=plan["policy"]
+    if (policy["state"]!="NEW" or any(history[k] is not False for k in ("dispatched","session","kv","pending"))
+            or not integer(history["checkedAt"])<=now<integer(history["expires"])):
+        return dict(decision="HOLD",reason="LOOKUP_ONLY",dispatchAllowed=False)
+    authority=plan["authority"]
+    fields(authority,"epoch writer quorum phase expires")
+    token(authority["writer"])
+    if (authority["quorum"] is not True or authority["phase"]!="ACTIVE" or integer(authority["expires"])<=now
+            or integer(authority["epoch"],1)!=integer(policy["epoch"],1)):
+        return dict(decision="HOLD",reason="AUTHORITY_UNKNOWN",dispatchAllowed=False)
+    budget=plan["budget"]
+    fields(budget,"ref known expires")
+    token(budget["ref"])
+    if budget["known"] is not True or integer(budget["expires"])<=now:
+        return dict(decision="HOLD",reason="BUDGET_UNKNOWN",dispatchAllowed=False)
+    age=integer(plan["maxAge"],1)
+    snapshots=plan["snapshots"]
+    require(type(snapshots) is dict and snapshots.keys()==policy["priorities"].keys())
+    sites=[]
+    for row in array(data["sites"],100,0):
+        fields(row,"budget revision pool")
+        pool=row["pool"]
+        require(snapshots[token(pool["ref"])]==digest(row))
+        require(integer(row["revision"],1)==plan["revision"] and row["budget"]==budget["ref"])
+        sites.append(dict(pool,expires=min(integer(pool["expires"]),integer(pool["sampledAt"])+age)))
+    require(len(sites)==len(snapshots))
+    return dict(placement(policy,sites,now,explain=True),revision=plan["revision"],scope=digest(plan))
 
 
 def recovery(plan, events):

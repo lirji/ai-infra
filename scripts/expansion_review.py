@@ -57,6 +57,9 @@ def refund(args, grant):
 
 
 def analyze(kind, data, grant, now, directory=None):
+    if kind=="placement/2":
+        from experiment_checks import preview
+        return preview(data,grant["placementPlan"],now)
     if kind=="task-portfolio":
         from task_portfolio import consolidate
         return consolidate(data,grant,directory.parent/"windows")

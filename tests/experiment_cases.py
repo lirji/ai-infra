@@ -70,6 +70,29 @@ class Experiments(TestCase):
         for patch in (dict(deleteWatermark=2),dict(epoch=2),dict(budgetReachable=False),dict(region="other")):
             self.assertEqual(placement(request,[dict(a,**patch)],2)["decision"],"HOLD")
         self.assertEqual(placement(dict(request,state="UNKNOWN"),[a],2)["reason"],"LOOKUP_ONLY")
+        from expansion_review import analyze
+        history=dict(dispatched=False,session=False,kv=False,pending=False,checkedAt=1,expires=5)
+        authority=dict(epoch=1,writer="a",quorum=True,phase="ACTIVE",expires=5)
+        budget=dict(ref="B",known=True,expires=5)
+        data=dict(request="req",sites=[dict(budget="B",revision=2,pool=s) for s in (a,b)])
+        p=dict(request="req",app="x",revision=2,approval="ok",policy=request,history=history,budget=budget,
+               authority=authority,maxAge=2,snapshots={s["pool"]["ref"]:digest(s) for s in data["sites"]})
+        def check(plan=p,at=2):
+            return analyze("placement/2",data,dict(placementPlan=plan),at)
+        self.assertEqual(check()["suggestion"],"b")
+        self.assertFalse(check()["dispatchAllowed"])
+        for key in ("dispatched","session","kv","pending"):
+            for value in (True,None):
+                self.assertEqual(check(dict(p,history=dict(history,**{key:value})))["reason"],"LOOKUP_ONLY")
+        self.assertEqual(check(dict(p,budget=dict(budget,known=False)))["reason"],"BUDGET_UNKNOWN")
+        for change in (dict(phase="DRAIN"),dict(quorum=False),dict(epoch=2),dict(expires=2)):
+            self.assertEqual(check(dict(p,authority=dict(authority,**change)))["reason"],"AUTHORITY_UNKNOWN")
+        self.assertEqual(check(at=3)["excluded"],dict(a=["EXPIRED"],b=["EXPIRED"]))
+        b.update(authWatermark=1,deleteWatermark=0,budgetReachable=False)
+        self.assertRaises(ValueError,check)
+        p["snapshots"]["b"]=digest(data["sites"][1])
+        self.assertEqual(check()["excluded"]["b"],["BUDGET","AUTH_LAG","DELETE_LAG"])
+        self.assertEqual(check()["suggestion"],"a")
         plan=dict(source="a",target="b",epoch=1,maxRto=4,maxRpo=1)
         stages=["OBSERVE","DRAIN","FENCED","RESTORED","VERIFIED","ACTIVE"]
         events=[dict(stage=s,at=10+i,site="b" if i>=3 else "a",epoch=1+int(i>=3),evidence=s,
