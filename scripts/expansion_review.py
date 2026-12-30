@@ -39,6 +39,9 @@ def refund(args, grant):
 
 
 def analyze(kind, data, grant, now, directory=None):
+    if kind=="claim-trial":
+        from claim_trial import trial
+        return trial(data,grant["verificationPlan"])
     if kind=="route-coverage/2":
         from route_audit import audit
         return audit(data,grant,now)
