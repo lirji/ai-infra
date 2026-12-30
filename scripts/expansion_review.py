@@ -71,14 +71,14 @@ def analyze(kind, data, grant, now, directory=None):
         from evidence_search import trace_trial
         return trace_trial(data,grant["tracePlan"],now,graph)
     if kind=="training-trial":
-        from training_trial import compare
-        return compare(data,grant,directory,now)
+        from training_trial import compare as compare_training
+        return compare_training(data,grant,directory,now)
     if kind=="pool-advice":
         from engine_trial import capacity
         return capacity(data,grant["capacityPlan"],now)
     if kind=="engine-trial":
-        from engine_trial import compare
-        return compare(data,grant["enginePlan"])
+        from engine_trial import compare as compare_engines
+        return compare_engines(data,grant["enginePlan"])
     if kind=="claim-trial":
         from claim_trial import trial
         return trial(data,grant["verificationPlan"])
