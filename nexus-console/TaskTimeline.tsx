@@ -15,6 +15,19 @@ const labels:Record<string,string> = {
 const label=(code?:string)=>labels[code??"UNKNOWN"]??"待核";
 const pattern=/^[a-zA-Z0-9_.:-]{1,128}$/;
 
+// 运行跨度按最早开始至最晚结束计算，重叠步骤不重复计时。尚有后页时不能断言运行已结束。
+function span(steps:Step[],partial:boolean){
+  if(partial)return "加载完全部步骤后计算跨度";
+  let start=Infinity,end=-Infinity;
+  for(const step of steps){
+    if(step.finishedAt==null || !Number.isSafeInteger(step.startedAt) ||
+      !Number.isSafeInteger(step.finishedAt) || step.finishedAt<step.startedAt)return "跨度待核";
+    start=Math.min(start,step.startedAt);
+    end=Math.max(end,step.finishedAt);
+  }
+  return "跨度 "+(end-start)+" 秒";
+}
+
 function Runs({task}:{task:Task}) {
   const groups=new Map<string,Step[]>();
   for (const step of task.steps) {
@@ -29,7 +42,7 @@ function Runs({task}:{task:Task}) {
     </Space>
     {!task.complete && <Alert showIcon type="warning" message="仍有待核记录，请先核对来源回执和观察期。"/>}
     {groups.size===0?<Empty description="尚未关联步骤"/>:<Collapse defaultActiveKey={Array.from(groups.keys()).slice(0,1)}
-      items={[...groups].map(([run,steps])=>({key:run,label:"运行 "+run+" · "+steps.length+" 步",
+      items={[...groups].map(([run,steps])=>({key:run,label:"运行 "+run+" · "+steps.length+" 步 · "+span(steps,!!task.nextCursor),
         children:<Timeline items={steps.map(s=>({
           color:s.state==="SUCCEEDED"?"green":s.state==="FAILED"?"red":"gray",
           children:<div>

@@ -14,6 +14,8 @@ try{
   page.on("pageerror",e=>errors.push(e.name))
   const identity={login:"tester",platform:true,projects:[{id:1,name:"project",tenant:"lab",enabled:true,
     role:"ADMIN",title:"test",permissions:["BILLING","QUALITY","WORKSPACE","RELEASE","MODEL_PUBLISH"]}]}
+  identity.projects.push({...identity.projects[0],id:2,tenant:"other",name:"second"})
+  let late,revoked=false
   await page.route("**/*",route=>{
     const req=route.request(),url=req.url()
     if(!url.startsWith(root))return route.abort()
@@ -24,12 +26,17 @@ try{
     if(req.method()!=="GET"){writes.push(path);return route.abort()}
     if(path==="tenancy")return route.fulfill({json:identity})
     const policy={version:1,ack:1,seen:new Date().toISOString()}
-    if(path==="projects/1")return route.fulfill({json:{live:true,enabled:"mock",models:[{id:"a",model:"a",provider:"mock"}],history:[{id:"a",model:"a",revision:1}],policy,usage:[],keys:[],totals:{},billingActive:false}})
+    if(path==="projects/1"||path==="projects/2")return route.fulfill({json:{live:true,enabled:"mock",models:[{id:"a",model:"a",provider:"mock"}],history:[{id:"a",model:"a",revision:1}],policy,usage:[],keys:[],totals:{},billingActive:false}})
+    if(path==="projects/1/tasks"&&new URL(url).searchParams.get("taskRef")==="late"){
+      late=route
+      return
+    }
     if(path==="projects/1/tasks")return route.fulfill({json:{items:[{taskId:"42",taskRef:"t42",app:"support",
       businessState:"OPEN",revision:7,stepCount:2,assisted:null,complete:false}]}})
     if(path==="projects/1/tasks/42/steps"){
+      if(revoked)return route.fulfill({status:403})
       if(new URL(url).searchParams.get("cursor")==="next")return route.fulfill({json:{revision:7,items:[
-        {runRef:"run-42",stepRef:"verify",kind:"CHECK",state:"SUCCEEDED",startedAt:5,finishedAt:8,attempt:1,refs:{}}]}})
+        {runRef:"run-42",stepRef:"verify",kind:"CHECK",state:"SUCCEEDED",startedAt:3,finishedAt:8,attempt:1,refs:{}}]}})
       return route.fulfill({json:{revision:7,nextCursor:"next",items:[{runRef:"run-42",stepRef:"generate",kind:"INFERENCE",state:"SUCCEEDED",
         startedAt:2,finishedAt:4,attempt:1,refs:{delivery:"NOT_DELIVERED",policyVersion:"returns-v2"}}]}})
     }
@@ -94,11 +101,42 @@ try{
   assert(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1))
   if(process.env.TASK_TEST_DIR)await dialog.screenshot({path:process.env.TASK_TEST_DIR+"/timeline.png"})
   await dialog.getByText("已显示 1 / 2 步").waitFor()
+  await dialog.getByText(/加载完全部步骤后计算跨度/).waitFor()
   await button("加载更多步骤").click()
   await dialog.getByText("校验 · verify").waitFor()
+  await dialog.getByText(/跨度 6 秒/).waitFor()
+  if(process.env.TASK_TEST_DIR)await dialog.screenshot({path:process.env.TASK_TEST_DIR+"/parallel.png"})
   assert.equal(await button("加载更多步骤").count(),0)
   await dialog.getByLabel("工单引用").fill("t43")
   assert.equal(await dialog.getByText("交付状态 · 未交付").count(),0)
+  async function delayRead(){
+    late=undefined
+    await dialog.getByLabel("工单引用").fill("late")
+    await button("查询执行记录").click()
+    for(let i=0;i<100&&!late;i++)await page.waitForTimeout(20)
+    assert(late)
+  }
+  const resume=()=>late.fulfill({json:{items:[{taskId:"42",taskRef:"late",app:"support",
+      businessState:"OPEN",revision:7,stepCount:2,assisted:null,complete:false}]}})
+  await delayRead()
+  await dialog.getByLabel("工单引用").fill("t42")
+  await button("查询执行记录").click()
+  await dialog.getByText("已显示 1 / 2 步").waitFor()
+  await resume()
+  revoked=true
+  await button("加载更多步骤").click()
+  await dialog.getByText("当前账号无权查看该应用的工单。").waitFor()
+  assert.equal(await dialog.getByText("交付状态 · 未交付").count(),0)
+  assert.equal(await dialog.getByText("late",{exact:true}).count(),0)
+  await delayRead()
+  const switched=page.waitForResponse(r=>new URL(r.url()).pathname==="/admin/v1/projects/2")
+  await page.goto(root+"#/usage?project=2")
+  await switched
+  await dialog.waitFor({state:"hidden"})
+  await button("查看工单步骤").click()
+  assert.equal(await dialog.getByLabel("工单引用").inputValue(),"")
+  await resume()
+  assert.equal(await page.getByText("late",{exact:true}).count(),0)
   assert.deepEqual(errors,[])
   assert.deepEqual(writes,[])
   console.log("PASS 财务核算日期、资料缺口、越权与窄屏")
