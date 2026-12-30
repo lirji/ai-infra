@@ -31,6 +31,17 @@ class Review(TestCase):
         self.assertEqual(r["decision"],"HOLD")
         self.assertIsNone(r["passedItems"])
 
+    def test_mixed_coverage(self):
+        plan,rows=sample()
+        for k,row in rows.items():
+            if k!="J8":
+                row["environment"]=plan["cases"][k]["environment"]="ENTERPRISE"
+        result=check(plan,rows)
+        self.assertEqual(result["decision"],"HOLD")
+        self.assertIsNone(result["passedItems"])
+        rows["J8"]["reviewer"]="A"
+        self.assertRaises(ValueError,check,plan,rows)
+
     def test_gaps(self):
         plan,rows=sample()
         del rows["J8"]

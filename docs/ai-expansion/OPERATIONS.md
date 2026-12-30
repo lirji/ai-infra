@@ -337,3 +337,9 @@ review-export 的 placement/2 由独立 placementPlan 登记应用、请求号�
 ### W10.06 共享权威库的独立隔离观察
 
 同库实验的每个 DRAIN 后续阶段另需独立 observer 在 isolation_witness 写入与 clearance 匹配的证据。仅授 evidence、quorum、forward_ok、reverse_ok、old_writer_blocked、probe 列插入权，不授改写观察时间和身份的权限。探测必须发生在前一阶段生效后，保管方应立即登记原记录。当前测试按数据库接收后 30 秒失效，缺仲裁、单向控制通道、缺六类拒写凭据均不得推进。超时重新探测，禁止重用凭据。实际异地仍须由外部机制核实隔离，本实验未验证真实网络分区。
+
+### W11 联合演练轨迹和验收覆盖
+
+review-export 的 delivery-trace/1 按 tests/delivery_trace_cases.py 格式导入 J1–J8 各一组 CONTROL、SINGLE、COMBINED 及 MIGRATION。每轮不同业务键，每步独立回执，按 UTC 秒记录监控到达、当班确认、止损、对账、负例重验、批准与恢复。按审批规定填写 maxAckSeconds。迁移逐步核对兼容读取、影子对账、单写、实际流量、停用、未决可查和回退。保管方 traceApproval 按修订、环境、轮次名和整行组成数组登记规范摘要及期限。若存在未决、超时、关键判据失败或材料只有合成数据则 HOLD。该命令不触发演练，不变更生产。
+
+delivery-audit 增加 coverageGaps。每个证据组至少需有效的非合成通过回执，六个维度继续分别检查正式目标环境。组内有失败仍按原优先级处理。演练轨迹须经独立保管方核对原始记录后再登记，命令不会生成签名或自动签结。

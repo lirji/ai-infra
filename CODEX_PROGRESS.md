@@ -17,7 +17,7 @@
 | W08 | [分段复核](tests/route_audit_cases.py)分离入口、观察、计量与同题，复算区间、成本、关键错答与影子开关差异。[跨语言对照](tests/router_parity.py)128 组向量通过。[四臂重放](tests/claim_trial_cases.py)按主张、规则及独立真值逐轮复核，核对成本和题族区间 | 网关受限明细采集与查询、真实全量计价与同题、双节点无干预、真实四臂执行、独立金标和业务价值校准 |
 | W09 | [本机采样](runtime/device_sample.py)和[交替实验](tests/engine_trial_cases.py)覆盖三轮合成双池、功率积分及断采。网关[交互保留](gateway/pool_reserve_test.go)通过并发竞态检查，扩缩仅建议。[登记库](tests/model_registry.py)按登录职责核对同用途血缘和整链撤回。[三臂核算](tests/training_trial_cases.py)对六套夹具重读依赖并计算遗忘、重建差异及回收量 | 真实硬件与功耗试验、集群执行池、排空回退、训练与加载实证、遗忘和衍生制品停用 |
 | W10 | [页图与图路径](tests/evidence_search_cases.py)核验授权排名、旋转与裁剪、错格、三组对照、并列路径和原料及加工缺陷。[独立索引](tests/evidence_index_cases.py)核对向量空间、页面与区域摘要、来源完整性和逐跳授权。[只读选址](tests/experiment_cases.py)按历史、预算和权限拒绝旧请求换站。[同库写权](tests/site_authority.py)六个模拟写点拒绝旧代，独立观察凭据缺项、过期、单向或失去仲裁均阻断提升，[两程核验](tests/site_roundtrip.py)重验 13 类存储、反向水位和首写 | 原件入库及模型实测、图检索真对照，站点代际与旧主隔离，异地恢复、复故障和回迁 |
-| W11 | [验收汇总](tests/delivery_audit_cases.py)从原 CSV 建立 75 项、600 人日、共 296 组证据要求。合成环境全匹配仍 HOLD，缺项、失效、前置依赖和独立复核已测 | J1–J8 跨系统演练、兼容迁移、灰度与签结尚未完成 |
+| W11 | [验收汇总](tests/delivery_audit_cases.py)从原 CSV 建立 75 项、600 人日、共 296 组证据要求。合成环境全匹配仍 HOLD，缺项、失效、前置依赖和独立复核已测。[25 条轨迹](tests/delivery_trace_cases.py)核验注入、警报、恢复与迁移顺序，混入单组合成证据保持 HOLD | J1–J8 跨系统演练、兼容迁移、灰度与签结尚未完成 |
 
 #### 按 75 条完成判据盘点（2026-12-30）
 
@@ -38,7 +38,7 @@
 | W10 | 01、03、05 | 02、04、06、07、08 | — |
 | W11 | — | — | 01、02、03 |
 
-**续作记录**　bcdb3bf 已通过 main CI。feat/membership-watermark 继续 W01 和 W05.04，V85–V87 及扩大回归验证范围见上表。
+**续作记录**　feat/ops-evidence 推进 W07、W10、W11。通过合成演练只代表复核器可用，W11 仍按缺口列示。bcdb3bf 已通过 main CI。feat/membership-watermark 继续 W01 和 W05.04，V85–V87 及扩大回归验证范围见上表。
 
 7b00300 和 a2e78a3 已合入 main 并通过 CI。feat/route-audit 继续 W08–W11，验证范围见上表。未取得正式领域验收回执，不计正式通过数，未启用硬件、异地或业务写入。
 

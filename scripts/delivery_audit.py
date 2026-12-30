@@ -44,6 +44,7 @@ def audit(data,plan,now):
     environments=defaultdict(Counter)
     seen=set()
     stale=0
+    runs=set()
     for name,case in cases.items():
         token(name)
         fields(case,"group environment expected binding")
@@ -58,11 +59,13 @@ def audit(data,plan,now):
         require(name in cases and name not in seen)
         seen.add(name)
         case=cases[name]
-        require(token(row["executor"])!=token(row["reviewer"]))
+        require(token(row["executor"]).casefold()!=token(row["reviewer"]).casefold())
         require(integer(row["start"])<=integer(row["end"])<=now)
         env=row["environment"]
         require(env==case["environment"])
         ticket=plan["approvals"][token(row["run"])]
+        require(row["run"] not in runs)
+        runs.add(row["run"])
         fields(ticket,"digest expires")
         require(ticket["digest"]==digest(row))
         pending=integer(row["pending"])
@@ -111,10 +114,14 @@ def audit(data,plan,now):
                 groups.update(task["风险与演练"].split())
         item_results[item]=verdict([result[k] for k in groups])
     # 合成与隔离证据单列。群组齐全也不能代替正式环境、真实签名或业务授权。
-    independent=all(any(cases[k]["environment"] in ("ENTERPRISE","OFFSITE","HARDWARE") for k in grouped[g])
-                    for g in required if g.endswith(tuple("-"+d for d in DIMS)))
+    # 任何一组只有合成观测时不能由其他组的正式回执替代。联合演练可在隔离环境验收。
+    def covered(group):
+        target=("ENTERPRISE","OFFSITE","HARDWARE") if group.endswith(tuple("-"+d for d in DIMS)) else ENVIRONMENTS[1:]
+        return any(cases[k]["environment"] in target and status[k]=="PASS" for k in grouped[group])
+    gaps=sorted(group for group in required if not covered(group))
+    independent=not gaps
     return dict(decision="REVIEW" if independent and overall=="PASS" else "HOLD",overall=overall,
-                groups=result,independentCoverage=independent,stale=stale,environments=environments,items=item_results,
+                groups=result,coverageGaps=gaps,independentCoverage=independent,stale=stale,environments=environments,items=item_results,
                 dimensions={d:Counter(result[f"{a}-{d}"] for a in ITEMS) for d in DIMS},
                 passedItems=sum(v=="PASS" for v in item_results.values()) if independent else None,
                 matchedDays=sum(int(tasks[k]["估算人日"]) for k in earned),totalDays=600,
