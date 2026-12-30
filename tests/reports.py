@@ -426,12 +426,44 @@ def verify_failure_cases(sql,task):
     assert row["state"]=="REOPENED" and row["recurrences"]==1 and row["severity"]==4
     other=post(dict(signal,eventId=str(uuid.uuid4()),observed=dict(authorized=True,available=False)))
     post(body,"/"+other["caseId"]+"/review",409)
-    sql("select block_task(2,'beta','support','t42',gen_random_uuid(),1)")
+    verify_task_ops(sql)
     assert not check.manage("/failures?app=support",user="admin")["items"]
     post(dict(signal,eventId=str(uuid.uuid4())),status=404)
     sql("delete from feature_grant where project=2 and action='CASE_REVIEW'")
     check.manage("/failures?app=support",user="admin",status=403)
     print("PASS failure intake, replay, independent verification, recurrence and revocation")
+
+
+def verify_task_ops(sql):
+    path="/ops/task-diagnostics?app=support&node=A&start=100&end=200"
+    check.manage(path,user="admin",status=403)
+    sql("""insert into feature_grant(project,tenant_ref,subject_ref,app,action,valid_until,revision)
+        select 2,'beta',s,'support','OPS_EXPLAIN',now()+interval '1 hour',1
+        from unnest(array['admin','finance']) s""")
+    check.manage(path,user="admin",status=403)
+    sql("""insert into task_ops_window(ops_stamp,project,tenant_ref,subject_ref,app,node,start_at,end_at,receipt,valid_until)
+        select ops_stamp,project,tenant_ref,subject_ref,app,'A',100,200,gen_random_uuid(),valid_until
+        from feature_grant where project=2 and action='OPS_EXPLAIN';
+        with decisions as (
+          insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,
+              status,trace,created)
+          select gen_random_uuid(),2,n,'hidden','test','a','fixed','memory',125,ms,1,1,st,'hidden',to_timestamp(at_s)
+          from (values('A',100,9,200),('A',199,15,503),('A',200,50,503),('B',150,60,500)) x(n,at_s,ms,st)
+          returning id)
+        insert into task_request_link select d.id,2,t.id,1 from decisions d cross join task_identity t
+          where t.project=2 and t.task_ref='t42'""")
+    check.manage(path,user="finance",status=403)
+    for invalid in (path.replace("A","B"),path.replace("100","101"),path.replace("support","other")):
+        check.manage(invalid,user="admin",status=403)
+    assert check.manage(path,user="admin")==dict(requests=2,failures=1,p95Millis=15)
+    sql("select block_task(2,'beta','support','t42',gen_random_uuid(),1)")
+    assert check.manage(path,user="admin")==dict(requests=0,failures=0,p95Millis=None)
+    sql("update feature_grant set revision=2 where project=2 and action='OPS_EXPLAIN'")
+    check.manage(path,user="admin",status=403)
+    sql("""delete from feature_grant where project=2 and action='OPS_EXPLAIN';
+           delete from task_request_link where request_id in (select id from decision_log where trace='hidden');
+           delete from decision_log where trace='hidden'""")
+    print("PASS task diagnostics scope, fixed time boundaries, redaction, blocking and regrant")
 
 
 def verify_analysis_jobs(db, task):

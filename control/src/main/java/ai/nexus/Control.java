@@ -59,6 +59,7 @@ public class Control {
               paths.matcher(GET,"/admin/v1/projects/*/ops/billing/task-costs/value"),
               paths.matcher(GET,"/admin/v1/projects/*/ops/billing/lines")).hasAnyRole("ADMIN","FINANCE","MEMBER")
           .requestMatchers(paths.matcher(GET,"/admin/v1/projects/*/overview"),
+              paths.matcher(GET,"/admin/v1/projects/*/ops/task-diagnostics"),
               paths.matcher(GET,"/admin/v1/projects/*/ops/live")).hasAnyRole("ADMIN","TEAM","VIEWER","MEMBER")
           .anyRequest().hasAnyRole("ADMIN","TEAM","MEMBER")).httpBasic(withDefaults()).build();
     }

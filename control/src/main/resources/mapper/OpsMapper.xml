@@ -1,6 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.OpsMapper">
+ <select id="taskMetrics" resultType="ai.nexus.OpsMapper$TaskMetrics" timeout="3">
+ select m.* from task_ops_window w
+ join task_live_grant g using(project,tenant_ref,subject_ref,app,action)
+ join feature_grant f using(project,tenant_ref,subject_ref,app,action,ops_stamp)
+ join project p on p.id=w.project and p.tenant=w.tenant_ref
+ cross join lateral (
+   select count(*) as requests,count(*) filter(where d.status>=400) as failures,
+          percentile_disc(0.95) within group(order by d.duration) as "p95Millis"
+   from decision_log d join task_request_link l on l.project=d.project and l.request_id=d.id
+   join visible_task_identity t on t.project=l.project and t.id=l.task_id
+   where t.tenant_ref=w.tenant_ref and t.app=w.app and d.project=w.project and d.node=w.node
+     and d.created>=to_timestamp(w.start_at) and d.created&lt;to_timestamp(w.end_at)
+ ) m
+ where w.project=#{p} and w.subject_ref=#{login} and w.app=#{app} and w.node=#{node}
+   and w.start_at=#{start} and w.end_at=#{end} and least(g.valid_until,w.valid_until)>clock_timestamp()
+ </select>
  <!-- 截取近一天最慢或失败的请求。变更仅作时间关联，不能据此认定根因。 -->
  <select id="diagnostics" resultType="map">
  with recent as (

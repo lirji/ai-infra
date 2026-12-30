@@ -5,6 +5,9 @@ import org.apache.ibatis.annotations.Mapper;
 /** 运维读模型按项目隔离，写入操作与审计在同一事务完成。 */
 @Mapper
 public interface OpsMapper {
+    record TaskMetrics(long requests,long failures,Integer p95Millis) {}
+    /** 按整窗汇总可见工单已绑定的请求，未获准时无记录。 */
+    TaskMetrics taskMetrics(int p,String login,String app,String node,long start,long end);
     /** 请求链路与变更元数据，仅供项目管理员排障。 */
     List<Map<String,Object>> diagnostics(int p);
     /** 只公开题库指纹与汇总分数，不返回问答原文。 */
