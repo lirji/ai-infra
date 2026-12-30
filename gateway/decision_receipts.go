@@ -115,9 +115,9 @@ func (v decisionReceipt) deliver(db *pgxpool.Pool) (bool, error) {
 	}
 	digest := hashText(string(data))
 	d := v.Decision
-	tag, err := db.Exec(ctx, `insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,evidence_run,similarity,threshold,topic_hash,cache_task,cluster_id,phrase_id,embedding_tokens,quarantined,client_tag,created,receipt_digest,route_revision,receipt_version)
- values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,'')::uuid,nullif($16,'')::float8,nullif($17,'')::float8,nullif($18,''),nullif($19,''),nullif($20,''),nullif($21,''),nullif($22,'')::int,$23,nullif($24,''),$25,$26,$27,$28) on conflict(id) do nothing`,
-		v.ID, v.Project, v.Node, v.Model, d.Category, d.Proposed, d.Reason, v.Source, v.Saved, v.Duration, d.Policy, d.Prompt, v.Status, v.Trace, d.Evidence, v.Similarity, v.Threshold, v.Cluster, v.Task, v.Topic, v.Phrase, v.Tokens, v.Quarantined, v.Client, v.Created, digest, v.Revision, v.Version)
+	tag, err := db.Exec(ctx, `insert into decision_log(id,project,node,model,category,proposed,reason,source,saved,duration,policy,prompt,status,trace,evidence_run,similarity,threshold,topic_hash,cache_task,cluster_id,phrase_id,embedding_tokens,quarantined,client_tag,created,receipt_digest,route_revision,receipt_version,shadow_observation)
+ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,'')::uuid,nullif($16,'')::float8,nullif($17,'')::float8,nullif($18,''),nullif($19,''),nullif($20,''),nullif($21,''),nullif($22,'')::int,$23,nullif($24,''),$25,$26,$27,$28,nullif($29,'')::jsonb) on conflict(id) do nothing`,
+		v.ID, v.Project, v.Node, v.Model, d.Category, d.Proposed, d.Reason, v.Source, v.Saved, v.Duration, d.Policy, d.Prompt, v.Status, v.Trace, d.Evidence, v.Similarity, v.Threshold, v.Cluster, v.Task, v.Topic, v.Phrase, v.Tokens, v.Quarantined, v.Client, v.Created, digest, v.Revision, v.Version, d.Shadow)
 	if err != nil || tag.RowsAffected() == 1 {
 		return false, err
 	}

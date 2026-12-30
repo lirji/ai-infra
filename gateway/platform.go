@@ -125,6 +125,7 @@ func (v strategy) template(key string) (int, string) {
 }
 
 type decision struct {
+	Shadow                               string `json:",omitempty"`
 	Category, Proposed, Reason, Evidence string
 	Policy, Prompt                       int
 }

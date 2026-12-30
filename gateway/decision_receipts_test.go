@@ -76,4 +76,31 @@ func TestDecisionDelivery(t *testing.T) {
 	if err = db.QueryRow(ctx, "select status=200 and created=$1 and route_revision=1 and receipt_version=1 from decision_log where id=$2", v.Created, v.ID).Scan(&ok); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
+	// 新旧回执均能对账；计量缺失时严禁推断为零费用。
+	if err = db.QueryRow(ctx, "select shadow_observation is null from route_observation where id=$1", v.ID).Scan(&ok); err != nil || !ok {
+		t.Fatal(err)
+	}
+	shadow := v
+	shadow.ID = newRequestID()
+	shadow.Status = 200
+	shadow.Decision.Shadow = shadowObservation(strategy{}, Route{}, missingShadow, false, true, false)
+	defer db.Exec(ctx, "delete from decision_log where id=$1", shadow.ID)
+	for range 2 {
+		if conflict, err := shadow.deliver(db); err != nil || conflict {
+			t.Fatal(conflict, err)
+		}
+	}
+	if err = db.QueryRow(ctx, "select shadow_observation->>'first'='missing' and not metered and known_nano is null from route_observation where id=$1", shadow.ID).Scan(&ok); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	shadow.Decision.Shadow = shadowObservation(strategy{}, Route{}, reservedShadow, false, true, true)
+	if conflict, err := shadow.deliver(db); err != nil || !conflict {
+		t.Fatal(conflict, err)
+	}
+	shadow.ID = newRequestID()
+	shadow.Decision.Shadow = "{}"
+	if _, err := shadow.deliver(db); err == nil {
+		t.Fatal("空观察未被拒绝")
+	}
+
 }

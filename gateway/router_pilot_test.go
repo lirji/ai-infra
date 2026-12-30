@@ -122,3 +122,31 @@ func TestRouterParity(t *testing.T) {
 		}
 	}
 }
+
+func TestShadowReceiptScope(t *testing.T) {
+	t.Setenv("NEXUS_DECISION_RECEIPTS", "1")
+	t.Setenv("NEXUS_ROUTER_OBSERVATIONS", "")
+	p := strategy{Strong: "s", Economy: "e"}
+	c := Chat{Messages: []Message{{Role: "user", Content: "secret-question"}}}
+	if observeShadow(p, Route{}, c, "Java", true, false) != "" {
+		t.Fatal("未启用时不采集")
+	}
+	t.Setenv("NEXUS_ROUTER_OBSERVATIONS", "1")
+	for _, tc := range []struct {
+		auto, reserved bool
+		reason         string
+	}{{true, false, "missing"}, {true, true, "reserved"}, {false, true, "fixed"}} {
+		raw := observeShadow(p, Route{}, c, "Java", tc.auto, tc.reserved)
+		var row map[string]any
+		if json.Unmarshal([]byte(raw), &row) != nil || row["first"] != tc.reason || row["suggestion"] != nil || strings.Contains(raw, "secret-question") {
+			t.Fatal("首因、建议或隐私字段异常")
+		}
+	}
+	p.pilot = &shadowModel{Strong: "s", Economy: "e", FeatureVersion: 1}
+	var a, b map[string]any
+	json.Unmarshal([]byte(shadowObservation(p, Route{}, eligibleShadow, true, true, false)), &a)
+	json.Unmarshal([]byte(shadowObservation(p, Route{Price: Rate{Input: 2}}, eligibleShadow, false, true, false)), &b)
+	if a["prices"] == b["prices"] || a["artifact"] != b["artifact"] || a["suggestion"] != "e" || b["suggestion"] != "s" {
+		t.Fatal("价卡变化或双侧建议未绑定")
+	}
+}

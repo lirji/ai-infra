@@ -361,3 +361,9 @@ review-export 的 training-custody/1 使用同级 checkpoint 的三臂双构建�
 设备号使用完整 NVIDIA UUID。按实测选择显存下限、每租户并发（1–7）、有效期和采样周期。后台另配 NEXUS_INTERACTIVE_RESERVE。状态切到 DRAIN 后停止新增，等待在途终态。恢复前递增代际，按新配置原子更新快照，禁止回放旧文件。设备集合不符、排队期间换代、显存不足、超期和遥测异常拒绝新请求。该机制是单进程准入限制，不能代替 GPU 硬隔离或跨实例租约。
 
 review-export 的 pool-fallback/1 按 tests/engine_trial_cases.py 核对 STOP、DRAIN、STATIC、PROBE 的独立摘要、原在途清单、稳定版设备、新代际和完整窗口的实测有效完成量。任一未决、缺采、重复或低于容量要求均不得放量。命令不执行硬件切换。
+
+### V89 路由资格取证
+
+先迁移数据库，再升级网关。只有同时配置 NEXUS_DECISION_RECEIPTS=1 和 NEXUS_ROUTER_OBSERVATIONS=1 的持久回执会采集影子首因、自动与预留标记、特征版本、模型对和两侧价卡摘要、制品摘要及可选建议。建议不参与实际路由。关闭采集时仍先处理已有回执，未送达队列排空之前不要回退旧网关。旧回执不补推分类。
+
+仅允许受信计量复核方按项目、节点、时间和策略修订读取 route_observation。缺决策、未计量、缺价和零金额须分开，known_nano 是原核算视图的纳美元金额。独立入口仍需提供策略前拒绝数。同题配对及开关两侧结果继续通过 route-coverage/2 核对。不从该视图外推未配对请求收益。

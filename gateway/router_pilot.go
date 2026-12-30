@@ -82,7 +82,7 @@ var exclusionNames = [exclusionCount]string{"eligible", "fixed", "reserved", "mi
 var shadowCoverage [exclusionCount]atomic.Int64
 
 // 不接收输出路由的指针，影子建议不能参与选择或产生第二次模型调用。
-func observeShadow(policy strategy, r Route, c Chat, category string, auto, reserved bool) {
+func observeShadow(policy strategy, r Route, c Chat, category string, auto, reserved bool) string {
 	reason, economy := shadowReason(policy, r, c, category, auto, reserved)
 	shadowCoverage[reason].Add(1)
 	if reason == eligibleShadow {
@@ -91,6 +91,38 @@ func observeShadow(policy strategy, r Route, c Chat, category string, auto, rese
 			shadowEconomy.Add(1)
 		}
 	}
+	// 仅在启用持久回执及受限观察时登记元数据。禁止复制提示词、密钥和用户标识。
+	if !durableDecisions() || os.Getenv("NEXUS_ROUTER_OBSERVATIONS") != "1" {
+		return ""
+	}
+	return shadowObservation(policy, r, reason, economy, auto, reserved)
+}
+
+func shadowObservation(policy strategy, r Route, reason exclusion, economy, auto, reserved bool) string {
+	var suggestion *string
+	var artifact *string
+	version := 0
+	if pilot := policy.pilot; pilot != nil {
+		encoded, err := json.Marshal(pilot)
+		if err != nil {
+			return ""
+		}
+		fingerprint := hashText(string(encoded))
+		artifact = &fingerprint
+		version = pilot.FeatureVersion
+		if reason == eligibleShadow {
+			suggestion = &pilot.Strong
+			if economy {
+				suggestion = &pilot.Economy
+			}
+		}
+	}
+	pair, _ := json.Marshal([2]string{policy.Strong, policy.Economy})
+	prices, _ := json.Marshal([]any{r.Revision, r.Model, r.Price, r.Baseline, r.Stable, r.BasePrice})
+	raw, _ := json.Marshal(map[string]any{"first": exclusionNames[reason], "pair": hashText(string(pair)),
+		"prices": hashText(string(prices)), "automatic": auto, "reserved": reserved,
+		"featureVersion": version, "artifact": artifact, "suggestion": suggestion})
+	return string(raw)
 }
 
 func shadowReason(policy strategy, r Route, c Chat, category string, auto, reserved bool) (exclusion, bool) {

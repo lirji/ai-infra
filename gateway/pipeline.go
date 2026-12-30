@@ -184,7 +184,7 @@ func (h *inference) routeRequest(s *Snapshot, k Key, route Route, c Chat, prepar
 	// 自动摘要在前置占位之后可能改变分类。有限流的请求固定在已计数的原模型上。
 	original := route
 	route, d := plan(policy, route, c, auto && !(preparing && route.ModelRPM > 0))
-	observeShadow(policy, original, c, d.Category, auto, preparing && route.ModelRPM > 0)
+	d.Shadow = observeShadow(policy, original, c, d.Category, auto, preparing && route.ModelRPM > 0)
 	if auto {
 		if alternate, ok := failoverLocal(route); ok {
 			route = alternate
