@@ -381,3 +381,7 @@ review-export 的 claim-sandbox/1 仅接受 local-extract/1 与 local-source/1�
 runtime/refund_sink.sql 仅在独立测试库初始化。按 tests/refund_sink.py 分离草稿、审批与发送登录，按列授予插入权限，不直接授表更新和查询权。范围摘要由可信登记方绑定租户、分区、业务主体、制度、品类、条件与视图。支付时间采用 UTC 秒左闭右开，按台北时区自然日计日。原文、例外和定位由受信原件库保管。review_policy 按原件摘要双人核对，使用 READ COMMITTED，同范围重叠审批拒绝。
 
 受限审批者先核订单、账本、制度与全部预期段，在 approval 一次性登记原交付号和逐段摘要。发送者把规范 UTF-8 字节提交 accept_part，调用方仅在接收事务提交成功后确认。空回执停止，状态未知先查原键。接收端的幂等记录只保留摘要与长度。withdraw 停止单次交付，withdraw_policy 永久停用指定制度及依赖它的后续分段。未接企业原件库和真实客户渠道，未对外发送任何消息。
+
+### V90 跨日恢复放行
+
+恢复前按一致性快照在来源侧调用 recovery_delta_digest(project, tenant, app)，独立保管并登记到 task_recovery.delta_digest。包括原位与日分区详情，顺序固定为来源、批次、页号。先恢复来源、页记录、全局增量与业务表，再逐日恢复详情，缺分区时不得跳过外键。增量来源未登记摘要、少页或摘要不符均不能从 SYNCHRONIZED 进入 VERIFIED。无增量的历史应用兼容原流程。只在隔离目标库执行，放行事务会锁定相关表防止并发导入。验证后仍须重发授权，不得恢复旧授权和队列策略。

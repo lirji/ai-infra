@@ -12,7 +12,7 @@ from task_purge import attempt
 def setup(private):
     db=Database(private)
     db.sql("create table project(id int primary key,tenant text); insert into project values(1,'alpha')")
-    for version in (58,59,60,61,66,68,69,70,72,80):
+    for version in (58,59,60,61,66,68,69,70,72,75,76,78,80,81,82,90):
         file,=Path("control/src/main/resources/db/migration").glob(f"V{version}__*.sql")
         db.sql(file.read_text())
     return db
@@ -42,8 +42,26 @@ def verify(source,target,private,archive):
         insert into task_cost_share select 1,'alpha','desk','pool',1,id,5 from task_identity;
         insert into task_window_pool values(1,'alpha','desk',repeat('a',64),'pool',1);
         insert into feature_grant values(1,'alpha','old','desk','TASK_READ',now()+interval '1 year',8);""")
+    stream=uuid4()
+    source.sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,
+        active,page_required,stage_events,pack_required,delta_required,daily_delta)
+        values('{stream}',1,'alpha','desk','source','v1',true,true,true,true,true,true);
+        insert into task_ingest_page(stream_id,sequence_no,input_digest,page_no,page_ref,page_digest,
+            through_offset,row_count,byte_count)
+          select '{stream}',1,repeat('a',64),i,i::text,repeat('b',64),i,1,1 from generate_series(1,2) i;
+        insert into task_projection_delta(stream_id,sequence_no,page_no,digest,received_day)
+          select '{stream}',1,i,encode(sha256(convert_to(i::text,'UTF8')),'hex'),date '2025-12-30'+i
+          from generate_series(1,2) i""")
+    for db in (source,target):
+        db.sql("""create table december partition of task_delta_detail for values from ('2025-12-31') to ('2026-01-01');
+                  create table january partition of task_delta_detail for values from ('2026-01-01') to ('2026-01-02')""")
+    source.sql("insert into task_delta_detail select received_day,stream_id,sequence_no,page_no,digest,page_no::text from task_projection_delta")
+    transfer(source,"pg_dump","-Fc","-f",str(archive)+".dec","-t","december")
+    delta=source.sql("select recovery_delta_digest(1,'alpha','desk')")
+    transfer(source,"pg_dump","-Fc","-f",str(archive)+".jan","-t","january")
     image=source.sql("select task_image_digest(1,'alpha','desk')")
     transfer(source,"pg_dump","-Fc","-f",archive,"-t","task_identity","-t","task_value_snapshot",
+             "-t","task_source_checkpoint","-t","task_ingest_page","-t","task_projection_delta",
              "-t","task_cost_pool","-t","task_cost_share","-t","task_window_pool",
              "-t","task_request_link","-t","task_delivery_link","-t","step_event","-t","task_projection_seal",
              "-t","task_timeline","-t","task_timeline_revision_seq","-t","feature_grant")
@@ -59,6 +77,7 @@ def verify(source,target,private,archive):
     attempt(target,register.replace(",8,9,",",8,7,"),"check constraint")
     sql(register)
     transfer(target,"pg_restore","--single-transaction","--exit-on-error",archive)
+    transfer(target,"pg_restore","--single-transaction","--exit-on-error",str(archive)+".dec")
     assert sql("select previous_revision from task_cost_pool where revision=2")=="1"
     assert sql("select count(*) from task_timeline")=="2"
     assert sql("select nextval('task_timeline_revision_seq')")=="3"
@@ -93,6 +112,14 @@ def verify(source,target,private,archive):
     sql("insert into feature_grant values(1,'alpha','early','desk','TASK_READ',now()+interval '1 day',11)")
     attempt(reviewer,probe,"RECOVERY_DENIED")
     sql("delete from feature_grant where subject_ref='early'")
+    attempt(reviewer,probe,"RECOVERY_DELTA_REQUIRED")
+    sql(f"update task_recovery set delta_digest='{delta}'")
+    attempt(reviewer,probe,"RECOVERY_DELTA_GAP")
+    assert sql("select count(*) from visible_task_identity")=="0"
+    transfer(target,"pg_restore","--single-transaction","--exit-on-error",str(archive)+".jan")
+    sql("update task_recovery set delta_digest=repeat('f',64)")
+    attempt(reviewer,probe,"RECOVERY_DELTA_CHANGED")
+    sql(f"update task_recovery set delta_digest='{delta}'")
     attempt(reviewer,probe.replace("kept","missing"),"RECOVERY_PROBE")
     attempt(reviewer,probe.replace("deleted","kept"),"RECOVERY_PROBE")
     assert sql("select state from task_recovery")=="SYNCHRONIZED"
