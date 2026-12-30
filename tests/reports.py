@@ -285,6 +285,13 @@ def verify_task_value(sql):
     assert old["decision"]=="HOLD" and old["reasonCodes"]==["LEGACY_RECALC_REQUIRED"]
     assert old["roi"] is None and old["counts"]["aiOnly"] is None
     assert "salary" not in old["counts"] and "private" not in old
+    # 即使复核端误批异常历史行，也不能在允许键下夹带私有原文。
+    for malformed in (dict(knownUsd=dict(salary=1)),dict(counts=[dict(salary=1)]),
+                      dict(reasonCodes=["PRIVATE_NOTE"]),dict(economics=dict(knownExpensesNano=dict(TOOLS="private")))):
+        body=json.dumps(dict(decision="HOLD",calculator="episode-4",**malformed))
+        sql(f"update task_value_snapshot set report='{body}' where project=2 and revision=1")
+        review_value(sql,2,"finance")
+        check.manage(path+"&version="+"1"*64,user="finance",status=404)
     check.manage(path,user="admin",status=403)
     check.manage(path,user="viewer",status=403)
     check.manage(path,p=1,user="finance",status=403)
