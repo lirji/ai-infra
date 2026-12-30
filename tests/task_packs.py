@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from private_database import temporary_database
 from rollup import Database
+from task_purge import attempt
 from task_value_cases import Value,canonical,digest,raw_digest,run
 from task_steps import StepProjection,validate_packs,projection_digests
 import task_value
@@ -15,7 +16,7 @@ def verify(db,case,incremental=False):
     sql=db.sql
     sql("""create table project(id int primary key,tenant text); insert into project values(1,'alpha');
         create table event_outbox(project int,topic text,reference text)""")
-    for v in (58,59,60,61,64,66,68,69,70,72,75,76,78):
+    for v in (58,59,60,61,64,66,68,69,70,72,75,76,78,79):
         migration,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
         sql(migration.read_text())
     stream=str(uuid4())
@@ -87,6 +88,9 @@ def verify(db,case,incremental=False):
         assert sql("select count(*) from task_projection_delta")=="2"
         second=folder/"pack-2"
         second.rename(case.root/"offline2")
+        case.assertRaises(ValueError,run,*args,expected=0)
+        offline.rename(first)
+        (case.root/"offline2").rename(second)
         # 完整性校验不允许使用库中自报的新摘要。
         sql("""create table saved_delta as select * from task_projection_delta;
             update task_projection_delta set payload='{}',digest=encode(sha256(convert_to('{}','UTF8')),'hex')
@@ -102,15 +106,48 @@ def verify(db,case,incremental=False):
             assert sql("select count(*) from event_outbox")=="0"
             assert sql("select next_sequence from task_source_checkpoint")=="1"
         assert run(*args,expected=0)==dict(baseline,revision=1)
-        assert run(*args,expected=0)==dict(baseline,revision=1)
+
+        def compare():
+            return run(*args,projection_action="COMPARE")
+
+        def switch(generation,mode,sequence):
+            return f"select switch_task_projection('{stream}',{generation},'{mode}',{sequence},'{uuid4()}')"
+
+        assert compare()["decision"]==compare()["decision"]=="REVIEW"
+        assert sql("select count(*) from task_projection_comparison")=="1"
+        attempt(db,switch(1,"DELTA",1),"PROJECTION_NOT_READY")
+        pub.update(batchRef="b2",sequence=2,fromExclusive=2,throughInclusive=4,previousDigest=args[2])
+        args=entry()
+        assert run(*args,stage="RESUME")["acceptedPages"]==2
+        assert run(*args,expected=1)["revision"]==2
+        assert compare()["matched"]
+        activate=switch(1,"DELTA",2)
+        assert sql(activate)==sql(activate)=="2"
+        attempt(db,switch(1,"DELTA",2),"PROJECTION_CONFLICT")
+        pub.update(batchRef="b3",sequence=3,fromExclusive=4,throughInclusive=6,previousDigest=args[2])
+        args=entry()
+        baseline=run(*args)
+        assert run(*args,stage="RESUME")["acceptedPages"]==2
+        folder.rename(offline)
+        assert run(*args,expected=2)==dict(baseline,revision=3)
+        assert run(*args,expected=2)==dict(baseline,revision=3)
         case.assertRaises(ValueError,run,*args,projection_action="REBUILD")
-        offline.rename(first)
-        (case.root/"offline2").rename(second)
+        offline.rename(folder)
         assert run(*args,projection_action="CHECK")["affected"]==0
-        assert sql("select count(*) from event_outbox")=="1"
+        assert sql("select count(*) from event_outbox")=="3"
+        # 只损坏最新修订。比对留证后自动回退，原件修复不重发消息。
+        sql("update task_timeline set steps='[]' where revision=(select max(revision) from task_timeline)")
+        result=compare()
+        assert result["decision"]=="HOLD" and result["affected"]==1
+        assert sql("select projection_mode,projection_generation from task_source_checkpoint")=="ARCHIVE|3"
+        assert sql(activate)=="2"
+        assert sql("select count(*) from task_projection_switch")=="2"
+        assert run(*args,projection_action="REBUILD")["affected"]==1
+        assert sql("select count(*) from event_outbox")=="3"
+        attempt(db,switch(3,"DELTA",3),"PROJECTION_NOT_READY")
         sql("select block_task(1,'alpha','support','t42',gen_random_uuid(),1)")
-        case.assertRaises(ValueError,run,*args,expected=0)
-        print("PASS projection deltas, atomic rollback, offline publication, full archive comparison and blocking")
+        case.assertRaises(ValueError,run,*args,expected=2)
+        print("PASS deltas, framed rollback, two comparisons, offline publication, demotion and blocking")
         return
     case.assertRaises(ValueError,run,*args,expected=0)
     assert sql("select count(*) from task_timeline")=="0"

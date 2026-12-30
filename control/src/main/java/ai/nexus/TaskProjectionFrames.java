@@ -23,7 +23,7 @@ final class TaskProjectionFrames {
     TaskValueImport.Entry header() throws Exception {
         var entry=TaskValueImport.decode(frame(FRAME_LIMIT));
         if (!"@frames".equals(entry.projection())
-                || !java.util.Set.of("APPEND","CHECK","REBUILD").contains(entry.action()))
+                || !java.util.Set.of("APPEND","CHECK","REBUILD","COMPARE").contains(entry.action()))
             throw new IllegalArgumentException();
         return entry;
     }

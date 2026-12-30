@@ -43,6 +43,12 @@ public interface TaskValueMapper {
     int stageEvents(TaskValueImport.Entry entry);
     /** 验证整窗投影包含且只包含已登记事件。 */
     boolean matchesStaged(TaskValueImport.Entry entry);
+    /** 计算开始前读取当前生效模式和代际。 */
+    String route(TaskValueImport.Entry entry);
+    /** 在业务提交事务内核对切换代际。 */
+    boolean currentRoute(TaskValueImport.Entry entry);
+    /** 仅在独立原件与已发布记录均核验后登记对照结果。 */
+    int compareProjection(TaskValueImport.Entry entry,int drift);
     /** 按独立清单固化一页步骤变更。 */
     int saveDelta(TaskValueImport.Entry entry);
     /** 仅供内部管道按原清单和范围获取受限变更。 */

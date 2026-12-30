@@ -335,6 +335,12 @@ def submit(entry, timeline=None):
         require(len(rows)==entry["expected"]-entry["start"]+1)
         require(all(len(row)<=8*1024**2 for row in rows))
         return (parse(row) for row in rows)
+    if entry["action"]=="ROUTE":
+        route=parse(proc.stdout)
+        fields(route,"mode generation")
+        integer(route["generation"],1)
+        require(route["mode"] in ("ARCHIVE","DELTA"))
+        return route
     if entry["action"]=="PROGRESS":
         result=parse(proc.stdout)
         fields(result,"acceptedPages publishedRevision")
@@ -357,14 +363,16 @@ def run(path, snapshot, pin, project_id, expected=None, *, stage=None, projectio
     pub=spec.get("publication",{})
     pins=pub.get("pageDigests")
     require(sum(v is not None for v in (expected,stage,projection_action))<=1)
-    require(projection_action in (None,"CHECK","REBUILD"))
+    require(projection_action in (None,"CHECK","REBUILD","COMPARE"))
     if stage is not None or projection_action:
         require(pub["schema"] in PAGED)
     common=dict(publication=canonical(pub),inputDigest=pin,mapping=scope["mappingRevision"],
                 source=scope["source"],project=project_id,tenant=scope["tenantRef"],app=scope["app"],
                 cutoff=scope["cutoff"])
     incremental=pub.get("schema")==DELTA
-    if stage is not None or (incremental and expected is not None):
+    comparing=projection_action=="COMPARE"
+    require(not comparing or incremental)
+    if stage is not None or (incremental and expected is not None) or comparing:
         _,tasks=validate_source(bundle,spec)
         members=canonical([dict(taskRef=t) for t in sorted(tasks)])
 
@@ -430,18 +438,36 @@ def run(path, snapshot, pin, project_id, expected=None, *, stage=None, projectio
         return dict(decision="STAGED",page=i,inputDigest=pin)
     timeline=[]
     writing=expected is not None or projection_action is not None
-    if incremental and expected is not None:
+    route=None
+    if incremental and (expected is not None or comparing):
+        route=submit(dict(common,action="ROUTE",report="{}",version="",windowVersion="",
+                          start=0,end=0,expected=0,projection=members))
+        common["publication"]=canonical(dict(pub,route=route))
+    if route and route["mode"]=="DELTA" and not comparing:
         state,stamps=resume(len(pins),True)
         require(len(stamps)==scope["count"])
         report=calculate(bundle,spec,stamps,timeline,restored=state)
     else:
         report=calculate(bundle,spec,pages(path.parent/"steps",scope,pins,pub.get("packs")),timeline if writing else None)
+    if comparing:
+        # 仅比较相同输入，覆盖报告、工单顺序、步骤、请求绑定、送达和事件指纹。
+        state,stamps=resume(len(pins),True)
+        require(len(stamps)==scope["count"])
+        other=[]
+        candidate=calculate(bundle,spec,stamps,other,restored=state)
+        archive_digest=digest([report,[digest(task) for task in timeline]])
+        delta_digest=digest([candidate,[digest(task) for task in other]])
+        common["publication"]=canonical(dict(pub,route=route,archiveDigest=archive_digest,deltaDigest=delta_digest))
     if writing:
         w=bundle["data"]["window"]
         entry=dict(common,action=projection_action or "APPEND",projection="@frames" if incremental else canonical(timeline),
                    start=w["start"],end=w["end"],expected=integer(expected) if expected is not None else 0,
                    version=report["version"],windowVersion=report["windowVersion"],report=canonical(report))
         value=submit(entry,timeline) if incremental else submit(entry)
+        if comparing:
+            same=archive_digest==delta_digest
+            return dict(decision="REVIEW" if same and value==0 else "HOLD",action="COMPARE",
+                        matched=same,affected=value,version=report["version"],generation=route["generation"])
         if projection_action:
             return dict(decision="HOLD" if projection_action=="CHECK" and value else "REVIEW",
                         action=projection_action,affected=value,version=report["version"])
@@ -459,6 +485,7 @@ if __name__ == "__main__":
     actions.add_argument("--page-status",dest="stage_page",action="store_const",const="STATUS",help="查询连续页数")
     actions.add_argument("--resume-pages",dest="stage_page",action="store_const",const="RESUME",help="从首个缺页续传")
     actions.add_argument("--stage-page",type=int,help="登记已归档的单页，不发布窗口")
+    actions.add_argument("--compare-projection",dest="action",action="store_const",const="COMPARE",help="核对第四版归档与增量投影并登记")
     actions.add_argument("--check-projection",dest="action",action="store_const",const="CHECK",help="比对原投影")
     actions.add_argument("--rebuild-projection",dest="action",action="store_const",const="REBUILD",help="从已核原件修复原修订")
     actions.add_argument("--append-after", type=int, help="显式追加至已迁移的本地 PostgreSQL，首次填 0")

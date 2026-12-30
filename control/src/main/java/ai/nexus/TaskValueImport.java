@@ -41,12 +41,17 @@ public final class TaskValueImport {
         String schema=json.readTree(e.publication()).path("schema").asText();
         if (frames!=null && !"task-publication/4".equals(schema)) throw new IllegalArgumentException();
         boolean paged=java.util.Set.of("task-publication/2","task-publication/3","task-publication/4").contains(schema);
-        if ("STAGE".equals(e.action()) || "PROGRESS".equals(e.action())) {
+        if ("STAGE".equals(e.action()) || "PROGRESS".equals(e.action()) || "ROUTE".equals(e.action())) {
             if (!paged) throw new IllegalArgumentException("缺少分页登记");
             try (var session=sessions.openSession(false)) {
                 var mapper=session.getMapper(TaskValueMapper.class);
                 if (mapper.lockProject(e.project(),e.tenant())==null || mapper.blocked(e))
                     throw new IllegalStateException("来源停用");
+                if ("ROUTE".equals(e.action())) {
+                    String route=mapper.route(e);
+                    if (route==null) throw new IllegalStateException("无可用计算路径");
+                    return route;
+                }
                 if ("PROGRESS".equals(e.action())) {
                     String received=mapper.progress(e);
                     if (received==null) throw new IllegalStateException("不可用的来源代际");
@@ -82,17 +87,25 @@ public final class TaskValueImport {
             }
             if (mapper.lockProject(e.project(), e.tenant()) == null) throw new IllegalStateException("项目归属异常");
             if (mapper.blocked(e)) throw new IllegalStateException("任务来源停用");
+            boolean comparing="COMPARE".equals(e.action());
+            if (comparing && !"task-publication/4".equals(schema)) throw new IllegalArgumentException();
+            if ("task-publication/4".equals(schema) && ("APPEND".equals(e.action()) || comparing)
+                    && !mapper.currentRoute(e)) throw new IllegalStateException("计算路径已变化");
             boolean sequenced=!"{}".equals(e.publication());
             if (!sequenced && mapper.registered(e)) throw new IllegalStateException("来源只接受有序封包");
             Long revision = mapper.replay(e);
             if (revision!=null && sequenced && !mapper.receipted(e)) throw new IllegalStateException("批次摘要冲突");
             if (paged && (!mapper.sealedPages(e) || (mapper.stageRequired(e) && !mapper.matchesStaged(e)))) throw new IllegalStateException("分页未封口");
             if (!"APPEND".equals(e.action())) {
-                if (!paged || revision==null || !java.util.Set.of("CHECK","REBUILD").contains(e.action()))
+                if (!paged || revision==null || !java.util.Set.of("CHECK","REBUILD","COMPARE").contains(e.action()))
                     throw new IllegalArgumentException("仅核对已发布的分页窗口");
                 int count=report.path("counts").path("tasks").asInt();
                 if (count<1 || mapper.verified(e)!=count) throw new IllegalStateException("原始事实不一致");
                 int drift=mapper.differences(e);
+                if (comparing) {
+                    if (mapper.compareProjection(e,drift)!=1) throw new IllegalStateException("历史比对摘要冲突");
+                    session.commit();
+                }
                 if (drift>0 && "REBUILD".equals(e.action())) {
                     // 不推进来源和计费版本，保留原始排序，复核失败则整个版本回滚。
                     if (mapper.restore(e)!=drift || mapper.differences(e)!=0 || mapper.auditRepair(e,drift)!=1)

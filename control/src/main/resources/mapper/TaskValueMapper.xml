@@ -12,8 +12,15 @@
     </insert>
     <sql id="taskInput">
         <choose>
-            <when test='projection == "@frames"'>pg_temp.task_projection_input</when>
+            <when test='projection == "@frames"'>pg_temp.task_projection_input uploaded</when>
             <otherwise>jsonb_array_elements(cast(#{projection} as jsonb)) item</otherwise>
+        </choose>
+    </sql>
+    <!-- 大工单正文会被压缩存储。事件展开和多表关联必须复用装载时已建立的工单键。 -->
+    <sql id="inputKey">
+        <choose>
+            <when test='projection == "@frames"'>uploaded.task_ref</when>
+            <otherwise>item->>'taskRef'</otherwise>
         </choose>
     </sql>
     <select id="lockProject" resultType="int" timeout="5">
@@ -44,6 +51,29 @@
         and c.pack_required=(b->>'schema' in ('task-publication/3','task-publication/4'))
         and c.delta_required=(b->>'schema'='task-publication/4')
     </sql>
+    <select id="route" resultType="string" timeout="3">
+        select jsonb_build_object('mode',c.projection_mode,'generation',c.projection_generation)::text
+        from (select cast(#{publication} as jsonb) b) input
+        join task_source_checkpoint c on <include refid="pageSource"/>
+        where c.delta_required for share of c
+    </select>
+    <select id="currentRoute" resultType="boolean" timeout="3">
+        select exists(select 1 from (select cast(#{publication} as jsonb) b) input
+          join task_source_checkpoint c on <include refid="pageSource"/>
+          where c.delta_required and c.projection_generation=(b->'route'->>'generation')::bigint
+            and c.projection_mode=b->'route'->>'mode' for share of c)
+    </select>
+    <insert id="compareProjection" timeout="5">
+        with input as (select cast(#{entry.publication} as jsonb) b)
+        insert into task_projection_comparison as old(stream_id,generation,sequence_no,archive_digest,delta_digest,differences)
+        select (b->>'streamId')::uuid,(b->'route'->>'generation')::bigint,(b->>'sequence')::bigint,
+            b->>'archiveDigest',b->>'deltaDigest',#{drift} from input
+        on conflict(stream_id,generation,sequence_no) do update set
+            archive_digest=excluded.archive_digest,delta_digest=excluded.delta_digest,
+            differences=excluded.differences,checked_at=clock_timestamp(),checked_by=session_user
+        where (old.archive_digest=excluded.archive_digest and old.delta_digest=excluded.delta_digest)
+           or excluded.archive_digest!=excluded.delta_digest or excluded.differences>0
+    </insert>
     <!-- 页收据、事件指纹和增量同事务登记。重放绝不覆盖已有变更。 -->
     <insert id="saveDelta" timeout="5">
         with input as (select cast(#{publication} as jsonb) b,cast(#{report} as jsonb) h)
@@ -182,7 +212,7 @@
             select task_ref,event_id,stream_ref,event_sequence,fingerprint from input,task_staged_event
             where stream_id=(b->>'streamId')::uuid and sequence_no=(b->>'sequence')::bigint
         ), projected as materialized (
-            select item->>'taskRef',e->>'eventId',e->>'streamRef',(e->>'sequence')::bigint,e->>'fingerprint'
+            select <include refid="inputKey"/>,e->>'eventId',e->>'streamRef',(e->>'sequence')::bigint,e->>'fingerprint'
             from <include refid="taskInput"/> cross join lateral jsonb_array_elements(item->'events') e
         )
         select not exists(select * from stored except all select * from projected)
@@ -330,7 +360,7 @@
     <sql id="projection">
         from <include refid="taskInput"/>
         join task_identity t on t.project=#{project} and t.tenant_ref=#{tenant}
-          and t.app=#{app} and t.task_ref=item->>'taskRef'
+          and t.app=#{app} and t.task_ref=<include refid="inputKey"/>
     </sql>
     <insert id="bindRequests" timeout="5">
         insert into task_request_link(request_id,project,task_id,attempt)
