@@ -338,7 +338,10 @@ def run(path, snapshot, pin, project_id, expected=None, *, stage=None, projectio
         require(len({e["eventId"] for e in rows})==len(rows))
         for e in rows:
             require(tasks[e["taskRef"]]<=e["occurredAt"] and e["state"] in TERMINAL|{"STARTED","UNKNOWN"})
-        page=dict(number=i,ref=header["batchId"],digest=page_pin,size=size,rows=len(rows),
+        # 指纹仅覆盖已校验的原件，不向数据库传递步骤正文。
+        stamps=[dict(taskRef=e["taskRef"],runRef=e["runRef"],streamRef=e["streamRef"],
+                     eventId=e["eventId"],sequence=e["sequence"],fingerprint=digest(e)) for e in rows]
+        page=dict(events=stamps,number=i,ref=header["batchId"],digest=page_pin,size=size,rows=len(rows),
                   start=header["fromExclusive"],end=header["throughInclusive"],
                   total=scope["count"],through=scope["through"])
         index=submit(dict(common,action="STAGE",report=canonical(page),version="",windowVersion="",

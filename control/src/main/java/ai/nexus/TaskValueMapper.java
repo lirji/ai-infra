@@ -33,7 +33,13 @@ public interface TaskValueMapper {
     boolean blocked(TaskValueImport.Entry entry);
     /** 查询连续页数，失权或清单冲突返回空。 */
     String progress(TaskValueImport.Entry entry);
-    /** 单页仅增加归档凭据。 */
+    /** 仅指定代际要求在验收时持久化事件指纹。 */
+    boolean stageRequired(TaskValueImport.Entry entry);
+    /** 校验流序号和工单归属后写入原页指纹。 */
+    int stageEvents(TaskValueImport.Entry entry);
+    /** 验证整窗投影包含且只包含已登记事件。 */
+    boolean matchesStaged(TaskValueImport.Entry entry);
+    /** 登记单页原始凭据。 */
     int stage(TaskValueImport.Entry entry);
     /** 核实全部页已按独立清单验收。 */
     boolean sealedPages(TaskValueImport.Entry entry);

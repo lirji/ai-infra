@@ -14,12 +14,12 @@ def verify(db,case):
     sql=db.sql
     sql("""create table project(id int primary key,tenant text); insert into project values(1,'alpha');
            create table event_outbox(project int,topic text,reference text);""")
-    for version in (58,59,60,61,64,66,68,69,70,72):
+    for version in (58,59,60,61,64,66,68,69,70,72,75):
         file,=Path("control/src/main/resources/db/migration").glob(f"V{version}__*.sql")
         sql(file.read_text())
     stream="00000000-0000-4000-8000-000000000177"
-    sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,active,page_required)
-         values('{stream}',1,'alpha','support','support-app','m1',true,true)""")
+    sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,active,page_required,stage_events)
+         values('{stream}',1,'alpha','support','support-app','m1',true,true,true)""")
     case.delivery_sample()
     case.prepare(page_size=1)
     folder=case.root/"steps"
@@ -48,6 +48,7 @@ def verify(db,case):
         assert list(pool.map(lambda _:run(*args,stage=1)["page"],range(2)))==[1,1]
     assert sql("select count(*) from task_ingest_page")=="1"
     assert sql("select count(*) from task_timeline")=="0"
+    assert sql("select page_no,row_no,event_id,event_sequence from task_staged_event")=="1|1|e1|1"
     assert run(*args,stage="STATUS")["nextPage"]==2
     (case.root/"waiting").rename(folder/"2")
     rejected(expected=0)
@@ -59,7 +60,22 @@ def verify(db,case):
     sql("update task_source_checkpoint set active=false")
     rejected(stage=2)
     sql("update task_source_checkpoint set active=true")
+    # 前页流尾、运行归属和唯一事件号发生冲突时，本页的收据和指纹必须一起回滚。
+    for change in ("event_sequence=3","run_ref='other'","event_id='e2'"):
+        sql("update task_staged_event set "+change)
+        rejected(stage=2)
+        assert sql("select count(*) from task_ingest_page")=="1"
+        assert sql("select count(*) from task_staged_event")=="1"
+        sql("update task_staged_event set event_sequence=1,run_ref='run',event_id='e1'")
     assert cli("--resume-pages")["acceptedPages"]==2
+    assert sql("select count(*) from task_staged_event")=="2"
+    # 即使原件仍完好，封口也不能忽略已登记事件的缺失或异值。
+    saved_fp=sql("select fingerprint from task_staged_event where page_no=2")
+    sql("update task_staged_event set fingerprint=repeat('0',64) where page_no=2")
+    rejected(expected=0)
+    rejected(stage=2)
+    sql(f"update task_staged_event set fingerprint='{saved_fp}' where page_no=2")
+    assert sql("select count(*) from task_value_snapshot")=="0"
     assert run(*args,stage="RESUME")["nextPage"] is None
     data=folder/"1/events.jsonl"
     original=data.read_bytes()

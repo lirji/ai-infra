@@ -17,7 +17,7 @@ with temporary_database() as private:
     os.environ.update(TASK_DB_PORT=str(private[0]),TASK_DB_USER="nexus",TASK_DB_NAME="postgres",TASK_DB_PASSWORD=private[1])
     sql=Database(private).sql
     sql("""create table project(id int primary key,tenant text);insert into project values(1,'alpha');create table event_outbox(project int,topic text,reference text);""")
-    for v in (58,59,60,61,64,66,68,69,70,72):
+    for v in (58,59,60,61,64,66,68,69,70,72,75):
         p,=Path('control/src/main/resources/db/migration').glob(f'V{v}__*.sql')
         sql(p.read_text())
     for batch in range(windows):
@@ -28,8 +28,8 @@ with temporary_database() as private:
             generate(c,batch,250,15)
             app=c.scope["app"]
             stream=str(uuid.uuid4())
-            sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,active,page_required)
-                values('{stream}',1,'alpha','{app}','support-app','m1',true,true)""")
+            sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,active,page_required,stage_events)
+                values('{stream}',1,'alpha','{app}','support-app','m1',true,true,true)""")
             domain=dict(c.scope,source="messaging",schema="task-delivery/1")
             rows=[]
             for index,link in enumerate(c.data["window"]["links"]):
@@ -58,7 +58,7 @@ with temporary_database() as private:
             print(json.dumps(dict(window=batch+1,stagingPublishReplaySeconds=round(d-start,3),checkRepairCheckSeconds=round(time.monotonic()-d,3))),flush=True)
         finally:
             c.doCleanups()
-    counts=dict(task_ingest_page=15,task_request_link=250,task_delivery_link=250,task_timeline=250,
+    counts=dict(task_ingest_page=15,task_staged_event=7500,task_request_link=250,task_delivery_link=250,task_timeline=250,
                 step_event=7500,event_outbox=1,task_projection_repair=1)
     for table,each in counts.items():
         actual=sql("select count(*) from "+table)

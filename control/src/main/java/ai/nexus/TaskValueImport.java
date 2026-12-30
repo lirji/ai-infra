@@ -51,6 +51,9 @@ public final class TaskValueImport {
                     return received;
                 }
                 if (mapper.stage(e)!=1) throw new IllegalStateException("页拒绝");
+                if (mapper.stageRequired(e) && (!report.path("events").isArray()
+                        || mapper.stageEvents(e)!=report.path("rows").asInt(-1)))
+                    throw new IllegalStateException("页内指纹或连续性冲突");
                 session.commit();
                 return report.path("number").asText();
             }
@@ -75,7 +78,7 @@ public final class TaskValueImport {
             if (!sequenced && mapper.registered(e)) throw new IllegalStateException("来源只接受有序封包");
             Long revision = mapper.replay(e);
             if (revision!=null && sequenced && !mapper.receipted(e)) throw new IllegalStateException("批次摘要冲突");
-            if (paged && !mapper.sealedPages(e)) throw new IllegalStateException("分页未封口");
+            if (paged && (!mapper.sealedPages(e) || (mapper.stageRequired(e) && !mapper.matchesStaged(e)))) throw new IllegalStateException("分页未封口");
             if (!"APPEND".equals(e.action())) {
                 if (!paged || revision==null || !java.util.Set.of("CHECK","REBUILD").contains(e.action()))
                     throw new IllegalArgumentException("仅核对已发布的分页窗口");

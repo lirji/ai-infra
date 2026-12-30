@@ -83,6 +83,56 @@
           and old.page_ref=excluded.page_ref and old.through_offset=excluded.through_offset
           and old.row_count=excluded.row_count and old.byte_count=excluded.byte_count
     </insert>
+    <select id="stageRequired" resultType="boolean" timeout="3">
+        select stage_events from task_source_checkpoint
+        where stream_id=(cast(#{publication} as jsonb)->>'streamId')::uuid
+    </select>
+    <!-- 一页内按实际行序接续上一页。已发布的事件号和流内序号不得换归属或换内容。 -->
+    <insert id="stageEvents" timeout="5">
+        with input as (
+            select cast(#{publication} as jsonb) b,cast(#{report} as jsonb) h
+        ), incoming as materialized (
+            select (b->>'streamId')::uuid sid,(b->>'sequence')::bigint seq,(h->>'number')::int page,
+                pos,x->>'taskRef' task,x->>'runRef' run,x->>'streamRef' stream,x->>'eventId' event,
+                (x->>'sequence')::bigint n,x->>'fingerprint' fp,
+                row_number() over w ord,first_value(x->>'taskRef') over w owner_task,first_value(x->>'runRef') over w owner_run
+            from input cross join lateral jsonb_array_elements(h->'events') with ordinality as rows(x,pos)
+            window w as (partition by x->>'streamRef' order by pos)
+        )
+        insert into task_staged_event as old(stream_id,sequence_no,page_no,row_no,task_ref,run_ref,event_id,
+            stream_ref,event_sequence,fingerprint)
+        select i.sid,i.seq,i.page,i.pos,i.task,i.run,i.event,i.stream,i.n,i.fp
+        from incoming i
+        left join lateral (
+            select task_ref,run_ref,event_sequence from task_staged_event
+            where stream_id=i.sid and sequence_no=i.seq and stream_ref=i.stream and page_no &lt; i.page
+            order by event_sequence desc limit 1
+        ) prev on true
+        where i.task=i.owner_task and i.run=i.owner_run and i.n=coalesce(prev.event_sequence,0)+i.ord
+          and (prev.event_sequence is null or (i.task,i.run)=(prev.task_ref,prev.run_ref))
+          and not exists(
+              select 1 from step_event e join task_identity t on t.project=e.project and t.id=e.task_id
+              where e.project=#{project} and e.source_ref=#{source}
+                and (e.event_id=i.event or (e.stream_ref=i.stream and e.sequence_no=i.n))
+                and (e.event_id,e.stream_ref,e.sequence_no,e.payload_digest,t.tenant_ref,t.app,t.task_ref)
+                  is distinct from (i.event,i.stream,i.n,i.fp,#{tenant},#{app},i.task))
+        on conflict(stream_id,sequence_no,page_no,row_no) do update set fingerprint=excluded.fingerprint
+          where (old.task_ref,old.run_ref,old.event_id,old.stream_ref,old.event_sequence,old.fingerprint)
+               =(excluded.task_ref,excluded.run_ref,excluded.event_id,excluded.stream_ref,excluded.event_sequence,excluded.fingerprint)
+    </insert>
+    <!-- 双向比较保留重复项，不能只凭总数或最后一页放行。 -->
+    <select id="matchesStaged" resultType="boolean" timeout="8">
+        with input as (select cast(#{publication} as jsonb) b),
+        stored as materialized (
+            select task_ref,event_id,stream_ref,event_sequence,fingerprint from input,task_staged_event
+            where stream_id=(b->>'streamId')::uuid and sequence_no=(b->>'sequence')::bigint
+        ), projected as materialized (
+            select t->>'taskRef',e->>'eventId',e->>'streamRef',(e->>'sequence')::bigint,e->>'fingerprint'
+            from jsonb_array_elements(cast(#{projection} as jsonb)) t cross join lateral jsonb_array_elements(t->'events') e
+        )
+        select not exists(select * from stored except all select * from projected)
+           and not exists(select * from projected except all select * from stored)
+    </select>
     <select id="sealedPages" resultType="boolean" timeout="3">
         select exists(select 1 from (select cast(#{publication} as jsonb) b) input
           join task_source_checkpoint c on <include refid="pageSource"/>
