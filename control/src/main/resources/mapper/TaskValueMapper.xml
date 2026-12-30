@@ -79,21 +79,19 @@
            or excluded.archive_digest!=excluded.delta_digest or excluded.differences>0
     </insert>
     <!-- 页收据、事件指纹和增量同事务登记。重放绝不覆盖已有变更。 -->
-    <insert id="saveDelta" timeout="5">
+    <select id="saveDelta" resultType="int" timeout="5" affectData="true" flushCache="true" useCache="false">
         with input as (select cast(#{publication} as jsonb) b,cast(#{report} as jsonb) h)
-        insert into task_projection_delta as old(stream_id,sequence_no,page_no,payload,digest)
-        select (b->>'streamId')::uuid,(b->>'sequence')::bigint,(h->>'number')::int,h->>'delta',
-               b->'projectionDigests'->>((h->>'number')::int-1)
-        from input
-        on conflict(stream_id,sequence_no,page_no) do update set digest=excluded.digest
-          where old.digest=excluded.digest and old.payload=excluded.payload
-    </insert>
+        select save_task_delta((b->>'streamId')::uuid,(b->>'sequence')::bigint,(h->>'number')::int,
+            h->>'delta',b->'projectionDigests'->>((h->>'number')::int-1)) from input
+    </select>
     <select id="loadDelta" resultType="string" timeout="5">
-        select d.payload from (select cast(#{publication} as jsonb) b) input
+        select coalesce(d.payload,x.payload) from (select cast(#{publication} as jsonb) b) input
         join task_source_checkpoint c on <include refid="pageSource"/>
         join task_ingest_page pg on pg.stream_id=c.stream_id and pg.sequence_no=(b->>'sequence')::bigint
           and pg.input_digest=#{inputDigest} and pg.page_no=#{expected}
         join task_projection_delta d on d.stream_id=pg.stream_id and d.sequence_no=pg.sequence_no and d.page_no=pg.page_no
+        left join task_delta_detail x on x.received_day=d.received_day and x.stream_id=d.stream_id
+            and x.sequence_no=d.sequence_no and x.page_no=d.page_no and x.digest=d.digest
         where c.delta_required and pg.page_digest=b->'pageDigests'->>(pg.page_no-1)
           and d.digest=b->'projectionDigests'->>(pg.page_no-1)
           and not exists(select 1 from task_staged_event e join task_block x
@@ -104,7 +102,10 @@
     <sql id="deltaPresent">
         and (not c.delta_required or exists(select 1 from task_projection_delta d
             where d.stream_id=pg.stream_id and d.sequence_no=pg.sequence_no and d.page_no=pg.page_no
-            and d.digest=b->'projectionDigests'->>(pg.page_no-1)))
+            and d.digest=b->'projectionDigests'->>(pg.page_no-1)
+            and (d.received_day is null or exists(select 1 from task_delta_detail detail
+                where detail.received_day=d.received_day and detail.stream_id=d.stream_id
+                  and detail.sequence_no=d.sequence_no and detail.page_no=d.page_no and detail.digest=d.digest))))
     </sql>
     <!-- 只返回当前清单已登记的连续页数，不泄露其他包的摘要与任务。 -->
     <select id="progress" resultType="string" timeout="3">

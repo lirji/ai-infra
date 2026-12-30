@@ -16,7 +16,7 @@ def verify(db,case,incremental=False):
     sql=db.sql
     sql("""create table project(id int primary key,tenant text); insert into project values(1,'alpha');
         create table event_outbox(project int,topic text,reference text)""")
-    for v in (58,59,60,61,64,66,68,69,70,72,75,76,78,79,81):
+    for v in (58,59,60,61,64,66,68,69,70,72,75,76,78,79,81,82):
         migration,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
         sql(migration.read_text())
     stream=str(uuid4())
@@ -147,7 +147,21 @@ def verify(db,case,incremental=False):
         attempt(db,switch(1,"DELTA",1),"PROJECTION_NOT_READY")
         pub.update(batchRef="b2",sequence=2,fromExclusive=2,throughInclusive=4,previousDigest=args[2])
         args=entry()
+        sql("update task_source_checkpoint set daily_delta=true")
+        case.assertRaises(ValueError,run,*args,stage=1)
+        assert sql("select count(*) from task_ingest_page where sequence_no=2")=="0"
+        bounds="for values from (((now() at time zone 'UTC')::date)) to (((now() at time zone 'UTC')::date+1))"
+        sql("create table delta_today partition of task_delta_detail "+bounds)
         assert run(*args,stage="RESUME")["acceptedPages"]==2
+        assert sql("select count(*) from delta_today")=="2"
+        sql("alter table task_delta_detail detach partition delta_today")
+        assert run(*args,stage="STATUS")["acceptedPages"]==0
+        case.assertRaises(ValueError,run,*args,stage=1)
+        case.assertRaises(ValueError,run,*args,expected=1)
+        assert sql("select next_sequence from task_source_checkpoint")=="2"
+        sql("alter table task_delta_detail attach partition delta_today "+bounds)
+        assert run(*args,stage=1)["page"]==1
+        assert sql("select count(*) from task_projection_delta where payload is null")=="2"
         assert run(*args,expected=1)["revision"]==2
         assert compare()["matched"]
         activate=switch(1,"DELTA",2)
