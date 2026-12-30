@@ -147,7 +147,7 @@ def validate_source(snapshot,spec):
     return cost,tasks
 
 
-def calculate(snapshot, spec, events, timeline=None, *, restored=None):
+def calculate(snapshot, spec, events, timeline=None, *, restored=None, request_nodes=None):
     cost,tasks=validate_source(snapshot,spec)
     m,data=snapshot["manifest"],snapshot["data"]
     w,s=data["window"],spec["steps"]
@@ -188,6 +188,11 @@ def calculate(snapshot, spec, events, timeline=None, *, restored=None):
         if node["kind"] not in ("INFERENCE", "SUMMARY"):
             continue
         req = node["refs"].get("requestId")
+        # 仅在跨窗核销时保留最终节点，未决后同号查单不能计成第二次执行。
+        if request_nodes is not None and req:
+            require(req not in request_nodes)
+            request_nodes[req]={k:node[k] for k in ("taskRef","operationRef","stepRef","runRef","parentRef",
+                                                     "attempt","kind","state","startedAt")}
         if req is None:
             unknown.add(t)
             continue

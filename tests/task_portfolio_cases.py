@@ -90,6 +90,26 @@ def freeze(groups):
 
 
 class Portfolio(TestCase):
+    def test_child_operation(self):
+        from operation_ledger import crosscheck
+        portfolio=dict(cutoff=100)
+        events={}
+        data=dict(operations=[],gateway=[])
+        charges={}
+        for request,parent,kind in (("root",None,"INFERENCE"),("child","root","SUMMARY")):
+            common=dict(request=request,operation=request,parent=parent,purpose=kind)
+            data["operations"].append(dict(common,step=request,run="run",attempt=1,task="task",registered=5))
+            data["gateway"].append(dict(common,state="SUCCEEDED",dispatched=6,meter=request))
+            charges[request]=request
+            events[request]=dict(operationRef=request,stepRef=request,taskRef="task",runRef="run",attempt=1,
+                                 kind=kind,state="SUCCEEDED",parentRef=parent)
+        def check():
+            pins=dict(portfolio=digest(portfolio),operations=digest(data["operations"]),gateway=digest(data["gateway"]))
+            return crosscheck(data,pins,portfolio,events,charges,dict(root="root"))
+        self.assertEqual(check()["decision"],"REVIEW")
+        data["operations"][1]["parent"]=data["gateway"][1]["parent"]=None
+        self.assertEqual(check()["decision"],"HOLD")
+
     def test_adjustments(self):
         for mode in ("DELTA","REPLACE"):
             a=entry("r",1200,mode=mode)
@@ -164,6 +184,28 @@ class Portfolio(TestCase):
             self.assertAlmostEqual(float(metrics["costPerResolutionUsd"]),9600/900)
             bills=[entry(link["request"],240) for i in range(5)
                    for link in json.loads((root/str(i)/"cost").read_text())["data"]["window"]["links"]]
+            ledger=dict(operations=[],gateway=[])
+            for i in range(5):
+                snapshot=json.loads((root/str(i)/"cost").read_text())["data"]
+                for link,meter in zip(snapshot["window"]["links"],snapshot["usage"]):
+                    key=link["task"]
+                    common=dict(request=link["request"],operation=key,parent=None,purpose="INFERENCE")
+                    ledger["operations"].append(dict(common,task=key,run=key,step=key,attempt=1,registered=10))
+                    ledger["gateway"].append(dict(common,dispatched=11,state="SUCCEEDED",meter=digest(meter)))
+            def linked():
+                pins=dict(portfolio=digest(grant["portfolio"]),operations=digest(ledger["operations"]),
+                          gateway=digest(ledger["gateway"]))
+                return analyze("task-portfolio",dict(finance=source,ledger=ledger),dict(grant,operationPlan=pins),
+                               100,root.parent/"checkpoint")
+            self.assertEqual(linked()["operationAudit"]["decision"],"REVIEW")
+            ledger["operations"][0]["parent"]=ledger["gateway"][0]["parent"]=ledger["operations"][-1]["request"]
+            self.assertEqual(linked()["operationAudit"]["differences"],1)
+            ledger["operations"][0]["parent"]=ledger["gateway"][0]["parent"]=None
+            ledger["gateway"][-1]["state"]="UNKNOWN"
+            self.assertIsNone(linked()["roi"])
+            ledger["gateway"].pop()
+            ledger["gateway"].append(dict(ledger["gateway"][0],request=str(uuid4())))
+            self.assertEqual(linked()["operationAudit"]["differences"],2)
             def charged():
                 batches,scope=freeze([bills])
                 return analyze("task-portfolio",dict(finance=source,charges=batches),

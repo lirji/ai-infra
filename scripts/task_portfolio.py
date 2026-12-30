@@ -18,7 +18,9 @@ def consolidate(data,grant,root):
     plan=grant["portfolio"]
     fields(plan,"project tenant app start end cutoff windows tasks financeDigest")
     audited="chargePlan" in grant
-    fields(data,"finance charges" if audited else "finance")
+    linked="operationPlan" in grant
+    fields(data,"finance"+(" charges" if audited else "")+(" ledger" if linked else ""))
+    events,meters,acknowledged={},{},{}
     source=data["finance"]
     require(digest(source)==plan["financeDigest"] and source["schema"]=="task-economics/1")
     require(integer(plan["project"],1)==grant["project"])
@@ -59,7 +61,13 @@ def consolidate(data,grant,root):
                    handling["source"],handling["revision"],delivery["source"],delivery["schema"])
         baseline=baseline or signature
         require(signature==baseline)
-        report=calculate(snap,spec,pages(folder/"steps",steps,pub["pageDigests"],pub.get("packs")))
+        stream=pages(folder/"steps",steps,pub["pageDigests"],pub.get("packs"))
+        if linked:
+            for bill in snap["data"]["usage"]:
+                meters[bill["id"]]=digest(bill)
+            for proof in delivery["rows"]:
+                require(acknowledged.setdefault(proof["requestId"],proof["operationRef"])==proof["operationRef"])
+        report=calculate(snap,spec,stream,request_nodes=events if linked else None)
         require(report["calculator"] in ("episode-3","episode-4"))
         versions.append(report["version"])
         gaps.update(set(report["reasonCodes"])-{"FINANCE_GAP"})
@@ -86,6 +94,12 @@ def consolidate(data,grant,root):
     if unknown or totals is None or sum(totals.values())!=seconds:
         gaps.add("LABOR_CONFLICT")
     extra={}
+    if linked:
+        from operation_ledger import crosscheck
+        ledger=crosscheck(data["ledger"],grant["operationPlan"],plan,events,meters,acknowledged)
+        extra["operationAudit"]=ledger
+        if ledger["decision"]!="REVIEW":
+            gaps.add("OPERATION_GAP")
     if audited:
         from task_charges import reconcile
         bill=reconcile(data["charges"],grant["chargePlan"],plan["project"],cutoff,{k:expected.get(k) for k in ids})

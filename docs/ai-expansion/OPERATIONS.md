@@ -395,3 +395,7 @@ review-export 的 task-capacity/1 采用 tests/task_capacity_cases.py 的八组�
 ### V91 实付冻结与追加更正
 
 先用 task-portfolio 对账并排除所有费用差异。按应用与不可变的工单窗口版本，独立归档每一版原始分录、工时、汇率和分摊驱动，并计算 basis_pin。仅向受信核算登录授 prepare_task_charge，按 chargeAudit.revisions 顺序逐版登记。独立财务复核人用原件确认项目、应用、票号、核算摘要、原批摘要和累计纳美元金额，再以 freeze_task_charge 冻结。重投当前或历史版本不重复记账。前版未冻、前序批摘要不合或截止未推进均拒绝新版本。冲销和补收始终保留上版。原件不符保持待审并隔离，严禁直接写表或以聚合报表替代原件。未接正式财务系统。
+
+### W02.01 跨窗口独立操作账
+
+task-portfolio 需要操作核销时，在受限 grant 登记 operationPlan，分别固定 portfolio、operations 和 gateway 的规范摘要。数据的 ledger 含应用预登记的 operations 和网关独立发出的 gateway 两个数组。按 tests/task_portfolio_cases.py 绑定任务、操作、运行、步骤、尝试、父请求、用途、登记和派发时间。meter 为窗口用量行摘要。用原页面重建的最终步骤与两方账及业务送达凭据双向核对。缺单、孤立、父子不匹配及结果未知均不确认收益。当前针对根请求和一层子请求，未接真实跨仓事件生产者。
