@@ -64,7 +64,7 @@ task_window --check-projection
 
 **独立送达依据**　新版使用 episode-3。参考[隔离生成器](../../tests/task_export.py)的 stream_id 分支，delivery 的 schema 为 task-delivery/1，来源须区别于工单、步骤和人时。业务结单事件 evidence 承诺 `digest(dict(context=context,receipt=row))`，context 为 delivery 中去掉 rows 和 cutoff 的作用域。凭据包含票号、工单、操作、请求、尝试、起止业务版本、接收方引用、送达时间和授权结论。缺证、旧轮、晚送达或字段不符均不能单靠推理成功计为独立解决。matureSolved、matureUnsolved、immatureOrMissing 分列成熟解决、成熟未解决和终态待核，unattributed 是成熟解决中方式未核实的子集。接收方不出现在管理响应中。原件真实性和授权仍由独立来源保证。
 
-通过 `python3 -B tests/task_page_replay.py` 在临时库执行双进程登记、断点恢复、发布失败、丢失回执、重建与删除阻断演练。随后用 [HTTP 测试](../../tests/reports.py)验证历史版本和分页权限。
+通过 `python3 -B tests/task_page_replay.py` 在临时库执行双进程登记、断点恢复、发布失败、丢失回执、重建与删除阻断演练。满窗复验用 `python3 -B tests/task_projection_recovery.py --windows 4`，每窗 15 页、250 单，独立核对 25 条受损时间线、恢复后差异及首次发布次数。随后用 [HTTP 测试](../../tests/reports.py)验证历史版本和分页权限。
 
 ### 受限接口
 

@@ -104,25 +104,35 @@
     </sql>
     <!-- 不能用重新计算出的费用替代独立的任务归属和事件事实。 -->
     <select id="verified" resultType="int" timeout="8">
-        select count(*) <include refid="original"/>
-        where t.mapping_revision=#{mapping} and t.opened_at=(item->>'openedAt')::bigint
-          and (item->'delivery' is null or exists(
-            select 1 from task_delivery_link d where d.project=t.project and d.task_id=t.id
-              and d.authority=item->'delivery'->>'authority' and d.receipt_ref=item->'delivery'->>'receiptRef'
-              and d.request_id=(item->'delivery'->>'requestId')::uuid and d.evidence_digest=item->'delivery'->>'digest'))
-          and s.item_digest=encode(sha256(convert_to(item::text,'UTF8')),'hex')
-          and not exists(select 1 from jsonb_array_elements(item->'events') ev
-            where not exists(select 1 from step_event f where f.project=t.project and f.task_id=t.id
-              and f.source_ref=#{source} and f.event_id=ev->>'eventId' and f.stream_ref=ev->>'streamRef'
-              and f.sequence_no=(ev->>'sequence')::bigint and f.payload_digest=ev->>'fingerprint'))
-          and not exists(select 1 from jsonb_array_elements(item->'requests') req
-            where not exists(select 1 from task_request_link l where l.project=t.project and l.task_id=t.id
-              and l.request_id=(req->>'id')::uuid and l.attempt=(req->>'attempt')::bigint))
-          and not exists(select 1 from task_timeline v where v.project=t.project and v.task_id=t.id
-            and v.version=s.version and v.revision!=s.revision)
-          and not exists(select 1 from task_timeline v where v.project=t.project and v.version=s.version
-            and not exists(select 1 from task_projection_seal z where z.project=v.project
-              and z.version=v.version and z.task_id=v.task_id))
+        <!-- 先固定本窗成员，再分别按唯一键核对，避免跨任务反复展开事件数组。 -->
+        with members as materialized (
+            select t.id,item,s.revision <include refid="original"/>
+            where t.mapping_revision=#{mapping} and t.opened_at=(item->>'openedAt')::bigint
+              and s.item_digest=encode(sha256(convert_to(item::text,'UTF8')),'hex')
+        )
+        select count(*) from members where not exists(
+            select 1 from members m cross join lateral jsonb_array_elements(m.item->'events') ev
+            left join lateral (
+                select task_id,payload_digest from step_event
+                where project=#{project} and source_ref=#{source} and event_id=ev->>'eventId'
+                  and stream_ref=ev->>'streamRef' and sequence_no=(ev->>'sequence')::bigint
+                limit 1
+            ) f on true
+            where f.task_id is distinct from m.id or f.payload_digest!=ev->>'fingerprint'
+        ) and not exists(
+            select 1 from members m cross join lateral jsonb_array_elements(m.item->'requests') req
+            left join task_request_link l on l.request_id=(req->>'id')::uuid and l.project=#{project}
+            where l.task_id is distinct from m.id or l.attempt!=(req->>'attempt')::bigint
+        ) and not exists(
+            select 1 from members m left join task_delivery_link d on d.project=#{project}
+              and d.authority=m.item->'delivery'->>'authority' and d.receipt_ref=m.item->'delivery'->>'receiptRef'
+            where m.item->'delivery' is not null and (d.task_id is distinct from m.id
+              or d.request_id!=(m.item->'delivery'->>'requestId')::uuid
+              or d.evidence_digest!=m.item->'delivery'->>'digest')
+        ) and not exists(
+            select 1 from task_timeline v left join members m on m.id=v.task_id
+            where v.project=#{project} and v.version=#{version} and v.revision is distinct from m.revision
+        )
     </select>
     <sql id="deviations">
         <include refid="original"/>
