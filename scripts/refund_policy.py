@@ -102,14 +102,17 @@ def impact_index(plan, index):
         for value in asset.values():
             token(value)
         assets[key] = asset
+    missing = set()
     edges, graph = set(), defaultdict(list)
     for edge in array(index["edges"],50000,0):
         fields(edge,"source consumer")
         a,b = token(edge["source"]), token(edge["consumer"])
-        require(a in assets and b in assets and (a,b) not in edges)
-        graph[a].append(b)
+        require((a,b) not in edges)
         edges.add((a,b))
-    missing = set()
+        if a not in assets or b not in assets:
+            missing.add("UNKNOWN_REFERENCE")
+            continue
+        graph[a].append(b)
     if integer(index["count"])!=len(edges):
         missing.add("EDGE_GAP")
     queue,visited = deque(),set()

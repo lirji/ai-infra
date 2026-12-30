@@ -69,3 +69,15 @@ with TemporaryDirectory() as tmp:
     vote([a,b,c],2,people=dict(people,c="curator"))
     vote([a,dict(b,label="LEAK"),c],1)
 print("PASS blind family isolation, aliases, ballot quorum and adjudication")
+
+with TemporaryDirectory() as tmp:
+    from impact_replay_cases import Replay
+    source,auth=Path(tmp)/"input.json",Path(tmp)/"grant.json"
+    data,authority=Replay.expanded("SANDBOX","UNKNOWN_REFERENCE")
+    authority["replay"]["expires"]=4102444800
+    params={k:authority[k] for k in ("impactPlan","replay","app","applicationRegression")}
+    result=submit("impact-replay",data,1,**params)
+    assert result["coverage"]["expanded"] and result["decision"]=="HOLD"
+    assert result["cases"]["T04"]["verdict"]=="UNCHANGED"
+    submit("impact-replay",data,2,app="another")
+print("PASS application regression stays on hold and respects the independent app scope")

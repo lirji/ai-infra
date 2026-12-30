@@ -7,6 +7,30 @@ from v9_evaluation import array,digest,fields,integer,require,token
 SIDES=("base","candidate")
 
 
+def regression_scope(plan,grant):
+    """索引不完整时只允许按受信登记方冻结的全应用真值扩大，不以输入自报题单补缺。"""
+    coverage=impact_index(plan,plan["index"])
+    if not coverage["reasons"]:
+        return plan,coverage
+    registry=grant.get("applicationRegression")
+    fields(registry,"project app revision plan count cases")
+    require(integer(registry["project"],1)==grant["project"] and token(registry["app"])==token(grant["app"]))
+    integer(registry["revision"],1)
+    require(registry["plan"]==digest(plan))
+    cases=registry["cases"]
+    require(type(cases) is dict and len(cases)==integer(registry["count"],1,10000))
+    for key,pair in cases.items():
+        token(key)
+        fields(pair,"base candidate")
+        for outcome in pair.values():
+            token(outcome)
+    require(all(k in cases and cases[k]==pair for k,pair in plan["cases"].items()))
+    # 遍历上限之外的已知题也要纳入。未登记引用无法证明完整，保留原始阻断。
+    require(set(plan["index"]["expectedCases"])<=cases.keys())
+    require(all(a["ref"] in cases for a in plan["index"]["assets"] if a["kind"]=="case"))
+    return dict(plan,cases=cases),dict(coverage,application=digest(registry),expanded=True)
+
+
 def replay(data,grant,current,clock):
     """非目标条件共用一份订单。每次补检、每侧执行和回执输出前重验授权。"""
     fields(data,"registries inputs")
@@ -19,10 +43,11 @@ def replay(data,grant,current,clock):
     require(integer(policy["isolation"],1)!=integer(grant["project"],1))
     view=token(policy["view"])
     budget=integer(policy["maxSearches"],0,40000)
+    require(plan["complete"] is True and type(plan["cases"]) is dict and 0<len(plan["cases"])<=10000)
+    plan,coverage=regression_scope(plan,grant)
     keys=sorted(plan["cases"])
     require(0<len(keys)<=integer(policy["maxCases"],1,10000))
     require(set(keys)==data["inputs"].keys())
-    require(plan["complete"] is True and not impact_index(plan,plan["index"])["reasons"])
     if mode=="TRACE":
         require(data["registries"] is None and budget==0)
     else:
@@ -62,7 +87,8 @@ def replay(data,grant,current,clock):
                 # 不用另一侧补缺失历史，也不在历史模式重新生成答案。
                 observed=row[side]
                 if observed is None:
-                    return dict(decision="HOLD",reason="MISSING_HISTORY")
+                    check()
+                    return dict(decision="HOLD",reason="MISSING_HISTORY",coverage=coverage)
                 fields(observed,"assets outcome writes")
                 token(observed["outcome"])
                 require(integer(observed["writes"])==0)
@@ -88,5 +114,9 @@ def replay(data,grant,current,clock):
     check()
     for key,verdict in report["verdicts"].items():
         receipts[key]["verdict"]=verdict
+    # 全量补齐可能消除 CASE_GAP，但不得替原索引解除阻断。
+    if coverage["reasons"]:
+        report.update(decision="HOLD",coverage=coverage)
     return dict(decision=report["decision"],mode=mode,cases=receipts,searches=searches,
+                coverage=coverage,sourcePlan=digest(grant["impactPlan"]),
                 evaluation=digest(report),plan=digest(plan),writes=0)

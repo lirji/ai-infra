@@ -299,3 +299,9 @@ review-export 使用 task-portfolio。授权文件同级 windows/0、windows/1 �
 先迁移数据库并升级全部查询和执行实例，确认旧实例已退出，再由受限同步角色调用 publish_task_queues(project, tenant, app, revision, receipt, entries, agents)。未登记应用沿用原范围。首次修订为 1，之后逐次加一。每次提交完整 JSON 数组，entries 每行包含 task（工单 UUID）和 queue，最多十万行，每单一个队列。agents 每行包含 actor（登录映射）、revision（在职组织修订）和 queue，最多一万行，同人可跨队列。禁止直接改表或向公共角色授予函数执行权。
 
 以项目锁原子替换。当前版同回执及相同内容（含数组顺序）重投不会再次产生 TASK_QUEUE_CHANGED。来源须永久保留各版回执并使用新 UUID。组织变更须重新登记队列。换版后旧游标、技能绑定、核查作业和执行许可须重新申请，未决预留按原流程对账。无归属、成员不匹配或空快照均不放行。紧急关闭可提交两个空数组，恢复需以新版本重发核准快照。不得删除登记行、降级读端或只恢复工单表，恢复开放前须核对权威目录和队列版本。
+
+### W05.04 缺索引时的全应用回归
+
+impact-replay 发现未知引用、边数差异、无历史、漏题、超过六层或一万边时，必须由独立登记方在 grant 指定 app 和 applicationRegression。后者包含 project、app、revision（正整数）、plan（原 impactPlan 的规范摘要）、count 和 cases（完整应用题号到 base、candidate 两侧真值的映射）。登记方须按同一应用与修订从权威题库导出，保留原计划真值、业务对照和全部已知引用。程序只能核对已登记清单，无法发现来源本身遗漏的未知题。
+
+按完整题集重新固定输入摘要、检索预算和截至时间。缺全量登记、输入不等、超预算时不启动。正常完成补跑仍返回 HOLD（命令退出 1），核对 coverage.reasons、application 摘要、sourcePlan 和扩大后的 plan，修复原索引后重新登记。样例见 tests/impact_replay_cases.py 和 tests/expansion_cli.py。未连接外部事件流和正式题库。

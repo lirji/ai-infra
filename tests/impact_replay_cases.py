@@ -1,5 +1,6 @@
 """旧订单保持原规则，新订单按新规则。历史模式只核已有两侧输出。"""
 import sys
+from copy import deepcopy
 from unittest import TestCase,main
 from unittest.mock import patch
 sys.path.insert(0,"scripts")
@@ -47,6 +48,73 @@ class Replay(TestCase):
             self.assertEqual(result["cases"]["T03"]["verdict"],"UNCHANGED")
             self.assertEqual(result["searches"],0 if mode=="TRACE" else 8)
             self.assertEqual(result["writes"],0)
+
+    @staticmethod
+    def expanded(mode,reason):
+        data,g=fixture(mode)
+        plan=g["impactPlan"]
+        index=plan["index"]
+        root=plan["base"]["policy"]
+        if reason=="TRUNCATED":
+            for i in range(7):
+                node=dict(kind="template",ref=str(i),version="1")
+                index["assets"].append(node)
+                index["edges"].append(dict(source=root,consumer=digest(node)))
+                root=digest(node)
+        elif reason=="UNKNOWN_REFERENCE":
+            index["edges"].append(dict(source=root,consumer=digest("missing")))
+        elif reason=="CASE_GAP":
+            index["expectedCases"].append("T04")
+        elif reason=="NO_HISTORY":
+            index["edges"]=[]
+        index["count"]=len(index["edges"])+int(reason=="EDGE_GAP")
+        data["inputs"]["T04"]=deepcopy(data["inputs"]["T03"])
+        g.update(app="shop",inputDigest=digest(data),applicationRegression=dict(project=1,app="shop",
+                 revision=4,plan=digest(plan),count=3,cases=dict(plan["cases"],T04=plan["cases"]["T03"])))
+        g["replay"].update(maxCases=3,maxSearches=0 if mode=="TRACE" else 12)
+        return data,g
+
+    def test_full_application(self):
+        for reason in ("TRUNCATED","UNKNOWN_REFERENCE","EDGE_GAP","NO_HISTORY","CASE_GAP"):
+            for mode in ("TRACE","SANDBOX","PAIRED"):
+                data,g=self.expanded(mode,reason)
+                frozen=digest(g)
+                result=replay(data,g,lambda:g,lambda:1)
+                self.assertEqual(result["decision"],"HOLD")
+                self.assertIn(reason,result["coverage"]["reasons"])
+                self.assertEqual(result["cases"]["T04"]["verdict"],"UNCHANGED")
+                self.assertEqual(result["searches"],g["replay"]["maxSearches"])
+                self.assertEqual(digest(g),frozen)
+
+    def test_edge_limit(self):
+        data,g=self.expanded("TRACE","EDGE_GAP")
+        plan=g["impactPlan"]
+        index=plan["index"]
+        for i in range(10000):
+            node=dict(kind="template",ref=str(i),version="1")
+            index["assets"].append(node)
+            index["edges"].append(dict(source=plan["base"]["policy"],consumer=digest(node)))
+        index["count"]=len(index["edges"])
+        g["applicationRegression"]["plan"]=digest(plan)
+        result=replay(data,g,lambda:g,lambda:1)
+        self.assertEqual(result["coverage"]["examined"],10000)
+        self.assertIn("TRUNCATED",result["coverage"]["reasons"])
+        self.assertEqual(result["decision"],"HOLD")
+        self.assertIn("T04",result["cases"])
+
+    def test_reject_before_running(self):
+        data,g=self.expanded("SANDBOX","EDGE_GAP")
+        registry=g["applicationRegression"]
+        for row,change in (("applicationRegression",dict(app="elsewhere")),("applicationRegression",dict(project=2)),
+                           ("applicationRegression",dict(plan="stale")),("applicationRegression",dict(count=2)),
+                           ("applicationRegression",dict(cases=dict(registry["cases"],T02=registry["cases"]["T03"]))),
+                           ("replay",dict(maxCases=2)),("replay",dict(maxSearches=11))):
+            other=deepcopy(g)
+            other[row].update(change)
+            with patch("impact_replay.evaluate",side_effect=AssertionError):
+                self.assertRaises(ValueError,replay,data,other,lambda:other,lambda:1)
+        del data["inputs"]["T04"]
+        self.assertRaises(ValueError,replay,data,g,lambda:g,lambda:1)
 
     def test_history(self):
         data,g=fixture("TRACE")
