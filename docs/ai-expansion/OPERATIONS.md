@@ -204,3 +204,11 @@ SDK 使用固定项目和配置源，调用 discover 取得能力，validate 校
 ### 退款规则影响回放
 
 使用 `review-export` 的 `impact-replay` 类型，按[双侧样例](../../tests/impact_replay_cases.py)独立登记 impactPlan 和 replay。TRACE 仅核验现成的两侧结果，不生成新答案。SANDBOX 运行合成订单，PAIRED 运行已脱敏的同题输入。这两种模式只在本地执行冻结规则，按随机首侧交替顺序，每侧最多两轮，核对注册的规则版本、共同订单、最大检索次数与截止。当前只支持规则变化，未连接真实模型、外部知识服务或支付接口。返回逐题双侧回执摘要，不返回订单。独立登记方仍须核对原始材料、完整范围与隔离环境，不能凭输出自动进入 V83。
+
+### 应用侧个人记忆组件
+
+[sessionmemory](../../gateway/sessionmemory/api.go) 是独立 Go 包，复用现有 pgx 模块。仅在宿主业务应用的独立 PostgreSQL 空库安装 [schema.sql](../../gateway/sessionmemory/schema.sql)。不挂到共享密钥网关，控制面不保存记忆。业务会话服务注入连接池及 Resolve，独立验证登录、请求防伪、主体、业务范围、用途、授权修订和删除控制源。Scope.Through 及 Deletions 必须取自独立且已追平的控制源。Deletions 按 through 升序，用英文逗号拼接每条 item:revision:through:command 的 UTF-8 文本取 SHA-256 小写十六进制，空清单计算空字符串摘要。旧备份只允许在独立隔离环境恢复，不得用待恢复库自己生成的摘要为其放行。
+
+- 业务来源完成敏感数据筛查后用 memory_propose 登记受保护引用、来源及有效期。仅支持 PREFERENCE 与 PERSONAL。首版待确认，模型不能直接登记为有效。派生写入方须在同一事务登记 memory_copy 和全量 memory_dependency。
+- 挂载 Service.Handler()。GET /me/memories 可选 type 和 after（上一页末项 UUID），每页最多 100 条。POST /me/memories/{id}/confirm 或 correct 使用 Idempotency-Key、If-Match（十进制旧修订）、X-Memory-Source（已核来源 UUID）和空请求体。DELETE /me/memories/{id} 不传来源。提交未知重查原号，历史回执不代表当前可用。撤回推进删除水位，宿主同步独立清单后才能继续。Recall 取最多三条事实和三份依赖完整的摘要，关闭召回仍允许本人更正或删除。
+- 应用定期执行 memory_sweep，按 memory_cleanup 任务清理外部对象。memory_clear 只授予专用清理和核验登录，第一人登记证据，另一人独立复查后传入核销回执。不得给普通账号直接改表权限。外部对象存储与身份源不在组件内，测试只使用短期实例和合成引用。见[并发与删除演练](../../gateway/sessionmemory/api_test.go)。

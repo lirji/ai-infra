@@ -25,6 +25,7 @@ fi
 if [[ -x "$pg_bin/initdb" && -x "$pg_bin/postgres" ]]; then
   mkdir -p .local
   NEXUS_TEST_PG_BIN="$pg_bin" scripts/verify-evolution --receipt
+  NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/session_memory.py
   if command -v psql >/dev/null || [[ -x /opt/homebrew/opt/libpq/bin/psql || -x "$pg_bin/psql" ]]; then
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/task_value_db.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/task_page_replay.py
