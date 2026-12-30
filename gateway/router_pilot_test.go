@@ -78,3 +78,47 @@ func TestCoverageFirstReason(t *testing.T) {
 		labels[name] = true
 	}
 }
+
+// 使用训练端生成的同一组 UTF-8 内容，覆盖截断、归一化和阈值两侧。
+func TestRouterParity(t *testing.T) {
+	path := os.Getenv("NEXUS_PARITY_FILE")
+	if path == "" {
+		t.Skip("由 tests/router_parity.py 提供训练器向量")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Category, Content string
+		Turns             int
+		Weights           []float64
+		Threshold         float64
+		Economy           bool
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) < 128 {
+		t.Fatalf("训练向量不完整 %v", err)
+	}
+	price := Rate{Input: 2, Output: 4}
+	r := Route{Project: 7, Provider: "openai", Model: "gpt-4.1-mini", Stable: "gpt-4.1", Price: price, BasePrice: price, Revision: 2, Baseline: 1}
+	for i, v := range cases {
+		m := shadowModel{FeatureVersion: 1, Project: r.Project, Strong: r.Stable, Economy: r.Model, Threshold: v.Threshold, Weights: v.Weights, Expires: time.Now().Unix() + 60}
+		c := Chat{Model: alias, Messages: make([]Message, v.Turns)}
+		c.Messages[0] = Message{Role: "user", Content: v.Content}
+		if reason, small := m.scoreFeatures(len(v.Content), v.Turns, v.Category); reason != eligibleShadow || small != v.Economy {
+			t.Fatalf("向量 %d 类别 %s 字节 %d 轮次 %d 排除 %s 建议 %t", i, v.Category, len(v.Content), v.Turns, exclusionNames[reason], small)
+		}
+		if v.Turns > 1 {
+			if reason, small := m.classify(r, c, v.Category); reason != riskShadow || small {
+				t.Fatal("多轮不可越过风险检查")
+			}
+			continue
+		}
+		if reason, small := m.classify(r, c, v.Category); reason != eligibleShadow || small != v.Economy {
+			t.Fatal("单轮建议不一致")
+		}
+		if reason, _ := m.classify(r, c, "unknown"); reason != categoryShadow {
+			t.Fatal("未知类别应回退")
+		}
+	}
+}

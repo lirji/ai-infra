@@ -39,6 +39,9 @@ def refund(args, grant):
 
 
 def analyze(kind, data, grant, now, directory=None):
+    if kind=="route-coverage/2":
+        from route_audit import audit
+        return audit(data,grant,now)
     if kind in KINDS:
         require(data["schema"]==kind)
         return KINDS[kind](data)

@@ -150,12 +150,17 @@ func (m *shadowModel) classify(r Route, c Chat, category string) (exclusion, boo
 		}
 		n += len(msg.Content)
 	}
+	return m.scoreFeatures(n, len(c.Messages), category)
+}
+
+// 仅计算已获准样本的建议。拆开特征对照与资格过滤，长文本和多轮仍先经过风险检查。
+func (m *shadowModel) scoreFeatures(n, turns int, category string) (exclusion, bool) {
 	for i, name := range featureCategories {
 		if name != category {
 			continue
 		}
 		w := m.Weights
-		logit := w[0] + w[1]*float64(min(n, 8192))/8192 + w[2]*float64(min(len(c.Messages), 32))/32 + w[3+i]
+		logit := w[0] + w[1]*float64(min(n, 8192))/8192 + w[2]*float64(min(turns, 32))/32 + w[3+i]
 		return eligibleShadow, 1/(1+math.Exp(-logit)) >= m.Threshold
 	}
 	return categoryShadow, false

@@ -231,3 +231,9 @@ SDK 使用固定项目和配置源，调用 discover 取得能力，validate 校
 
 - 项目管理接口 GET `/skills?app=…&taskId=…` 查询当前绑定，POST `/skill-runs` 带 Idempotency-Key 和 app、taskId、binding、code、revision、purpose。GET `/skill-runs/{id}` 仅返回仍有权读取的运行摘要。导出只放在受信只读目录下，以规范 UUID 为文件名，禁止混合主体。提交端不提供脚本、文件路径与正文。
 - 受限执行者使用技能虚拟环境及 psql，配置回环 TASK_DB_* 和 SKILL_EXPORT_ROOT，按派发的运行号执行 `.local/skill-tools/bin/python -B scripts/skill_job.py "$RUN_ID"`。仅授予 skill_ticket 和 finish_skill 所需执行权。作业租约 30 秒，失租最多重领至三次。进程退出或回执丢失先查原号。控制面只保留状态、发现数、截断标志及结果摘要，不落输入和明细。当前按单作业运行，生产资源池、派发服务和明细回查由宿主接入。
+
+### 影子路由分母与同题复核
+
+旧 route-coverage/1 继续用于旧导出。新导出使用 review-export 的 route-coverage/2，[完整输入示例](../../tests/route_audit_cases.py)中 grant.routePlan 冻结项目、应用、强弱型号、策略和价格版本、制品、特征版本、种子、半开时间窗与每个重启分段四组行数。data.planDigest 对应整份计划，授权方须独立校验实际导出与计划一致并绑定 inputDigest。按分段和请求号联结 arrivals、decisions、meters、pairs。早拒如确认不收费需提供零价，缺行或空价均标未知。off/on 是同种子隔离回放的路由、调用次数、输入输出量和扣费，任何差异都 HOLD。只核对导出，不启动双跑。
+
+低风险准确率差为弱减强。按相互独立的题族、族内任意相关计算保守 Hoeffding 95% 界，样本不足时会很宽。每解决成本计入所有配对费用，成功要求答对、引用合格及拒答行为正确。缺关键题、准确率下界低于 −1 个百分点、单位成本降幅不足 10% 或 P95 高于 1.10 倍均 HOLD。机会金额只汇总实测同题正差，不能用于推算全量收益。REVIEW 也不允许发布。训练端与网关数值对照执行 python3 -B tests/router_parity.py。多轮和高风险仍由原网关过滤。
