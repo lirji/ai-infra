@@ -134,5 +134,11 @@ begin
     end if;
     return pin;
 end $$;
+-- 丢响应时按原审批绑定查单。撤权后仅允许原发送方核账，不返回正文或重放片段。
+create function last_confirmed(ref text, binding_digest text) returns integer language sql stable security definer
+set search_path=pg_catalog,refund_sink,pg_temp as $$
+    select count(r.seq)::integer from approval a left join received r on r.delivery=a.delivery
+    where a.delivery=ref and a.binding=binding_digest and a.sender=session_user group by a.delivery
+$$;
 revoke all on all functions in schema refund_sink from public;
 commit;

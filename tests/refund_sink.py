@@ -91,6 +91,27 @@ def verify(db):
             rejected=pool.submit(sql,call(rows[0]))
         assert not rejected.result()
     assert sql("select count(*) from refund_sink.received where delivery='race'")=="0"
+    # 在已有旧票的库安装站点闸门。历史摘要可查，不能替旧票补签代际。
+    legacy=register("legacy")
+    sql(Path("runtime/site_authority.sql").read_text())
+    sql("insert into site_guard.authority values('p','sender',1,'ACTIVE',null)")
+    sql(Path("runtime/refund_site.sql").read_text())
+    sql("grant execute on function refund_sink.last_confirmed(text,text) to sender,writer")
+    attempt(db,call(legacy[0]),"WRITER_FENCED")
+    rows=register("site")
+    query=f"set session authorization sender; select refund_sink.last_confirmed('site','{rows[0]['authorization']}')"
+    assert sql(query)=="0"
+    assert send(rows[0])==digest(rows[0])
+    assert sql(query)=="1" and not sql(query.replace("sender","writer"))
+    assert not sql(query.replace(rows[0]["authorization"],"0"*64))
+    # 旧请求在冻结事务后苏醒，回迁到同名登录也不能续传。
+    with ThreadPoolExecutor(1) as pool:
+        with db.unfinished("update site_guard.authority set phase='DRAIN',next_writer='writer'"):
+            blocked=pool.submit(attempt,db,call(rows[1]),"WRITER_FENCED")
+        blocked.result()
+    sql("update site_guard.authority set phase='ACTIVE',next_writer=null,epoch=3")
+    attempt(db,call(rows[1]),"WRITER_FENCED")
+    assert sql(withdraw("site"))=="t" and sql(query)=="1"
     rows=register("source")
     assert send(rows[0])==digest(rows[0])
     assert sql(f"set session authorization reviewer;select refund_sink.withdraw_policy('{ref_id}')")=="t"
