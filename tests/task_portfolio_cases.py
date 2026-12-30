@@ -107,6 +107,9 @@ class Portfolio(TestCase):
             pins=dict(portfolio=digest(portfolio),operations=digest(data["operations"]),gateway=digest(data["gateway"]))
             return crosscheck(data,pins,portfolio,events,charges,dict(root="root"))
         self.assertEqual(check()["decision"],"REVIEW")
+        data["gateway"][0]["dispatched"]=7
+        self.assertEqual(check()["decision"],"HOLD")
+        data["gateway"][0]["dispatched"]=6
         data["operations"][1]["parent"]=data["gateway"][1]["parent"]=None
         self.assertEqual(check()["decision"],"HOLD")
 

@@ -30,12 +30,14 @@ def verify(payload,trusted):
 
 
 def execute(data,current,clock):
-    grant=current()
+    grant=deepcopy(current())
     pin=digest(grant)
     plan=grant["verificationPlan"]
     fields(data,"planDigest inputs")
     require(data["planDigest"]==digest(plan))
     require(plan["generator"]=="local-extract/1" and plan["verifier"]=="local-source/1")
+    # 先复制并冻结输入，防止校验到派发之间变换字段或引用顺序。
+    data=deepcopy(data)
     cases=plan["cases"]
     require(type(cases) is dict and 0<len(cases)<=5000 and cases.keys()==data["inputs"].keys())
     g,v,r=(integer(plan[k+"Nano"]) for k in ("generator","verifier","retrieval"))
@@ -48,6 +50,8 @@ def execute(data,current,clock):
             raise PermissionError()
 
     # 先检查整个批次的权限、请求字段和规则，禁止先跑便宜的臂或只提交有利结果。
+    template=None
+    prepared={}
     for key,case in cases.items():
         spec=data["inputs"][key]
         fields(spec,"order trusted fields")
@@ -55,15 +59,20 @@ def execute(data,current,clock):
         for name,target in (("order",case["evidence"]),("fields",case["gold"])):
             refs=array(spec[name],64)
             require(len(refs)==len(set(refs)) and set(refs)==target.keys())
+        # 同一试验使用固定模板，不能借逐题字段列表或排序传递金标。
+        if template is None:
+            template=tuple(token(k) for k in spec["fields"])
+        require(tuple(spec["fields"])==template)
         trusted=array(spec["trusted"],64)
         require(len(trusted)==len(set(trusted)) and set(trusted)<=case["evidence"].keys())
         require(facts(case["rules"]).keys()<=facts(case["gold"]).keys())
         require(case["gold"].keys()<=set().union(*(facts(doc).keys() for doc in case["evidence"].values())))
+        prepared[key]=dict(question=case["question"],initial=case["initial"],
+                           evidence={ref:case["evidence"][ref] for ref in spec["order"]})
     rows={}
     for key,case in cases.items():
         spec=data["inputs"][key]
-        base=dict(question=case["question"],initial=case["initial"],
-                  evidence={ref:case["evidence"][ref] for ref in spec["order"]})
+        base=prepared[key]
         rows[key]={}
         for arm in "ABCD":
             elapsed=start
@@ -75,7 +84,7 @@ def execute(data,current,clock):
                 if i%2:
                     output=verify(deepcopy(payload),spec["trusted"])
                 else:
-                    output=extract(deepcopy(payload),spec["fields"])
+                    output=extract(deepcopy(payload),template)
                 # 合成时钟每步一毫秒，费用按登记上限模拟，禁止解释成实际模型时延或账单。
                 elapsed+=1
                 calls.append(dict(request=digest([pin,key,arm,i]),model=model,inputDigest=digest(payload),

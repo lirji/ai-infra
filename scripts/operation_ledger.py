@@ -24,6 +24,9 @@ def crosscheck(data,approval,portfolio,events,charges,delivery):
     mismatched=(set(operations)^expected)|(set(gateway)^expected)|(set(charges)^expected)
     linked=set()
     identities={}
+    # 对所有登记先核时间，避免子请求反查父项时依赖集合迭代顺序。
+    for row in gateway.values():
+        integer(row["dispatched"],0,integer(portfolio["cutoff"]))
     referenced={(n["taskRef"],n["runRef"],n["stepRef"]) for n in events.values()}
     for request in expected & operations.keys() & gateway.keys() & charges.keys():
         row=operations[request]
@@ -49,7 +52,8 @@ def crosscheck(data,approval,portfolio,events,charges,delivery):
             mismatched.add(request)
         if parent is not None:
             root=operations.get(token(parent))
-            if (root is None or root["parent"] is not None or root["task"]!=row["task"]
+            if (root is None or parent not in gateway or
+                gateway[parent]["dispatched"]>receipt["dispatched"] or root["parent"] is not None or root["task"]!=row["task"]
                 or root["step"]!=step["parentRef"] or root["run"]!=row["run"]
                 or integer(root["registered"])>row["registered"]):
                 mismatched.add(request)

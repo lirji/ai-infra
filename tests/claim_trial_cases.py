@@ -74,6 +74,20 @@ class Trial(unittest.TestCase):
             plan["cases"]["0"]["risk"]="CRITICAL"
             self.assertRaises(ValueError,run)
 
+    def test_fixed_template(self):
+        from claim_sandbox import execute
+        from unittest.mock import patch
+        plan,_=sample(2)
+        plan.update(generator="local-extract/1",verifier="local-source/1")
+        grant=dict(verificationPlan=plan,expires=20)
+        inputs={i:dict(fields=["amount","policy"],order=["doc"],trusted=["doc"]) for i in plan["cases"]}
+        data=dict(planDigest=digest(plan),inputs=inputs)
+        inputs["1"]["fields"].reverse()
+        with patch("claim_sandbox.extract",side_effect=AssertionError):
+            self.assertRaises(ValueError,execute,data,lambda:grant,lambda:1)
+        inputs["1"]["fields"].reverse()
+        self.assertEqual(execute(data,lambda:grant,lambda:1)["decision"],"HOLD")
+
     def test_gain(self):
         p, rows=sample()
         result=check(p,rows)
