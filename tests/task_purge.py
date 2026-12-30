@@ -22,7 +22,7 @@ def verify(private):
     db=Database(private)
     sql=db.sql
     sql("create table project(id int primary key,tenant text); insert into project values(1,'alpha')")
-    for version in (58,60,66,71,94):
+    for version in (58,60,66,71,94,97):
         file,=Path("control/src/main/resources/db/migration").glob(f"V{version}__*.sql")
         sql(file.read_text())
     sql("""insert into task_identity(project,tenant_ref,app,task_ref,mapping_revision,opened_at)
@@ -60,7 +60,9 @@ def verify(private):
     command(dict(inventory,targets=[vector]),"PURGE_INVENTORY")
     command(dict(inventory,tenant="beta"),"PURGE_FORMAT")
     command(dict(inventory,targets=[vector,vector]),"PURGE_INVENTORY")
+    sql("insert into task_probe_policy values(1,'alpha','desk',600)")
     assert command(inventory)=="PURGING"
+    sql("delete from task_probe_policy")
     assert command(dict(inventory,targets=[cold,vector]))=="PURGING"
     verify=dict(action="VERIFY",evidenceRef="audit")
     command(verify,"PURGE_DENIED",reviewer)
@@ -101,7 +103,22 @@ def verify(private):
     sql("update task_purge_issuer set valid_until=now()")
     attest(dict(receipt,receiptId=str(uuid4())),"PURGE_ISSUER")
     command(verify,"PURGE_INDEPENDENCE")
+    sql("grant insert(proof,receipt_id,observed_at,absent) on task_purge_probe to independent,storage_agent")
+    def probe(row,absent=True,login=reviewer,error=None,at="clock_timestamp()"):
+        attempt(login,f"""insert into task_purge_probe(proof,receipt_id,observed_at,absent)
+            values('{uuid4()}','{row["receiptId"]}',{at},{absent})""",error)
+    command(verify,"PURGE_RECHECK",reviewer)
+    probe(receipt,login=origin,error="PROBE_DENIED")
+    probe(hold,error="PROBE_DENIED")
+    probe(receipt)
+    command(verify,"PURGE_RECHECK",reviewer)
+    probe(removed)
+    probe(receipt,False)
+    probe(receipt,error="PROBE_DENIED",at="now()-interval '1 hour'")
+    command(verify,"PURGE_RECHECK",reviewer)
+    probe(receipt)
     assert command(verify,actor=reviewer)=="CLOSED"
+    probe(receipt,error="PROBE_DENIED")
     assert command(verify,actor=reviewer)=="CLOSED"
     assert command(hold)=="CLOSED"
     assert sql("select count(*) from task_purge_receipt")=="3"
