@@ -83,7 +83,38 @@ def checked_page(folder,scope,i,previous):
     return m,raw_digest(raw),len(buf)+len(raw),rows
 
 
-def pages(folder, scope, pins=None):
+def validate_packs(packs, pins, total):
+    """每个归档包承诺精确页区间、行数、字节和前包摘要。禁止按引用拼接本地路径。"""
+    require(type(packs) is list and 1 <= len(packs) <= 4)
+    prior, first, rows, seen = None, 1, 0, set()
+    for pack in packs:
+        fields(pack, "archiveRef firstPage lastPage bytes rows previousDigest digest")
+        archive = ref(pack["archiveRef"])
+        require(archive not in seen and pack["previousDigest"] == prior)
+        seen.add(archive)
+        require(integer(pack["firstPage"], 1) == first)
+        last = integer(pack["lastPage"], first, len(pins))
+        integer(pack["bytes"], 1, MAX_BYTES)
+        rows += integer(pack["rows"], 0, (last-first+1)*500)
+        body = {k:v for k,v in pack.items() if k != "digest"}
+        prior = digest(dict(body, pageDigests=pins[first-1:last]))
+        require(pack["digest"] == prior)
+        first = last + 1
+    require(first == len(pins)+1 and rows == total)
+
+
+def locate_pack(folder, packs, page):
+    """目录从受限序号产生，页号和前页摘要跨包连续。"""
+    if packs is None:
+        return folder, None
+    require(folder.is_dir() and not folder.is_symlink())
+    for number, pack in enumerate(packs, 1):
+        if pack["firstPage"] <= page <= pack["lastPage"]:
+            return folder / f"pack-{number}", pack
+    raise ValueError("归档缺页")
+
+
+def pages(folder, scope, pins=None, packs=None):
     """仅在生成器耗尽后使用结果，尾页独立承诺失败时整份丢弃。"""
     fields(scope, SCOPE + " pages through count sha256 cutoff")
     integer(scope["project"], 1, 2147483647)
@@ -91,16 +122,21 @@ def pages(folder, scope, pins=None):
         ref(scope[k])
     previous = None
     seen = set()
-    through = size = count = 0
+    through = size = count = pack_rows = 0
     for i in range(1, integer(scope["pages"], 1, 1000) + 1):
-        m,previous,length,rows=checked_page(folder,scope,i,previous)
+        root, pack = locate_pack(folder,packs,i)
+        m,previous,length,rows=checked_page(root,scope,i,previous)
         require(pins is None or pins[i-1]==previous)
         require(m["batchId"] not in seen and m["fromExclusive"]==through)
         seen.add(m["batchId"])
         through=m["throughInclusive"]
         count+=len(rows)
         size+=length
+        pack_rows+=len(rows)
         require(size<=MAX_BYTES)
+        if pack and i==pack["lastPage"]:
+            require(size==pack["bytes"] and pack_rows==pack["rows"])
+            size=pack_rows=0
         yield from rows
     require(previous == scope["sha256"] and through == integer(scope["through"]) and count == integer(scope["count"]))
 

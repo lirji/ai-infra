@@ -1,0 +1,90 @@
+"""跨归档包保留同一运行的步骤顺序，只在独立实例执行。"""
+import os
+from pathlib import Path
+from uuid import uuid4
+
+from private_database import temporary_database
+from rollup import Database
+from task_value_cases import Value,canonical,digest,raw_digest,run
+from task_steps import validate_packs
+
+
+def verify(db,case):
+    sql=db.sql
+    sql("""create table project(id int primary key,tenant text); insert into project values(1,'alpha');
+        create table event_outbox(project int,topic text,reference text)""")
+    for v in (58,59,60,61,64,66,68,69,70,72,75,76):
+        migration,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
+        sql(migration.read_text())
+    stream=str(uuid4())
+    sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,
+            active,page_required,stage_events,pack_required)
+            values('{stream}',1,'alpha','support','support-app','m1',true,true,true,true)""")
+    case.delivery_sample()
+    manifest,snapshot,_,project=case.prepare(page_size=1)
+    folder=case.root/"steps"
+    pins=[raw_digest((folder/str(i)/"manifest.json").read_bytes()) for i in (1,2)]
+    pub=case.spec["publication"]=dict(schema="task-publication/2",streamId=stream,batchRef="batch",
+        sequence=1,fromExclusive=0,throughInclusive=2,previousDigest="0"*64,archiveRef="archive",pageDigests=pins)
+
+    def entry():
+        manifest.write_text(canonical(case.spec))
+        return manifest,snapshot,digest(case.spec),project
+
+    case.assertRaises(ValueError,run,*entry(),stage=1)
+    packs=[]
+    for i,pin in enumerate(pins,1):
+        root=folder/f"pack-{i}"
+        root.mkdir()
+        (folder/str(i)).rename(root/str(i))
+        size=sum(f.stat().st_size for f in (root/str(i)).iterdir())
+        pack=dict(archiveRef=f"a{i}",firstPage=i,lastPage=i,bytes=size,rows=1,
+                  previousDigest=packs[-1]["digest"] if packs else None)
+        pack["digest"]=digest(dict(pack,pageDigests=[pin]))
+        packs.append(pack)
+    pub.update(schema="task-publication/3",packs=packs)
+    for change in (dict(firstPage=1),dict(archiveRef="a1"),dict(previousDigest="a"*64),
+                   dict(bytes=33554433),dict(rows=2),dict(digest="0"*64)):
+        case.assertRaises(ValueError,validate_packs,[packs[0],dict(packs[1],**change)],pins,2)
+    # 即便重新固定了错误字节数，最后一页仍不能登记成功。
+    invalid=dict(packs[0],bytes=packs[0]["bytes"]+1)
+    invalid.pop("digest")
+    invalid["digest"]=digest(dict(invalid,pageDigests=pins[:1]))
+    last=dict(packs[1],previousDigest=invalid["digest"])
+    last.pop("digest")
+    last["digest"]=digest(dict(last,pageDigests=pins[1:]))
+    pub["packs"]=[invalid,last]
+    validate_packs(pub["packs"],pins,2)
+    case.assertRaises(ValueError,run,*entry(),stage=1)
+    assert sql("select count(*) from task_ingest_page")=="0"
+    pub["packs"]=packs
+    args=entry()
+    assert run(*args,stage=1)["page"]==1
+    first=folder/"pack-1"
+    offline=case.root/"offline"
+    first.rename(offline)
+    assert run(*args,stage="RESUME")["acceptedPages"]==2
+    case.assertRaises(ValueError,run,*args,expected=0)
+    assert sql("select count(*) from task_timeline")=="0"
+    first.symlink_to(offline,target_is_directory=True)
+    case.assertRaises(ValueError,run,*args,expected=0)
+    first.unlink()
+    offline.rename(first)
+    result=run(*args,expected=0)
+    assert result["counts"]["aiOnly"]==1 and result["counts"]["steps"]==1
+    assert run(*args,expected=0)==result
+    assert run(*args,projection_action="CHECK")["affected"]==0
+    assert sql("select count(*) from task_staged_event")=="2"
+    assert sql("select count(*) from event_outbox")=="1"
+    print("PASS packed stream, offline resume, digest coverage, byte mismatch and one publication")
+
+
+if __name__=="__main__":
+    with temporary_database() as private:
+        os.environ.update(TASK_DB_PORT=str(private[0]),TASK_DB_USER="nexus",TASK_DB_NAME="postgres",TASK_DB_PASSWORD=private[1])
+        case=Value()
+        case.setUp()
+        try:
+            verify(Database(private),case)
+        finally:
+            case.doCleanups()

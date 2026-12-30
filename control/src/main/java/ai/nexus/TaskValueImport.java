@@ -38,7 +38,8 @@ public final class TaskValueImport {
         var json = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         var report = json.readTree(e.report());
-        boolean paged="task-publication/2".equals(json.readTree(e.publication()).path("schema").asText());
+        boolean paged=java.util.Set.of("task-publication/2","task-publication/3")
+                .contains(json.readTree(e.publication()).path("schema").asText());
         if ("STAGE".equals(e.action()) || "PROGRESS".equals(e.action())) {
             if (!paged) throw new IllegalArgumentException("缺少分页登记");
             try (var session=sessions.openSession(false)) {

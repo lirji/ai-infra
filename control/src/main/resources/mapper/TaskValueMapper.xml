@@ -25,7 +25,8 @@
     <sql id="pageSource">
         c.stream_id=(b->>'streamId')::uuid and c.project=#{project} and c.tenant_ref=#{tenant}
         and c.source_ref=#{source} and c.app=#{app} and c.mapping_revision=#{mapping}
-        and c.page_required and c.active and b->>'schema'='task-publication/2'
+        and c.page_required and c.active and b->>'schema' in ('task-publication/2','task-publication/3')
+        and c.pack_required=(b->>'schema'='task-publication/3')
     </sql>
     <!-- 只返回当前清单已登记的连续页数，不泄露其他包的摘要与任务。 -->
     <select id="progress" resultType="string" timeout="3">
@@ -62,7 +63,10 @@
         left join task_ingest_page prev on prev.stream_id=i.stream_id and prev.sequence_no=seq
             and prev.input_digest=#{inputDigest} and prev.page_no=num-1
         left join lateral (
-            select sum(row_count) n,sum(byte_count) bytes from task_ingest_page pg
+            select sum(row_count) n,
+              sum(byte_count) filter(where page_no>=coalesce((h->>'packFirst')::int,1)) bytes,
+              sum(row_count) filter(where page_no>=coalesce((h->>'packFirst')::int,1)) pack_rows
+            from task_ingest_page pg
             where pg.stream_id=i.stream_id and pg.sequence_no=seq and pg.page_no &lt; num
         ) totals on true
         where ((seq=next_sequence and i.through_offset=(b->>'fromExclusive')::bigint
@@ -74,6 +78,13 @@
           and coalesce(prev.through_offset,0)=(h->>'start')::bigint
           and b->'pageDigests'->>(num-1)=h->>'digest'
           and coalesce(totals.bytes,0)+(h->>'size')::int &lt;=33554432
+          and (not i.pack_required or (
+              num between (h->>'packFirst')::int and (h->>'packLast')::int
+              and coalesce(totals.bytes,0)+(h->>'size')::int &lt;=(h->>'packBytes')::int
+              and coalesce(totals.pack_rows,0)+(h->>'rows')::int &lt;=(h->>'packRows')::int
+              and (num &lt; (h->>'packLast')::int or (
+                  coalesce(totals.bytes,0)+(h->>'size')::int=(h->>'packBytes')::int
+                  and coalesce(totals.pack_rows,0)+(h->>'rows')::int=(h->>'packRows')::int))))
           and coalesce(totals.n,0)+(h->>'rows')::int &lt;=(h->>'total')::bigint
           and (h->>'end')::bigint &lt;=(h->>'through')::bigint
           and (num &lt; jsonb_array_length(b->'pageDigests') or
@@ -217,7 +228,8 @@
         update task_source_checkpoint set next_sequence=next_sequence+1,through_offset=(b->>'throughInclusive')::bigint,
           coverage_until=#{cutoff},last_digest=#{inputDigest}
         from (select cast(#{publication} as jsonb) b) input
-        where active and page_required=(b->>'schema'='task-publication/2') and stream_id=(b->>'streamId')::uuid and project=#{project} and tenant_ref=#{tenant}
+        where active and page_required=(b->>'schema' in ('task-publication/2','task-publication/3'))
+          and pack_required=(b->>'schema'='task-publication/3') and stream_id=(b->>'streamId')::uuid and project=#{project} and tenant_ref=#{tenant}
           and app=#{app} and source_ref=#{source} and mapping_revision=#{mapping}
           and next_sequence=(b->>'sequence')::bigint and last_digest=b->>'previousDigest'
           and through_offset=(b->>'fromExclusive')::bigint and through_offset &lt; (b->>'throughInclusive')::bigint

@@ -17,7 +17,7 @@ with temporary_database() as private:
     os.environ.update(TASK_DB_PORT=str(private[0]),TASK_DB_USER="nexus",TASK_DB_NAME="postgres",TASK_DB_PASSWORD=private[1])
     sql=Database(private).sql
     sql("""create table project(id int primary key,tenant text);insert into project values(1,'alpha');create table event_outbox(project int,topic text,reference text);""")
-    for v in (58,59,60,61,64,66,68,69,70,72,75):
+    for v in (58,59,60,61,64,66,68,69,70,72,75,76):
         p,=Path('control/src/main/resources/db/migration').glob(f'V{v}__*.sql')
         sql(p.read_text())
     for batch in range(windows):
