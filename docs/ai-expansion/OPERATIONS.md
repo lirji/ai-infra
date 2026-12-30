@@ -2,7 +2,7 @@
 
 > 本页说明已有命令。解读结果前先看[五个已复现反例](delivery/REGRESSION.md)及[逐项完成度与后续开发](delivery/README.md#assessment)，尤其是重开归因、工时、评审、样本量和模型登记的限制。
 
-[设计与排期](IMPLEMENTATION.md) · [验收要求](ACCEPTANCE.md) · [本轮 11 项复验](#direct-checks) · [唯一进度记录](../../CODEX_PROGRESS.md)
+[设计与排期](IMPLEMENTATION.md) · [验收要求](ACCEPTANCE.md) · [11 项复验](#direct-checks) · [八专项实施](#specialty-runtime) · [唯一进度记录](../../CODEX_PROGRESS.md)
 
 仓内已提供工单及费用导入、管理查询、控制台入口、三种语言聊天客户端、网关覆盖统计和离线复核工具。各项运行范围见下表。命令在仓库根目录执行。开发夹具不算正式数据。业务裁决、生产授权、模型出口和资源调度的审批链维持原状。
 
@@ -452,3 +452,29 @@ V71 增加独立来源校验。先限制 public 模式建对象权限，再按�
 | W08.01 | [route_audit_cases.py](../../tests/route_audit_cases.py)、`(cd gateway && go test -race ./...)` | 12 种首因逐段核对，早拒、缺价、漏计量和未配对分别保留，禁止将已配对收益外推到全部请求。 |
 
 **验证范围**　丢响应通过关闭 HTTP 正文或丢弃成功子进程结果模拟。网络分区、生产隔离池限额、真实模型账单、自然人复核和外部应用仍需独立验证。工作流验证使用全新应用库。[agent.sql](../../sdk/application/agent.sql) 是建库脚本，既有宿主应先在副本核对历史重复意图并迁移 `seal_run` 的定义，保留权限和回退版本。不要在已有数据的库直接重跑建库脚本。
+
+<a id="specialty-runtime"></a>
+## 八项专项的首批实施与复验
+
+与[设计编号](delivery/specialties/README.md)对照。下列单独列出的 SQL 是对应宿主库的一次性安装脚本。只在空白隔离库预演，不可整批导入控制库或在既有业务库重复执行。控制库随应用升级只执行 Flyway 迁移。服务登录不得拥有表、切换会话身份或直接修改回执。由部署方分别授予 schema 使用权、指定函数执行权和确有必要的列级插入权限。测试中的管理员仅建立夹具。
+
+| 分册 | 可以复现的行为 | 测试文件，位于 tests 下 |
+|---|---|---|
+| D01 | [控制面入口清单](../../control/src/main/resources/route-policy.txt)随 Web 启动双向比对。主网关拒绝未知模板和工作节点操作。保留原业务权限与字段约束。V97 见下文 | reports.py、business_gateway.py、task_purge.py，另在 gateway 下运行 go test -race ./... |
+| D02 | [切读控制库](../../runtime/projection_switch.sql)按两个连续批次的独立摘要切读。回退提升代际。同一批重放不算两轮。跨窗账本拒绝子请求先于父请求派发 | specialty_boundaries.py、task_portfolio_cases.py |
+| D03 | [五池预算](../../runtime/pool_admission.sql)按物理库和每次启动计数，失联和旧版继续占用。技能子进程实际尝试文件、回环及派生进程访问 | pool_admission.py、task_capacity_cases.py、bound_skills.py |
+| D04 | [退款接收端](../../runtime/refund_sink.sql)支持原号核对最后确认序号。安装[写权联锁](../../runtime/refund_site.sql)后新审批绑定站点代际 | refund_sink.py、refund_policy.py、refund_delivery_cases.py |
+| D05 | [盲题库](../../runtime/blind_package.sql)仅接受别名和题面引用。重投返回原领取号，作废后旧票不可读。四臂本地执行校验全批任务字段及次序 | specialty_boundaries.py、quality_trial_cases.py、claim_trial_cases.py |
+| D06 | [记忆库](../../gateway/sessionmemory/schema.sql)核对冷恢复全量清单与删除序列。缺少依赖、授权换代或墓碑不完整拒绝重新开放召回 | session_memory.py |
+| D07 | 先安装 [model_registry.sql](../../runtime/model_registry.sql)，再安装 [device_slots.sql](../../runtime/device_slots.sql)。核对候选、用途、设备代际、健康期限、后台与交互额度。实物校验拒绝硬链接并复核文件身份 | model_registry.py、engine_trial_cases.py、training_trial_cases.py |
+| D08 | [写权权威](../../runtime/site_authority.sql)拒绝未来时间的观察和不完整的写点集合。新增 delivery-trace/2，逐节点检查灰度与回退 | site_authority.py、site_roundtrip.py、delivery_trace_cases.py |
+
+### 接线及停用条件
+
+- **删除反查**　[V97](../../control/src/main/resources/db/migration/V97__purge_probe.sql) 默认无启用范围。经批准登记 task_probe_policy 后，SEAL 冻结该应用的有效秒数。独立 VERIFY 登录逐个反查原键、别名和派生查询，把原 PURGED 回执编号、真实观察时刻、外部凭据号及全部不可见结果插入 task_purge_probe，只授予 receipt_id、observed_at、proof、absent 四列。最后一次反查必须由结案人完成且尚未过期。保留待到期回执不能核销。撤下策略仅影响未来封口。已结案后发现复现须重新隔离并单独登记事故。
+- **投影**　封口方按范围维护 head，连续推进批号，冻结两侧构建、授权与删除屏障摘要以及本批来源向量。两个独立登录按相同规范排序后计算全量业务键、记录摘要和正反查询结果的组合摘要，分别调用 observe。审批人按旧代、目标、冻结摘要、封口和命令号调用 switch_read。返回空表示未切换，历史命令返回原代际。change_log 仅供宿主消费，应用读路由与游标失效仍需接入，未接入时保持原读库。
+- **连接和设备**　连接计划按 online、lookup、import、repair、analysis 顺序填五项。实例启动前 admit，核实数据库连接清零后由独立登录 close_instance。设备准入须另有 device_access。reserve_slot 返回 RESERVED 才可进入下一步授权，LOOKUP_ONLY 仅查原号。失联、超时都保留占用，由独立观察方确认清退后 release_slot。停用设 draining，所有占用核销且健康证据有效后才能以更高代际恢复。禁止用计数代替真实设备、登录和显存观测。
+- **退款和站点**　同库先装 site_authority.sql 与 refund_sink.sql，再安装 refund_site.sql。政策 partition_ref 必须对应同一个写权分区。历史审批无写代，不自动补签。收据未知时由原发送登录调用 last_confirmed，参数为交付号和原审批摘要。空表示身份或绑定不匹配，零表示尚未收到任何段。停用先停止发放并冻结写权，保留查单路径。
+- **盲题**　由保管人将 blind_review.seal 输出的 run 数组登记到 questions，另填 run、seal、reader、lease、expires。领取人以原运行号、租约和摘要调用 claim，再以原运行号、租约、领取号调用 read_questions。保管登录通过 invalidate 永久停发。保管人必须校验题面引用确实指向已脱敏内容，账号与自然人的映射、目录撤权推送仍依赖上游。
+- **记忆恢复**　独立保管方在冻结原库上取得 memory_restore_digest 和 memory_deletions。恢复副本禁止用户入口、召回、回源和模型调用。补齐原件后，由专属恢复登录在确认外部主体仍同意召回时调用 memory_restore_open，传范围、授权代际、删除水位、删除摘要、原库清单摘要。仅返回真才能进入首读验证。该操作持表级共享锁，只在隔离副本进行。失配保持隔离，禁止用副本自身生成放行摘要。
+- **演练**　保留 delivery-trace/1。新版导入 data.trace 和 data.observations，授权中 migrationApproval.trace 沿用原 25 轮审批。另冻结节点清单、两个版本的构建、快照、路由及授权代际、每节点最少样本与观测秒数。保管人核实实测回执后绑定 observationDigest。按 [测试样例](../../tests/delivery_trace_cases.py) 区分 pilot 和 fallback，逐请求核对实际命中、零业务写及费用。输出 releaseAllowed 始终为假。
