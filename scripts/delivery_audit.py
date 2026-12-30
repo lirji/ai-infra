@@ -3,12 +3,17 @@ from collections import Counter,defaultdict
 import csv
 from pathlib import Path
 
+from quality_review import reviewers_for
 from v9_evaluation import array,canonical,digest,fields,integer,require,token
 
 DIMS=("功能","数据与恢复","权限与风险","跨系统","业务与性能","运行与退回")
 ITEMS=[f"A{i:02d}" for i in range(1,21)]
 SAMPLES=("正常","拒绝","重开","迟到费用","失租","恢复")
 ENVIRONMENTS=("SYNTHETIC","ISOLATED","ENTERPRISE","HARDWARE","OFFSITE")
+
+
+# 普通隔离环境可验证流程。目标卡测量和断源恢复须分别有对应环境的回执。
+FIELD_ENVIRONMENTS={"W09.01":"HARDWARE","W09.02":"HARDWARE","W10.07":"OFFSITE","W10.08":"OFFSITE"}
 
 
 def inventory():
@@ -59,7 +64,7 @@ def audit(data,plan,now):
         require(name in cases and name not in seen)
         seen.add(name)
         case=cases[name]
-        require(token(row["executor"]).casefold()!=token(row["reviewer"]).casefold())
+        reviewers_for([row["executor"],row["reviewer"]])
         require(integer(row["start"])<=integer(row["end"])<=now)
         env=row["environment"]
         require(env==case["environment"])
@@ -117,6 +122,8 @@ def audit(data,plan,now):
     # 任何一组只有合成观测时不能由其他组的正式回执替代。联合演练可在隔离环境验收。
     def covered(group):
         target=("ENTERPRISE","OFFSITE","HARDWARE") if group.endswith(tuple("-"+d for d in DIMS)) else ENVIRONMENTS[1:]
+        if group in FIELD_ENVIRONMENTS:
+            target=(FIELD_ENVIRONMENTS[group],)
         return any(cases[k]["environment"] in target and status[k]=="PASS" for k in grouped[group])
     gaps=sorted(group for group in required if not covered(group))
     independent=not gaps

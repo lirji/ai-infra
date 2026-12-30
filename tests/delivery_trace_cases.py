@@ -77,6 +77,7 @@ class Trace(TestCase):
         data["runs"]["J2-CONTROL"]["key"]=data["runs"]["J1-CONTROL"]["key"]
         self.assertRaises(ValueError,check,data)
         data=fixture()
+        self.assertRaises(ValueError,check,data,reviewer="ＤＥＶ")
         self.assertRaises(ValueError,check,data,reviewer="DEV")
         del data["runs"]["J8-SINGLE"]
         self.assertRaises(ValueError,check,data)

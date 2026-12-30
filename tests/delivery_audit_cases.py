@@ -42,6 +42,22 @@ class Review(TestCase):
         rows["J8"]["reviewer"]="A"
         self.assertRaises(ValueError,check,plan,rows)
 
+    def test_field_coverage(self):
+        plan,rows=sample()
+        for k,row in rows.items():
+            row["environment"]=plan["cases"][k]["environment"]="ENTERPRISE"
+        expected={"W09.01":"HARDWARE","W09.02":"HARDWARE","W10.07":"OFFSITE","W10.08":"OFFSITE"}
+        r=check(plan,rows)
+        self.assertEqual((r["decision"],r["coverageGaps"]),("HOLD",sorted(expected)))
+        for k,v in expected.items():
+            rows[k]["environment"]=plan["cases"][k]["environment"]=v
+        self.assertEqual(check(plan,rows)["decision"],"REVIEW")
+
+    def test_same_person(self):
+        plan,rows=sample()
+        rows["W11.03"]["reviewer"]="Ａ"
+        self.assertRaises(ValueError,check,plan,rows)
+
     def test_gaps(self):
         plan,rows=sample()
         del rows["J8"]

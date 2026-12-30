@@ -1,5 +1,6 @@
 """从独立保管的逐事件回执核验联合演练和兼容回退，不发送或解除停用指令。"""
 from delivery_audit import ENVIRONMENTS
+from quality_review import reviewers_for
 from v9_evaluation import array,digest,fields,integer,require,token
 
 # 每个场景固定先后关系和不可由提交者删去的关键判据。
@@ -29,7 +30,7 @@ def verify_trace(data,plan,now):
     fields(data,"runs")
     require(plan["environment"] in ENVIRONMENTS)
     token(plan["revision"])
-    require(token(plan["executor"]).casefold()!=token(plan["reviewer"]).casefold())
+    reviewers_for([plan["executor"],plan["reviewer"]])
     limit=integer(plan["maxAckSeconds"],1)
     expected={f"{k}-{mode}" for k in SCENARIOS for mode in ("CONTROL","SINGLE","COMBINED")}|{"MIGRATION"}
     require(data["runs"].keys()==plan["runs"].keys()==expected)

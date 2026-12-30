@@ -86,6 +86,9 @@ class Evidence(TestCase):
         def score():
             return analyze("page-trial",dict(planDigest=digest(trial),rows=rows),dict(pageTrial=trial),1)
         self.assertEqual(score()["decision"],"REVIEW")
+        trial["cases"]["0"]["reviewers"]=["r1","Ｒ１"]
+        self.assertRaises(ValueError,score)
+        trial["cases"]["0"]["reviewers"]=["r1","r2"]
         trial["cases"]["0"]["cause"]="TEXT"
         self.assertEqual(score()["decision"],"HOLD")
         data["pages"]["b"]["regions"].append(cell)

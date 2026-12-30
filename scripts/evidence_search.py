@@ -3,6 +3,7 @@ from collections import Counter
 from fractions import Fraction
 from evidence_pilot import box_area,overlap
 from inference_review import percentile,ratio
+from quality_review import reviewers_for
 from v9_evaluation import array,digest,fields,integer,require,token
 
 
@@ -139,7 +140,7 @@ def page_trial(data,plan):
     questions=set()
     for key,case in cases.items():
         fields(case,"reviewers cause page box critical plan valueRef")
-        require(len({token(x) for x in array(case["reviewers"],2,2)})==2)
+        reviewers_for(array(case["reviewers"],2,2))
         require(type(case["critical"]) is bool and case["cause"] in
                 ("TABLE","MERGED","SCAN","ARROW","OCR","MISSING","DENIED","TEXT"))
         query=token(case["plan"]["query"])

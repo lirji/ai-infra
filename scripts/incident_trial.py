@@ -2,6 +2,7 @@
 from collections import Counter
 from random import Random
 from statistics import median
+from quality_review import reviewers_for
 from v9_evaluation import array,digest,fields,integer,require,token
 
 ARMS=("base","candidate")
@@ -38,11 +39,12 @@ def trial(data,plan):
     fields(plan,"seed operators adjudicator incidents")
     fields(data,"observations")
     people=array(plan["operators"],2,2)
-    judges={token(plan["adjudicator"]).casefold()}
+    judges=[plan["adjudicator"]]
     for person in people:
         fields(person,"person experience")
-        judges.add(token(person["person"]).casefold())
-    require(len(judges)==3 and token(people[0]["experience"])==people[1]["experience"])
+        judges.append(person["person"])
+    reviewers_for(judges)
+    require(token(people[0]["experience"])==people[1]["experience"])
     truth=plan["incidents"]
     obs=data["observations"]
     require(type(truth) is dict and type(obs) is dict and 0<len(truth)<=1000 and truth.keys()==obs.keys())

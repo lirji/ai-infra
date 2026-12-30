@@ -51,6 +51,7 @@ class Trial(TestCase):
 
     def test_assignment(self):
         data,p=fixture()
+        self.assertRaises(ValueError,trial,data,dict(p,adjudicator="ＯＮＥ"))
         p["adjudicator"]="ONE"
         self.assertRaises(ValueError,trial,data,p)
         p["adjudicator"]="three"
