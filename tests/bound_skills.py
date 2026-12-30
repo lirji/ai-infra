@@ -66,7 +66,7 @@ class Bound(TestCase):
         popen=subprocess.Popen
         roots=[]
         for command,error in (("import time; time.sleep(20)",TimeoutError),
-                              ("import sys; print('hidden_marker',file=sys.stderr); raise MemoryError",RuntimeError),
+                              ("import sys; print('hidden_marker',file=sys.stderr); bytearray(sys.maxsize)",RuntimeError),
                               ("print('x'*1048577)",RuntimeError)):
             def launch(argv,**kw):
                 roots.append(Path(kw["cwd"]))

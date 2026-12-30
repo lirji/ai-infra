@@ -422,9 +422,10 @@ def verify_failure_cases(sql,task):
     sql("""insert into feature_grant(project,tenant_ref,subject_ref,app,action,valid_until,revision)
         select 2,'beta',s,'support','CASE_REVIEW',now()+interval '1 hour',1 from unnest(array['admin','team']) s""")
     intake=str(uuid.uuid4())
-    post(signal,key=intake,lost=True)
     with ThreadPoolExecutor(2) as pool:
-        a,b=pool.map(lambda _:post(signal,key=intake),range(2))
+        a,lost=pool.map(lambda drop:post(signal,key=intake,lost=drop),[False,True])
+    assert lost is None
+    b=post(signal,key=intake)
     post(dict(signal,severity=2),key=intake,status=409)
     assert events(sql,2,"FAILURE_CASE",a["caseId"])==1
     assert a==b and read()["revision"]==1
@@ -514,10 +515,9 @@ def verify_analysis_jobs(db, task):
     def read(job,status=200):
         return check.manage(root+"/"+job+"?app=support",p=1,user="admin",status=status)
     key=str(uuid.uuid4())
-    post(key,lost=True)
     with ThreadPoolExecutor(2) as pool:
-        a,b=pool.map(post,[key,key])
-    assert a==b
+        a,lost=pool.map(lambda drop:post(key,lost=drop),[False,True])
+    assert lost is None and a==post(key)
     job=a["jobId"]
     assert read(job)["state"]=="QUEUED"
     post(key,body=dict(target,targetRevision=999),status=409)
