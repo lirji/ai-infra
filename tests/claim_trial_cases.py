@@ -41,6 +41,39 @@ def check(plan,rows):
 
 
 class Trial(unittest.TestCase):
+    def test_sandbox(self):
+        from claim_sandbox import execute
+        from unittest.mock import patch
+        plan,_=sample(1)
+        plan.update(generator="local-extract/1",verifier="local-source/1")
+        plan["cases"]["0"]["evidence"]["draft"]=dict(amount="90",policy="invalid")
+        spec=dict(order=["draft","doc"],trusted=["doc"],fields=["amount","policy"])
+        grant=dict(verificationPlan=plan,expires=20)
+        def run():
+            data=dict(planDigest=digest(plan),inputs={"0":spec})
+            return execute(data,lambda:grant,lambda:1)
+        result=run()
+        self.assertEqual(result["decision"],"HOLD")
+        self.assertEqual(result["writes"],0)
+        reports=result["cases"]["0"]
+        self.assertEqual([reports[a]["calls"] for a in "ABCD"],[1,1,2,4])
+        self.assertEqual([reports[a]["state"] for a in "ABCD"],["PASS","RULE","DISPUTED","PASS"])
+        self.assertEqual(result["reservedNano"],"25")
+        spec["trusted"].append("draft")
+        self.assertEqual(run()["cases"]["0"]["D"]["state"],"DISPUTED")
+        spec["trusted"].pop()
+        plan["deadlineMs"]=2
+        self.assertEqual(run()["cases"]["0"]["D"]["state"],"TIMEOUT")
+        plan["deadlineMs"]=10
+        data=dict(planDigest=digest(plan),inputs={"0":spec})
+        self.assertRaises(PermissionError,execute,data,iter([grant,grant,{}]).__next__,lambda:1)
+        with patch("claim_sandbox.extract",side_effect=AssertionError):
+            plan["caseBudgetNano"]=24
+            self.assertRaises(ValueError,run)
+            plan["caseBudgetNano"]=25
+            plan["cases"]["0"]["risk"]="CRITICAL"
+            self.assertRaises(ValueError,run)
+
     def test_gain(self):
         p, rows=sample()
         result=check(p,rows)

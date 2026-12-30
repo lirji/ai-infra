@@ -367,3 +367,7 @@ review-export 的 pool-fallback/1 按 tests/engine_trial_cases.py 核对 STOP、
 先迁移数据库，再升级网关。只有同时配置 NEXUS_DECISION_RECEIPTS=1 和 NEXUS_ROUTER_OBSERVATIONS=1 的持久回执会采集影子首因、自动与预留标记、特征版本、模型对和两侧价卡摘要、制品摘要及可选建议。建议不参与实际路由。关闭采集时仍先处理已有回执，未送达队列排空之前不要回退旧网关。旧回执不补推分类。
 
 仅允许受信计量复核方按项目、节点、时间和策略修订读取 route_observation。缺决策、未计量、缺价和零金额须分开，known_nano 是原核算视图的纳美元金额。独立入口仍需提供策略前拒绝数。同题配对及开关两侧结果继续通过 route-coverage/2 核对。不从该视图外推未配对请求收益。
+
+### W08.04 本地四臂执行
+
+review-export 的 claim-sandbox/1 仅接受 local-extract/1 与 local-source/1，按 tests/claim_trial_cases.py 登记 LOW 问题、证据顺序、可信来源和字段。整批先检查五次生成、三次验证与四次检索的最坏预算。各臂从同一初态开始，验证器只看本题证据与主张，冲突保持争议，D 最多修正一次。每步重验授权。报告为合成计时与模拟费用，固定 HOLD，无外部调用、真实业务写入和发布能力。
