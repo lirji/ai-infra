@@ -11,6 +11,7 @@ from experiment_checks import collaboration, training, placement, recovery
 from inference_review import KINDS
 from knowledge_review import memory, paths, visual_trial
 from quality_trial import review_trial
+from impact_replay import replay
 from quality_review import failures, boundary_cases, paired, draft, cost_change
 from refund_policy import compare, evaluate
 from refund_delivery import deliver
@@ -107,7 +108,9 @@ def review(source, authorization, pin, project, clock=time.time):
         require(integer(grant["expires"])<=integer(grant["context"]["expires"]))
     if m["kind"]=="route-coverage/1":
         require(integer(m["data"]["project"],1)==project)
-    if m["kind"]=="refund-delivery":
+    if m["kind"]=="impact-replay":
+        result=replay(m["data"],grant,current,clock)
+    elif m["kind"]=="refund-delivery":
         # 只模拟受限接收方的摘要回执，不在离线复核中发送正文。
         result=deliver(m["data"],grant["approval"],lambda:current()["approval"],digest,
                        lambda:int((grant["expires"]-clock())*1000))

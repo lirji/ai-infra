@@ -102,6 +102,7 @@ python3 -B tests/task_value_cases.py
 python3 -B tests/task_pressure_cases.py
 python3 -B tests/evidence_pilot.py
 python3 -B tests/refund_policy.py
+python3 -B tests/impact_replay_cases.py
 python3 -B tests/refund_delivery_cases.py
 python3 -B tests/quality_cases.py
 python3 -B tests/quality_trial_cases.py
