@@ -57,6 +57,9 @@ def refund(args, grant):
 
 
 def analyze(kind, data, grant, now, directory=None):
+    if kind=="task-capacity/1":
+        from task_capacity import audit as capacity_audit
+        return capacity_audit(data,grant["capacityPlan"])
     if kind=="placement/2":
         from experiment_checks import preview
         return preview(data,grant["placementPlan"],now)

@@ -66,6 +66,27 @@ def verify(db):
     print("PASS bounded pools, six claimants, tenant and project rotation, pause, stale attempt and retry limit")
 
 
+def connections(private):
+    """真实非特权数据库连接占满后台两个池，不占用在线与查单登录。"""
+    db=Database(private)
+    def login(name):
+        db.sql(f"""create role {name} login connection limit 1 password '{private[1]}';
+            grant select(state) on task_work to {name};
+            grant select(id) on project to {name}""")
+        role=Database(private)
+        role.cmd[role.cmd.index("nexus")]=name
+        return role
+    ingest,repair,online,lookup=[login("capacity_"+name) for name in ("ingest","repair","online","lookup")]
+    with ingest.unfinished("select 1"),repair.unfinished("select 1"):
+        for role in (ingest,repair):
+            attempt(role,"select 1","too many connections for role")
+        assert online.sql("select count(id) from project")=="4"
+        assert lookup.sql("select count(state) from task_work where state='DONE'")=="2"
+    assert ingest.sql("select 1")==repair.sql("select 1")=="1"
+    print("PASS PostgreSQL background role saturation, independent online and lookup, drain recovery")
+
+
 if __name__=="__main__":
     with temporary_database() as private:
         verify(Database(private))
+        connections(private)
