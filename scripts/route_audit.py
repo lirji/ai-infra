@@ -101,24 +101,32 @@ def audit(data, grant, now):
             fields(limits, "arrivals decisions meters pairs")
             require(counts[token(segment)] == integer(limits[name], int(name=="arrivals")))
     first, additional, changed = Counter(), Counter(), Counter()
+    # 重启分段使用各自的入口和计量分母，同一编号在其他段出现不能补齐本段缺口。
+    coverage = {key:dict(first=Counter(),early=0,missingMeter=0,missingPrice=0,eligible=0,
+                        total=row["arrivals"],observed=row["decisions"],metered=row["meters"],paired=row["pairs"])
+                for key,row in segments.items()}
     billed = eligible_cost = unknown = early = 0
     for key, row in arrivals.items():
         require(plan["start"] <= integer(row["at"]) < plan["end"])
         fingerprint(row["question"])
         require(row["early"] is (key not in decisions))
+        part = coverage[key[0]]
         cost = meters[key]["nano"] if key in meters else None
         if cost is None:
             unknown += 1
+            part["missingPrice" if key in meters else "missingMeter"] += 1
         else:
             billed += integer(cost)
         if row["early"]:
             early += 1
+            part["early"] += 1
             continue
         decision = decisions[key]
         reason = decision["reason"]
         more = array(decision["additional"], len(REASONS)-1, 0)
         require(reason in REASONS and len(set(more)) == len(more) and set(more) <= set(REASONS[1:])-{reason})
         first[reason] += 1
+        part["first"][reason] += 1
         additional.update(more)
         off, on = replay(decision["off"]), replay(decision["on"])
         require(on["nano"] == cost)
@@ -127,14 +135,19 @@ def audit(data, grant, now):
             require(not more and decision["suggestion"] in (plan["strong"],plan["economy"]))
             require(on["route"] in (plan["strong"],plan["economy"]))
             eligible_cost += cost or 0
+            part["eligible"] += 1
         else:
             require(decision["suggestion"] is None and key not in pairs)
         if key in pairs:
             require(pairs[key]["question"] == row["question"])
+    for part in coverage.values():
+        require(sum(part["first"].values()) == part["observed"] == part["total"]-part["early"])
+        part["first"]=dict(part["first"])
+        part["unpaired"]=part["eligible"]-part["paired"]
     metrics = paired_metrics(pairs, plan)
     eligible = first["eligible"]
     return dict(decision="HOLD" if changed or unknown or not all(metrics["gates"].values()) else "REVIEW",
-                shadowOnly=True, total=len(arrivals), early=early, observed=len(decisions), metered=len(meters),
+                segments=coverage, shadowOnly=True, total=len(arrivals), early=early, observed=len(decisions), metered=len(meters),
                 unknown=unknown, knownNano=str(billed), eligibleNano=str(eligible_cost), eligible=eligible,
                 first=dict(first), additional=dict(additional), share=ratio(eligible,len(arrivals)),
                 pricedShare=ratio(eligible_cost,billed), paired=len(pairs), pairedShare=ratio(len(pairs),eligible),

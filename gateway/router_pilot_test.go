@@ -150,3 +150,47 @@ func TestShadowReceiptScope(t *testing.T) {
 		t.Fatal("价卡变化或双侧建议未绑定")
 	}
 }
+
+// 逐条经过实际观察入口，同时触发多个排除条件时只能增加一个首因。
+func TestCoverageConservation(t *testing.T) {
+	price := Rate{Input: 2, Output: 4}
+	for want := eligibleShadow; want < exclusionCount; want++ {
+		m := shadowModel{FeatureVersion: 1, Project: 7, Strong: "gpt-4.1", Economy: "gpt-4.1-mini", Weights: make([]float64, 3+len(featureCategories)), Threshold: .9, Expires: time.Now().Unix() + 60}
+		p := strategy{Scores: map[string]float64{"Java": 1}, pilot: &m}
+		r := Route{Project: 7, Provider: "openai", Model: m.Economy, Stable: m.Strong, Price: price, BasePrice: price, Revision: 2, Baseline: 1}
+		c := Chat{Model: alias, Messages: []Message{{Role: "user", Content: "Java int"}}, Max: 128}
+		switch want {
+		case missingShadow:
+			p.pilot = nil
+		case expiredShadow:
+			m.Expires = 1
+		case pairShadow:
+			r.Project++
+		case modeShadow:
+			c.Stream = true
+		case policyShadow:
+			r.DenyCloud = true
+		case unpricedShadow:
+			r.BasePrice = Rate{}
+		case contextShadow:
+			r.ContextLimit = 1
+		case riskShadow:
+			c.Messages = nil
+		case categoryShadow:
+			p.Scores = nil
+		}
+		var before [exclusionCount]int64
+		for i := range before {
+			before[i] = shadowCoverage[i].Load()
+		}
+		observeShadow(p, r, c, "Java", want != fixedShadow, want == fixedShadow || want == reservedShadow)
+		for i, n := range before {
+			if exclusion(i) == want {
+				n++
+			}
+			if shadowCoverage[i].Load() != n {
+				t.Fatalf("预期首因 %s，计数异常 %s", exclusionNames[want], exclusionNames[i])
+			}
+		}
+	}
+}

@@ -51,6 +51,36 @@ class Coverage(unittest.TestCase):
         self.assertEqual(r["comparison"]["upperNano"],"240")
         self.assertEqual(r["comparison"]["families"],40)
 
+    def test_segment_accounting(self):
+        from route_audit import REASONS
+        data,grant=sample()
+        for i,reason in enumerate(REASONS[1:],200):
+            data["decisions"][i].update(reason=reason,additional=[])
+        # 第一段缺价，第二段同一编号缺计量，早拒仍属于总入口。
+        data["meters"][0]["nano"]=None
+        data["meters"].pop(500)
+        for n in (0,500):
+            for arm in ("on","off"):
+                data["decisions"][n][arm]["nano"]=None
+        self.assertRaises(ValueError,check,data,grant)
+        grant["routePlan"]["segments"]["1"]["meters"]-=1
+        data["planDigest"]=digest(grant["routePlan"])
+        result=check(data,grant)
+        self.assertEqual(set(result["first"]),set(REASONS))
+        self.assertEqual((result["decision"],result["unknown"]),("HOLD",2))
+        first,second=result["segments"]["0"],result["segments"]["1"]
+        for segment in (first,second):
+            self.assertEqual(segment["total"],segment["early"]+sum(segment["first"].values()))
+        self.assertEqual((first["missingPrice"],first["missingMeter"],first["unpaired"]),(1,0,80))
+        self.assertEqual((second["missingPrice"],second["missingMeter"],second["early"]),(0,1,1))
+        self.assertEqual(result["comparison"]["upperNano"],"240")
+        data["pairs"].clear()
+        grant["routePlan"]["segments"]["0"]["pairs"]=0
+        data["planDigest"]=digest(grant["routePlan"])
+        result=check(data,grant)
+        self.assertEqual(result["comparison"]["upperNano"],"0")
+        self.assertEqual(result["segments"]["0"]["unpaired"],200)
+
     def test_prerequisites(self):
         data,grant=sample(120)
         for i,pair in enumerate(data["pairs"]):
