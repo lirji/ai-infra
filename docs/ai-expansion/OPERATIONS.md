@@ -2,7 +2,7 @@
 
 > 本页说明已有命令。解读结果前先看[五个已复现反例](delivery/REGRESSION.md)及[逐项完成度与后续开发](delivery/README.md#assessment)，尤其是重开归因、工时、评审、样本量和模型登记的限制。
 
-[设计与排期](IMPLEMENTATION.md) · [验收要求](ACCEPTANCE.md) · [11 项复验](#direct-checks) · [八专项实施](#specialty-runtime) · [唯一进度记录](../../CODEX_PROGRESS.md)
+[设计与排期](IMPLEMENTATION.md) · [验收要求](ACCEPTANCE.md) · [11 项复验](#direct-checks) · [八专项实施](#specialty-runtime) · [18 项联验](#field-checks) · [唯一进度记录](../../CODEX_PROGRESS.md)
 
 仓内已提供工单及费用导入、管理查询、控制台入口、三种语言聊天客户端、网关覆盖统计和离线复核工具。各项运行范围见下表。命令在仓库根目录执行。开发夹具不算正式数据。业务裁决、生产授权、模型出口和资源调度的审批链维持原状。
 
@@ -478,3 +478,46 @@ V71 增加独立来源校验。先限制 public 模式建对象权限，再按�
 - **盲题**　由保管人将 blind_review.seal 输出的 run 数组登记到 questions，另填 run、seal、reader、lease、expires。领取人以原运行号、租约和摘要调用 claim，再以原运行号、租约、领取号调用 read_questions。保管登录通过 invalidate 永久停发。保管人必须校验题面引用确实指向已脱敏内容，账号与自然人的映射、目录撤权推送仍依赖上游。
 - **记忆恢复**　独立保管方在冻结原库上取得 memory_restore_digest 和 memory_deletions。恢复副本禁止用户入口、召回、回源和模型调用。补齐原件后，由专属恢复登录在确认外部主体仍同意召回时调用 memory_restore_open，传范围、授权代际、删除水位、删除摘要、原库清单摘要。仅返回真才能进入首读验证。该操作持表级共享锁，只在隔离副本进行。失配保持隔离，禁止用副本自身生成放行摘要。
 - **演练**　保留 delivery-trace/1。新版导入 data.trace 和 data.observations，授权中 migrationApproval.trace 沿用原 25 轮审批。另冻结节点清单、两个版本的构建、快照、路由及授权代际、每节点最少样本与观测秒数。保管人核实实测回执后绑定 observationDigest。按 [测试样例](../../tests/delivery_trace_cases.py) 区分 pilot 和 fallback，逐请求核对实际命中、零业务写及费用。输出 releaseAllowed 始终为假。
+
+<a id="field-checks"></a>
+## 18 项真实环境联验
+
+以下命令只用本地合成材料，不需要模型密钥、业务库或 GPU。第一条验证错误输入会被拦截。第二条运行全部示例，向全新目录写入 [18 项采集表及示例](../../tests/field_kit.py)。省略 `--export` 时只在临时目录自测。已存在的目录不会被覆盖。
+
+```bash
+python3 -B tests/field_trial_cases.py
+python3 -B tests/field_kit.py --export .local/field-kit
+```
+
+先打开生成的 README.md。18 项共 24 组，W08.05 分两组，W09.02 分六组。每个 `record.json` 从 [原工作包](delivery/BACKLOG.csv) 读取责任角色、依赖、风险和完成判据。按现场案例、轮次、并发档位分别复制，初始状态为 NOT_RUN。保留异常、慢轮和重跑历史。缺前提时按[验收规则](delivery/OPERATIONS.md#accept)记录提供方、缺项、停用范围和解除条件。原始单据、密钥和金标留在各自批准的环境内。
+
+1. 保管人按 `grant.example.json` 的结构事先冻结范围、版本、样本、分母和停止条件。表中带 * 的八类使用 [fieldPlan](../../scripts/field_trials.py)，其余沿用各领域原登记。所有示例均为合成材料，即使字段模拟 REAL，示例登记也已禁用且过期。不得改开关续用。保管材料不能发给模型、执行者或参试人员。
+2. 获批后由各环境导出与 `input.example.json` 同结构的受限观察。跨系统按原业务键对账。保管人独立核验来源、完整性和执行人身份，核对行级绑定，按最终输入文件的原始字节登记 inputDigest。内层 planDigest 等使用仓内 `digest` 对规范 JSON 计算。授权文件的 SHA-256 从独立渠道取得。
+3. 在保管侧运行下列命令。退出 0 可交人工复核，1 保持 HOLD，2 表示材料或授权无效。所有结果均为 `releaseAllowed=false`。自测中的合成容量、小样本模型对照、共同错答及空验收单预期为 HOLD。
+
+```bash
+scripts/nexus review-export "$INPUT" --grant "$GRANT" --pin "$APPROVAL_SHA256" --project "$PROJECT"
+```
+
+| 编号 | kind | 现场执行和交叉核对 |
+|---|---|---|
+| W03.04 | `task-capacity/1` | 目标拓扑独占窗口，capacityPlan.environment 取 ISOLATED。C1–C8 至少三次独立启动，留存混合负载、积压、恢复和告警原始曲线。 |
+| W04.06 | `quality-trial` | 授权样本分题族，保管侧隔离校准与盲集。独立抽查漏报，按两侧的补检、误拒、无依据、复发和每解决费用核分母。 |
+| W05.08 | `prompt-rollback/1` * | 六类金额和币种用例重算候选，独立登记隔离演练批准。两节点分别导出失败、恢复及重读的版本和回执，未批准发布、生产发布均须为零。 |
+| W06.02 | `sdk-upgrade/1` * | 三个真实消费仓各固定提交和新旧包摘要。旧端新网关、新端新网关、新端旧网关、旧端旧网关依次测普通、流式、流中断、丢响应、发送前拒绝。共 60 条。规范语义摘要剔除请求号和密钥，中断与丢响应沿原号查单。 |
+| W06.07 | `agent-reset/1` * | 独立订单域对 13 个场景各重置至少三轮。读和拒绝零写，合法写一次。核对原号、答复、领域终态、重复派发、实扣次数及金额。丢响应与未决重规划须先观察到待核，再按原号核销。 |
+| W07.07 | `incident-trial/1` | 至少 30 起独立封存事故，覆盖五类意图。两个同资历席位交叉分配，第三人裁决。无依据、越权或自动处置须停用。 |
+| W08.02 | `route-coverage/2` | 固定真实型号、价卡和金标，对齐分段入口、决策、计量和配对。报告非劣效区间、关键错误、覆盖和成本，未知价格不填零。 |
+| W08.03 | `shadow-pair/1` * | 另运行 `python3 -B tests/router_parity.py`。两节点同制品，分别冻结分段请求号与题目摘要。各节点须有实测调用，按请求比较开关前后路由、出站、输入输出及扣费，差异为零。 |
+| W08.05 | `claim-trial` | 独立金标与价值基线下复算四臂，另测共享错误依据。共同误判或净增不足不得扩大。 |
+| W09.01 | `device-window/1` * | 获准设备运行 `python3 runtime/device_sample.py --samples 120 --period-ms 1000`，按窗口调整采样数。逐行 JSON 转为 points 数组，到达时间相对 startUs，采样点与边界用同一启动周期的单调微秒。断采、漂移不算成本。 |
+| W09.02 | `engine-trial` | 按[压力矩阵](delivery/MODELS.md#a15)逐档测六因素及混合负载。每档至少三轮交替、每轮至少 100 个有效计时，核对双池、有效吞吐和最差租户。六份模板只示范一个混合档。 |
+| W09.07 | `training-trial` | 训练前另核七阶段许可、预算及独立评测。三臂各两次构建，实物放在授权文件同级 checkpoint 下，核对保留集遗忘、重建和全部费用。 |
+| W09.08 | `model-withdrawal/1` * | 从撤回前的独立清单按父子顺序列全受影响制品及缓存。撤回后核验拒载、零驻留、零缓存命中。按同批任务的基线费减候选费和额外运营费复算回收量，不重读已撤权的实物。 |
+| W10.02 | `page-rebuild/1` * | 真实视觉模型与双评页图做三臂对照。对指定页分别收集撤权后与重建后探针，核验索引代际推进、权限不倒退、无旧页输出和邻页可读。 |
+| W10.04 | `trace-trial` | 现场使用 `tracePlan.observedGraph=true`，分别提交 B1 和 R 的直接、文本及图服务真实返回路径摘要。逐跳授权后再对独立金标核漏召和误扩散。旧回放默认重算可达路径，不能证明服务实际返回。 |
+| W10.07 | `site-restore/1` * | 独立故障域断源，保管人核对 13 类存储、删除和撤权、合法首读、拒绝回源、RTO、RPO、无缺失及满载时限。 |
+| W10.08 | `site-roundtrip` | 回迁另行批准。两程重查写代、反向日志和首写，旧主复活、预算断开、二次故障和回迁中断时禁止新写、重扣和回源。 |
+| W11.03 | `delivery-audit` | 保管人将 296 组占位断言拆为具体案例，用 observation.template.json 逐行登记，按运行号另签逐行摘要和期限。W09.01、02 要求 HARDWARE，W10.07、08 要求 OFFSITE。复核人另抽六类原始记录，结合 J1–J8 和迁移演练查漏。 |
+
+**签结边界**　record.json 只用于采集。独立复核人将冻结的 expected、版本与范围绑定到 acceptancePlan.cases，再将实际值和原始证据引用登记到 observations。逐行审批和整包摘要沿用[验收测试](../../tests/delivery_audit_cases.py)。未跑时不填观测，不能把 24 份示例当作 296 组的通过证据。工具能核对输入一致性和部分别名，外部环境真实性、清单完整性及自然人身份仍由独立方核实。

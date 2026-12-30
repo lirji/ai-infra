@@ -4,6 +4,8 @@
 
 按[工作包](docs/ai-expansion/delivery/BACKLOG.csv)持续实施，现有入口、版本和停用边界见[运行指南](docs/ai-expansion/OPERATIONS.md)。下面按工作包记录代码证据和仍缺的验收，不能用已修改文件数推算整项完成度。未对生产授权、部署、模型出站或外仓做变更，v9 继续 HOLD。
 
+**18 项联验准备，基线 fd215d7**　`feat/field-verification` 的 8b7c6b7、8bce52b 和 00cbd1a 沿用原工作包，[24 组采集示例和复核命令](docs/ai-expansion/OPERATIONS.md#field-checks)覆盖全部 18 项。原汇总能把通用环境当作目标 GPU 和异地回执，部分入口会将全角别名当成另一复核人，已复现并修正。三端安装回环、订单临时库三轮重置、128 组路由向量、登记与撤回、共享写权库及脱敏夹具已复验。未获得本批真实环境导出和独立签结，18 项现场均 NOT_RUN，W11.03 仍 HOLD。先按清单依赖取得独立批准与真实输入，保留各轮失败证据，禁止用自测结果抵扣。
+
 **八专项实施，起点 47691b4**　分支 `feat/specialty-enforcement`，见[运行入口、复验与停用条件](docs/ai-expansion/OPERATIONS.md#specialty-runtime)。下表只记第一批可复验行为。20 项原任务仍按完整判据评定，未完成现场签结。控制库新增 V97，其他宿主 SQL 仅在临时库安装。没有生产变更、模型出站或实际 GPU 调度。
 
 | 分册及任务 | 本轮实现与实测 | 仍需开发或独立验证 |

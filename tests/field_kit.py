@@ -126,9 +126,33 @@ def generate(root):
         require(result["decision"] == ("HOLD" if name in expected_hold else "REVIEW"))
         if task == "W11.03":
             require(len(result["result"]["coverageGaps"]) == 296)
+            # 独立保管人另行登记每次观测的摘要与到期时间，不从执行记录自动签批。
+            observation = {
+                key: None
+                for key in (
+                    "case",
+                    "run",
+                    "binding",
+                    "environment",
+                    "executor",
+                    "reviewer",
+                    "start",
+                    "end",
+                    "actual",
+                    "pending",
+                    "blocker",
+                )
+            }
+            write(folder / "observation.template.json", dict(observation, evidence=[]))
         # 登记表保留原任务责任、范围与依赖。示例数据绝不回填为现场观测。
         record = {
             "task": task,
+            "caseId": None,
+            "items": meta["能力"].split(),
+            "dimension": None,
+            "owner": meta["主责角色"],
+            "prerequisite": meta["外部输入或条件"],
+            "criterion": meta["完成判据"],
             "kind": kind,
             "status": "NOT_RUN",
             "environment": None,
@@ -153,6 +177,7 @@ def generate(root):
             "exclusions": [],
             "evidenceRefs": [],
             "blocker": None,
+            "reason": None,
             "retention": None,
         }
         write(folder / "record.json", record)
@@ -163,6 +188,11 @@ def generate(root):
         (
             "全部为合成示例，授权已停用。record.json 是空白记录，现场按案例复制。"
             "真实授权与观察分别由独立保管方和执行方提供。不得把示例当作现场记录或发给模型。"
+        ),
+        "",
+        (
+            "各采集表同目录下的 input.example.json 展示观测格式，grant.example.json 展示保管侧登记。"
+            " W11.03 另附 [单条观测模板](W11.03/observation.template.json)。"
         ),
         "",
         "| 任务 | 主责 | 外部条件 | 完成判据 | 采集表 |",
