@@ -1,4 +1,4 @@
-"""在短期 PostgreSQL 用两个独立登录验证处置、重试和结案。"""
+"""在短期 PostgreSQL 用三个独立登录验证处置、重试和结案。"""
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -22,7 +22,7 @@ def verify(private):
     db=Database(private)
     sql=db.sql
     sql("create table project(id int primary key,tenant text); insert into project values(1,'alpha')")
-    for version in (58,60,66,71):
+    for version in (58,60,66,71,94):
         file,=Path("control/src/main/resources/db/migration").glob(f"V{version}__*.sql")
         sql(file.read_text())
     sql("""insert into task_identity(project,tenant_ref,app,task_ref,mapping_revision,opened_at)
@@ -36,7 +36,17 @@ def verify(private):
     sql("grant execute on function task_purge_command(integer,text,text,uuid,jsonb) to independent")
     reviewer=Database(private)
     reviewer.cmd[reviewer.cmd.index("nexus")]="independent"
+    sql(f"create role storage_agent login password '{private[1]}'")
+    sql("grant insert on task_purge_source to storage_agent")
+    origin=Database(private)
+    origin.cmd[origin.cmd.index("nexus")]="storage_agent"
     request=str(uuid4())
+    def attest(row,reason=None):
+        deadline="'"+row["recheckAt"]+"'" if row.get("recheckAt") else "null"
+        return attempt(origin,f"""insert into task_purge_source(receipt_id,request_id,store,object_ref,
+               object_revision,disposition,evidence_ref,recheck_at,issuer)
+               values('{row["receiptId"]}','{request}','{row["store"]}','{row["objectRef"]}',
+                {row["revision"]},'{row["action"]}','{row["evidenceRef"]}',{deadline},'forged')""",reason)
     block=f"select block_task(1,'alpha','desk','x','{request}',3)"
     assert sql(block)==request
     assert sql("select task_ref from visible_task_identity")=="y"
@@ -58,18 +68,38 @@ def verify(private):
     command(verify,"PURGE_INDEPENDENCE",reviewer)
     receipt=dict(action="PURGED",store="VECTOR",objectRef="vec",revision=1,receiptId=str(uuid4()),evidenceRef="v")
     command(dict(receipt,revision=2),"PURGE_TARGET")
+    command(receipt,"PURGE_SOURCE")
+    attest(receipt,"PURGE_ISSUER")
+    sql("""insert into task_purge_issuer values
+         (1,'alpha','desk','VECTOR','search','storage_agent',now()+interval '1 day'),
+         (1,'alpha','desk','ARCHIVE','ops','storage_agent',now()+interval '1 day')""")
+    attest(dict(receipt,revision=2),"PURGE_ISSUER")
+    attest(receipt)
+    assert sql("select issuer from task_purge_source")=="storage_agent"
+    attempt(db,"update task_purge_source set issuer='other'","PURGE_SOURCE_IMMUTABLE")
+    command(dict(receipt,evidenceRef="wrong"),"PURGE_SOURCE")
     with ThreadPoolExecutor(2) as pool:
         assert list(pool.map(command,[receipt,receipt]))==["PURGING","PURGING"]
     command(dict(receipt,evidenceRef="changed"),"PURGE_TARGET")
     hold=dict(receipt,store="ARCHIVE",objectRef="cold",revision=4,receiptId=str(uuid4()),evidenceRef="retained",
               action="RESTRICTED_PENDING_EXPIRY",recheckAt="2099-01-01T00:00:00Z")
     command(dict(hold,recheckAt="2001-01-01T00:00:00Z"),"PURGE_TARGET")
+    attest(hold)
+    command(dict(hold,recheckAt="2098-01-01T00:00:00Z"),"PURGE_SOURCE")
     assert command(hold)=="PURGING"
     assert sql("""begin; update task_purge_receipt set recheck_at=now()-interval '1 day'
            where recheck_at is not null; select state,overdue from task_purge_status; rollback""")=="PURGING|1"
     assert sql("select state,targets,purged from task_purge_status")=="PURGING|2|1"
     command(verify,"PURGE_INDEPENDENCE",reviewer)
-    assert command(dict(hold,action="PURGED",recheckAt=None,receiptId=str(uuid4()),evidenceRef="removed"))=="VERIFYING"
+    removed=dict(hold,action="PURGED",recheckAt=None,receiptId=str(uuid4()),evidenceRef="removed")
+    command(removed,"PURGE_SOURCE")
+    attest(removed)
+    assert command(removed)=="VERIFYING"
+    sql("insert into task_purge_grant values(1,'alpha','desk','storage_agent','VERIFY',now()+interval '1 day')")
+    sql("grant execute on function task_purge_command(integer,text,text,uuid,jsonb) to storage_agent")
+    command(verify,"PURGE_SOURCE",origin)
+    sql("update task_purge_issuer set valid_until=now()")
+    attest(dict(receipt,receiptId=str(uuid4())),"PURGE_ISSUER")
     command(verify,"PURGE_INDEPENDENCE")
     assert command(verify,actor=reviewer)=="CLOSED"
     assert command(verify,actor=reviewer)=="CLOSED"

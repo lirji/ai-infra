@@ -411,3 +411,9 @@ task-portfolio 需要操作核销时，在受限 grant 登记 operationPlan，�
 在原项目 MONITOR 及中央裁剪范围内，授予 OPS_EXPLAIN。由权限方读取对应 feature_grant.ops_stamp 并向 task_ops_window 登记同一项目、租户、主体、应用、授权代际、节点和完整 UTC 秒区间，最长一天。每窗使用独立 receipt 和有限有效期。授权换代时重新审批；撤销窗口可删除该行，删除功能授权也会清除窗口。
 
 使用 GET /admin/v1/projects/{p}/ops/task-diagnostics，参数 app、node、start、end 必须与批准值一致。左闭右开，只计入有工单请求绑定且未阻断的决策，返回 requests、failures（状态码至少 400）及 p95Millis，空窗延迟为空。不含账务、明细、请求正文或追踪号。节点整体运行情况仍由原监控入口提供。该接口不证明未绑定请求的完整性。
+
+### V94 存储方凭据
+
+V71 增加独立来源校验。先限制 public 模式建对象权限，再按项目、租户、应用、存储、所有者、独立数据库登录和截止时间登记 task_purge_issuer。这个登录只获 task_purge_source 的 INSERT，不授予审批、登记、复核或表修改权。清单封存后由对应存储适配器核实实际处置，直写 receipt_id、request_id、store、object_ref、object_revision、disposition、evidence_ref、recheck_at。数据库固定签发身份与时间。保留与清除各用独立凭据。
+
+登记和结案均按原件逐字段比对。签发权到期禁止新签，既有证明保留。待结案的旧回执需要存储方逐项核实后补交；已结案历史不自动升级为已验真。原系统没有证据时保留阻断，禁止复制登记记录充当外仓证明。三登录试验只验证数据库信任边界，不能替代外仓实际处置及反查。
