@@ -12,6 +12,7 @@ from inference_review import KINDS
 from knowledge_review import memory, paths, visual_trial
 from quality_review import failures, boundary_cases, paired, draft, cost_change
 from refund_policy import compare, evaluate
+from refund_delivery import deliver
 from v9_evaluation import array, canonical, digest, fields, integer, require, token
 from v9_readiness import digest as raw_digest, parse, read
 
@@ -103,7 +104,13 @@ def review(source, authorization, pin, project, clock=time.time):
         require(integer(grant["expires"])<=integer(grant["context"]["expires"]))
     if m["kind"]=="route-coverage/1":
         require(integer(m["data"]["project"],1)==project)
-    result=analyze(m["kind"],m["data"],grant,int(clock()),authorization.parent/"checkpoint")
+    if m["kind"]=="refund-delivery":
+        # 只模拟受限接收方的摘要回执，不在离线复核中发送正文。
+        result=deliver(m["data"],grant["approval"],lambda:current()["approval"],digest,
+                       lambda:int((grant["expires"]-clock())*1000))
+        result["mode"]="OFFLINE_REPLAY"
+    else:
+        result=analyze(m["kind"],m["data"],grant,int(clock()),authorization.parent/"checkpoint")
     current()
     status = result.get("decision") if type(result) is dict else None
     if m["kind"]=="agent":

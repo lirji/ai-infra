@@ -159,7 +159,7 @@ scripts/nexus review-export input.json --grant approval.json --pin "$APPROVAL_SH
 | 工作项 | 当前入口或 kind 与输入样例 | 仍需独立完成的工作 |
 |---|---|---|
 | A01、A05 | 上述导入和管理接口，[步骤与费用](../../tests/task_value_cases.py) | 真实操作键、逐请求账单和人工来源，增量页锁与恢复，跨计量域对账及混合负载验收 |
-| A02、A03 | [refund、impact](../../tests/refund_policy.py)。refund 需登记 view 和预授权召回轮次，impact-plan/2 反查关联并核对已有 TRACE、SANDBOX 或 PAIRED 双侧输出 | 知识仓正式规则登记、流中撤权、真实依赖与受控在线双跑 |
+| A02、A03 | [refund、impact](../../tests/refund_policy.py)。refund 需登记 view 和预授权召回轮次，impact-plan/2 反查关联并核对已有 TRACE、SANDBOX 或 PAIRED 双侧输出 | 知识仓正式规则登记、真实通道撤权与受控在线双跑 |
 | A04、A06、A13 | [failures、generate-dev、paired、draft](../../tests/quality_cases.py)。分别接收信号和审批历史、已审期限、成对盲判、模板与候选 | 业务信号自动接入、正式独立题族和灰度发布。变量检查不证明文本安全 |
 | A07、A14、A15 | [context-plan/1、route-coverage/1、engine-samples/1](../../tests/inference_cases.py)。data 保留子协议 schema。网关暴露 nexus_router_coverage_total，reason 只计首个排除原因 | 应用真实分词、计价和复用机会，模型对质量、GPU 负载及功耗实测。统计不改选路 |
 | A08 | [受限调用适配器](../../scripts/skills/bound.py) 在已有技能环境调用 versions 和 invoke，见[十一项绑定测试](../../tests/bound_skills.py) | 组织绑定提供方、资源池及控制台目录。调用方必须提供实时授权函数 |
@@ -180,3 +180,9 @@ SDK 使用固定项目和配置源，调用 discover 取得能力，validate 校
 - 绑定技能调用 invoke 需刷新旧 artifact，登记摘要覆盖 worker 和检索依赖。隔离进程只接受固定入口，输入 2 MiB、输出 1 MiB、墙钟 10 秒，Linux 需 libseccomp.so.2 并限制地址空间 256 MiB。macOS 使用本机沙箱，未保证同等内存硬上限。隔离探针失败时停止，不能退回普通 CLI 执行受限导出。
 - 构建三端包先准备控制面和控制台依赖，执行 `scripts/build-sdk "$(mktemp -d)/packages"`，保留 JAR、POM、wheel、npm 包和 SHA256SUMS。用 `python3 -B tests/sdk_packages.py` 在隔离消费端验证。未发布公共包。
 - 容量验证使用临时 PostgreSQL 与已打包的控制面，设置 NEXUS_TEST_PG_BIN 和 psql 后执行 `python3 -B tests/task_ingest_capacity.py --rounds 400 --tasks 250 --steps 15`。每窗独立应用和新 JVM，首窗重投一次。输出存储量只统计五张工单表及其索引，事件速率分母为各窗导入耗时之和，不含生成、重投、清理及最终核数。
+
+### 退款分段交付复核
+
+使用现有 `scripts/nexus review-export` 的 `refund-delivery` 类型，授权与输入结构见[用例](../../tests/refund_delivery_cases.py)。独立授权的 approval 固定视图、代际、交付号、制单人与审核人及订单、规则全集和账本摘要。该入口只模拟摘要回执，输出 OFFLINE_REPLAY，不提供发送能力。真实业务须独立认证审核人及原件，验证现时权限和下游是否确实接收。
+
+测试店按台北支付日计第 1 日。提交有序、完整的结构化 claims，禁止自由附文。只在明确有 NET_REMAINING 原句与同组币种凭据、账本收据和可退结论时，展示实付减已退的剩余最小货币单位，不能推断最终退款或执行支付。日期、版本、条件、引用或数值不符时整份拒绝。使用 [deliver](../../scripts/refund_delivery.py) 的下游必须在接收点原子复核授权摘要，按交付号和序号去重并拒绝同号异值。UNKNOWN 时 lastConfirmed 只表示已确认前缀，先查下游原号，不得据此重发。撤权停止新段，无法追回此前送达的内容。
