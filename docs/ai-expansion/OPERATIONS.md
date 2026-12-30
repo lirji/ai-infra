@@ -2,7 +2,7 @@
 
 > 本页说明已有命令。解读结果前先看[五个已复现反例](delivery/REGRESSION.md)及[逐项完成度与后续开发](delivery/README.md#assessment)，尤其是重开归因、工时、评审、样本量和模型登记的限制。
 
-[设计与排期](IMPLEMENTATION.md) · [验收要求](ACCEPTANCE.md) · [唯一进度记录](../../CODEX_PROGRESS.md)
+[设计与排期](IMPLEMENTATION.md) · [验收要求](ACCEPTANCE.md) · [本轮 11 项复验](#direct-checks) · [唯一进度记录](../../CODEX_PROGRESS.md)
 
 仓内已提供工单及费用导入、管理查询、控制台入口、三种语言聊天客户端、网关覆盖统计和离线复核工具。各项运行范围见下表。命令在仓库根目录执行。开发夹具不算正式数据。业务裁决、生产授权、模型出口和资源调度的审批链维持原状。
 
@@ -170,6 +170,8 @@ scripts/nexus review-export input.json --grant approval.json --pin "$APPROVAL_SH
 | A18、A19、A20 | [collaboration、training、placement、recovery](../../tests/experiment_cases.py) 核对四臂结果、训练许可与回收量、站点排序与恢复事件 | 真实模型、数据和教师输出权利、检查点、独立故障域演练与可回迁证明 |
 
 SDK 使用固定项目和配置源，调用 discover 取得能力，validate 校验待发请求，chat 接收普通结果或流式回调，lookup 只核对原操作计量。回调返回 false 停止接收。收到 PENDING 时保持原操作号，不自动发送第二个推理请求。估算按每百万 Token 纳美元单价上取整。客户端仅覆盖受测聊天参数子集，服务器仍做完整校验。
+
+聊天能力由网关显式返回整数 `protocolVersion=1`。旧网关未声明该字段且其余必需能力完整时，三端保留原调用路径，迁移预检返回 `UNVERIFIED`。候选协议版本与已支持版本不匹配时，阻止升级。批量应用需重新构建制品并在自己的空工程验证。
 
 ### 复核材料和制品
 
@@ -429,3 +431,24 @@ V71 增加独立来源校验。先限制 public 模式建对象权限，再按�
 升级前暂停旧版评审和发布实例。原 impact_scope 的范围摘要仍由独立评测域确认。运行人按项目、租户、应用和当前组织修订取得 EVAL_RUN，评审人按同范围取得 REVIEW 及原 RELEASE 权限。评测登记方写入 impact_trial.run_stamps，按应用各提交一枚实际运行时的 feature_grant.impact_stamp，最多 256 个应用。必须来自完整影响清单，不能用登记时新授权替换旧授权。原材料无绑定、缺少授权或范围发生变化须重新评测，历史消费和已发布记录不改写。
 
 摘要、投票和发布均核对全部登记应用。排除作者和任何执行人的自然人身份，账号别名不得自审。撤回评审授权后旧票不能发布，原键重授也需重开试验。缺授权的摘要返回 404，投票冲突返回 409，缺有效审批的发布返回 412。此检查不替代上游原件完整性、盲题下发及独立评测域授权。
+
+<a id="direct-checks"></a>
+## 11 项直接实施任务的复验方法
+
+从仓库根目录按 [CI 脚本](../../scripts/ci)准备依赖并执行 `mvn -B -q package`。数据库测试需要本机 `initdb`、`postgres` 和 `psql`，使用临时库，必要时将前两者所在目录赋给 `NEXUS_TEST_PG_BIN`。下表的 Python 文件默认用 `python3 -B tests/文件名` 逐个执行。技能相关的两个文件用 `.local/skill-tools/bin/python`，浏览器在控制台依赖已安装后运行。每次压测单独运行并记录机器负载。
+
+| 任务 | 入口 | 可复核的本地结果 |
+|---|---|---|
+| W01.03 | [reports.py](../../tests/reports.py)、[skill_jobs.py](../../tests/skill_jobs.py) | 7 个带幂等键的入口丢弃返回正文后重投，同体取原结果，异体冲突。问题登记与核查作业创建另测并发首投。按业务引用合计待投递与历史事件，技能提交首次产生事件，核查执行完成后可重查。 |
+| W01.04 | [task_work.py](../../tests/task_work.py) | 五种操作各自模拟暂停、到期、两个会话竞争，只有新持有者可提交。另用技能和工作流测试核验旧租约失效。 |
+| W02.02 | [task_page_replay.py](../../tests/task_page_replay.py) | 两进程竞争 500 行首块，501 行边界分别检查缺页、异值、丢弃成功结果和重投。数据库行数、修订及封口状态必须一致。 |
+| W02.03 | [reports.py](../../tests/reports.py)、[task_projection_recovery.py](../../tests/task_projection_recovery.py) | 并发追加 4 条，旧快照遍历 11 个原键、新查询 15 个。对 250 个任务、7,500 条事件、25 次修复比对重建摘要和唯一键。 |
+| W02.04 | `node nexus-console/check-tokens.mjs`、`NEXUS_TEST_BROWSER=bundled python3 -B tests/console_build.py` | [浏览器用例](../../nexus-console/task-value-test.mjs)中 2 秒和 5 秒步骤总跨度 6 秒，未翻完不报总跨度，晚到、跨租户及失权响应不得回填。 |
+| W03.01 | [task_ingest_capacity.py](../../tests/task_ingest_capacity.py) 加 `--minutes 1`、[task_pressure_cases.py](../../tests/task_pressure_cases.py) | 默认规模下一个完整分钟发起 1,200、确认 600、重投 600、隔离 0、在途变化 0。每分钟按增量核对，断采与重置冻结报告。省略分钟参数仅核对终值。 |
+| W05.07 | [prompt_experiment_cases.py](../../tests/prompt_experiment_cases.py) | 生成到选稿核对摘要、变量、两名评审身份及六类金额与币种行为。伪造或漂移不得选用，胜出草稿仍为 HOLD。 |
+| W06.01 | [sdk_packages.py](../../tests/sdk_packages.py)、[sdk_contract.py](../../tests/sdk_contract.py) | Java、Python、TypeScript 制品分别在空工程安装，回环校验旧版、未知能力、版本冲突和支持的调用。 |
+| W06.05 | [tool_receipts.py](../../tests/tool_receipts.py)、[agent_runtime.py](../../tests/agent_runtime.py) | 环、无进展、超预算及重复意图被阻断，三读竞争两槽，失租后旧提交无效，未决原号查单。独立重置三轮。 |
+| W07.05 | [bound_skills.py](../../tests/bound_skills.py)、[skill_jobs.py](../../tests/skill_jobs.py) | 11 个技能各 4 格，另测超时、内存分配失败、超大输出、日志和临时目录回收，覆盖 11 个隔离进程入口。 |
+| W08.01 | [route_audit_cases.py](../../tests/route_audit_cases.py)、`(cd gateway && go test -race ./...)` | 12 种首因逐段核对，早拒、缺价、漏计量和未配对分别保留，禁止将已配对收益外推到全部请求。 |
+
+**验证范围**　丢响应通过关闭 HTTP 正文或丢弃成功子进程结果模拟。网络分区、生产隔离池限额、真实模型账单、自然人复核和外部应用仍需独立验证。工作流验证使用全新应用库。[agent.sql](../../sdk/application/agent.sql) 是建库脚本，既有宿主应先在副本核对历史重复意图并迁移 `seal_run` 的定义，保留权限和回退版本。不要在已有数据的库直接重跑建库脚本。
