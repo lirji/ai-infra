@@ -29,7 +29,15 @@ def verify(db,task,steps,cursor):
     attempt(db,snapshot(3),"QUEUE_STALE")
     attempt(db,snapshot(2,identity=str(uuid4())),"QUEUE_TASK_SCOPE")
     attempt(db,snapshot(2,org=1),"QUEUE_MEMBER_SCOPE")
-    assert db.sql("select count(*) from event_outbox where topic='TASK_QUEUE_CHANGED'")=="1"
+    # 后台可在断言前投递。用同一快照覆盖两种位置，保留重复项以识别重复投递。
+    count="""select count(*) from (
+        select project,topic from event_outbox union all select project,topic from event_history
+    ) events where project=1 and topic='TASK_QUEUE_CHANGED'"""
+    assert db.sql(count)=="1"
+    db.sql("""with moved as (delete from event_outbox where project=1 and topic='TASK_QUEUE_CHANGED' returning *)
+              insert into event_history(project,seq,topic,reference,created)
+              select project,seq,topic,reference,created from moved""")
+    assert db.sql(count)=="1"
     check.manage(steps+"&cursor="+cursor,user="admin",p=1,status=409)
     for path in (detail,steps,"/analysis-jobs/"+job+"?app=support"):
         check.manage(path,user="admin",p=1,status=404)
