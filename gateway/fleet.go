@@ -253,7 +253,7 @@ var gate scheduler
 
 // 后台只占用交互保留量之外的名额。等待期也占后台额度，防止排队挤满交互队列。
 // 配置缺省沿用旧调度。无效值只暂停后台，不影响前台及已在途的请求。
-func (g *scheduler) admitWork(ctx context.Context, r Rules, c Chat) func() {
+func (g *scheduler) admitReserved(ctx context.Context, r Rules, c Chat) func() {
 	_, internal := ctx.Value(ownerContext{}).(ticketOwner)
 	raw := os.Getenv("NEXUS_INTERACTIVE_RESERVE")
 	if raw == "" || !(internal || backgroundProject(r.Project)) {

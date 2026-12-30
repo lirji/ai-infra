@@ -349,3 +349,15 @@ delivery-audit 增加 coverageGaps。每个证据组至少需有效的非合成�
 review-export 的 training-custody/1 使用同级 checkpoint 的三臂双构建实物。另由保管方在 grant.custody 登记应用、任务、生产者、按样本摘要绑定的独立支持人、各阶段水位及凭据、派生物和按制品摘要登记的加载清单。PLAN、START、READ、CHECKPOINT、EVALUATE、REGISTER、PRELOAD 顺序固定。各次登记绑定应用、任务、冻结计划和阶段观察，逐来源核对用途、期限、支持证据、撤回标记和不倒退的水位。失权按依赖传播至适配器和缓存，输出待隔离对象，禁止用其他臂的通过覆盖撤回。
 
 加载前核对有序分片、运行环境、评测登记和任务，重新读取实际文件，完成后再查授权及到期时间。格式见 tests/training_trial_cases.py。离线报告不授训练或加载权限。生产方仍须在各生效点执行权威查询和实际隔离，独立确认清理与重训。
+
+### W09.03–04 单池停用和静态回退
+
+单机专用推理池可配置 NEXUS_POOL_SNAPSHOT 指向受信本地普通文件。未配置的网关沿用原行为。该配置覆盖整台网关，不在多后端共享网关启用。由唯一受信采集账户周期执行 `python3 runtime/pool_snapshot.py policy.json /受控路径/pool.json`，网关须可读输出但请求方不得改写文件或目录。策略示例如下。
+
+```json
+{"epoch":1,"devices":["GPU-实际设备号"],"state":"ACTIVE","ttlSec":5,"floorMiB":2048,"tenantLimit":2}
+```
+
+设备号使用完整 NVIDIA UUID。按实测选择显存下限、每租户并发（1–7）、有效期和采样周期。后台另配 NEXUS_INTERACTIVE_RESERVE。状态切到 DRAIN 后停止新增，等待在途终态。恢复前递增代际，按新配置原子更新快照，禁止回放旧文件。设备集合不符、排队期间换代、显存不足、超期和遥测异常拒绝新请求。该机制是单进程准入限制，不能代替 GPU 硬隔离或跨实例租约。
+
+review-export 的 pool-fallback/1 按 tests/engine_trial_cases.py 核对 STOP、DRAIN、STATIC、PROBE 的独立摘要、原在途清单、稳定版设备、新代际和完整窗口的实测有效完成量。任一未决、缺采、重复或低于容量要求均不得放量。命令不执行硬件切换。

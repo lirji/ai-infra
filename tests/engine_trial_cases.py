@@ -44,6 +44,9 @@ class Lab(TestCase):
             return analyze("pool-advice",dict(planDigest=digest(p),windows=windows),dict(capacityPlan=p),now)["action"]
         self.assertEqual(action(),"RECHECK_BEFORE_REMOVE")
         self.assertEqual(action(110),"FREEZE")
+        windows[-1]["freeMiB"]=0
+        self.assertEqual(action(),"KEEP")
+        windows[-1]["freeMiB"]=40
         windows[-1]["inflight"]=1
         self.assertEqual(action(),"DRAIN")
         windows[-1]["unknown"]=1
@@ -55,6 +58,47 @@ class Lab(TestCase):
         self.assertEqual(action(),"KEEP")
         windows.pop(3)
         self.assertEqual(action(),"FREEZE")
+
+    def test_static(self):
+        plan=dict(active="dynamic",stable="safe",epoch=4,devices=["gpu"],inflight=["old"],
+                  minGoodPerSecond=1,maxMs=50,periodSec=2)
+        events=[dict(stage=stage,at=at,epoch=epoch,revision="safe" if epoch==5 else "dynamic",devices=["gpu"],
+                     healthy=True,settled=["old"] if stage=="DRAIN" else [],admitted=0,results=[])
+                for stage,at,epoch in (("STOP",1,4),("DRAIN",2,4),("STATIC",3,5),("PROBE",5,5))]
+        events[-1].update(admitted=2,results=[dict(id=str(i),correct=True,ms=50) for i in range(2)])
+        def run(now=5):
+            plan["approvals"]={row["stage"]:digest(row) for row in events}
+            return analyze("pool-fallback/1",dict(events=events),dict(fallbackPlan=plan),now)
+        self.assertEqual(run()["good"],2)
+        self.assertFalse(run()["applyAllowed"])
+        self.assertEqual(run(7)["reason"],"STALE")
+        for i,key,value in ((0,"admitted",1),(1,"settled",[]),(2,"epoch",4),(3,"devices",["other"]),
+                            (3,"admitted",3),(3,"healthy",False),(3,"revision","dynamic")):
+            original=events[i][key]
+            events[i][key]=value
+            self.assertEqual(run()["decision"],"HOLD")
+            events[i][key]=original
+        events[-1]["results"][0]["ms"]=51
+        self.assertEqual(run()["reason"],"CAPACITY")
+
+    def test_pool_snapshot(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from pool_snapshot import publish
+        with TemporaryDirectory() as folder:
+            config,out=Path(folder)/"policy",Path(folder)/"output"
+            config.write_text(json.dumps(dict(epoch=4,devices=["A"],state="ACTIVE",ttlSec=3,
+                                              floorMiB=10,tenantLimit=2)))
+            device=dict(capacityMiB=1024,usedMiB=200)
+            for ref,state in (("A","ACTIVE"),("B","MISMATCH")):
+                with patch("pool_snapshot.snapshot",return_value=dict(devices={ref:device})):
+                    publish(config,out)
+                row=json.loads(out.read_text())
+                self.assertEqual((row["State"],row["FreeMiB"]),(state,824))
+            with patch("pool_snapshot.snapshot",side_effect=TimeoutError):
+                self.assertRaises(TimeoutError,publish,config,out)
+            self.assertEqual(json.loads(out.read_text()),dict(State="UNKNOWN"))
 
     def test_collect(self):
         line="GPU-1, device, 555, firmware, 4096, 2048, 120.125"

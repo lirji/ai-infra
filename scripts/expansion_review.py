@@ -81,6 +81,9 @@ def analyze(kind, data, grant, now, directory=None):
     if kind=="training-trial":
         from training_trial import compare as compare_training
         return compare_training(data,grant,directory,now)
+    if kind=="pool-fallback/1":
+        from engine_trial import fallback
+        return fallback(data,grant["fallbackPlan"],now)
     if kind=="pool-advice":
         from engine_trial import capacity
         return capacity(data,grant["capacityPlan"],now)

@@ -153,7 +153,7 @@ def capacity(data, plan, now):
         free=integer(w["freeMiB"])
         inflight=integer(w["inflight"])
         high=high+1 if queue>target and free>=required else 0
-        quiet=quiet+1 if load<=low and not queue and not unknown else 0
+        quiet=quiet+1 if load<=low and not queue and not unknown and free>=required else 0
     if now-previous>=period:
         return result("FREEZE")
     if now<integer(plan["cooldownUntil"]):
@@ -163,3 +163,56 @@ def capacity(data, plan, now):
     if quiet>=10 and current>max(reserve,minimum):
         return result("DRAIN" if inflight else "RECHECK_BEFORE_REMOVE",current if inflight else current-1)
     return result("KEEP")
+
+
+def fallback(data,plan,now):
+    """冻结动态池后先核对所有在途终态，再按稳定配置的真实完成量核算回退容量。"""
+    fields(plan,"active stable epoch devices inflight minGoodPerSecond maxMs periodSec approvals")
+    fields(data,"events")
+    require(token(plan["active"])!=token(plan["stable"]))
+    epoch=integer(plan["epoch"],1)
+    devices={token(x) for x in array(plan["devices"],512)}
+    require(len(devices)==len(plan["devices"]))
+    pending={token(k) for k in array(plan["inflight"],10000,0)}
+    require(len(pending)==len(plan["inflight"]))
+    period=integer(plan["periodSec"],1)
+    minimum=integer(plan["minGoodPerSecond"],1)
+    max_ms=integer(plan["maxMs"],1)
+    stages=("STOP","DRAIN","STATIC","PROBE")
+    last=0
+    def stop(reason):
+        return dict(decision="HOLD",reason=reason,applyAllowed=False)
+    for i,row in enumerate(array(data["events"],4,4)):
+        fields(row,"stage at epoch revision devices healthy settled admitted results")
+        stage=stages[i]
+        require(row["stage"]==stage and digest(row)==plan["approvals"][stage])
+        at=integer(row["at"],last,now)
+        if row["healthy"] is not True or integer(row["epoch"])!=epoch+int(i>=2):
+            return stop("TELEMETRY_OR_EPOCH")
+        if row["revision"]!=plan["stable" if i>=2 else "active"]:
+            return stop("REVISION")
+        if i>=2 and (set(array(row["devices"],512))!=devices or len(row["devices"])!=len(devices)):
+            return stop("DEVICE_SET")
+        if i<3 and (integer(row["admitted"]) or row["results"]!=[]):
+            return stop("NOT_ISOLATED")
+        if stage=="DRAIN":
+            settled=array(row["settled"],10000,0)
+            if set(settled)!=pending or len(settled)!=len(pending):
+                return stop("PENDING")
+        else:
+            require(row["settled"]==[])
+        if stage=="PROBE":
+            if at-last!=period or now-at>=period:
+                return stop("STALE")
+            seen=set()
+            good=0
+            for sample in array(row["results"],100000,0):
+                fields(sample,"id correct ms")
+                key=token(sample["id"])
+                require(key not in seen and key not in pending)
+                seen.add(key)
+                good+=int(integer(sample["ms"],1)<=max_ms and sample["correct"] is True)
+            if len(seen)!=integer(row["admitted"]) or good<minimum*period:
+                return stop("CAPACITY")
+        last=at
+    return dict(decision="REVIEW",good=good,seconds=period,epoch=epoch+1,applyAllowed=False)
