@@ -10,6 +10,7 @@ create table device_pool(
     interactive_tokens bigint not null check(interactive_tokens between 0 and token_limit),
     draining boolean not null default true,
     observer name not null,
+    healthy_until timestamptz not null check(isfinite(healthy_until)),
     seq bigint not null default 0
 );
 comment on table device_pool is '独立设备池经实测冻结的并发和令牌容量';
@@ -21,6 +22,7 @@ comment on column device_pool.token_limit is '全池在途令牌上限';
 comment on column device_pool.interactive_tokens is '保留给交互操作的令牌数';
 comment on column device_pool.draining is '排空期间禁止新派发';
 comment on column device_pool.observer is '独立资源清退登录';
+comment on column device_pool.healthy_until is '全部设备就绪、显存和心跳证据最早截止，过期停止新申请';
 comment on column device_pool.seq is '准入事务串行序号';
 create table device_access(
     pool uuid references device_pool,
@@ -66,6 +68,26 @@ comment on column device_slot.deadline is '允许派发的截止时间';
 comment on column device_slot.closed is '独立清退凭据';
 create index live_slots on device_slot(pool) where closed is null;
 
+-- 变更设备池必须先排空，在相同代际只能冻结或续采样。禁止直接提高额度或带旧占用重新开放。
+create function check_pool_change() returns trigger language plpgsql security definer
+set search_path=pg_catalog,model_registry,pg_temp as $$
+begin
+    if new.pool<>old.pool or new.generation<old.generation then raise exception 'POOL_GENERATION'; end if;
+    if new.generation=old.generation then
+        if (old.draining and not new.draining)
+           or (new.slots,new.interactive,new.token_limit,new.interactive_tokens,new.observer)
+           is distinct from (old.slots,old.interactive,old.token_limit,old.interactive_tokens,old.observer)
+           then raise exception 'POOL_GENERATION'; end if;
+    elsif not old.draining or new.generation<>old.generation+1
+        or exists(select from device_slot where pool=old.pool and closed is null)
+        or new.healthy_until<=clock_timestamp() then raise exception 'POOL_NOT_DRAINED';
+    end if;
+    return new;
+end $$;
+create trigger enforce_drain before update on device_pool
+    for each row execute function check_pool_change();
+revoke all on function check_pool_change() from public;
+
 create function reserve_slot(target uuid,gen bigint,p bigint,u text,e bigint,n uuid,b text,
     op uuid,kind text,amount bigint,until_at timestamptz) returns text
 language plpgsql security definer set search_path=pg_catalog,model_registry,pg_temp as $$
@@ -81,7 +103,7 @@ begin
             is distinct from (target,gen,n,e,kind,amount,session_user,until_at) then return 'CONFLICT'; end if;
         return 'LOOKUP_ONLY';
     end if;
-    if d.draining or d.generation is distinct from gen or not exists(
+    if d.draining or d.healthy_until<=clock_timestamp() or d.generation is distinct from gen or not exists(
         select from dependency where project=p and purpose=u and id=n and expires>=until_at
         and until_at>clock_timestamp()) then return 'DENIED'; end if;
     select count(*),count(*) filter(where priority='BATCH'),coalesce(sum(tokens),0),

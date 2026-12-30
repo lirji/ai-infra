@@ -42,7 +42,7 @@ def verify(db):
     assert sql(check(candidate).replace("op_check","op_build"))=="f"
     attempt(db,"set session authorization op_build; delete from model_registry.dependency","permission denied")
     pool_id,request_a,request_b,interactive,proof=[uuid4() for _ in range(5)]
-    sql(f"""insert into model_registry.device_pool values('{pool_id}',1,2,1,100,20,false,'op_cache');
+    sql(f"""insert into model_registry.device_pool values('{pool_id}',1,2,1,100,20,false,'op_cache',now()+interval '5 minutes');
         insert into model_registry.device_access values('{pool_id}',1,'qa','BATCH')""")
     def reserve(op,kind="BATCH",amount=80):
         return f"""set session authorization op_check;select model_registry.reserve_slot(
@@ -58,12 +58,21 @@ def verify(db):
     assert sql(reserve(winner))=="LOOKUP_ONLY"
     assert sql(reserve(winner,amount=40))=="CONFLICT"
     assert sql(reserve(interactive,"INTERACTIVE",20))=="RESERVED"
-    sql("update model_registry.device_pool set draining=true")
+    sql("update model_registry.device_pool set healthy_until=now()")
+    assert sql(reserve(uuid4()))=="DENIED"
+    sql("update model_registry.device_pool set draining=true,healthy_until=now()+interval '5 minutes'")
+    attempt(db,"update model_registry.device_pool set draining=false","POOL_GENERATION")
+    resume="update model_registry.device_pool set draining=false,generation=2"
+    attempt(db,resume,"POOL_NOT_DRAINED")
     assert sql(reserve(uuid4()))=="DENIED"
     release=f"set session authorization op_cache;select model_registry.release_slot('{pool_id}',1,'qa','{winner}','{proof}')"
     assert sql(release.replace("op_cache","op_check"))=="f"
     assert sql(release)==sql(release)=="t"
-    sql("update model_registry.device_pool set draining=false")
+    attempt(db,resume,"POOL_NOT_DRAINED")
+    assert sql(release.replace(str(winner),str(interactive)).replace(str(proof),str(uuid4())))=="t"
+    sql(resume)
+    assert sql(reserve(uuid4()))=="DENIED"
+    assert sql(reserve(uuid4()).replace("',1,1,'qa'","',2,1,'qa'"))=="RESERVED"
     assert sql(reserve(winner))=="LOOKUP_ONLY"
     stop=f"set session authorization op_withdraw; select model_registry.withdraw(1,'qa','{right}','{event}')"
     with ThreadPoolExecutor(1) as pool:
@@ -73,7 +82,7 @@ def verify(db):
         rejected.result()
     assert sql(stop)=="2"
     assert sql(check(candidate))=="f"
-    assert sql(reserve(uuid4()))=="DENIED"
+    assert sql(reserve(uuid4()).replace("',1,1,'qa'","',2,1,'qa'"))=="DENIED"
     assert sql(check(cache,"CACHE",2))=="f"
     assert sql(check(job,"JOB",2))=="f"
     assert sql(f"select count(*) from model_registry.dependency where revoked='{event}'")=="7"
