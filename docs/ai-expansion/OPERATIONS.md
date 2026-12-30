@@ -251,3 +251,9 @@ review-export 的 claim-trial 使用授权中的 verificationPlan 与[冻结回�
 NEXUS_INTERACTIVE_RESERVE 缺省沿用原调度，设 1 到 7 保留相应进程内并发名额。内部批作业和 NEXUS_BACKGROUND_PROJECTS 命中者共用剩余额度，等待也占额度。设置 8 或无效非空值只拒绝新增后台，已有在途继续。后台收到并发限制会沿用原有有限重试，长时间暂停要先停任务生产。清除配置并按原流程重启可恢复。该值不是集群副本数。
 
 review-export 的 pool-advice 使用 capacityPlan，按副本数而非进程槽位计算。三窗过载且显存允许建议增一，连续十窗轻载、无积压、无未决且过冷却期才建议排空。断采、过时或版本不同冻结。排空完成仍需重新确认停止接单、最新代际和实测稳定容量。只返回建议，不会缩容。
+
+### 训练登记与撤回
+
+[runtime/model_registry.sql](../../runtime/model_registry.sql) 仅供独立 PostgreSQL 登记库初始化。由登记库所有者分配 registry_scope 和 registry_actor。按职责授予 schema 使用及相应函数执行权，不授表写权。用独立数据库登录，禁止共用代理登录。RIGHT 输入基础、教师和各来源许可。BUILD 登记 JOB 和 ARTIFACT，独立 EVALUATION 核验实物，CANDIDATE 同时引用该制品和对应评测，CACHE 继承完整加载摘要。授权方负责逐项比对 JOB 父项与批准清单，登记库核对传入的依赖关系和期限。CHECK 在每次读取、检查点、加载前用 available 复核原代际、范围和绑定。只在同事务内有效。WITHDRAW 按原登记号撤销整条衍生链，旧代际拒绝，未受影响对象须重新获取水位。实际设备卸载和对象删除需另行核销。示例见[撤回测试](../../tests/model_registry.py)。
+
+review-export 的 training-trial 要求授权文件同级 checkpoint 下有 BASE、DISTILL、SUPERVISED 三个目录，各有 0、1 两个独立构建。每份清单绑定相同父制品实物、指定种子、构建号、环境、代码和独立评测摘要。输入使用[三臂夹具格式](../../tests/training_trial_cases.py)。每题族一题，保留集与盲集互斥，任一构建丢失原本答对的保留题计入遗忘风险。overheadNano 为同一盲集任务量的增量运营费用，包含托管；失败消耗计入一次性费用。按基线两次较低费用与候选较高费用求净节省，向上取整回收量。复核不会训练、加载或授予上线资格。
