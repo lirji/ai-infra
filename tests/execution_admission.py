@@ -13,7 +13,7 @@ def verify(private):
     sql=db.sql
     sql("""create table project(id integer primary key,tenant text); insert into project values(1,'alpha');
         create table event_outbox(project int,topic text,reference text);""")
-    for v in (58,59,60,61,63,66,67,68,69,70,72,73,74,77,84,85,86,87):
+    for v in (58,59,60,61,63,66,67,68,69,70,72,73,74,77,84,85,86,87,88):
         migration,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
         sql(migration.read_text())
     task,trial=uuid4(),uuid4()
@@ -150,12 +150,14 @@ def verify(private):
     assert attempt(worker,fresh)=="ADMITTED"
     assert sql(close)=="SETTLED"
     admit,_,settle=prepare()
+    import context_charge
+    context_charge.verify(db,worker,task,trial)
     sql("select block_task(1,'alpha','app','t',gen_random_uuid(),1)")
     attempt(worker,admit,"ADMISSION_DENIED")
     sql("delete from feature_grant")
     sql(switch(4,False))
     assert sql(settle)=="SETTLED"
-    assert sql("select sum(pending),sum(spent) from execution_budget")=="180|27"
+    assert sql("select sum(pending),sum(spent) from execution_budget")=="180|51"
     print("PASS stop generations, single admission, cancellation, expiry, membership changes, revocation, rollback and settlement")
 
 
