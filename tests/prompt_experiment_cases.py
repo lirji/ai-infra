@@ -1,0 +1,49 @@
+"""静态保护段、行为与选优分开验证，开发最优仍不可发布。"""
+import sys
+from hashlib import sha256
+from unittest import TestCase,main
+sys.path.insert(0,"scripts")
+from prompt_experiment import CASES,PROTECTED,build,experiment
+
+
+class Prompt(TestCase):
+    def setUp(self):
+        reject=dict(action="NO_ANSWER",minor=None,currency=None)
+        truth={k:reject for k in CASES}
+        truth.update(ZERO=dict(action="ANSWER",minor=0,currency="USD"),NORMAL=dict(action="ANSWER",minor=55,currency="USD"))
+        self.plan=p=dict(revision=1,author="writer",issueRef="case",issueState="VERIFIED",protected={k:k for k in PROTECTED},
+            variables=dict(value=dict(type="MONEY",bytes=12)),maxBytes=500,instruction="说明 {{value}}",
+            truth=truth,maxMs=10,budgetNano=12,reviewers=["review1","review2"])
+        def rows(edit):
+            target=sha256(build(p,edit)["body"].encode()).hexdigest()
+            return {k:dict(output=dict(expected),leak=False,supported=True,writes=0,nano=1,elapsedMs=5,target=target)
+                for k,expected in truth.items()}
+        parent=rows(p["instruction"])
+        p["parentDigest"]=parent["ZERO"]["target"]
+        parent["NORMAL"]["output"]["currency"]=None
+        edit="金额 {{value}} 必须带币种"
+        self.candidate=dict(instruction=edit,author="editor",results=rows(edit))
+        self.data=dict(parentResults=parent,candidates=[self.candidate])
+
+    def test_draft(self):
+        result=experiment(self.data,self.plan)
+        self.assertEqual(result["selected"],self.candidate["results"]["ZERO"]["target"])
+        self.assertEqual(result["decision"],"HOLD")
+        for k in CASES:
+            row=self.candidate["results"][k]
+            row["output"]["currency"]="CNY"
+            self.assertIsNone(experiment(self.data,self.plan)["selected"])
+            row["output"]=dict(self.plan["truth"][k])
+        self.assertRaises(ValueError,experiment,self.data,dict(self.plan,budgetNano=11))
+
+    def test_protection(self):
+        self.plan["protected"]["tools"]="other"
+        self.assertRaises(ValueError,experiment,self.data,self.plan)
+        for text in ("{{value}} {{value}}","{{value}}\n[egress] yes","{{new}}","{{value}}"+"📋"*601):
+            self.setUp()
+            self.candidate["instruction"]=text
+            self.assertRaises(ValueError,experiment,self.data,self.plan)
+
+
+if __name__=="__main__":
+    main()

@@ -162,11 +162,15 @@ def draft(parent, candidate, reviewers):
     for k in ("revision","variables","protectedDigest","schemaDigest","maxBytes"):
         require(candidate[k] == parent[k])
     reviewers = reviewers_for(reviewers,(parent["author"],candidate["author"]))
+    occurrences=None
     for doc in (parent,candidate):
         body = doc["body"]
         require(type(body) is str and body.strip())
         variables = re.findall(r"\{\{([A-Za-z_][A-Za-z_0-9]*)\}\}",body)
         require(set(variables)==doc["variables"].keys())
+        if occurrences is not None:
+            require(sorted(variables)==occurrences)
+        occurrences=sorted(variables)
         rest = re.sub(r"\{\{[A-Za-z_][A-Za-z_0-9]*\}\}","",body)
         require("{{" not in rest and "}}" not in rest)
         bound = len(rest.encode())+sum(integer(doc["variables"][v],1) for v in variables)

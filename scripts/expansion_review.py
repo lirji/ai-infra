@@ -11,6 +11,7 @@ from experiment_checks import collaboration, training, placement, recovery
 from inference_review import KINDS
 from knowledge_review import memory, paths, visual_trial
 from quality_trial import review_trial
+from prompt_experiment import experiment
 from impact_replay import replay
 from quality_review import failures, boundary_cases, paired, draft, cost_change
 from refund_policy import compare, evaluate
@@ -45,6 +46,8 @@ def analyze(kind, data, grant, now, directory=None):
         def measured(tokenizer,body):
             return grant["measurements"][tokenizer][raw_digest(body)]
         return assemble(data,lambda:grant["context"],measured,now)[0]
+    if kind=="prompt-experiment":
+        return experiment(data,grant["templatePlan"])
     if kind=="quality-trial":
         return review_trial(data,grant["trialPlan"],grant["registry"])
     if kind=="blind-seal":
