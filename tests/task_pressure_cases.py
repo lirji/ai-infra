@@ -31,6 +31,31 @@ class Pressure(TestCase):
         self.assertEqual(self.report()["changes"],[[120,"STOP_BACKGROUND"]])
         self.assertIsNone(self.report()["totals"])
 
+    def test_capture(self):
+        from task_pressure import PressureSampler
+        import shutil
+        disk=shutil.disk_usage(".")._replace(free=80,total=100)
+        plan=dict(self.plan,minutes=3,nodes=["load"])
+        meter=PressureSampler("load","first")
+        samples=dict(schema="task-pressure-samples/1",plan=digest(plan),rows=[meter.sample(0,disk)])
+        meter.send(501)
+        meter.settle("confirmed",500,50)
+        samples["rows"].append(meter.sample(60,disk))
+        meter.send(2)
+        meter.settle("replayed",1,100)
+        meter.settle("isolated",1,125)
+        samples["rows"].append(meter.sample(120,disk))
+        meter.settle("confirmed",1,300)
+        self.assertRaises(ValueError,meter.settle,"confirmed",1,300)
+        samples["rows"].append(meter.sample(180,disk))
+        report=inspect(plan,samples)
+        self.assertEqual(report["totals"],dict(sent=503,confirmed=501,replayed=1,isolated=1))
+        self.assertEqual([i["pendingChange"] for i in report["intervals"]],[1,0,-1])
+        samples["rows"][-1]=PressureSampler("load","restart").sample(180,disk)
+        self.assertIn([180,1,"NO_CONTINUITY"],inspect(plan,samples)["issues"])
+        del samples["rows"][1]
+        self.assertEqual(inspect(plan,samples)["validMinutes"],0)
+
     def test_reset(self):
         self.rows[4].update(sent=0,confirmed=0,replayed=0,isolated=0)
         self.rows[6]["boot"]="boot2"

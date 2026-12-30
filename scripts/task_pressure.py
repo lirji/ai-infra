@@ -7,6 +7,43 @@ COUNTERS=("sent","confirmed","replayed","isolated")
 LEVELS=("NORMAL","REDUCE_IMPORT","STOP_BACKGROUND")
 
 
+class PressureSampler:
+    """压测进程的本地计数器。发起先占在途，已知结果才转入终态，重复采集不改变计数。"""
+
+    def __init__(self,node,boot):
+        from threading import Lock
+        self.lock=Lock()
+        self.state=dict.fromkeys((*COUNTERS,"pending"),0)
+        self.node=token(node)
+        self.boot=token(boot)
+        self.latencies=[]
+
+    def send(self,count):
+        count=integer(count,1)
+        with self.lock:
+            self.state["sent"]+=count
+            self.state["pending"]+=count
+
+    def settle(self,outcome,count,elapsed_ms):
+        require(outcome in COUNTERS[1:])
+        count=integer(count,1)
+        elapsed_ms=integer(elapsed_ms)
+        with self.lock:
+            require(count<=self.state["pending"])
+            self.state[outcome]+=count
+            self.state["pending"]-=count
+            self.latencies.append(elapsed_ms)
+
+    def sample(self,at,disk):
+        """按采样间隔清空延迟，累计计数始终不清零。"""
+        with self.lock:
+            values=sorted(self.latencies)
+            p95=values[(95*len(values)-1)//100] if values else 0
+            self.latencies.clear()
+            return dict(self.state,node=self.node,boot=self.boot,at=at,p95Ms=p95,
+                        freeBytes=disk.free,totalBytes=disk.total,errors=0)
+
+
 def inspect(plan,samples):
     """一个清单只覆盖同一计数单位及同一代拓扑。缺一节点就不能推断该分钟总体容量。"""
     fields(plan,"schema start minutes nodes unit p95LimitMs")
@@ -36,11 +73,13 @@ def inspect(plan,samples):
     stalls=dict.fromkeys(nodes,0)
     totals=dict.fromkeys(COUNTERS,0)
     valid=0
+    intervals=[]
     bad=set()
     for at in range(start,start+minutes*60+1,60):
         pressure=stop=invalid=False
         draining=True
         delta=dict.fromkeys(COUNTERS,0)
+        pending_change=0
         for i,node in enumerate(nodes):
             current=rows.get((node,at))
             prior=rows.get((node,at-60))
@@ -70,6 +109,7 @@ def inspect(plan,samples):
                 invalid=True
                 stalls[node]=0
                 continue
+            pending_change+=current["pending"]-prior["pending"]
             for k in COUNTERS:
                 delta[k]+=current[k]-prior[k]
             if current["pending"] and current["pending"]>=prior["pending"]:
@@ -99,11 +139,13 @@ def inspect(plan,samples):
         if level!=old:
             changes.append([at,LEVELS[level]])
         if at!=start and not invalid:
+            require(delta["sent"]==sum(delta[k] for k in COUNTERS[1:])+pending_change)
+            intervals.append(dict(delta,at=at,pendingChange=pending_change))
             valid+=1
             for k in COUNTERS:
                 totals[k]+=delta[k]
     return dict(scope="OFFLINE",unit=plan["unit"],plan=digest(plan),samples=digest(samples),
-                validMinutes=valid,totals=None if frozen else totals,freeze=frozen,
+                validMinutes=valid,intervals=intervals,totals=None if frozen else totals,freeze=frozen,
                 level=LEVELS[level],changes=changes,issues=issues)
 
 
