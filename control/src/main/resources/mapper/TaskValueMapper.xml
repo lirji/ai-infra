@@ -9,7 +9,8 @@
         and start_at=#{start} and end_at=#{end}
     </sql>
     <select id="blocked" resultType="boolean" timeout="3">
-        select exists(select 1 from task_block b
+        select exists(select 1 from task_isolation where project=#{project} and tenant_ref=#{tenant} and app=#{app})
+          or exists(select 1 from task_block b
           where b.project=#{project} and b.tenant_ref=#{tenant} and b.app=#{app}
             and b.task_ref in (select item->>'taskRef' from jsonb_array_elements(cast(#{projection} as jsonb)) item))
     </select>
@@ -207,7 +208,7 @@
                     where v.project=s.project and v.version=s.version and t.app=b.app
                       and t.tenant_ref=b.tenant_ref and t.task_ref=b.task_ref)))
         ),'')
-        from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
+        from task_live_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
         where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
           and g.action='COST_READ' and g.valid_until > clock_timestamp()
     </select>
@@ -281,7 +282,7 @@
             <if test="id != null">and t.id=cast(#{id} as uuid)</if>
             order by t.opened_at desc,t.id desc limit #{limit}
           ) visible)
-        from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
+        from task_live_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
         where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
           and g.action='TASK_READ' and g.valid_until > clock_timestamp()
     </select>
@@ -295,7 +296,7 @@
                     (select coalesce(max(r.repair_id),0) from task_projection_repair r
                        join task_value_snapshot v on v.project=r.project and v.version=r.version
                        where r.project=g.project and v.tenant_ref=g.tenant_ref and v.app=g.app)) scope
-            from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
+            from task_live_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
             where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
               and g.action='TASK_READ' and g.valid_until > clock_timestamp()
         ), boundary as (

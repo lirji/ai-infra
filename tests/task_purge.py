@@ -63,7 +63,10 @@ def verify(private):
     command(dict(receipt,evidenceRef="changed"),"PURGE_TARGET")
     hold=dict(receipt,store="ARCHIVE",objectRef="cold",revision=4,receiptId=str(uuid4()),evidenceRef="retained",
               action="RESTRICTED_PENDING_EXPIRY",recheckAt="2099-01-01T00:00:00Z")
+    command(dict(hold,recheckAt="2001-01-01T00:00:00Z"),"PURGE_TARGET")
     assert command(hold)=="PURGING"
+    assert sql("""begin; update task_purge_receipt set recheck_at=now()-interval '1 day'
+           where recheck_at is not null; select state,overdue from task_purge_status; rollback""")=="PURGING|1"
     assert sql("select state,targets,purged from task_purge_status")=="PURGING|2|1"
     command(verify,"PURGE_INDEPENDENCE",reviewer)
     assert command(dict(hold,action="PURGED",recheckAt=None,receiptId=str(uuid4()),evidenceRef="removed"))=="VERIFYING"

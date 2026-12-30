@@ -55,7 +55,7 @@ def measure(rounds,size,steps):
             return subprocess.check_output([psql,"-XAtq","-v","ON_ERROR_STOP=1","-U","nexus","-h","127.0.0.1",
                 "-p",str(port),"postgres"],input=query,text=True,env=dict(os.environ,PGPASSWORD=password)).strip()
         sql("create table project(id int primary key,tenant text); insert into project values(1,'alpha');")
-        for migration in ("V58__task_value","V60__task_timeline","V61__task_request_link","V62__task_page","V64__task_reconcile_indexes","V66__task_block","V68__task_source_checkpoint","V69__task_page_receipts"):
+        for migration in ("V58__task_value","V60__task_timeline","V61__task_request_link","V62__task_page","V64__task_reconcile_indexes","V66__task_block","V68__task_source_checkpoint","V69__task_page_receipts","V59__feature_grant","V70__task_delivery_link","V72__task_recovery"):
             sql(Path("control/src/main/resources/db/migration/"+migration+".sql").read_text())
         for batch in range(rounds):
             case=Value()

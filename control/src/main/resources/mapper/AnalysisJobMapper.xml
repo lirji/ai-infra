@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.AnalysisJobMapper">
     <select id="grant" resultType="long" timeout="3">
-        select g.revision from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
+        select g.revision from task_live_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
         where g.project=#{project} and g.app=#{app} and g.subject_ref=#{actor} and g.action='TASK_READ'
           and g.valid_until > clock_timestamp() for no key update of p for share of g
     </select>
@@ -10,7 +10,7 @@
         exists(select 1 from visible_task_identity t where t.id=j.task_id and t.project=j.project
           and t.tenant_ref=j.tenant_ref and t.app=j.app)
         and j.project=#{scope.project} and j.actor=#{scope.actor} and j.app=#{scope.app}
-        and exists(select 1 from feature_grant g where g.project=j.project and g.tenant_ref=j.tenant_ref
+        and exists(select 1 from task_live_grant g where g.project=j.project and g.tenant_ref=j.tenant_ref
           and g.subject_ref=j.actor and g.app=j.app and g.action='TASK_READ'
           and g.valid_until > clock_timestamp() and g.revision=j.grant_revision and g.created_at=j.grant_created)
     </sql>
@@ -26,7 +26,7 @@
         insert into analysis_job(project,tenant_ref,app,actor,idem,task_id,target_revision,grant_revision,grant_created,state)
         select t.project,t.tenant_ref,t.app,g.subject_ref,cast(#{key} as uuid),t.id,v.revision,g.revision,g.created_at,'QUEUED'
         from visible_task_identity t join task_timeline v on v.project=t.project and v.task_id=t.id
-        join feature_grant g on g.project=t.project and g.tenant_ref=t.tenant_ref and g.app=t.app
+        join task_live_grant g on g.project=t.project and g.tenant_ref=t.tenant_ref and g.app=t.app
         where t.project=#{scope.project} and t.app=#{scope.app} and g.subject_ref=#{scope.actor}
           and g.action='TASK_READ' and g.valid_until > clock_timestamp()
           and t.id=cast(#{task} as uuid) and v.revision=#{target}

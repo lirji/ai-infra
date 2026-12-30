@@ -521,6 +521,11 @@ def verify_task_pipeline(db):
     for url in (steps,steps+"&cursor="+cursor,"/tasks/"+task["taskId"]+"?app=support",path,path+"&version="+report["version"]):
         check.manage(url,user="admin",p=1,status=404)
     assert check.manage("/tasks?app=support",user="admin",p=1)["items"]==[]
+    db.sql("""insert into task_recovery(recovery_id,project,tenant_ref,app,image_revision,control_revision,
+          image_digest,manifest_digest,valid_until) values(gen_random_uuid(),1,'alpha','support',1,2,
+          repeat('a',64),repeat('b',64),now()+interval '1 hour')""")
+    for url in ("/tasks?app=support",steps,path,path+"&version="+report["version"]):
+        check.manage(url,user="admin",p=1,status=403)
     print("PASS pinned three exports + step tree + PostgreSQL + authorized HTTP timeline and value")
 
 

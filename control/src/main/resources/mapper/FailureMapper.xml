@@ -2,12 +2,12 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ai.nexus.FailureMapper">
     <select id="grant" resultType="string" timeout="3" useCache="false">
-        select p.tenant from feature_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
+        select p.tenant from task_live_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
         where g.project=#{project} and g.app=#{app} and g.subject_ref=#{actor} and g.action='CASE_REVIEW'
           and g.valid_until > clock_timestamp() for no key update of p for share of g
     </select>
     <select id="eligible" resultType="boolean">
-        select exists(select 1 from feature_grant where project=#{s.project} and tenant_ref=#{s.tenant}
+        select exists(select 1 from task_live_grant where project=#{s.project} and tenant_ref=#{s.tenant}
           and app=#{s.app} and subject_ref=#{owner} and action='CASE_REVIEW' and valid_until > clock_timestamp() for share)
     </select>
     <sql id="visible">
@@ -53,7 +53,7 @@
           select f.project,#{s.app},#{s.actor},cast(#{key} as uuid),#{source},cast(#{event} as uuid),
                  f.id,f.revision,cast(#{payload} as jsonb)
           from failure_case f where f.id=cast(#{id} as uuid) and exists(
-            select 1 from feature_grant where project=#{s.project} and tenant_ref=#{s.tenant} and app=#{s.app}
+            select 1 from task_live_grant where project=#{s.project} and tenant_ref=#{s.tenant} and app=#{s.app}
               and subject_ref=#{s.actor} and action='CASE_REVIEW' and valid_until>clock_timestamp())
           returning project,case_id
         ) insert into event_outbox(project,topic,reference) select project,'FAILURE_CASE',case_id::text from receipt

@@ -24,6 +24,9 @@ with temporary_database() as (port, password):
     sql(Path("control/src/main/resources/db/migration/V66__task_block.sql").read_text())
     sql(Path("control/src/main/resources/db/migration/V68__task_source_checkpoint.sql").read_text())
     sql(Path("control/src/main/resources/db/migration/V69__task_page_receipts.sql").read_text())
+    sql(Path("control/src/main/resources/db/migration/V59__feature_grant.sql").read_text())
+    sql(Path("control/src/main/resources/db/migration/V70__task_delivery_link.sql").read_text())
+    sql(Path("control/src/main/resources/db/migration/V72__task_recovery.sql").read_text())
     sql("create table event_outbox(project int,topic text,reference text)")
     case = Value()
     case.setUp()
@@ -32,6 +35,11 @@ with temporary_database() as (port, password):
         with ThreadPoolExecutor(max_workers=2) as pool:
             assert list(pool.map(lambda _: run(*args, expected=0)["revision"], range(2))) == [1, 1]
         assert sql("select count(*) from task_request_link") == "1"
+        sql("""insert into task_recovery(recovery_id,project,tenant_ref,app,image_revision,control_revision,
+              image_digest,manifest_digest,valid_until) select gen_random_uuid(),project,tenant_ref,app,1,2,
+              repeat('a',64),repeat('b',64),now()+interval '1 hour' from task_identity limit 1""")
+        case.assertRaises(ValueError,run,*args,expected=0)
+        sql("delete from task_recovery")
         other = Value()
         other.setUp()
         try:
