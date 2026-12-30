@@ -12,6 +12,7 @@
     </select>
     <sql id="visible">
         t.project=#{s.project} and t.tenant_ref=#{s.tenant} and t.app=#{s.app}
+        and task_in_queue(t.project,t.tenant_ref,t.app,#{s.actor},t.id)
     </sql>
     <select id="prior" resultType="string">
         select case when bool_and(e.payload=cast(#{payload} as jsonb) and <include refid="visible"/>)
@@ -37,6 +38,7 @@
         update failure_case f set revision=f.revision+1,state=#{input.action},cause=#{input.cause},
           owner_ref=#{input.owner},fix_ref=#{input.fix}
         from visible_task_identity t where t.id=f.task_id and <include refid="visible"/>
+          and task_in_queue(t.project,t.tenant_ref,t.app,#{input.owner},t.id)
           and f.id=cast(#{id} as uuid) and f.revision=#{input.expectedRevision}
           and (#{input.cause}!='MISSING_SOURCE' or f.proposal='MISSING_SOURCE')
           and (f.state='OPEN' or f.cause=#{input.cause})

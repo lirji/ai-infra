@@ -111,6 +111,17 @@ def verify(db,root):
     sql("update execution_switch set enabled=true,generation=generation+1 where channel='ANALYSIS'")
     check.manage(url,status=404)
     assert not catalog()
+    sql("select publish_task_queues(2,'beta','desk',1,gen_random_uuid(),'[]','[]')")
+    attempt(db,bind,"SKILL_GRANT_REQUIRED")
+    sql("""select sync_task_membership(2,'beta','team',1,'person','member','desk',true,now()+interval '1 hour',gen_random_uuid());
+           update feature_grant set org_revision=1 where project=2 and app='desk' and subject_ref='team'""")
+    sql(f"""select publish_task_queues(2,'beta','desk',2,gen_random_uuid(),
+           jsonb_build_array(jsonb_build_object('task','{task}','queue','work')),
+           jsonb_build_array(jsonb_build_object('actor','team','revision',1,'queue','work')))""")
+    sql(bind)
+    assert len(catalog())==1
+    sql("select publish_task_queues(2,'beta','desk',3,gen_random_uuid(),'[]','[]')")
+    assert not catalog()
     sql("update skill_version set state='DISABLED'")
     attempt(db,"update skill_version set state='APPROVED'","SKILL_TRANSITION")
     print("PASS 11 pinned skill jobs, independent lifecycle, private worker, idempotency, owner scope and revocation")

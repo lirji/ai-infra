@@ -13,7 +13,7 @@ def verify(private):
     sql=db.sql
     sql("""create table project(id integer primary key,tenant text); insert into project values(1,'alpha');
         create table event_outbox(project int,topic text,reference text);""")
-    for v in (58,59,60,61,63,66,67,68,69,70,72,73,74,77,85):
+    for v in (58,59,60,61,63,66,67,68,69,70,72,73,74,77,84,85,86,87):
         migration,=Path("control/src/main/resources/db/migration").glob(f"V{v}__*.sql")
         sql(migration.read_text())
     task,trial=uuid4(),uuid4()
@@ -133,6 +133,19 @@ def verify(private):
     assert sql("select count(*) from event_outbox where topic='TASK_DIRECTORY_READY'")=="1"
     sql("update feature_grant set org_revision=9")
     attempt(worker,admit,"ADMISSION_DENIED")
+    # 即使授权方错误签发了一张其他队列的票，生效事务也必须拒绝，不释放未知费用。
+    def queues(revision,queue):
+        return f"""select publish_task_queues(1,'alpha','app',{revision},gen_random_uuid(),
+              jsonb_build_array(jsonb_build_object('task','{task}','queue','desk')),
+              jsonb_build_array(jsonb_build_object('actor','agent','revision',9,'queue','{queue}')))"""
+    attempt(worker,queues(1,"other"),"permission denied")
+    assert sql(queues(1,"other"))=="1"
+    outside,_,_=prepare()
+    before=sql("select sum(pending) from execution_budget")
+    attempt(worker,outside,"ADMISSION_DENIED")
+    assert sql("select sum(pending) from execution_budget")==before
+    assert sql(queues(2,"desk"))=="2"
+    attempt(worker,outside,"ADMISSION_DENIED")
     fresh,_,close=prepare()
     assert attempt(worker,fresh)=="ADMITTED"
     assert sql(close)=="SETTLED"
@@ -142,7 +155,7 @@ def verify(private):
     sql("delete from feature_grant")
     sql(switch(4,False))
     assert sql(settle)=="SETTLED"
-    assert sql("select sum(pending),sum(spent) from execution_budget")=="150|27"
+    assert sql("select sum(pending),sum(spent) from execution_budget")=="180|27"
     print("PASS stop generations, single admission, cancellation, expiry, membership changes, revocation, rollback and settlement")
 
 

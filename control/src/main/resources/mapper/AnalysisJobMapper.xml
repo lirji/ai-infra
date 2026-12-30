@@ -8,7 +8,8 @@
     </select>
     <sql id="owned">
         exists(select 1 from visible_task_identity t where t.id=j.task_id and t.project=j.project
-          and t.tenant_ref=j.tenant_ref and t.app=j.app)
+          and t.tenant_ref=j.tenant_ref and t.app=j.app
+          and task_in_queue(t.project,t.tenant_ref,t.app,j.actor,t.id))
         and j.project=#{scope.project} and j.actor=#{scope.actor} and j.app=#{scope.app}
         and exists(select 1 from task_live_grant g where g.project=j.project and g.tenant_ref=j.tenant_ref
           and g.subject_ref=j.actor and g.app=j.app and g.action='TASK_READ'
@@ -36,6 +37,7 @@
         join task_live_grant g on g.project=t.project and g.tenant_ref=t.tenant_ref and g.app=t.app
         where t.project=#{scope.project} and t.app=#{scope.app} and g.subject_ref=#{scope.actor}
           and g.action='TASK_READ' and g.valid_until > clock_timestamp()
+          and task_in_queue(t.project,t.tenant_ref,t.app,g.subject_ref,t.id)
           and t.id=cast(#{task} as uuid) and v.revision=#{target}
         returning id::text
     </select>

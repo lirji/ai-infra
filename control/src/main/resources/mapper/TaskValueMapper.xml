@@ -471,6 +471,7 @@
               order by s.cutoff desc,s.revision desc limit 1
             ) v on true
             where t.project=g.project and t.app=g.app and t.tenant_ref=g.tenant_ref
+              and task_in_queue(t.project,t.tenant_ref,t.app,g.subject_ref,t.id)
             <if test="task != null">and t.task_ref=#{task}</if>
             <if test="state != null">and v.business_state=#{state}</if>
             <if test="id != null">and t.id=cast(#{id} as uuid)</if>
@@ -537,6 +538,7 @@
               'businessState',v.business_state,'openedAt',t.opened_at,'assisted',v.assisted,
               'complete',v.complete,'revision',v.revision,'cutoff',v.cutoff,'stepCount',jsonb_array_length(v.steps)) payload
           from boundary b join visible_task_identity t on t.project=b.project and t.app=b.app and t.tenant_ref=b.tenant_ref
+            and task_in_queue(t.project,t.tenant_ref,t.app,#{login},t.id)
           join lateral (select s.* from task_timeline s where s.project=t.project and s.task_id=t.id
             and s.revision &lt;= b.watermark order by s.cutoff desc,s.revision desc limit 1) v on true
           where (b.last_id is null or (t.opened_at,t.id) &lt; (b.position,b.last_id))
@@ -553,6 +555,7 @@
         , current_task as (
           select s.task_id id,s.steps,s.revision from boundary b
           join visible_task_identity t on t.project=b.project and t.app=b.app and t.tenant_ref=b.tenant_ref
+            and task_in_queue(t.project,t.tenant_ref,t.app,#{login},t.id)
           join task_timeline s on s.project=t.project and s.task_id=t.id
           where t.id=cast(#{id} as uuid) and s.revision &lt;= b.watermark
           order by s.cutoff desc,s.revision desc limit 1

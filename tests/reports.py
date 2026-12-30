@@ -547,6 +547,9 @@ def verify_task_pipeline(db):
     db.sql("update feature_grant set org_revision=3 where project=1 and subject_ref='admin' and tenant_ref='alpha'")
     check.manage(steps+"&cursor="+cursor,user="admin",p=1,status=409)
     cursor=check.manage(steps,user="admin",p=1)["nextCursor"]
+    from task_queue_scope import verify as verify_queue
+    verify_queue(db,task,steps,cursor)
+    cursor=check.manage(steps,user="admin",p=1)["nextCursor"]
     request=str(uuid.uuid4())
     for _ in range(2):
         db.sql(f"select block_task(1,'alpha','support','t42','{request}',1)")
