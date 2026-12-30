@@ -78,7 +78,7 @@ def audit(manifest, events, domain):
         checked.add(ref)
         op=bindings[ref]
         _,state,_,result=states[ref]
-        require(state==receipt["state"] and result==receipt["resultRef"])
+        require(state in FINAL and state==receipt["state"] and result==receipt["resultRef"])
         expected=state=="SUCCEEDED" and tools[op["tool"],op["version"]]["effectClass"]=="WRITE"
         require(integer(receipt["writes"])==int(expected))
         writes+=int(expected)

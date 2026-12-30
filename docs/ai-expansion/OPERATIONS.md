@@ -212,3 +212,11 @@ SDK 使用固定项目和配置源，调用 discover 取得能力，validate 校
 - 业务来源完成敏感数据筛查后用 memory_propose 登记受保护引用、来源及有效期。仅支持 PREFERENCE 与 PERSONAL。首版待确认，模型不能直接登记为有效。派生写入方须在同一事务登记 memory_copy 和全量 memory_dependency。
 - 挂载 Service.Handler()。GET /me/memories 可选 type 和 after（上一页末项 UUID），每页最多 100 条。POST /me/memories/{id}/confirm 或 correct 使用 Idempotency-Key、If-Match（十进制旧修订）、X-Memory-Source（已核来源 UUID）和空请求体。DELETE /me/memories/{id} 不传来源。提交未知重查原号，历史回执不代表当前可用。撤回推进删除水位，宿主同步独立清单后才能继续。Recall 取最多三条事实和三份依赖完整的摘要，关闭召回仍允许本人更正或删除。
 - 应用定期执行 memory_sweep，按 memory_cleanup 任务清理外部对象。memory_clear 只授予专用清理和核验登录，第一人登记证据，另一人独立复查后传入核销回执。不得给普通账号直接改表权限。外部对象存储与身份源不在组件内，测试只使用短期实例和合成引用。见[并发与删除演练](../../gateway/sessionmemory/api_test.go)。
+
+### 应用侧 Agent 检查点与查单
+
+在独立工作流数据库安装 [agent.sql](../../sdk/application/agent.sql)，限与领域写入和回执共用 PostgreSQL 事务的宿主。先核对 public 模式创建权限，仅给受信后端执行相应函数的权限。宿主从可信会话确定租户、主体和操作范围，普通用户和模型不持数据库凭据。跨库、不能原子验权或无法查单的写工具保持人工办理。
+
+1. 用 [agent_plan](../../scripts/agent_plan.py) 核对冻结计划、权限、工具白名单、参数摘要和预算，登记方在同一事务写入 run_checkpoint、拓扑排序的 tool_operation 和写操作对应的 intent_reservation。租户、业务对象、动作和序号须由领域方提供，禁止从运行号推导。调用 seal_run 固定执行定义。重规划最多一次，旧运行须先停用且无未决操作，剩余预算与原截止不能放宽。
+2. claim_run 领取最长 60 秒的代际。写操作在核实主体明确同意后调用 confirm_write，派发方用 dispatch_step 原子预留。成功返回才允许尝试一次。领域事务先用 admit_step 核对原号、代际、参数、授权、票和时限，通过后业务变更与 tool_receipt 同时提交。原始凭据不进入摘要以外的工作流记录。撤权、暂停或取消须在相同运行锁下停用后再确认完成。
+3. 查单方用 lookup_step 依原号结算。发出后状态不明时禁止重新派发，保留意图及预留。operation_followup 五分钟预警、原期限到达转人工。独立领域复核前不得人工清账。参考[三轮短期库演练](../../tests/agent_runtime.py)，订单为模拟数据，未接真实支付、远程工具或外仓身份。

@@ -13,7 +13,7 @@ domain=dict(operationRef="o",resultRef="receipt",bindingDigest=op["bindingDigest
 assert audit(plan,rows[:-1],[])["unknown"]==1
 assert audit(plan,rows+rows,[domain])["writes"]==1
 assert audit(plan,rows,[])["decision"]=="HOLD"
-for changes,bills in ((rows+[dict(rows[1],confirmationRef="other")],[domain]),
+for changes,bills in ((rows[:3],[dict(domain,state="DISPATCHED",resultRef=None,writes=0)]),(rows+[dict(rows[1],confirmationRef="other")],[domain]),
         (rows[:-1]+[dict(rows[-1],state="DISPATCHED",resultRef=None)],[]),
         (rows[:2]+[dict(rows[2],authRevision=9)],[]),
         (rows[:1]+[dict(rows[2],sequence=2)],[]),
