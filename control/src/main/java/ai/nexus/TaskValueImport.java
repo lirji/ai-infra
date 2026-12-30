@@ -13,7 +13,7 @@ import org.postgresql.ds.PGSimpleDataSource;
 public final class TaskValueImport {
     record Entry(int project, String tenant, String app, long start, long end, long cutoff,
                  long expected, String version, String windowVersion, String report,
-                 String projection, String mapping, String source, String publication, String inputDigest) {}
+                 String projection, String mapping, String source, String publication, String inputDigest, String action) {}
 
     /** 固定连接到已迁移的本地库，凭据只通过作业环境注入。 */
     private static SqlSessionFactory sessions() throws Exception {
@@ -38,6 +38,23 @@ public final class TaskValueImport {
         var json = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         var report = json.readTree(e.report());
+        boolean paged="task-publication/2".equals(json.readTree(e.publication()).path("schema").asText());
+        if ("STAGE".equals(e.action()) || "PROGRESS".equals(e.action())) {
+            if (!paged) throw new IllegalArgumentException("缺少分页登记");
+            try (var session=sessions.openSession(false)) {
+                var mapper=session.getMapper(TaskValueMapper.class);
+                if (mapper.lockProject(e.project(),e.tenant())==null || mapper.blocked(e))
+                    throw new IllegalStateException("来源停用");
+                if ("PROGRESS".equals(e.action())) {
+                    Integer received=mapper.progress(e);
+                    if (received==null) throw new IllegalStateException("不可用的来源代际");
+                    return received;
+                }
+                if (mapper.stage(e)!=1) throw new IllegalStateException("页拒绝");
+                session.commit();
+                return report.path("number").asLong();
+            }
+        }
         if (!"task-value-report/1".equals(report.path("schema").textValue())
                 || !e.version().equals(report.path("version").textValue())
                 || !e.windowVersion().equals(report.path("windowVersion").textValue())
@@ -58,6 +75,21 @@ public final class TaskValueImport {
             if (!sequenced && mapper.registered(e)) throw new IllegalStateException("来源只接受有序封包");
             Long revision = mapper.replay(e);
             if (revision!=null && sequenced && !mapper.receipted(e)) throw new IllegalStateException("批次摘要冲突");
+            if (paged && !mapper.sealedPages(e)) throw new IllegalStateException("分页未封口");
+            if (!"APPEND".equals(e.action())) {
+                if (!paged || revision==null || !java.util.Set.of("CHECK","REBUILD").contains(e.action()))
+                    throw new IllegalArgumentException("仅核对已发布的分页窗口");
+                int count=report.path("counts").path("tasks").asInt();
+                if (count<1 || mapper.verified(e)!=count) throw new IllegalStateException("原始事实不一致");
+                int drift=mapper.differences(e);
+                if (drift>0 && "REBUILD".equals(e.action())) {
+                    // 不推进来源和计费版本，保留原始排序，复核失败则整个版本回滚。
+                    if (mapper.restore(e)!=drift || mapper.differences(e)!=0 || mapper.auditRepair(e,drift)!=1)
+                        throw new IllegalStateException("重建核对失败");
+                    session.commit();
+                }
+                return drift;
+            }
             if (revision != null) return revision;
             // 任何后续行冲突均回滚本次水位。已提交的历史批次在推进水位前返回原回执。
             if (sequenced && mapper.advance(e)!=1) throw new IllegalStateException("来源水位冲突");
@@ -68,6 +100,8 @@ public final class TaskValueImport {
             if (mapper.bindRequests(e)!=requests) throw new IllegalStateException("请求归属冲突");
             if (mapper.events(e)!=mapper.eventCount(e)) throw new IllegalStateException("事件重投冲突");
             if (sequenced && mapper.receipt(e)!=1) throw new IllegalStateException("批次号冲突");
+            if (paged && (mapper.seal(e)!=count || mapper.publishNotice(e)!=1))
+                throw new IllegalStateException("投影封口失败");
             session.commit();
             return e.expected()+1;
         }

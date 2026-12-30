@@ -38,15 +38,15 @@ class Value(TestCase):
                        dict(e, eventId="e2", state="SUCCEEDED", refs=dict(requestId=request, delivery="DELIVERED"),
                             sequence=2, occurredAt=13)]
 
-    def prepare(self, extra=b""):
+    def prepare(self, extra=b"", page_size=500):
         cost = self.snapshot["report"] = versioned(self.snapshot["manifest"], self.data)
         (self.root / "cost").write_text(canonical(self.snapshot))
         prev = None
         through = 0
-        for i, start in enumerate(range(0, len(self.events), 500), 1):
+        for i, start in enumerate(range(0, len(self.events), page_size), 1):
             page = self.root / "steps" / str(i)
             page.mkdir(parents=True, exist_ok=True)
-            rows = self.events[start:start + 500]
+            rows = self.events[start:start + page_size]
             raw = b"".join(canonical(r).encode() + b"\n" for r in rows) + extra
             (page / "events.jsonl").write_bytes(raw)
             header = dict(self.scope, schema="task-steps/1", batchId=str(i), pageNo=i,

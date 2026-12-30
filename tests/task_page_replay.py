@@ -1,0 +1,105 @@
+"""独立临时库复验分页断点、并发、事务回滚及按原版本重建。"""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from private_database import temporary_database
+from rollup import Database
+from task_value_cases import Value,run,raw_digest
+import os
+
+
+def verify(db,case):
+    sql=db.sql
+    sql("""create table project(id int primary key,tenant text); insert into project values(1,'alpha');
+           create table event_outbox(project int,topic text,reference text);""")
+    for version in (58,60,61,64,66,68,69):
+        file,=Path("control/src/main/resources/db/migration").glob(f"V{version}__*.sql")
+        sql(file.read_text())
+    stream="00000000-0000-4000-8000-000000000177"
+    sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,active,page_required)
+         values('{stream}',1,'alpha','support','support-app','m1',true,true)""")
+    case.prepare(page_size=1)
+    folder=case.root/"steps"
+    pins=[raw_digest((folder/str(i)/"manifest.json").read_bytes()) for i in (1,2)]
+    publication=case.spec["publication"]=dict(schema="task-publication/2",streamId=stream,batchRef="batch",
+        sequence=1,fromExclusive=0,throughInclusive=2,previousDigest="0"*64,archiveRef="archive",pageDigests=pins)
+    args=case.prepare(page_size=1)
+
+    def rejected(**options):
+        case.assertRaises(ValueError,run,*args,**options)
+
+    assert run(*args,stage="STATUS")["acceptedPages"]==0
+    rejected(stage=2)
+    rejected(expected=0)
+    assert sql("select count(*) from task_ingest_page")=="0"
+    # 首批只有第一页到达。并发接收并在新进程中继续，不能提前写入业务投影。
+    (folder/"2").rename(case.root/"waiting")
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(lambda _:run(*args,stage=1)["page"],range(2)))==[1,1]
+    assert sql("select count(*) from task_ingest_page")=="1"
+    assert sql("select count(*) from task_timeline")=="0"
+    assert run(*args,stage="STATUS")["nextPage"]==2
+    (case.root/"waiting").rename(folder/"2")
+    rejected(expected=0)
+    publication["archiveRef"]="changed"
+    case.assertRaises(ValueError,run,*case.prepare(page_size=1),stage=2)
+    case.assertRaises(ValueError,run,*case.prepare(page_size=1),stage="STATUS")
+    publication["archiveRef"]="archive"
+    assert case.prepare(page_size=1)==args
+    sql("update task_source_checkpoint set active=false")
+    rejected(stage=2)
+    sql("update task_source_checkpoint set active=true")
+    assert run(*args,stage="RESUME")["acceptedPages"]==2
+    assert run(*args,stage="RESUME")["nextPage"] is None
+    data=folder/"1/events.jsonl"
+    original=data.read_bytes()
+    data.write_bytes(original+b" ")
+    rejected(expected=0)
+    data.write_bytes(original)
+    # 故意使待发事件写入失败，验收水位和所有投影必须一起回滚。
+    sql("alter table event_outbox add constraint no_events check (false)")
+    rejected(expected=0)
+    assert sql("select next_sequence,through_offset from task_source_checkpoint")=="1|0"
+    for table in ("task_projection_seal","task_value_snapshot","task_identity","task_source_batch","step_event"):
+        assert sql(f"select count(*) from {table}")=="0"
+    sql("alter table event_outbox drop constraint no_events")
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(lambda _:run(*args,expected=0)["revision"],range(2)))==[1,1]
+    assert run(*args,stage=1)["page"]==1
+    assert sql("select count(*) from event_outbox")=="1"
+    assert sql("select next_sequence,through_offset from task_source_checkpoint")=="2|2"
+    def check():
+        return run(*args,projection_action="CHECK")
+    def rebuild():
+        return run(*args,projection_action="REBUILD")["affected"]
+    saved=sql("select row_to_json(t)::text from task_timeline t")
+    assert check()["affected"]==0
+    for damage in ("update task_timeline set steps='[]',complete=false","delete from task_timeline"):
+        sql(damage)
+        assert check()["decision"]=="HOLD"
+        assert rebuild()==1 and rebuild()==0
+        assert sql("select row_to_json(t)::text from task_timeline t")==saved
+    assert sql("select count(*) from task_projection_repair")=="2"
+    assert sql("select count(*) from event_outbox")=="1"
+    assert sql("select count(*) from task_value_snapshot")=="1"
+    assert sql("select count(*) from task_source_batch")=="1"
+    sql("update task_timeline set steps='[]';update step_event set payload_digest=repeat('a',64) where event_id='e1'")
+    rejected(projection_action="REBUILD")
+    assert sql("select steps from task_timeline")=="[]"
+    sql("select block_task(1,'alpha','support','t42',gen_random_uuid(),1)")
+    rejected(stage=1)
+    rejected(expected=0)
+    rejected(projection_action="CHECK")
+    rejected(projection_action="REBUILD")
+
+
+if __name__=="__main__":
+    with temporary_database() as private:
+        port,password=private
+        os.environ.update(TASK_DB_PORT=str(port),TASK_DB_USER="nexus",TASK_DB_NAME="postgres",TASK_DB_PASSWORD=password)
+        case=Value()
+        case.setUp()
+        try:
+            verify(Database(private),case)
+        finally:
+            case.doCleanups()
+    print("PASS page checkpoints, atomic publication, exact revision recovery and blocked replay")

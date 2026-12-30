@@ -10,7 +10,7 @@ from pathlib import Path
 from task_cost_import import versioned
 from work_allocation import allocate
 from task_economics import economics
-from task_steps import pages, project, ref, TERMINAL
+from task_steps import pages, checked_page, SCOPE, project, ref, TERMINAL
 from v9_evaluation import canonical, digest, fields, integer, require, MAX_BYTES
 from v9_readiness import parse, read, digest as raw_digest
 
@@ -81,7 +81,8 @@ def finance(f, total, seconds):
                     roi=str(Decimal(net) / f["investmentNano"]) if f["investmentNano"] else None)
 
 
-def calculate(snapshot, spec, events, timeline=None):
+def validate_source(snapshot,spec):
+    """分段接收和完整核算共用相同的来源、映射和工单归属约束。"""
     fields(snapshot, "manifest data report")
     m, data = snapshot["manifest"], snapshot["data"]
     cost = versioned(m, data)
@@ -90,8 +91,20 @@ def calculate(snapshot, spec, events, timeline=None):
     if "publication" in spec:
         extra += " publication"
         publication=spec["publication"]
-        fields(publication,"schema streamId batchRef sequence fromExclusive throughInclusive previousDigest archiveRef")
-        require(publication["schema"]=="task-publication/1")
+        paged=publication["schema"]=="task-publication/2"
+        fields(publication,"schema streamId batchRef sequence fromExclusive throughInclusive previousDigest archiveRef"+
+               (" pageDigests" if paged else ""))
+        require(paged or publication["schema"]=="task-publication/1")
+        if paged:
+            scope=spec["steps"]
+            fields(scope,SCOPE+" pages through count sha256 cutoff")
+            pins=publication["pageDigests"]
+            require(type(pins) is list and len(pins)==integer(scope["pages"],1,1000))
+            require(all(re.fullmatch("[a-f0-9]{64}",pin) for pin in pins) and pins[-1]==scope["sha256"])
+            integer(scope["through"])
+            integer(scope["count"])
+            for k in ("source","tenantRef","app","mappingRevision"):
+                ref(scope[k])
         require(str(UUID(ref(publication["streamId"])))==publication["streamId"])
         ref(publication["batchRef"])
         ref(publication["archiveRef"])
@@ -101,7 +114,7 @@ def calculate(snapshot, spec, events, timeline=None):
     fields(spec, "schema snapshot version definitionRevision observationSeconds steps handling finance" + extra)
     require(type(spec.get("receipts", [])) is list)
     require(spec["schema"] == "task-value/1" and spec["version"] == cost["version"])
-    observation = integer(spec["observationSeconds"], 1)
+    integer(spec["observationSeconds"], 1)
     ref(spec["definitionRevision"])
     w = data["window"]
     s = spec["steps"]
@@ -116,6 +129,14 @@ def calculate(snapshot, spec, events, timeline=None):
     for t in w["tasks"]:
         require((t["tenant"], t["project"], t["app"]) == (m["tenant"], m["project"], m["app"]))
         tasks[ref(t["task"])] = t["created"]
+    return cost,tasks
+
+
+def calculate(snapshot, spec, events, timeline=None):
+    cost,tasks=validate_source(snapshot,spec)
+    m,data=snapshot["manifest"],snapshot["data"]
+    w,s=data["window"],spec["steps"]
+    observation=spec["observationSeconds"]
     events = list(events)
     nodes = project(events, tasks, spec.get("receipts"))
     h = spec["handling"]
@@ -229,7 +250,17 @@ def calculate(snapshot, spec, events, timeline=None):
                 **metrics)
 
 
-def run(path, snapshot, pin, project_id, expected=None):
+def submit(entry):
+    """受限本地入口，标准输出仅接受修订、页号或核对差异条数。"""
+    jar=Path(__file__).resolve().parents[1]/"control/target/control-1.0-SNAPSHOT.jar"
+    proc=subprocess.run(["java","-Dloader.main=ai.nexus.TaskValueImport","-cp",str(jar),
+                         "org.springframework.boot.loader.launch.PropertiesLauncher"],
+                        input=canonical(entry).encode(),capture_output=True,timeout=35)
+    require(proc.returncode==0)
+    return integer(int(proc.stdout.strip()))
+
+
+def run(path, snapshot, pin, project_id, expected=None, *, stage=None, projection_action=None):
     raw = read(path)
     require(raw_digest(raw) == pin)
     spec = parse(raw)
@@ -237,21 +268,55 @@ def run(path, snapshot, pin, project_id, expected=None):
     data = read(snapshot, 4 * MAX_BYTES)
     require(raw_digest(data) == spec["snapshot"])
     bundle = parse(data)
-    timeline = []
-    report = calculate(bundle, spec, pages(path.parent / "steps", spec["steps"]), timeline if expected is not None else None)
-    if expected is not None:
-        w = bundle["data"]["window"]
-        entry = dict(publication=canonical(spec.get("publication",{})),inputDigest=pin,
-                     projection=canonical(timeline), mapping=spec["steps"]["mappingRevision"],
-                     source=spec["steps"]["source"], project=project_id, tenant=spec["steps"]["tenantRef"], app=spec["steps"]["app"],
-                     start=w["start"], end=w["end"], cutoff=w["cutoff"], expected=integer(expected),
-                     version=report["version"], windowVersion=report["windowVersion"], report=canonical(report))
-        jar = Path(__file__).resolve().parents[1] / "control/target/control-1.0-SNAPSHOT.jar"
-        proc = subprocess.run(["java", "-Dloader.main=ai.nexus.TaskValueImport", "-cp", str(jar),
-                               "org.springframework.boot.loader.launch.PropertiesLauncher"],
-                              input=canonical(entry).encode(), capture_output=True, timeout=35)
-        require(proc.returncode == 0)
-        report["revision"] = integer(int(proc.stdout.strip()), 1)
+    scope=spec["steps"]
+    pub=spec.get("publication",{})
+    pins=pub.get("pageDigests")
+    require(sum(v is not None for v in (expected,stage,projection_action))<=1)
+    require(projection_action in (None,"CHECK","REBUILD"))
+    if stage is not None or projection_action:
+        require(pub["schema"]=="task-publication/2")
+    common=dict(publication=canonical(pub),inputDigest=pin,mapping=scope["mappingRevision"],
+                source=scope["source"],project=project_id,tenant=scope["tenantRef"],app=scope["app"],
+                cutoff=scope["cutoff"])
+    if stage is not None:
+        _,tasks=validate_source(bundle,spec)
+        if stage in ("STATUS","RESUME"):
+            received=submit(dict(common,action="PROGRESS",report="{}",version="",windowVersion="",
+                                 start=0,end=0,expected=0,projection=canonical([dict(taskRef=t) for t in sorted(tasks)])))
+            require(received<=len(pins))
+            if stage=="RESUME":
+                # 每页独立提交，重启只补连续缺口。封口时仍从头核对归档。
+                for number in range(received+1,len(pins)+1):
+                    run(path,snapshot,pin,project_id,stage=number)
+                    received=number
+            return dict(decision="STAGED" if received==len(pins) else "HOLD",acceptedPages=received,
+                        nextPage=received+1 if received<len(pins) else None,inputDigest=pin)
+        i=integer(stage,1,len(pins))
+        header,page_pin,size,rows=checked_page(path.parent/"steps",scope,i,pins[i-2] if i>1 else None)
+        require(page_pin==pins[i-1])
+        require(len({e["eventId"] for e in rows})==len(rows))
+        for e in rows:
+            require(tasks[e["taskRef"]]<=e["occurredAt"] and e["state"] in TERMINAL|{"STARTED","UNKNOWN"})
+        page=dict(number=i,ref=header["batchId"],digest=page_pin,size=size,rows=len(rows),
+                  start=header["fromExclusive"],end=header["throughInclusive"],
+                  total=scope["count"],through=scope["through"])
+        index=submit(dict(common,action="STAGE",report=canonical(page),version="",windowVersion="",
+                          start=0,end=0,expected=0,projection=canonical([dict(taskRef=t) for t in sorted(tasks)])))
+        require(index==i)
+        return dict(decision="STAGED",page=i,inputDigest=pin)
+    timeline=[]
+    writing=expected is not None or projection_action is not None
+    report=calculate(bundle,spec,pages(path.parent/"steps",scope,pins),timeline if writing else None)
+    if writing:
+        w=bundle["data"]["window"]
+        entry=dict(common,action=projection_action or "APPEND",projection=canonical(timeline),
+                   start=w["start"],end=w["end"],expected=integer(expected) if expected is not None else 0,
+                   version=report["version"],windowVersion=report["windowVersion"],report=canonical(report))
+        value=submit(entry)
+        if projection_action:
+            return dict(decision="HOLD" if projection_action=="CHECK" and value else "REVIEW",
+                        action=projection_action,affected=value,version=report["version"])
+        report["revision"]=integer(value,1)
     return report
 
 
@@ -261,10 +326,16 @@ if __name__ == "__main__":
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("--pin", required=True)
     parser.add_argument("--project", type=int, required=True)
-    parser.add_argument("--append-after", type=int, help="显式追加至已迁移的本地 PostgreSQL，首次填 0")
+    actions=parser.add_mutually_exclusive_group()
+    actions.add_argument("--page-status",dest="stage",action="store_const",const="STATUS",help="查询连续页数")
+    actions.add_argument("--resume-pages",dest="stage",action="store_const",const="RESUME",help="从首个缺页续传")
+    actions.add_argument("--stage-page",type=int,help="登记已归档的单页，不发布窗口")
+    actions.add_argument("--check-projection",dest="action",action="store_const",const="CHECK",help="比对原投影")
+    actions.add_argument("--rebuild-projection",dest="action",action="store_const",const="REBUILD",help="从已核原件修复原修订")
+    actions.add_argument("--append-after", type=int, help="显式追加至已迁移的本地 PostgreSQL，首次填 0")
     args = parser.parse_args()
     try:
-        report = run(args.manifest, args.snapshot, args.pin, args.project, args.append_after)
+        report = run(args.manifest, args.snapshot, args.pin, args.project, args.append_after,stage=args.stage_page,projection_action=args.action)
     except (subprocess.SubprocessError, ValueError, KeyError, AttributeError, TypeError, OSError, ArithmeticError, RecursionError):
         print('{"decision":"HOLD","reasonCodes":["INVALID_VALUE_EXPORT"]}')
         raise SystemExit(2)

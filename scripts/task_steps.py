@@ -54,10 +54,38 @@ def check_event(e, scope):
             ref(v)
 
 
-def pages(folder, scope):
+def checked_page(folder,scope,i,previous):
+    """核对单页原件。调用方负责前置位点、跨页批号和最终封口。"""
+    p=folder/str(i)
+    require(folder.is_dir() and not folder.is_symlink() and p.is_dir() and not p.is_symlink())
+    require({x.name for x in p.iterdir()}=={"manifest.json","events.jsonl"})
+    raw=read(p/"manifest.json",65536)
+    m=parse(raw)
+    fields(m,SCOPE+" schema batchId pageNo previousDigest fromExclusive throughInclusive cutoff exportedAt rows eventsDigest")
+    require(m["schema"]=="task-steps/1" and integer(m["pageNo"])==i)
+    for k in SCOPE.split():
+        require(m[k]==scope[k] and type(m[k]) is type(scope[k]))
+    require(integer(m["cutoff"])==integer(scope["cutoff"])<=integer(m["exportedAt"]))
+    ref(m["batchId"])
+    require(m["previousDigest"]==previous)
+    n=integer(m["rows"],0,500)
+    start=integer(m["fromExclusive"])
+    end=integer(m["throughInclusive"])
+    require(end>start if n else end==start)
+    buf=read(p/"events.jsonl",8*1024**2-len(raw))
+    require(raw_digest(buf)==m["eventsDigest"])
+    require(b"\r" not in buf and buf.count(b"\n")==n and (not buf or buf.endswith(b"\n")))
+    rows=[]
+    for line in buf.split(b"\n")[:-1]:
+        e=parse(line)
+        check_event(e,scope)
+        rows.append(e)
+    return m,raw_digest(raw),len(buf)+len(raw),rows
+
+
+def pages(folder, scope, pins=None):
     """仅在生成器耗尽后使用结果，尾页独立承诺失败时整份丢弃。"""
     fields(scope, SCOPE + " pages through count sha256 cutoff")
-    require(folder.is_dir() and not folder.is_symlink())
     integer(scope["project"], 1, 2147483647)
     for k in ("source", "tenantRef", "app", "mappingRevision"):
         ref(scope[k])
@@ -65,33 +93,15 @@ def pages(folder, scope):
     seen = set()
     through = size = count = 0
     for i in range(1, integer(scope["pages"], 1, 1000) + 1):
-        p = folder / str(i)
-        require(p.is_dir() and not p.is_symlink())
-        require({x.name for x in p.iterdir()} == {"manifest.json", "events.jsonl"})
-        raw = read(p / "manifest.json", 65536)
-        m = parse(raw)
-        fields(m, SCOPE + " schema batchId pageNo previousDigest fromExclusive throughInclusive cutoff exportedAt rows eventsDigest")
-        require(m["schema"] == "task-steps/1" and integer(m["pageNo"]) == i)
-        for k in SCOPE.split():
-            require(m[k] == scope[k] and type(m[k]) is type(scope[k]))
-        require(integer(m["cutoff"]) == integer(scope["cutoff"]) <= integer(m["exportedAt"]))
-        require(ref(m["batchId"]) not in seen and m["previousDigest"] == previous)
+        m,previous,length,rows=checked_page(folder,scope,i,previous)
+        require(pins is None or pins[i-1]==previous)
+        require(m["batchId"] not in seen and m["fromExclusive"]==through)
         seen.add(m["batchId"])
-        previous = raw_digest(raw)
-        n = integer(m["rows"], 0, 500)
-        require(integer(m["fromExclusive"]) == through)
-        end = integer(m["throughInclusive"])
-        require(end > through if n else end == through)
-        through = end
-        buf = read(p / "events.jsonl", 8 * 1024**2 - len(raw))
-        size += len(buf) + len(raw)
-        count += n
-        require(size <= MAX_BYTES and raw_digest(buf) == m["eventsDigest"])
-        require(b"\r" not in buf and buf.count(b"\n") == n and (not buf or buf.endswith(b"\n")))
-        for line in buf.split(b"\n")[:-1]:
-            e = parse(line)
-            check_event(e, scope)
-            yield e
+        through=m["throughInclusive"]
+        count+=len(rows)
+        size+=length
+        require(size<=MAX_BYTES)
+        yield from rows
     require(previous == scope["sha256"] and through == integer(scope["through"]) and count == integer(scope["count"]))
 
 

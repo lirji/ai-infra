@@ -21,11 +21,134 @@
         select exists(select 1 from task_source_batch where project=#{project} and version=#{version}
             and input_digest=#{inputDigest} and stream_id=(cast(#{publication} as jsonb)->>'streamId')::uuid)
     </select>
+    <sql id="pageSource">
+        c.stream_id=(b->>'streamId')::uuid and c.project=#{project} and c.tenant_ref=#{tenant}
+        and c.source_ref=#{source} and c.app=#{app} and c.mapping_revision=#{mapping}
+        and c.page_required and c.active and b->>'schema'='task-publication/2'
+    </sql>
+    <!-- 只返回当前清单已登记的连续页数，不泄露其他包的摘要与任务。 -->
+    <select id="progress" resultType="int" timeout="3">
+        select coalesce((select min(pos)-1 from jsonb_array_elements_text(b->'pageDigests') with ordinality pins(pin,pos)
+            where not exists(select 1 from task_ingest_page pg where pg.stream_id=c.stream_id
+              and pg.sequence_no=(b->>'sequence')::bigint and pg.input_digest=#{inputDigest}
+              and pg.page_no=pos and pg.page_digest=pin)),jsonb_array_length(b->'pageDigests'))::int
+        from (select cast(#{publication} as jsonb) b) input
+        join task_source_checkpoint c on <include refid="pageSource"/>
+        where ((c.next_sequence=(b->>'sequence')::bigint and c.last_digest=b->>'previousDigest'
+                and c.through_offset=(b->>'fromExclusive')::bigint and c.coverage_until &lt;= #{cutoff})
+            or exists(select 1 from task_source_batch r where r.stream_id=c.stream_id
+                and r.sequence_no=(b->>'sequence')::bigint and r.input_digest=#{inputDigest}))
+          and not exists(select 1 from task_ingest_page pg where pg.stream_id=c.stream_id
+              and pg.sequence_no=(b->>'sequence')::bigint and pg.input_digest!=#{inputDigest})
+        for share of c
+    </select>
+    <insert id="stage" timeout="5">
+        with input as (select cast(#{publication} as jsonb) b,cast(#{report} as jsonb) h),
+        incoming as (
+            select c.*,b,h,(b->>'sequence')::bigint seq,(h->>'number')::int num
+            from input join task_source_checkpoint c on <include refid="pageSource"/>
+            for update of c
+        )
+        insert into task_ingest_page as old(stream_id,sequence_no,input_digest,page_no,page_ref,page_digest,
+                                             through_offset,row_count,byte_count)
+        select i.stream_id,seq,#{inputDigest},num,h->>'ref',h->>'digest',
+               (h->>'end')::bigint,(h->>'rows')::int,(h->>'size')::int
+        from incoming i
+        left join task_ingest_page prev on prev.stream_id=i.stream_id and prev.sequence_no=seq
+            and prev.input_digest=#{inputDigest} and prev.page_no=num-1
+        left join lateral (
+            select sum(row_count) n,sum(byte_count) bytes from task_ingest_page pg
+            where pg.stream_id=i.stream_id and pg.sequence_no=seq and pg.page_no &lt; num
+        ) totals on true
+        where ((seq=next_sequence and i.through_offset=(b->>'fromExclusive')::bigint
+               and i.last_digest=b->>'previousDigest' and i.coverage_until &lt;= #{cutoff}
+               and not exists(select 1 from task_source_batch r where r.stream_id=i.stream_id and r.batch_ref=b->>'batchRef'))
+            or exists(select 1 from task_ingest_page pg where pg.stream_id=i.stream_id and pg.sequence_no=seq
+                and pg.page_no=num and pg.input_digest=#{inputDigest}))
+          and (num=1 or prev.page_digest=b->'pageDigests'->>(num-2))
+          and coalesce(prev.through_offset,0)=(h->>'start')::bigint
+          and b->'pageDigests'->>(num-1)=h->>'digest'
+          and coalesce(totals.bytes,0)+(h->>'size')::int &lt;=33554432
+          and coalesce(totals.n,0)+(h->>'rows')::int &lt;=(h->>'total')::bigint
+          and (h->>'end')::bigint &lt;=(h->>'through')::bigint
+          and (num &lt; jsonb_array_length(b->'pageDigests') or
+              (coalesce(totals.n,0)+(h->>'rows')::int=(h->>'total')::bigint and h->>'end'=h->>'through'))
+        on conflict(stream_id,sequence_no,page_no) do update set page_digest=excluded.page_digest
+        where old.input_digest=excluded.input_digest and old.page_digest=excluded.page_digest
+          and old.page_ref=excluded.page_ref and old.through_offset=excluded.through_offset
+          and old.row_count=excluded.row_count and old.byte_count=excluded.byte_count
+    </insert>
+    <select id="sealedPages" resultType="boolean" timeout="3">
+        select exists(select 1 from (select cast(#{publication} as jsonb) b) input
+          join task_source_checkpoint c on <include refid="pageSource"/>
+          where jsonb_array_length(b->'pageDigests')>0 and not exists(
+            select 1 from jsonb_array_elements_text(b->'pageDigests') with ordinality as pins(pin,pos)
+            where not exists(select 1 from task_ingest_page pg where pg.stream_id=c.stream_id
+              and pg.sequence_no=(b->>'sequence')::bigint and pg.input_digest=#{inputDigest}
+              and pg.page_no=pos and pg.page_digest=pin))
+          for share of c)
+    </select>
+    <insert id="seal" timeout="5">
+        insert into task_projection_seal(project,version,task_id,revision,item_digest)
+        select t.project,v.version,t.id,v.revision,encode(sha256(convert_to(item::text,'UTF8')),'hex')
+        <include refid="projection"/>
+        join task_timeline v on v.project=t.project and v.task_id=t.id and v.version=#{version}
+    </insert>
+    <sql id="original">
+        <include refid="projection"/>
+        join task_projection_seal s on s.project=t.project and s.task_id=t.id and s.version=#{version}
+    </sql>
+    <!-- 不能用重新计算出的费用替代独立的任务归属和事件事实。 -->
+    <select id="verified" resultType="int" timeout="8">
+        select count(*) <include refid="original"/>
+        where t.mapping_revision=#{mapping} and t.opened_at=(item->>'openedAt')::bigint
+          and s.item_digest=encode(sha256(convert_to(item::text,'UTF8')),'hex')
+          and not exists(select 1 from jsonb_array_elements(item->'events') ev
+            where not exists(select 1 from step_event f where f.project=t.project and f.task_id=t.id
+              and f.source_ref=#{source} and f.event_id=ev->>'eventId' and f.stream_ref=ev->>'streamRef'
+              and f.sequence_no=(ev->>'sequence')::bigint and f.payload_digest=ev->>'fingerprint'))
+          and not exists(select 1 from jsonb_array_elements(item->'requests') req
+            where not exists(select 1 from task_request_link l where l.project=t.project and l.task_id=t.id
+              and l.request_id=(req->>'id')::uuid and l.attempt=(req->>'attempt')::bigint))
+          and not exists(select 1 from task_timeline v where v.project=t.project and v.task_id=t.id
+            and v.version=s.version and v.revision!=s.revision)
+          and not exists(select 1 from task_timeline v where v.project=t.project and v.version=s.version
+            and not exists(select 1 from task_projection_seal z where z.project=v.project
+              and z.version=v.version and z.task_id=v.task_id))
+    </select>
+    <sql id="deviations">
+        <include refid="original"/>
+        left join task_timeline v on v.project=t.project and v.task_id=t.id and v.version=s.version
+        where v.revision is null or (v.cutoff,v.business_state,v.assisted,v.complete,v.steps)
+          is distinct from (#{cutoff},item->>'businessState',(item->>'assisted')::boolean,
+                            (item->>'complete')::boolean,item->'steps')
+    </sql>
+    <select id="differences" resultType="int" timeout="5" useCache="false">
+        select count(*) <include refid="deviations"/>
+    </select>
+    <insert id="restore" timeout="8">
+        insert into task_timeline as old(project,task_id,version,revision,cutoff,business_state,assisted,complete,steps)
+        overriding system value
+        select t.project,t.id,s.version,s.revision,#{cutoff},item->>'businessState',
+          (item->>'assisted')::boolean,(item->>'complete')::boolean,item->'steps'
+        <include refid="deviations"/>
+        on conflict(project,task_id,version) do update set cutoff=excluded.cutoff,business_state=excluded.business_state,
+          assisted=excluded.assisted,complete=excluded.complete,steps=excluded.steps
+        where old.revision=excluded.revision
+    </insert>
+    <insert id="publishNotice">
+        insert into event_outbox(project,topic,reference)
+        values(#{project},'TASK_PUBLISHED',#{version})
+    </insert>
+    <insert id="auditRepair">
+        insert into task_projection_repair(project,version,input_digest,affected)
+        values(#{entry.project},#{entry.version},#{entry.inputDigest},#{affected})
+    </insert>
     <update id="advance" timeout="3">
         update task_source_checkpoint set next_sequence=next_sequence+1,through_offset=(b->>'throughInclusive')::bigint,
           coverage_until=#{cutoff},last_digest=#{inputDigest}
         from (select cast(#{publication} as jsonb) b) input
-        where active and stream_id=(b->>'streamId')::uuid and project=#{project} and tenant_ref=#{tenant}
+        where active and page_required=(b->>'schema'='task-publication/2') and stream_id=(b->>'streamId')::uuid and project=#{project} and tenant_ref=#{tenant}
           and app=#{app} and source_ref=#{source} and mapping_revision=#{mapping}
           and next_sequence=(b->>'sequence')::bigint and last_digest=b->>'previousDigest'
           and through_offset=(b->>'fromExclusive')::bigint and through_offset &lt; (b->>'throughInclusive')::bigint
