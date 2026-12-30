@@ -1,5 +1,6 @@
 """逐阶段复查用途权利和制品血缘。核对加载清单，不加载模型。"""
 from collections import defaultdict,deque
+from quality_review import reviewers_for
 from training_trial import ARMS,compare
 from v9_evaluation import array,digest,fields,integer,require,token
 
@@ -45,7 +46,7 @@ def custody(data,current,directory,clock):
     for source in plan["sources"].values():
         for row in source["samples"]:
             reviewer=token(audit["reviewers"][digest(row)])
-            require(reviewer.casefold()!=token(audit["producer"]).casefold())
+            reviewers_for([reviewer,audit["producer"]])
             require(token(row["family"]) not in families and token(row["support"]))
     # 子制品和缓存按拓扑顺序登记。撤回任何祖先都冻结整条依赖链。
     known=set(artifacts)

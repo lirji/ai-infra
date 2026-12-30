@@ -63,6 +63,9 @@ def examples(root):
     data, grant = training_trial_cases.sample(root / "W09.07" / "checkpoint")
     yield "W09.07", "training-trial", data, grant
     _, plan, data = evidence_search_cases.trace_fixture()
+    plan["observedGraph"] = True
+    for key, row in data["rows"].items():
+        row["graph"]["paths"] = list(plan["cases"][key]["gold"])
     yield "W10.04", "trace-trial", data, {"tracePlan": plan}
     plan, legs, faults = roundtrip_fixture.fixture()
     yield (

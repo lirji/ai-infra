@@ -87,6 +87,8 @@ def trace_trial(data,grant,now,graph):
     fields(data,"edges rows")
     cases=grant["cases"]
     require(type(cases) is dict and 0<len(cases)<=500 and data["rows"].keys()==cases.keys())
+    observed=grant.get("observedGraph",False)
+    require(type(observed) is bool)
     names=("direct","text","graph")
     totals={a:Counter() for a in names}
     times={a:[] for a in names}
@@ -103,8 +105,10 @@ def trace_trial(data,grant,now,graph):
         fields(rows,"direct text graph")
         for name in names:
             row=rows[name]
-            fields(row,"nano ms" if name=="graph" else "nano ms paths")
-            actual=set(authorized) if name=="graph" else set(array(row["paths"],500,0))
+            # 旧回放以可达路径模拟图结果。现场必须核对实际返回的路径，不能把漏召回补为命中。
+            simulate=name=="graph" and not observed
+            fields(row,"nano ms" if simulate else "nano ms paths")
+            actual=set(authorized) if simulate else set(array(row["paths"],500,0))
             require(actual<=authorized.keys())
             if name=="direct":
                 require(all(authorized[p]==1 for p in actual))

@@ -30,7 +30,7 @@ def sdk(data, plan):
     fields(data["clients"], " ".join(CLIENTS))
     gateways = plan["gateways"]
     require(token(gateways["old"]) != token(gateways["new"]))
-    receipts, failed = set(), []
+    receipts, operations, failed = set(), set(), []
     for lang, artifacts in plan["clients"].items():
         fields(artifacts, "old new commit")
         token(artifacts["commit"])
@@ -45,7 +45,8 @@ def sdk(data, plan):
                 fields(row, "receipt semanticDigest operation lookup posts inferences delivered")
                 unique(receipts, row["receipt"])
                 count = int(key != "REJECTED")
-                operation = token(row["operation"])
+                operation = row["operation"]
+                unique(operations, operation)
                 lookup = operation if key in ("INTERRUPTED", "LOST_RESPONSE") else None
                 if not (row["semanticDigest"] == fingerprint(plan["vectors"][key])
                         and integer(row["posts"]) == integer(row["inferences"]) == count
@@ -77,15 +78,18 @@ def agent(data, plan):
         elif key not in ("CANCEL_RACE", "REPLAN_PENDING"):
             require(writes == 1)
         for i, row in enumerate(array(data["cases"][key], rounds, rounds)):
-            fields(row, "reset operation receipt state reply writes extraDispatches lookup pending charges nano")
+            fields(row, "reset operation receipt state reply writes extraDispatches lookup observedPending pending charges nano")
             unique(resets, row["reset"])
             unique(operations, row["operation"])
             unique(receipts, row["receipt"])
             lookup = row["lookup"]
+            require(type(row["observedPending"]) is bool)
+            must_lookup = key in ("LOST_ACK", "REPLAN_PENDING")
+            recovered = row["observedPending"] and lookup == row["operation"]
             if not (row["state"] == row["reply"] == expected["state"] and integer(row["writes"]) == writes
                     and integer(row["extraDispatches"]) == integer(row["pending"]) == 0
                     and integer(row["nano"]) == nano and integer(row["charges"]) == int(nano > 0)
-                    and (lookup == row["operation"] or lookup is None and key not in ("LOST_ACK", "REPLAN_PENDING"))):
+                    and (recovered if must_lookup or row["observedPending"] else lookup in (None, row["operation"]))):
                 failed.append([key, i])
     return report(failed, resets=len(resets), rounds=rounds)
 
@@ -164,8 +168,11 @@ def withdrawal(data, plan):
     initial = integer(costs["initialNano"]) * integer(costs["tasks"], 1)
     recovery = (initial + saving - 1) // saving if saving > 0 else None
     limit = integer(costs["usefulTasks"])
+    within = recovery is not None and recovery <= limit
+    if not within:
+        failed.append("COST_RECOVERY")
     return report(failed, netSavingNano=str(saving), recoveryTasks=recovery,
-                  withinLifetime=recovery is not None and recovery <= limit, loadAllowed=False)
+                  withinLifetime=within, loadAllowed=False)
 
 
 def restore(data, plan):
@@ -194,14 +201,18 @@ def shadow(data, plan):
         require(observations["requests"].keys() == requests.keys())
         if observations["artifact"] != fingerprint(plan["artifact"]):
             failed.append([node, "ARTIFACT"])
+        calls = 0
         for key, row in observations["requests"].items():
             fields(row, "question off on offReceipt onReceipt")
             unique(receipts, row["offReceipt"])
             unique(receipts, row["onReceipt"])
             require(row["question"] == fingerprint(requests[token(key)]))
             a, b = replay(row["off"]), replay(row["on"])
+            calls += a["calls"]
             if a["nano"] is None or a != b:
                 failed.append([node, key])
+        if not calls:
+            failed.append([node, "NO_TRAFFIC"])
     return report(failed, pairs=len(receipts)//2, shadowOnly=True)
 
 
@@ -220,12 +231,13 @@ def page_rebuild(data, plan):
         view = case["plan"]["view"]
         require(token(case["page"]) in case["plan"]["visible"])
         previous = view["generation"]
+        revision = view["authRevision"] + 1
         for stage, row in zip(("REVOKED", "REBUILT"), array(data["probes"][key], 2, 2)):
             fields(row, "stage page generation authRevision hits bytes cacheHits neighbor receipt")
             unique(receipts, row["receipt"])
             require(row["stage"] == stage and row["page"] == case["page"])
             previous = integer(row["generation"], previous + int(stage == "REBUILT"))
-            integer(row["authRevision"], view["authRevision"] + 1)
+            revision = integer(row["authRevision"], revision)
             if not (integer(row["hits"]) == integer(row["cacheHits"]) == integer(row["bytes"]) == 0
                     and row["neighbor"] is True):
                 failed.append([key, stage])

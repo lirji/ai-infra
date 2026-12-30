@@ -101,6 +101,8 @@ class Trial(TestCase):
         self.assertRaises(PermissionError,custody,data,iter([g,g,{}]).__next__,self.root,lambda:10)
         times=iter([10]*8+[50])
         self.assertEqual(custody(data,lambda:g,self.root,times.__next__)["decision"],"HOLD")
+        g["custody"]["producer"]="ＲＥＶＩＥＷＥＲ"
+        self.assertRaises(ValueError,run)
         g["custody"]["producer"]="REVIEWER"
         self.assertRaises(ValueError,run)
 

@@ -68,6 +68,7 @@ def agent():
                 extraDispatches=0,
                 lookup=ref if key in ("LOST_ACK", "REPLAN_PENDING") else None,
                 pending=0,
+                observedPending=key in ("LOST_ACK", "REPLAN_PENDING"),
                 charges=int(not denied),
             )
             for ref in (key + str(i) for i in range(3))
@@ -201,6 +202,10 @@ class Field(TestCase):
             old, row[key] = row[key], bad
             self.assertEqual(check(kind, data, p)["decision"], "HOLD")
             row[key] = old
+        operation = data["clients"]["python"][0]["vectors"]["LOST_RESPONSE"]["operation"]
+        row.update(operation=operation, lookup=operation)
+        self.assertRaises(ValueError, check, kind, data, p)
+        data, p = sdk()
         data["clients"]["java"].pop()
         self.assertRaises(ValueError, check, kind, data, p)
 
@@ -212,9 +217,10 @@ class Field(TestCase):
         cases["READ"][0]["writes"] = 1
         cases["REVOKED"][1]["writes"] = 1
         cases["LOST_ACK"][1]["charges"] = 2
+        cases["LOST_ACK"][0]["observedPending"] = False
         cases["DUPLICATE"][1]["extraDispatches"] = 1
         cases["REPLAN_PENDING"][2]["lookup"] = None
-        self.assertEqual(len(check(kind, d, p)["failed"]), 5)
+        self.assertEqual(len(check(kind, d, p)["failed"]), 6)
         cases["READ"][1]["reset"] = cases["READ"][0]["reset"]
         self.assertRaises(ValueError, check, kind, d, p)
         cases["READ"].pop()
@@ -236,6 +242,9 @@ class Field(TestCase):
             data["nodes"]["a"]["requests"]["segment/request"]["on"].update(patch)
             self.assertEqual(check("shadow-pair/1", data, p)["decision"], "HOLD")
         data, p = shadow()
+        row = data["nodes"]["a"]["requests"]["segment/request"]
+        row["off"]["calls"] = row["on"]["calls"] = 0
+        self.assertEqual(check("shadow-pair/1", data, p)["decision"], "HOLD")
         data["nodes"]["a"] = data["nodes"]["b"]
         self.assertRaises(ValueError, check, "shadow-pair/1", data, p)
 
@@ -255,6 +264,8 @@ class Field(TestCase):
         self.assertEqual(check(kind, data, p)["recoveryTasks"], 4)
         p["costs"]["overheadNano"] = 3
         self.assertIsNone(check(kind, data, p)["recoveryTasks"])
+        self.assertEqual(check(kind, data, p)["decision"], "HOLD")
+        p["costs"]["overheadNano"] = 0
         data["probes"][digest("CACHE")]["cacheHits"] = 1
         data["probes"][digest("ARTIFACT")]["after"] = "AVAILABLE"
         self.assertEqual(len(check(kind, data, p)["failed"]), 2)
@@ -265,6 +276,9 @@ class Field(TestCase):
         d, p = page_rebuild()
         d["probes"]["0"][1]["cacheHits"] = 1
         self.assertEqual(check("page-rebuild/1", d, p)["decision"], "HOLD")
+        d["probes"]["0"][0]["authRevision"] = 3
+        self.assertRaises(ValueError, check, "page-rebuild/1", d, p)
+        d["probes"]["0"][0]["authRevision"] = 2
         d["probes"]["0"][1]["generation"] = 1
         self.assertRaises(ValueError, check, "page-rebuild/1", d, p)
 

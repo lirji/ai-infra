@@ -63,6 +63,20 @@ class Evidence(TestCase):
         self.assertEqual(len(graph(args,g,3)["paths"]),2)
         self.assertRaises(ValueError,analyze,"trace-trial",data,dict(tracePlan=g),3)
 
+    def test_observed_paths(self):
+        _,g,data=trace_fixture()
+        g["observedGraph"]=True
+        def check():
+            return analyze("trace-trial",data,dict(tracePlan=g),3)
+        self.assertRaises(ValueError,check)
+        for key,row in data["rows"].items():
+            row["graph"]["paths"]=list(g["cases"][key]["gold"])
+        self.assertEqual(check()["decision"],"REVIEW")
+        data["rows"]["R"]["graph"]["paths"].pop()
+        self.assertEqual(check()["decision"],"HOLD")
+        data["rows"]["R"]["graph"]["paths"].append(digest("unauthorized"))
+        self.assertRaises(ValueError,check)
+
     def test_ties_and_hidden(self):
         args,g=fixture()
         def add(target,ref):
