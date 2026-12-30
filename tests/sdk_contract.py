@@ -14,7 +14,7 @@ if not artifacts:
     sys.path.insert(0, "sdk/python")
 from nexus import Client, estimate, check_migration
 
-cap = dict(id="nexus-chat", task="chat", maxBodyBytes=8192, maxUserBytes=128, maxOutputTokens=128, stream=True, tools=True)
+cap = dict(protocolVersion=1, id="nexus-chat", task="chat", maxBodyBytes=8192, maxUserBytes=128, maxOutputTokens=128, stream=True, tools=True)
 message = dict(role="user", content="订单")
 basic = dict(model="nexus-chat", messages=[message], max_tokens=128)
 call = dict(id="c", type="function", function=dict(name="check", arguments="{}"))
@@ -36,6 +36,13 @@ cases = {
 }
 assert estimate(1,1,dict(revision="a",input=1000001,output=500000),3)["nanoUsd"]=="5"
 assert check_migration(cap,dict(cap,maxUserBytes=127),[cases["exact"][0]])=="BLOCKED"
+compatibility = [(cap,"COMPATIBLE"),(dict(cap,protocolVersion=2),"BLOCKED"),
+                 (dict(cap,tools="unknown"),"UNVERIFIED"),(dict(cap,protocolVersion=True),"UNVERIFIED")]
+for field in cap:
+    compatibility.append(({k:v for k,v in cap.items() if k!=field},"UNVERIFIED"))
+for target,state in compatibility:
+    assert check_migration(cap,target,[basic])==state
+    assert check_migration(target,cap,[basic])==("COMPATIBLE" if target is cap else "UNVERIFIED")
 observed = []
 
 
@@ -101,7 +108,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0), 
     Thread(target=server.serve_forever,daemon=True).start()
     origin = "http://127.0.0.1:"+str(server.server_port)
     verify(list(python(origin)))
-    payload = json.dumps([dict(id=k,request=r) for k,(r,_) in cases.items()]).encode()
+    payload = json.dumps(dict(inputs=[dict(id=k,request=r) for k,(r,_) in cases.items()],
+                              compatibility=compatibility)).encode()
     with ZipFile("control/target/control-1.0-SNAPSHOT.jar") as jar:
         for entry in jar.namelist():
             if entry.startswith("BOOT-INF/lib/jackson-") and entry.endswith(".jar"):

@@ -29,8 +29,23 @@ public final class NexusClient {
         this.key=key;
     }
 
+    /** 缺字段或类型错误时不能靠 Jackson 默认转换推断兼容。 */
+    private static boolean known(JsonNode cap) {
+        for (String field:List.of("maxBodyBytes","maxUserBytes","maxOutputTokens")) {
+            var limit=cap.path(field);
+            if (!limit.isIntegralNumber() || !limit.canConvertToInt() || limit.intValue()<1) return false;
+        }
+        return cap.path("id").isTextual() && !cap.path("id").asText().isEmpty()
+                && cap.path("task").isTextual() && !cap.path("task").asText().isEmpty()
+                && cap.path("tools").isBoolean() && cap.path("stream").isBoolean();
+    }
+
     /** 对即将送出的 UTF-8 正文校验能力、上限及工具调用配对。 */
     public static byte[] validate(JsonNode cap, JsonNode req) throws IOException {
+        var version=cap.path("protocolVersion");
+        if (!known(cap) || cap.has("protocolVersion") &&
+                (!version.isIntegralNumber() || !version.canConvertToInt() || version.intValue()!=1))
+            throw new IllegalArgumentException("CAPABILITY");
         req.fieldNames().forEachRemaining(k -> {
             if (!PARAMS.contains(k)) throw new IllegalArgumentException("UNSUPPORTED");
         });
@@ -157,7 +172,8 @@ public final class NexusClient {
 
     /** 旧部署无有效对照时不能认定兼容。 */
     public static String checkMigration(JsonNode before,JsonNode after,List<JsonNode> fixtures) {
-        if (before==null || after==null || fixtures.isEmpty()) return "UNVERIFIED";
+        if (before==null || after==null || fixtures.isEmpty() || !known(before) || !known(after)
+                || !before.path("protocolVersion").isIntegralNumber() || !after.path("protocolVersion").isIntegralNumber()) return "UNVERIFIED";
         try {
             for (var req:fixtures) validate(before,req);
         } catch (IOException | IllegalArgumentException bad) { return "UNVERIFIED"; }

@@ -8,7 +8,18 @@ KEY = re.compile(r"[a-zA-Z0-9._:-]{1,128}")
 PARAMS = {"model", "user", "max_tokens", "messages", "tools", "response_format", "stream", "stream_options"}
 
 
+def _known(cap):
+    # 旧网关缺版本可沿用原调用路径，但不足以证明升级兼容。
+    return (isinstance(cap, dict) and type(cap.get("id")) is str and bool(cap["id"])
+            and type(cap.get("task")) is str and bool(cap["task"])
+            and all(type(cap.get(k)) is bool for k in ("stream","tools"))
+            and all(type(cap.get(k)) is int and 1 <= cap[k] <= 2147483647
+                    for k in ("maxOutputTokens","maxBodyBytes","maxUserBytes")))
+
+
 def validate(cap, req):
+    if not _known(cap) or type(cap.get("protocolVersion",1)) is not int or cap.get("protocolVersion",1)!=1:
+        raise ValueError("CAPABILITY")
     if req.keys() - PARAMS or cap["task"] != "chat" or req["model"] != cap["id"]:
         raise ValueError("UNSUPPORTED")
     user = req.get("user", "")
@@ -132,7 +143,7 @@ def estimate(tokens, output_limit, rate, extra_nano=0):
 
 def check_migration(old, new, fixtures):
     """旧版不支持的输入无法证明兼容，返回未验证。"""
-    if not fixtures or not old or not new:
+    if not fixtures or any(not _known(c) or type(c.get("protocolVersion")) is not int for c in (old,new)):
         return "UNVERIFIED"
     for cap,state in ((old,"UNVERIFIED"),(new,"BLOCKED")):
         for req in fixtures:

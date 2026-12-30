@@ -1,12 +1,19 @@
 // 服务端使用。发送前固定能力和请求字节，不在前端保存项目密钥。
-type Cap = {id:string; task:string; stream:boolean; tools:boolean; maxOutputTokens:number; maxUserBytes:number; maxBodyBytes:number}
+type Cap = {protocolVersion?:number; id:string; task:string; stream:boolean; tools:boolean; maxOutputTokens:number; maxUserBytes:number; maxBodyBytes:number}
 type Message = {role:string; content?:string; tool_calls?:{id:string}[]; tool_call_id?:string}
 type Chat = {model:string; user?:string; stream?:boolean; max_tokens?:number; messages:Message[];
   stream_options?:{include_usage:boolean}; tools?:unknown[]; response_format?:object}
 const encoder = new TextEncoder()
 const params = new Set(["model","user","stream","max_tokens","messages","tools","response_format","stream_options"])
 
+function known(cap:Cap) {
+  return typeof cap.id==="string" && !!cap.id && typeof cap.task==="string" && !!cap.task &&
+    typeof cap.stream==="boolean" && typeof cap.tools==="boolean" &&
+    [cap.maxBodyBytes,cap.maxOutputTokens,cap.maxUserBytes].every(n=>Number.isInteger(n) && n>=1 && n<=2147483647)
+}
+
 export function validate(cap:Cap, req:Chat) {
+  if (!known(cap) || ("protocolVersion" in cap && cap.protocolVersion!==1)) throw Error("CAPABILITY")
   const max = req.max_tokens ?? 128
   if (Object.keys(req).some(k=>!params.has(k)) || cap.task!=="chat" || req.model!==cap.id ||
       typeof (req.user ?? "")!=="string" || encoder.encode(req.user??"").length>Math.min(128,cap.maxUserBytes) ||
@@ -110,7 +117,8 @@ export function estimate(tokens:bigint, outputLimit:bigint,
 }
 
 export function checkMigration(oldCap:Cap|null,newCap:Cap|null,fixtures:Chat[]) {
-  if (!fixtures.length || !oldCap || !newCap) return "UNVERIFIED"
+  if (!fixtures.length || !oldCap || !newCap ||
+      [oldCap,newCap].some(c=>!known(c) || !Number.isInteger(c.protocolVersion))) return "UNVERIFIED"
   try { for (const req of fixtures) validate(oldCap,req) } catch { return "UNVERIFIED" }
   try { for (const req of fixtures) validate(newCap,req) } catch { return "BLOCKED" }
   return "COMPATIBLE"

@@ -9,7 +9,15 @@ public class SdkProbe {
         var client=new NexusClient(URI.create(args[0]),1,"fixture");
         var cap=client.discover().path("data").path("data").get(0);
         var json=new ObjectMapper();
-        var inputs=json.readTree(System.in);
+        var bundle=json.readTree(System.in);
+        var inputs=bundle.get("inputs");
+        for (var pair:bundle.get("compatibility")) {
+            var fixtures=java.util.List.of(inputs.get(0).get("request"));
+            String state=pair.get(1).asText();
+            if (!NexusClient.checkMigration(cap,pair.get(0),fixtures).equals(state)
+                    || !NexusClient.checkMigration(pair.get(0),cap,fixtures).equals(state.equals("COMPATIBLE")?state:"UNVERIFIED"))
+                throw new AssertionError(state);
+        }
         var rate=json.createObjectNode().put("revision","a").put("input",1000001).put("output",500000);
         var target=((com.fasterxml.jackson.databind.node.ObjectNode)cap).deepCopy().put("maxUserBytes",127);
         if (!NexusClient.estimate(1,1,rate,3).path("nanoUsd").asText().equals("5")

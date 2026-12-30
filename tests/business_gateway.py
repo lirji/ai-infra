@@ -33,7 +33,7 @@ def verify(port):
     capabilities("invalid",401)
     capabilities("test",403,**{"X-Expected-Project":"99"})
     info=capabilities("test")
-    assert info["revision"]==1 and info["data"][0]["maxOutputTokens"]==2048
+    assert info["revision"]==1 and info["data"][0]["protocolVersion"]==1 and info["data"][0]["maxOutputTokens"]==2048
     assert info["data"][0]["maxUserBytes"]==128 and "mock" not in str(info)
     assert capabilities("test-asr-default")["data"]==[dict(id="asr-default",task="asr",maxBodyBytes=8388608,stream=False,tools=False)]
 

@@ -296,6 +296,7 @@ func describeCapabilities(route Route, models []map[string]string) []map[string]
 				continue
 			}
 			item["task"] = "chat"
+			item["protocolVersion"] = 1
 			item["stream"] = !route.Inspect && !route.NoStream
 			item["tools"] = allowsExtended(route)
 			item["maxUserBytes"] = 128
