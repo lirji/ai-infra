@@ -8,7 +8,7 @@ from v9_evaluation import array, fields, integer, require
 CATEGORIES = {"TOOLS", "INFRA", "KNOWLEDGE", "REWORK", "SYSTEM", "LOSS"}
 
 
-def economics(source, tasks, total, seconds, solved, automatic, reopened, observed, complete, *, window=None, projected=None):
+def economics(source, tasks, total, seconds, solved, automatic, reopened, observed, complete, *, window=None, projected=None, portfolio=False):
     """按冻结任务集合配平原账，证据不全时只保留已核实的数字。"""
     pooled=source["schema"]=="task-economics/2"
     fields(source, "schema revision evidenceRef currency coverage lines laborNanoPerSecond investmentNano "
@@ -50,7 +50,8 @@ def economics(source, tasks, total, seconds, solved, automatic, reopened, observ
 
     weights, seen = Counter(), set()
     severe = critical = 0
-    for task in array(source["cohort"],500):
+    # 只有独立校验过逐窗任务和请求归属的汇总路径允许扩大队列。
+    for task in array(source["cohort"],100000 if portfolio else 500):
         fields(task,"taskRef stratum severity evidenceRef")
         key = ref(task["taskRef"])
         ref(task["evidenceRef"])

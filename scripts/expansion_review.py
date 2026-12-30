@@ -55,6 +55,9 @@ def refund(args, grant):
 
 
 def analyze(kind, data, grant, now, directory=None):
+    if kind=="task-portfolio":
+        from task_portfolio import consolidate
+        return consolidate(data,grant,directory.parent/"windows")
     if kind=="delivery-audit":
         from delivery_audit import audit
         return audit(data,grant["acceptancePlan"],now)
