@@ -200,7 +200,26 @@ func TestSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	recall(0, 0)
+	// 隔离恢复先禁用召回。缺边、错代及缺墓碑都不得开放。
+	var pin string
+	if err := pool.QueryRow(ctx, "select memory_restore_digest($1)", key(1)).Scan(&pin); err != nil {
+		t.Fatal(err)
+	}
+	run("update memory_scope set recall=false")
+	restore := func(authority int, want bool) {
+		var opened bool
+		if err := pool.QueryRow(ctx, "select memory_restore_open($1,$2,$3,$4,$5)", key(1), authority, s.Through, s.Deletions, pin).Scan(&opened); err != nil || opened != want {
+			t.Fatal(err, opened)
+		}
+	}
+	restore(2, false)
+	restore(1, true)
+	restore(1, false)
+	run("update memory_scope set recall=false")
+	run("delete from memory_dependency")
+	restore(1, false)
 	run("delete from memory_tombstone")
+	restore(1, false)
 	if request("", 0, 0).Code != 403 {
 		t.Fatal("恢复数据遗漏删除记录")
 	}

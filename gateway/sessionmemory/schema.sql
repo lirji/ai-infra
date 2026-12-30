@@ -263,3 +263,37 @@ begin
     return count_sources+count_copies;
 end $$;
 revoke all on function memory_sweep(uuid) from public;
+
+-- 冷恢复必须独立核对纠错版本、来源、依赖边和核销状态，删除水位相同也可能丢失纠错。
+-- 只在隔离恢复阶段使用，禁止把这些大范围扫描放入在线召回。
+create function memory_restore_digest(s uuid) returns text language sql stable
+set search_path=pg_catalog,public,pg_temp set timezone='UTC' as $$
+    select encode(sha256(convert_to(jsonb_build_array(
+        to_jsonb(a)-'recall',
+        (select jsonb_agg(i order by item) from memory_item i where scope_id=s),
+        (select jsonb_agg(v order by item,revision) from memory_version v where scope_id=s),
+        (select jsonb_agg(r order by item,source_id) from memory_source r where scope_id=s),
+        (select jsonb_agg(c order by copy_id) from memory_copy c where scope_id=s),
+        (select jsonb_agg(d order by copy_id,item) from memory_dependency d where scope_id=s),
+        (select jsonb_agg(t order by through) from memory_tombstone t where scope_id=s),
+        (select jsonb_agg(q order by kind,object_id) from memory_cleanup q where scope_id=s),
+        (select jsonb_agg(m order by command) from memory_command m where scope_id=s)
+    )::text,'UTF8')),'hex') from memory_scope a where id=s
+$$;
+
+-- 仅独立恢复登录可执行，入口尚未开放。外部授权、连续删除记录和封存清单必须同时成立。
+create function memory_restore_open(s uuid,auth bigint,watermark bigint,deletions text,manifest text)
+returns boolean language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $$
+begin
+    perform from memory_scope where id=s and not recall and authority=auth and through=watermark for update;
+    if not found then return false; end if;
+    lock table memory_item,memory_version,memory_source,memory_copy,memory_dependency,
+               memory_tombstone,memory_cleanup,memory_command in share mode;
+    if memory_deletions(s) is distinct from deletions or memory_restore_digest(s) is distinct from manifest
+       or (select count(*) from memory_tombstone where scope_id=s)<>watermark
+       or exists(select from memory_tombstone where scope_id=s and through not between 1 and watermark)
+       then return false; end if;
+    update memory_scope set recall=true where id=s and valid_until>clock_timestamp();
+    return found;
+end $$;
+revoke all on function memory_restore_digest(uuid),memory_restore_open(uuid,bigint,bigint,text,text) from public;
