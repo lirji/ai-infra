@@ -136,6 +136,8 @@ python3 -B tests/iteration_execution.py
 python3 -B tests/site_roundtrip.py
 python3 -B tests/delivery_audit_cases.py
 python3 -B tests/delivery_trace_cases.py
+python3 -B tests/field_trial_cases.py
+python3 -B tests/field_kit.py
 python3 -B tests/tool_receipts.py
 python3 -B tests/business_ledger.py
 python3 tests/pressure_budget.py

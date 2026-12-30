@@ -18,18 +18,43 @@ def fixture():
     return args,grant
 
 
+def trace_fixture():
+    args,g=fixture()
+    a,b,c,d=args["edges"]
+    groups={"R":[[a],[b],[a,c],[b,d]],"B1":[[c]]}
+    g["cases"]={}
+    data=dict(edges=args["edges"],rows={})
+    for seed,paths in groups.items():
+        gold=list(map(digest,paths))
+        g["cases"][seed]=dict(seeds=[seed],types=["down"],at=2,gold=gold)
+        direct=dict(nano=1,ms=1,paths=[digest(p) for p in paths if len(p)==1])
+        data["rows"][seed]=dict(direct=direct,text=direct,graph=dict(nano=3,ms=3))
+    return args,g,data
+
+
+def page_fixture():
+    view=dict(tenant="t",partition="p",generation=1,authRevision=1,renderer="r",space="s",dimension=128)
+    target=dict(header="price",row="item",column="amount",footnote="tax",direction="left")
+    meta=dict(doc="x",version="v2",page=3,image="i",crop=[0,0,.5,.5],rotation=90)
+    cell=dict(cell=target,box=[0,0,.5,.5],valueRef="amount")
+    plan=dict(view=view,query="q",visualEnabled=True,target=target,
+              visible=dict(a="a",b=digest(dict(view=view,**meta)),c="c"))
+    data=dict(view=view,query="q",text=["a","a","b"],visual=["hidden","b","c"],
+              pages=dict(b=dict(meta,regions=[cell])))
+    trial=dict(cases={},storageBytes=100,indexedPages=30)
+    rows={}
+    for i in range(30):
+        trial["cases"][str(i)]=dict(reviewers=["r1","r2"],cause="TABLE",page="b",
+                       box=[0,.25,.25,.5],critical=True,plan=dict(plan,query=str(i)),valueRef="amount")
+        hit=dict(nano=3,ms=2,page="b",valueRef="amount")
+        rows[str(i)]=dict(search=dict(data,query=str(i),text=["a"]),ocr=dict(nano=1,ms=1,page=None,valueRef=None),
+                          visual=hit,region=hit)
+    return data,plan,trial,rows,cell
+
+
 class Evidence(TestCase):
     def test_origin(self):
-        args,g=fixture()
-        a,b,c,d=args["edges"]
-        groups={"R":[[a],[b],[a,c],[b,d]],"B1":[[c]]}
-        g["cases"]={}
-        data=dict(edges=args["edges"],rows={})
-        for seed,paths in groups.items():
-            gold=list(map(digest,paths))
-            g["cases"][seed]=dict(seeds=[seed],types=["down"],at=2,gold=gold)
-            direct=dict(nano=1,ms=1,paths=[digest(p) for p in paths if len(p)==1])
-            data["rows"][seed]=dict(direct=direct,text=direct,graph=dict(nano=3,ms=3))
+        args,g,data=trace_fixture()
         r=analyze("trace-trial",data,dict(tracePlan=g),3)
         self.assertEqual((r["gain"],r["decision"]),(1,"REVIEW"))
         g["cases"]["R"]["gold"].pop()
@@ -64,25 +89,10 @@ class Evidence(TestCase):
                 self.assertAlmostEqual(a,b)
 
     def test_search(self):
-        view=dict(tenant="t",partition="p",generation=1,authRevision=1,renderer="r",space="s",dimension=128)
-        target=dict(header="price",row="item",column="amount",footnote="tax",direction="left")
-        meta=dict(doc="x",version="v2",page=3,image="i",crop=[0,0,.5,.5],rotation=90)
-        cell=dict(cell=target,box=[0,0,.5,.5],valueRef="amount")
-        plan=dict(view=view,query="q",visualEnabled=True,target=target,
-                  visible=dict(a="a",b=digest(dict(view=view,**meta)),c="c"))
-        data=dict(view=view,query="q",text=["a","a","b"],visual=["hidden","b","c"],
-                  pages=dict(b=dict(meta,regions=[cell])))
+        data,plan,trial,rows,cell=page_fixture()
         r=search(data,lambda:plan)
         self.assertEqual((r["pages"],r["region"]["box"]),(["b","a","c"],[0,.25,.25,.5]))
         self.assertRaises(PermissionError,search,data,iter([plan,plan,plan,dict(plan,visible={})]).__next__)
-        trial=dict(cases={},storageBytes=100,indexedPages=30)
-        rows={}
-        for i in range(30):
-            trial["cases"][str(i)]=dict(reviewers=["r1","r2"],cause="TABLE",page="b",
-                           box=[0,.25,.25,.5],critical=True,plan=dict(plan,query=str(i)),valueRef="amount")
-            hit=dict(nano=3,ms=2,page="b",valueRef="amount")
-            rows[str(i)]=dict(search=dict(data,query=str(i),text=["a"]),ocr=dict(nano=1,ms=1,page=None,valueRef=None),
-                              visual=hit,region=hit)
         def score():
             return analyze("page-trial",dict(planDigest=digest(trial),rows=rows),dict(pageTrial=trial),1)
         self.assertEqual(score()["decision"],"REVIEW")

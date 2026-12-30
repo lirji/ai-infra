@@ -24,11 +24,16 @@ def fixture():
             for i,obs in enumerate(observations,1)}
 
 
-def check(runs,total=40):
+def capacity_plan(runs,total=40):
     pools={k:dict(login=k,limit=6,perReplica=2,privileged=False) for k in POOLS}
     plan=dict(environment="SYNTHETIC",waitMs=100,lagMs=4,onlineMs=120,periodSec=60,
               connections=dict(maximum=total,reserved=10,replicas=2,surge=1,pools=pools),
               runs={k:list(map(digest,v)) for k,v in runs.items()})
+    return plan
+
+
+def check(runs,total=40):
+    plan=capacity_plan(runs,total)
     return analyze("task-capacity/1",dict(runs=runs),dict(capacityPlan=plan),1)
 
 

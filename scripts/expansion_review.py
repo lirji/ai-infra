@@ -11,6 +11,7 @@ from evidence_origin import lineage
 from agent_plan import inspect
 from experiment_checks import collaboration, training, placement, recovery
 from inference_review import KINDS
+from field_trials import TRIALS
 from knowledge_review import memory, paths, visual_trial
 from quality_trial import review_trial
 from prompt_experiment import experiment
@@ -57,6 +58,8 @@ def refund(args, grant):
 
 
 def analyze(kind, data, grant, now, directory=None):
+    if kind in TRIALS:
+        return TRIALS[kind](data,grant["fieldPlan"])
     if kind=="task-capacity/1":
         from task_capacity import audit as capacity_audit
         return capacity_audit(data,grant["capacityPlan"])

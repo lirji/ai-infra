@@ -10,6 +10,19 @@ HOUR_US=3600000000
 KWH_MW_US=HOUR_US*1000000
 
 
+FACTORS = ("batch","cache","precision","draft","split","replicas")
+
+
+def validate_devices(plan):
+    require(type(plan["devices"]) is dict and 0<len(plan["devices"])<=128)
+    for uid,device in plan["devices"].items():
+        fields(device,"model driver firmware capacityMiB")
+        token(uid)
+        for k in ("model","driver","firmware"):
+            token(device[k])
+        integer(device["capacityMiB"],1)
+
+
 def energy(plan, trace, start, end):
     """按采样中点线性插值，截到整段请求窗。拒绝边界外推、设备替换及查询过慢。"""
     inventory=plan["devices"]
@@ -50,15 +63,9 @@ def compare(data,plan):
                 "firstLimitUs totalLimitUs tpotLimitUs intervalUs base candidate factor rounds")
     fields(data,"planDigest runs")
     require(data["planDigest"]==digest(plan))
-    require(type(plan["devices"]) is dict and 0<len(plan["devices"])<=128)
-    for uid,device in plan["devices"].items():
-        fields(device,"model driver firmware capacityMiB")
-        token(uid)
-        for k in ("model","driver","firmware"):
-            token(device[k])
-        integer(device["capacityMiB"],1)
+    validate_devices(plan)
     factor=plan["factor"]
-    require(factor in ("batch","cache","precision","draft","split","replicas"))
+    require(factor in FACTORS)
     for name in ("base","candidate"):
         config=plan[name]
         fields(config,"image parent tokenizer batch cache precision draft split replicas")
