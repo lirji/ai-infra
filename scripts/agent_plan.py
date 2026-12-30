@@ -56,9 +56,11 @@ def inspect(plan, checkpoint, manifest, events, domain, now):
     unresolved = sorted(k for k, (_, v) in state.items() if v in ("UNKNOWN", "DISPATCHED")
                         or (v in ("SUCCEEDED", "FAILED") and k not in {d["operationRef"] for d in domain}))
     ready = []
+    # 不同操作号反复指向同一终态回执不能证明进展，未知操作仍须优先查单。
+    results=[d["resultRef"] for d in domain if d["state"]=="SUCCEEDED"]
     if unresolved:
         action = "LOOKUP_ONLY"
-    elif any(v in ("FAILED","DENIED") for _, v in state.values()):
+    elif len(set(results))!=len(results) or any(v in ("FAILED","DENIED") for _, v in state.values()):
         action = "WAIT_HUMAN"
     elif sum(node["limit"] for k, node in nodes.items() if k not in verified) > remaining:
         action = "BUDGET_HOLD"

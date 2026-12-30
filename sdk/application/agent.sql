@@ -55,6 +55,10 @@ begin
     if cp.plan_digest is distinct from plan or cp.epoch<>0 or cp.registration is not null
         or cp.spent<>0 or cp.reserved<>0 or not cp.enabled or cp.deadline<=clock_timestamp()
         or not exists(select from tool_operation where tenant=t and run_id=r)
+        -- 同一规范意图换步骤号或换计划号仍然没有进展，和离线清单一样拒绝再次派发。
+        or exists(select from tool_operation o join run_checkpoint c using(tenant,run_id)
+                  where c.tenant=t and c.task_id=cp.task_id and (o.run_id=r or o.state='SUCCEEDED')
+                  group by o.binding having count(*)>1)
         or (select sum(ceiling) from tool_operation where tenant=t and run_id=r)>cp.cap
         or exists(select from tool_operation o where o.tenant=t and o.run_id=r and
           (o.state<>'PROPOSED' or o.authority<>cp.authority or o.ticket is not null
