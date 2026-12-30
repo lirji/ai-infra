@@ -5,6 +5,9 @@ from private_database import temporary_database
 from rollup import Database
 from task_value_cases import Value,run,raw_digest
 import os
+import json
+import subprocess
+import sys
 
 
 def verify(db,case):
@@ -25,10 +28,17 @@ def verify(db,case):
         sequence=1,fromExclusive=0,throughInclusive=2,previousDigest="0"*64,archiveRef="archive",pageDigests=pins)
     args=case.prepare(page_size=1)
 
+    def cli(option,expected=0):
+        spec,snapshot,pin,project=args
+        result=subprocess.run([sys.executable,"-B","scripts/task_value.py",str(spec),str(snapshot),
+                "--pin",pin,"--project",str(project),option],capture_output=True,timeout=45)
+        assert result.returncode==expected,(result.returncode,result.stdout)
+        return json.loads(result.stdout)
+
     def rejected(**options):
         case.assertRaises(ValueError,run,*args,**options)
 
-    assert run(*args,stage="STATUS")["acceptedPages"]==0
+    assert cli("--page-status",1)["acceptedPages"]==0
     rejected(stage=2)
     rejected(expected=0)
     assert sql("select count(*) from task_ingest_page")=="0"
@@ -49,7 +59,7 @@ def verify(db,case):
     sql("update task_source_checkpoint set active=false")
     rejected(stage=2)
     sql("update task_source_checkpoint set active=true")
-    assert run(*args,stage="RESUME")["acceptedPages"]==2
+    assert cli("--resume-pages")["acceptedPages"]==2
     assert run(*args,stage="RESUME")["nextPage"] is None
     data=folder/"1/events.jsonl"
     original=data.read_bytes()
@@ -70,7 +80,7 @@ def verify(db,case):
     assert run(*args,stage=1)["page"]==1
     # 即使归档步骤暂时离线，也可在原范围查明提交结果，不触发重新投递。
     folder.rename(case.root/"offline")
-    status=run(*args,stage="STATUS")
+    status=cli("--page-status")
     assert status["decision"]=="PUBLISHED" and status["publishedRevision"]==1
     assert run(*args,stage="RESUME")==status
     (case.root/"offline").rename(folder)
@@ -86,7 +96,13 @@ def verify(db,case):
     for damage in ("update task_timeline set steps='[]',complete=false","delete from task_timeline"):
         sql(damage)
         assert check()["decision"]=="HOLD"
-        assert rebuild()==1 and rebuild()==0
+        if damage.startswith("update"):
+            sql("alter table task_projection_repair add constraint no_repair check(false)")
+            assert cli("--rebuild-projection",2)["reasonCodes"]==["TASK_DB_CONSTRAINT"]
+            assert sql("select steps from task_timeline")=="[]"
+            sql("alter table task_projection_repair drop constraint no_repair")
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(lambda _:rebuild(),range(2)))==[0,1]
         assert sql("select row_to_json(t)::text from task_timeline t")==saved
     assert sql("select count(*) from task_projection_repair")=="2"
     assert sql("select count(*) from event_outbox")=="1"
@@ -95,11 +111,15 @@ def verify(db,case):
     sql("update task_delivery_link set receipt_ref='changed'")
     rejected(projection_action="REBUILD")
     sql("update task_delivery_link set receipt_ref='ticket'")
+    prior=sql("select payload_digest from step_event where event_id='e1'")
     sql("update task_timeline set steps='[]';update step_event set payload_digest=repeat('a',64) where event_id='e1'")
     rejected(projection_action="REBUILD")
     assert sql("select steps from task_timeline")=="[]"
+    sql(f"update step_event set payload_digest='{prior}' where event_id='e1'")
+    assert cli("--check-projection",1)["affected"]==1
     sql("select block_task(1,'alpha','support','t42',gen_random_uuid(),1)")
     rejected(stage=1)
+    rejected(stage="STATUS")
     rejected(expected=0)
     rejected(projection_action="CHECK")
     rejected(projection_action="REBUILD")
