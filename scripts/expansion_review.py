@@ -10,6 +10,7 @@ from agent_plan import inspect
 from experiment_checks import collaboration, training, placement, recovery
 from inference_review import KINDS
 from knowledge_review import memory, paths, visual_trial
+from quality_trial import review_trial
 from quality_review import failures, boundary_cases, paired, draft, cost_change
 from refund_policy import compare, evaluate
 from refund_delivery import deliver
@@ -43,6 +44,8 @@ def analyze(kind, data, grant, now, directory=None):
         def measured(tokenizer,body):
             return grant["measurements"][tokenizer][raw_digest(body)]
         return assemble(data,lambda:grant["context"],measured,now)[0]
+    if kind=="quality-trial":
+        return review_trial(data,grant["trialPlan"],grant["registry"])
     if kind=="blind-seal":
         fields(data,"samples")
         return seal(data["samples"],grant["policy"])

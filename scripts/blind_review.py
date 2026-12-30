@@ -5,6 +5,11 @@ from v9_evaluation import array, digest, fields, integer, require, token
 
 
 def seal(samples, policy):
+    """对运行方仅返回别名与问题引用。"""
+    return partition(samples,policy)[0]
+
+
+def partition(samples, policy):
     """将共享来源、订单、谱系、改写或问题的题目传递合并，拒绝跨集合和跨时间泄漏。"""
     fields(policy,"revision blindAfter maxFamily retired")
     revision=token(policy["revision"])
@@ -37,17 +42,20 @@ def seal(samples, policy):
     for s in samples:
         members[root(s["id"])].append(s)
     bundle=[]
+    membership={}
     answers={s["answerRef"] for s in samples}
     for group in members.values():
         require(len(group)<=limit and len({s["split"] for s in group})==1)
         family=digest(sorted(s["id"] for s in group))
         for s in group:
             require(s["questionRef"] not in answers)
+            alias=digest([revision,family,s["id"]])
+            membership[alias]=(family,s["split"],s["id"])
             if s["split"]=="BLIND":
-                bundle.append(dict(alias=digest([revision,family,s["id"]]),questionRef=s["questionRef"]))
+                bundle.append(dict(alias=alias,questionRef=s["questionRef"]))
     require(bundle)
     bundle.sort(key=lambda row:row["alias"])
-    return dict(seal=digest([policy,sorted(samples,key=lambda s:s["id"])]),run=bundle,families=len(members))
+    return dict(seal=digest([policy,sorted(samples,key=lambda s:s["id"])]),run=bundle,families=len(members)),membership
 
 
 def adjudicate(ballots, registry):

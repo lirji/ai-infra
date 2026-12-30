@@ -104,6 +104,7 @@ python3 -B tests/evidence_pilot.py
 python3 -B tests/refund_policy.py
 python3 -B tests/refund_delivery_cases.py
 python3 -B tests/quality_cases.py
+python3 -B tests/quality_trial_cases.py
 python3 -B tests/knowledge_cases.py
 python3 -B tests/router_pilot.py
 python3 -B tests/inference_cases.py
