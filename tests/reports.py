@@ -240,6 +240,15 @@ def verify_revocation(db):
     print("PASS late requests cannot join a snapshot started before revocation")
 
 
+def review_value(sql,project,actor,minimum=5):
+    # 仅模拟受控复核方回执，单工单夹具用于验证投影，不是真实主体计数。
+    sql(f"""insert into task_value_review(receipt,cost_stamp,snapshot_digest,min_subjects,difference_safe,valid_until)
+        select gen_random_uuid(),g.cost_stamp,task_value_digest(s),{minimum},true,now()+interval '1 hour'
+        from task_value_snapshot s join feature_grant g using(project,tenant_ref,app)
+        where s.project={project} and g.subject_ref='{actor}' and g.action='COST_READ'
+        on conflict do nothing""")
+
+
 def verify_task_value(sql):
     path="/ops/billing/task-costs/value?app=support&start=0&end=50&basis=confirmed"
     check.manage(path,user="finance",status=403)
@@ -250,9 +259,28 @@ def verify_task_value(sql):
         select 2,'beta','support',0,50,100,i,repeat(i::text,64),repeat('a',64),
           jsonb_build_object('decision',case when i=1 then 'REVIEW' else 'HOLD' end)
         from generate_series(1,2)i""")
+    check.manage(path,user="finance",status=404)
+    review_value(sql,2,"finance",4)
+    check.manage(path,user="finance",status=404)
+    sql("update task_value_review set min_subjects=5,difference_safe=false")
+    check.manage(path,user="finance",status=404)
+    sql("update task_value_review set difference_safe=true")
+    assert check.manage(path,user="finance")["revision"]==2
+    sql("update task_value_review set revoked_at=now()")
+    check.manage(path,user="finance",status=404)
+    sql("update task_value_review set revoked_at=null,valid_until=now()")
+    check.manage(path,user="finance",status=404)
+    sql("""update task_value_review set valid_until=now()+interval '1 hour';
+           create temporary table saved_cost as select * from feature_grant where subject_ref='finance' and action='COST_READ';
+           delete from feature_grant where subject_ref='finance' and action='COST_READ';
+           insert into feature_grant select * from saved_cost""")
+    check.manage(path,user="finance",status=404)
+    review_value(sql,2,"finance")
     assert check.manage(path,user="finance")["revision"]==2
     sql("""update task_value_snapshot set report=report || '{"roi":"7.4","private":"x","counts":{"aiOnly":1,"salary":9}}'
            where project=2 and revision=1""")
+    check.manage(path+"&version="+"1"*64,user="finance",status=404)
+    review_value(sql,2,"finance")
     old=check.manage(path+"&version="+"1"*64,user="finance")
     assert old["decision"]=="HOLD" and old["reasonCodes"]==["LEGACY_RECALC_REQUIRED"]
     assert old["roi"] is None and old["counts"]["aiOnly"] is None
@@ -504,6 +532,7 @@ def verify_task_pipeline(db):
     assert detail["businessState"]=="SOLVED" and detail["steps"][1]["refs"]["delivery"]=="DELIVERED"
     assert detail["steps"][1]["parentRef"]=="plan" and "knownUsd" not in detail
     path="/ops/billing/task-costs/value?app=support&start=1798761600&end=1798848000&basis=confirmed"
+    review_value(db.sql,1,"admin")
     current=check.manage(path,user="admin",p=1)
     assert current==dict(full,cutoff=1798934400) and current["roi"]=="1"
     assert current["economics"]["costPerResolutionUsd"]=="0.012"
@@ -519,6 +548,8 @@ def verify_task_pipeline(db):
         args=sample(Path(tmp)/"v2",stream)
         assert run(*args,1,stage="RESUME")["decision"]=="STAGED"
         updated=run(*args,1,expected=2)
+    check.manage(path,user="admin",p=1,status=404)
+    review_value(db.sql,1,"admin")
     published=check.manage(path,user="admin",p=1)
     assert published==dict(updated,cutoff=1798934400) and published["calculator"]=="episode-4"
     assert published["counts"]["aiOnly"]==published["counts"]["matureSolved"]==1

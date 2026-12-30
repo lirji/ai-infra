@@ -343,7 +343,11 @@
               <if test="version != null">and s.version=#{version}</if>
             order by s.revision desc limit 1
             ) s
-            where not exists(select 1 from task_block b where b.project=g.project and b.app=g.app
+            where exists(select 1 from task_value_review r
+                where r.cost_stamp=f.cost_stamp and r.snapshot_digest=task_value_digest(s::task_value_snapshot)
+                  and r.min_subjects>=5 and r.difference_safe and r.revoked_at is null
+                  and r.valid_until>clock_timestamp())
+              and not exists(select 1 from task_block b where b.project=g.project and b.app=g.app
                 and b.tenant_ref=g.tenant_ref and (not exists(
                     select 1 from task_timeline v where v.project=s.project and v.version=s.version)
                   or exists(select 1 from task_timeline v join task_identity t on v.task_id=t.id
@@ -351,6 +355,8 @@
                       and t.tenant_ref=b.tenant_ref and t.task_ref=b.task_ref)))
         ),'')
         from task_live_grant g join project p on p.id=g.project and p.tenant=g.tenant_ref
+        join feature_grant f on (f.project,f.tenant_ref,f.subject_ref,f.app,f.action)=
+            (g.project,g.tenant_ref,g.subject_ref,g.app,g.action)
         where g.project=#{project} and g.subject_ref=#{login} and g.app=#{app}
           and g.action='COST_READ' and g.valid_until > clock_timestamp()
     </select>

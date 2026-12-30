@@ -399,3 +399,9 @@ review-export 的 task-capacity/1 采用 tests/task_capacity_cases.py 的八组�
 ### W02.01 跨窗口独立操作账
 
 task-portfolio 需要操作核销时，在受限 grant 登记 operationPlan，分别固定 portfolio、operations 和 gateway 的规范摘要。数据的 ledger 含应用预登记的 operations 和网关独立发出的 gateway 两个数组。按 tests/task_portfolio_cases.py 绑定任务、操作、运行、步骤、尝试、父请求、用途、登记和派发时间。meter 为窗口用量行摘要。用原页面重建的最终步骤与两方账及业务送达凭据双向核对。缺单、孤立、父子不匹配及结果未知均不确认收益。当前针对根请求和一层子请求，未接真实跨仓事件生产者。
+
+### V92 财务固定账期复核
+
+升级会收紧工单价值汇总读取。上线前先停止旧版读取实例；旧实例直接查原表，无法执行新版校验。保留原账和授权，原 COST_READ 单独使用时将查不到汇总。只让受限复核账号登记 task_value_review，应用读取账号不应有该表的写权限。按目标应用、主体和授权版本获取 feature_grant.cost_stamp，使用 task_value_digest(快照行) 绑定具体账期、版本、正文和截止点。复核方从独立人员清单核实最小披露组人数，再核对历史版本、跨期和互补分组，登记凭据号、min_subjects、difference_safe 和有效上界。无依据不发回执，不能用工单数代替人数。
+
+小于 5 人、差分风险未排除、过期、撤销、换版或正文变化均返回 404。无功能授权返回 403。停用时按凭据写 revoked_at，紧急停用可撤销 COST_READ；重授需重新复核。测试中的回执为模拟输入，尚需对接真实人员清单与复核发放方。仅适用于工单价值接口，普通账单和明细沿用原有项目权限。
