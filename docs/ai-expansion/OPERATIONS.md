@@ -269,3 +269,9 @@ graph 在扇出计数前按可见范围与时点过滤，保留并列最短证�
 [runtime/site_authority.sql](../../runtime/site_authority.sql) 的适用范围仅为共用同一在线 PostgreSQL 权威库且同事务挂载 fence 的表。独立保管人按列写入短时 clearance，协调者仅执行 advance，两者与站点登录分离。业务写者无表所有权、触发器管理或 TRUNCATE 权限。按[小库演练](../../tests/site_authority.py)在受保护表装行触发器，并在每次写事务内 SET LOCAL nexus.writer_epoch 为原任务代际。业务端须保证该值由可信调度方固定，不能接收客户端自报代际。先等待旧写事务释放锁，再核 DRAIN、FENCED、RESTORED、VERIFIED、ACTIVE。中断后保持无新写，确认原凭据状态再继续。只用于同库实验，不能保护分裂后的独立可写副本或已派发出站。不得据此自动提升异地数据库。
 
 review-export 的 site-roundtrip 用 roundtripPlan 固定两个方向的原 I11 清单。[受控往返](../../tests/site_roundtrip.py)两次核验 13 类存储、回读、失权、断源、单一写权和连续负载。附加六类旧代拒绝、首写、反向日志前缀、未决与账差检查，旧主复活、预算中断、二次故障和回迁中断均须无新写、重扣或回源。报告不给切流权限。
+
+### 原任务范围与独立验收汇总
+
+运行 `python3 -B scripts/delivery_audit.py`，直接读取 BACKLOG.csv 输出冻结摘要与 296 个核对组。75 个任务、20 项各六维和正反组、42 类风险、5 个反例、8 场演练和 6 类抽核分别保留。各组仍须由独立评审按设计细分案例，多种失败不可合并成单一成功记录。任务、风险和能力维度单独计数。
+
+review-export 的 delivery-audit 使用授权中的 acceptancePlan，格式见[合成测试](../../tests/delivery_audit_cases.py)。保管人事先固定范围、环境、案例、输入及各系统版本绑定，核实独立登录、业务键、原始证据与审批，再登记逐行摘要及期限。每次汇总只读取每个案例的当前一条记录，历史重跑另存，禁止删除失败历史。实际结果必须精确匹配冻结断言且无未决。过期或版本不符回到 NOT_RUN，缺前提需注明责任人、缺项、停用范围及解除条件。优先级 FAIL、BLOCKED、NOT_RUN、PASS。跨系统至少两个证据引用，程序不能鉴别两个来源是否真正独立。matchedDays 是本次输入匹配的原估算人日，不能直接折算开发完成率。单纯合成或隔离环境不提供正式通过能力数。任何结果都不能授权上线。

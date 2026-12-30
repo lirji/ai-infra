@@ -55,6 +55,9 @@ def refund(args, grant):
 
 
 def analyze(kind, data, grant, now, directory=None):
+    if kind=="delivery-audit":
+        from delivery_audit import audit
+        return audit(data,grant["acceptancePlan"],now)
     if kind=="site-roundtrip":
         from site_roundtrip import roundtrip
         return roundtrip(data,grant["roundtripPlan"])
