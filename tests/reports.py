@@ -11,6 +11,7 @@ import budget
 import check
 from private_database import temporary_database
 from rollup import Database
+from command_replay import send,events
 
 
 def verify_live(sql):
@@ -338,6 +339,22 @@ def verify_task_value(sql):
     sql("update feature_grant set revision=revision+1 where project=2")
     check.manage(page,user="admin",status=409)
     verify_deep_pages(sql,first["items"][0]["taskId"])
+    # 固定首屏后并发写同时间戳数据，遍历旧游标时既不漏旧键也不能混入新键。
+    from concurrent.futures import ThreadPoolExecutor
+    for i in range(8):
+        add_task("before-"+str(i),2)
+    frozen=check.manage(task+"&limit=50",user="admin")["items"]
+    page=check.manage(task+"&limit=2",user="admin")
+    seen=page["items"][:]
+    with ThreadPoolExecutor(2) as pool:
+        writing=pool.submit(lambda:[add_task("during-"+str(i),2) for i in range(4)])
+        while page.get("nextCursor"):
+            page=check.manage(task+"&limit=2&cursor="+page["nextCursor"],user="admin")
+            seen.extend(page["items"])
+            assert len(seen)<=len(frozen)
+        writing.result()
+    assert seen==frozen and len({v["taskId"] for v in seen})==len(frozen)==11
+    assert len(check.manage(task+"&limit=50",user="admin")["items"])==15
     verify_failure_cases(sql,row["taskId"])
     sql("update feature_grant set valid_until=now() where project=2")
     check.manage(path,user="finance",status=403)
@@ -391,11 +408,11 @@ def verify_deep_pages(sql,task_id):
 def verify_failure_cases(sql,task):
     """复现重复转接、缺少权限、错误关单和复发。"""
     from concurrent.futures import ThreadPoolExecutor
-    def post(data,path="",status=200,user="admin",key=None):
+    def post(data,path="",status=200,user="admin",key=None,lost=False):
         auth=user+":"+os.environ[user.upper()+"_PASSWORD"]
-        return check.call(check.admin+"2/failures"+path,data,{"X-Nexus":"console",
+        return send(check.admin+"2/failures"+path,data,{"X-Nexus":"console",
             "Authorization":"Basic "+base64.b64encode(auth.encode()).decode(),
-            "Idempotency-Key":key or str(uuid.uuid4())},status)
+            "Idempotency-Key":key or str(uuid.uuid4())},status,lost)
     def read():
         row,=check.manage("/failures?app=support&topic=refund",user="admin")["items"]
         return row
@@ -404,8 +421,12 @@ def verify_failure_cases(sql,task):
     post(signal,status=403)
     sql("""insert into feature_grant(project,tenant_ref,subject_ref,app,action,valid_until,revision)
         select 2,'beta',s,'support','CASE_REVIEW',now()+interval '1 hour',1 from unnest(array['admin','team']) s""")
+    intake=str(uuid.uuid4())
+    post(signal,key=intake,lost=True)
     with ThreadPoolExecutor(2) as pool:
-        a,b=pool.map(post,[signal,signal])
+        a,b=pool.map(lambda _:post(signal,key=intake),range(2))
+    post(dict(signal,severity=2),key=intake,status=409)
+    assert events(sql,2,"FAILURE_CASE",a["caseId"])==1
     assert a==b and read()["revision"]==1
     post(dict(signal,severity=2),status=409)
     post(dict(signal,app="other"),status=403)
@@ -414,8 +435,10 @@ def verify_failure_cases(sql,task):
     verify="/"+a["caseId"]+"/verify"
     body=dict(app="support",expectedRevision=1,action="TRIAGED",owner="admin",cause="MISSING_SOURCE",evidence="r")
     key=str(uuid.uuid4())
-    for _ in range(2):
-        assert post(body,review,key=key)==a
+    post(body,review,key=key,lost=True)
+    assert post(body,review,key=key)==a
+    post(dict(body,evidence="different"),review,409,key=key)
+    assert events(sql,2,"FAILURE_CASE",a["caseId"])==2
     post(body,review,409)
     post(dict(body,expectedRevision=2,action="ASSIGNED"),review)
     post(dict(body,expectedRevision=3,action="FIXED",fix="v2"),review)
@@ -424,7 +447,11 @@ def verify_failure_cases(sql,task):
     post(decision,verify,409)
     post(dict(decision,neighbors={"n1":False}),verify,400,"team")
     post(dict(decision,fix="other"),verify,409,"team")
-    post(decision,verify,200,"team")
+    verify_key=str(uuid.uuid4())
+    post(decision,verify,200,"team",verify_key,True)
+    assert post(decision,verify,200,"team",verify_key)==a
+    post(dict(decision,afterRun="other"),verify,409,"team",verify_key)
+    assert events(sql,2,"FAILURE_CASE",a["caseId"])==5
     assert read()["state"]=="VERIFIED"
     post(signal)
     assert read()["revision"]==5
@@ -479,14 +506,15 @@ def verify_analysis_jobs(db, task):
     root="/analysis-jobs"
     app=dict(app="support")
     target=dict(app,taskId=task["taskId"],targetRevision=task["revision"],expectedRevision=0)
-    def post(key,path="",body=target,status=202):
+    def post(key,path="",body=target,status=202,lost=False):
         credential="admin:"+os.environ["ADMIN_PASSWORD"]
         headers={"Authorization":"Basic "+base64.b64encode(credential.encode()).decode(),
                  "X-Nexus":"console","Idempotency-Key":key}
-        return check.call(check.admin+"1"+root+path,body,headers,status)
+        return send(check.admin+"1"+root+path,body,headers,status,lost)
     def read(job,status=200):
         return check.manage(root+"/"+job+"?app=support",p=1,user="admin",status=status)
     key=str(uuid.uuid4())
+    post(key,lost=True)
     with ThreadPoolExecutor(2) as pool:
         a,b=pool.map(post,[key,key])
     assert a==b
@@ -494,14 +522,19 @@ def verify_analysis_jobs(db, task):
     assert read(job)["state"]=="QUEUED"
     post(key,body=dict(target,targetRevision=999),status=409)
     action=dict(app,expectedRevision=1)
+    assert events(db.sql,1,"TASK_ANALYSIS",job)==1
+    post(job,"/"+job+"/run",action,200,True)
     result=post(job,"/"+job+"/run",action,200)
     assert result["result"]==dict(steps=2,failed=0,pending=0,notDelivered=0)
     assert result["state"]=="COMPLETED" and result["revision"]==3
-    post(job,"/"+job+"/run",action,409)
+    post(job,"/"+job+"/run",dict(action,expectedRevision=2),409)
+    assert events(db.sql,1,"TASK_ANALYSIS",job)==2
     cancel=str(uuid.uuid4())
     another=post(str(uuid.uuid4()))["jobId"]
-    for _ in range(2):
-        assert post(cancel,"/"+another+"/cancel",action,200)["state"]=="CANCELED"
+    post(cancel,"/"+another+"/cancel",action,200,True)
+    assert post(cancel,"/"+another+"/cancel",action,200)["state"]=="CANCELED"
+    post(cancel,"/"+another+"/cancel",dict(action,expectedRevision=2),409)
+    assert events(db.sql,1,"TASK_ANALYSIS",another)==2
     post(another,"/"+another+"/run",action,409)
     stale=post(str(uuid.uuid4()))["jobId"]
     db.sql(f"""update analysis_job set state='RUNNING',epoch=1,revision=2,lease_until=now()-interval '1 second'

@@ -23,6 +23,8 @@ public interface AnalysisJobMapper {
     int expire(int project);
     /** 领取指定任务，核对修订。 */
     Long claim(Scope scope,String id,long revision);
+    /** 成功回执只匹配原领取修订，失租前的过期请求不算重投。 */
+    boolean completed(Scope scope,String id,long revision);
     /** 仅允许有效代际在原授权存续时保存统计。 */
     int finish(Scope scope,String id,long epoch);
     /** 按预期版本取消，重放不再写事件。 */

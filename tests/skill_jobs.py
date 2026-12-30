@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import budget,check
+from command_replay import send,events
 from private_database import temporary_database
 from rollup import Database
 from task_purge import attempt
@@ -29,10 +30,10 @@ def verify(db,root):
     path=f"/skills?app=desk&taskId={task}"
     def catalog():
         return check.manage(path)
-    def post(data,key,status=202):
+    def post(data,key,status=202,lost=False):
         token=base64.b64encode(("team:"+os.environ["TEAM_PASSWORD"]).encode()).decode()
-        return check.call(check.admin+"2/skill-runs",data,{"X-Nexus":"console","Authorization":"Basic "+token,
-                          "Idempotency-Key":key},status)
+        return send(check.admin+"2/skill-runs",data,{"X-Nexus":"console","Authorization":"Basic "+token,
+                          "Idempotency-Key":key},status,lost)
     for code,v in versions().items():
         sql(f"insert into skill_version(code,revision,artifact,schema_digest) values('{code}',1,'{v['artifact']}','{v['schema']}')")
         raw=dump(sample(code)).encode()
@@ -58,9 +59,11 @@ def verify(db,root):
     for i,item in enumerate(items):
         key=str(uuid4())
         body=dict(app="desk",taskId=task,**{k:item[k] for k in ("code","revision","purpose","binding")})
+        post(body,key,lost=True)
         job=post(body,key)["runId"]
         assert post(body,key)["runId"]==job
         post(dict(body,purpose="other"),key,409)
+        assert events(sql,2,"SKILL_RUN",job)==1
         url="/skill-runs/"+job
         assert check.manage(url)["status"]=="QUEUED"
         check.manage(url,status=404,user="admin")

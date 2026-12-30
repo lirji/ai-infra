@@ -47,9 +47,13 @@ public class AnalysisJobService {
     @Transactional(timeout=5)
     public Long claim(Principal actor,int project,String app,String id,long revision){
         var scope=scope(actor,project,app);
+        // 首次领取和完成各推进一次修订。已完成的同体重投只查原结果，不需要重新放行。
+        if(db.completed(scope,id,revision)) return null;
         require(db.activeGeneration()!=null,SERVICE_UNAVAILABLE);
         db.expire(project);
-        return db.claim(scope,id,revision);
+        var epoch=db.claim(scope,id,revision);
+        // 过期回收必须先提交，冲突由 API 在事务结束后返回。
+        return epoch==null ? 0L : epoch;
     }
 
     /** 旧代、失权或被取消后，核查结果均不能覆盖新状态。 */

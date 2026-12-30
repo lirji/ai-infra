@@ -63,6 +63,27 @@ def verify(db):
         sql(f"update task_work set expires=now() where job='{job}'")
     assert not claim() and sql(f"select state from task_work where job='{job}'")=="EXPIRED"
     assert sql("select count(*) from task_work where state='DONE'")=="2"
+    sql("select cancel_task_work(job) from task_work where state='RUNNING'")
+    # 各操作由独立 psql 会话竞争接管。旧提交不能改变新代租约或写入终态。
+    for operation in ("STAGE","APPEND","COMPARE","CHECK","REBUILD"):
+        part=11 if operation=="STAGE" else 0
+        kind="IMPORT" if operation in ("STAGE","APPEND") else "REPAIR"
+        job,q=enqueue(3,part,operation)
+        assert sql(q)=="WAITING"
+        claimed,old=claim(kind).split("|")
+        assert claimed==job
+        submit=finish(3,part,old).replace("STAGE",operation)
+        sql(f"update task_work_pool set paused=true where kind='{kind}'")
+        assert not claim(kind) and sql(submit)=="f"
+        sql(f"update task_work set expires=now() where job='{job}';update task_work_pool set paused=false")
+        with ThreadPoolExecutor(2) as pool:
+            wins=[s for s in pool.map(claim,[kind]*2) if s]
+        assert len(wins)==1
+        claimed,new=wins[0].split("|")
+        assert claimed==job and new!=old
+        assert sql(submit)=="f"
+        assert sql(f"select lease,state from task_work where job='{job}'")==new+"|RUNNING"
+        assert sql(submit.replace(old,new))=="t" and sql(submit)=="f"
     print("PASS bounded pools, six claimants, tenant and project rotation, pause, stale attempt and retry limit")
 
 
@@ -81,7 +102,7 @@ def connections(private):
         for role in (ingest,repair):
             attempt(role,"select 1","too many connections for role")
         assert online.sql("select count(id) from project")=="4"
-        assert lookup.sql("select count(state) from task_work where state='DONE'")=="2"
+        assert lookup.sql("select count(state) from task_work where state='DONE'")=="7"
     assert ingest.sql("select 1")==repair.sql("select 1")=="1"
     print("PASS PostgreSQL background role saturation, independent online and lookup, drain recovery")
 

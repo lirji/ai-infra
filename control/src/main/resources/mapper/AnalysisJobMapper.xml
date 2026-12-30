@@ -47,6 +47,10 @@
             <include refid="generation"/> then 'EXPIRED' when deadline &lt;= now() and state in ('QUEUED','RUNNING') then 'EXPIRED' else state end,
           'result',result)::text from analysis_job j where id=cast(#{id} as uuid) and <include refid="owned"/>
     </select>
+    <select id="completed" resultType="boolean" timeout="3">
+        select exists(select from analysis_job j where j.id=cast(#{id} as uuid)
+          and j.state='COMPLETED' and j.revision-2=#{revision} and <include refid="owned"/>)
+    </select>
     <update id="expire" timeout="3">
         update analysis_job set state='QUEUED',revision=revision+1,lease_until=null
         where project=#{project} and state='RUNNING' and

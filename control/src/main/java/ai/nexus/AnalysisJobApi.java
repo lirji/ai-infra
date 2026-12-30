@@ -38,8 +38,10 @@ public class AnalysisJobApi {
             @RequestHeader("Idempotency-Key") UUID key,@RequestBody Action input){
         require(key.equals(id) && input.expectedRevision()>0,HttpStatus.BAD_REQUEST);
         Long epoch=service.claim(user,p,input.app(),id.toString(),input.expectedRevision());
-        require(epoch!=null,HttpStatus.CONFLICT);
-        service.finish(user,p,input.app(),id.toString(),epoch);
+        if(epoch!=null){
+            require(epoch>0,HttpStatus.CONFLICT);
+            service.finish(user,p,input.app(),id.toString(),epoch);
+        }
         return read(user,p,id,input.app());
     }
 
