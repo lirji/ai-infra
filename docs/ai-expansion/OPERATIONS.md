@@ -92,6 +92,10 @@ task_window --check-projection
 3. RECORD 权限按目标提交 action=PURGED 或 RESTRICTED_PENDING_EXPIRY、receiptId、store、objectRef、revision、evidenceRef。保留时另传含时区的未来 recheckAt。按 task_purge_status.overdue 和 task_purge_targets.recheck_at 查到期项。实际清除后用新票号补交 PURGED，保留旧回执。提交结果未知时用原票号及相同内容重投。
 4. VERIFY 权限的另一登录核对每个存储的反查结果，提交 action=VERIFY 和独立 evidenceRef。CLOSED 只覆盖已登记的清单，阻断继续有效。未接入的外仓、原账本、共享副本和训练制品仍需另行处置。参考[双登录演练](../../tests/task_purge.py)。
 
+**分钟容量复核**　按[双节点样例](../../tests/task_pressure_cases.py)冻结 task-pressure/1 清单和规范 JSON 的 SHA-256。节点用本地别名，单位统一为 EVENT 或 PAGE。用 task-pressure-samples/1 绑定清单摘要，每节点从起点基准至末分钟各采一次。sent、confirmed、replayed、isolated 是该进程代际从零开始的累计发出、唯一确认、同值重投和隔离数。pending 为同口径未决，errors 为当分钟数据或安全错误数，boot 是启动代际。p95Ms 必须取自该节点当前分钟，磁盘按最受限的相关卷填报。重启、摘机和单位变化须建立新的基线。
+
+执行 `python3 -B scripts/task_pressure.py plan.json samples.json --pin "$PLAN_SHA256"`。退出 2 表示输入不可信，1 表示报告含告警，0 表示本批未发现告警。issues 记录 UTC 秒、从 1 开始的节点序号和原因。缺采或重置即冻结扩量，整窗 totals 留空。连续三窗高压降一档，连续五窗平稳且各节点积压下降或清零才恢复一档。空间低于 30% 预警，低于 15% 或数据错误立即建议停后台。连续五窗仍有积压且确认不高于发出时提示 BACKLOG。输出仅供复核，不自动改池或触发发布。
+
 **增量日分区 V82**　第四版作业需有 save_task_delta 执行权及相应表权限。先在隔离环境验证分区，再对登记流设置 daily_delta=true。旧页原位保留，后续新页按首次入库 UTC 日期进入 task_delta_detail。提前按日执行 `create table delta_20261231 partition of task_delta_detail for values from ('2026-12-31') to ('2027-01-01')`，示例日期须替换为目标日。没有默认分区，缺分区应补齐后按原号重试，禁止跳页。关闭开关只影响新页，历史分区仍需保留。
 
 按[独立还原试验](../../tests/task_delta_restore.py)在停止相关写入后核验 task_delta_manifest(日期)，将返回的页数与摘要、版本、范围、首末位点、保管人、删除水位和到期日独立固定。物理日分区可含多个租户，只有全范围获准时才能整日备份。仅在隔离库依照独立收据恢复对应索引和明细，启用约束单事务回灌，再重新计算摘要与原值比较。任何缺页、篡改或控制水位变化均保持隔离。此演练只核对存储完整性，不能据此开放业务、回挂历史删除数据或移除热副本。自动转冷及删除尚未启用。

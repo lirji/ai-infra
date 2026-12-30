@@ -99,6 +99,7 @@ python3 -B tests/business_publish.py
 python3 -B tests/business_operations.py
 python3 -B tests/task_cost.py
 python3 -B tests/task_value_cases.py
+python3 -B tests/task_pressure_cases.py
 python3 -B tests/evidence_pilot.py
 python3 -B tests/refund_policy.py
 python3 -B tests/quality_cases.py
