@@ -89,3 +89,15 @@ def experiment(data,plan):
     selected=min(winners,key=lambda k:(results[k]["costNano"],results[k]["maxMs"],k)) if winners else None
     return dict(decision="HOLD",state="DRAFT",parent=pin,baseline=baseline,results=results,selected=selected,
                 spentNano=str(total),identityVerified=False)
+
+
+def selected_draft(data,plan):
+    """只在显式导出时提供胜出编辑稿。不传递评委身份、金标、原订单或发布授权。"""
+    report=experiment(data,plan)
+    draft_body=None
+    for row in data["candidates"]:
+        body=build(plan,row["instruction"])["body"]
+        if sha256(body.encode()).hexdigest()==report["selected"]:
+            draft_body=body
+    return dict(state="DRAFT",decision="HOLD",parent=report["parent"],revision=plan["revision"],
+                selected=report["selected"],body=draft_body)

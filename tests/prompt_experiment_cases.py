@@ -26,6 +26,10 @@ class Prompt(TestCase):
         self.data=dict(parentResults=parent,candidates=[self.candidate])
 
     def test_draft(self):
+        from prompt_experiment import selected_draft
+        draft=selected_draft(self.data,self.plan)
+        self.assertEqual(draft["body"],build(self.plan,self.candidate["instruction"])["body"])
+        self.assertEqual(draft["decision"],"HOLD")
         result=experiment(self.data,self.plan)
         self.assertEqual(result["selected"],self.candidate["results"]["ZERO"]["target"])
         self.assertEqual(result["decision"],"HOLD")
@@ -33,6 +37,7 @@ class Prompt(TestCase):
             row=self.candidate["results"][k]
             row["output"]["currency"]="CNY"
             self.assertIsNone(experiment(self.data,self.plan)["selected"])
+            self.assertIsNone(selected_draft(self.data,self.plan)["body"])
             row["output"]=dict(self.plan["truth"][k])
         self.assertRaises(ValueError,experiment,self.data,dict(self.plan,budgetNano=11))
 

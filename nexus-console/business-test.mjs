@@ -1,4 +1,5 @@
 // 仅访问临时构建。报告不上传，发布与回退均不发起真实写操作。
+import {createHash} from "node:crypto"
 import {preview} from "vite"
 import {chromium} from "playwright"
 import assert from "node:assert/strict"
@@ -11,6 +12,8 @@ try{
   const page=await browser.newPage({viewport:{width:1230,height:850}})
   page.setDefaultTimeout(15000)
   const writes=[],errors=[]
+  const parent=["authorization","tools","citations","egress","output"].map(k=>"["+k+"] "+k).join("\n")+"\n[instruction] 说明 {{team}}"
+  const sha=s=>createHash("sha256").update(s).digest("hex")
   page.on("pageerror",e=>errors.push(e.name))
   const identity={login:"tester",platform:true,projects:[{id:1,name:"project",tenant:"lab",enabled:true,
     role:"ADMIN",title:"test",permissions:["QUALITY","WORKSPACE","RELEASE","MODEL_PUBLISH"]}]}
@@ -37,7 +40,7 @@ try{
     if(path==="projects/1")return route.fulfill({json:{live:true,enabled:"mock",models,history:[active],policy,
       usage:[],keys:[],totals:{},billingActive:false}})
     if(path==="projects/1/platform")return route.fulfill({json:{admin:true,policy,budget:{},nodes:[],
-      scores:[],datasets:[],keys:[],sources:[],prompts:[],decisions:[]}})
+      scores:[],datasets:[],keys:[],sources:[],prompts:[{version:1,body:parent,percent:100,created:new Date().toISOString()}],decisions:[]}})
     if(path==="projects/1/ops/quality")return route.fulfill({json:{result:"{}",versions:[],review:[
       {id:"r1",question:"合成退款题",score:0,note:"未命中",judge_a:0,judge_b:1}]}})
     if(path==="projects/1/ops/lab")return route.fulfill({json:{questions:[],jobs:[],groups:[],sync:[]}})
@@ -130,6 +133,35 @@ try{
   await page.getByLabel("team",{exact:true}).fill("服务组")
   await button("应用到发布正文").click()
   assert.equal(await page.getByPlaceholder("输入系统提示词").inputValue(),"欢迎 服务组，服务组")
+  const body=parent.replace("说明","标明金额和币种")
+  const packet={schema:"expansion-result/1",kind:"prompt-draft/1",project:1,releaseAllowed:false,decision:"HOLD",
+    result:{state:"DRAFT",decision:"HOLD",revision:1,parent:sha(parent),selected:sha(body),body}}
+  await page.getByText("导入实验草稿",{exact:true}).click()
+  const load=async content=>page.getByLabel("实验草稿文件").setInputFiles({name:"draft.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(content))})
+  await load({...packet,project:2})
+  await page.getByText(/无法导入/).waitFor()
+  assert.equal(await page.getByLabel("模板正文").inputValue(),"欢迎 {{team}}，{{team}}")
+  const tampered=body.replace("[tools] tools","[tools] forged")
+  await load({...packet,result:{...packet.result,body:tampered,selected:sha(tampered)}})
+  await page.getByText(/无法导入/).waitFor()
+  assert.equal(await button("载入编辑模板").count(),0)
+  await load(packet)
+  await button("载入编辑模板").waitFor()
+  for(const width of [1230,768,390]){
+    await page.setViewportSize({width,height:900})
+    const panel=page.locator(".prompt-draft")
+    await panel.scrollIntoViewIfNeeded()
+    assert(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1))
+    if(process.env.NEXUS_DRAFT_SCENES)await panel.screenshot({path:process.env.NEXUS_DRAFT_SCENES+"-"+width+".png"})
+  }
+  await page.setViewportSize({width:1230,height:850})
+  await button("载入编辑模板").focus()
+  await page.keyboard.press("Enter")
+  assert.equal(await page.getByLabel("模板正文").inputValue(),body)
+  assert.equal(await page.getByLabel("team",{exact:true}).inputValue(),"")
+  assert.equal(await page.getByPlaceholder("输入系统提示词").inputValue(),"欢迎 服务组，服务组")
+  await button("载入旧版").click()
+  assert.equal(await page.getByPlaceholder("输入系统提示词").inputValue(),parent)
   await page.goto(root+"#/benchmark")
   await page.getByText("已完成的终评").click()
   await button("加入回归").click()

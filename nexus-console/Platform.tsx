@@ -381,7 +381,7 @@ export function Platform({ base, auth, path, version }: Props) {
             100% 重发。
           </p>
           <ImpactReview key={base+latest} {...impact}/>
-          <PromptDraft key={base+"-"+latest} apply={body=>form.setFieldValue("body",body)} />
+          <PromptDraft key={base+"-"+latest} base={base} revision={latest} parent={prompts[0]?.body??""} apply={body=>form.setFieldValue("body",body)} />
           <Form
             form={form}
             key={latest}

@@ -186,3 +186,11 @@ section,.platform {
 .impact-search {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--gap)}
 .impact-review dl {display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fit,minmax(min(100%,42ch),1fr))}
 .impact-review dd {font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+
+.prompt-draft,.prompt-draft details { margin-bottom:var(--gap); }
+.prompt-draft summary { cursor:pointer; color:var(--accent); }
+.prompt-draft details { padding:var(--pad); border:1px solid var(--line); }
+.prompt-draft [role=status] { overflow-wrap:anywhere; margin-block:var(--gap) 0; }
+.prompt-draft [role=status]:empty { display:none; }
+.prompt-draft p { color:var(--muted); }
+.prompt-draft .draft-instruction { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--ink); }

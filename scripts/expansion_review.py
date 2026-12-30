@@ -103,6 +103,9 @@ def analyze(kind, data, grant, now, directory=None):
         def measured(tokenizer,body):
             return grant["measurements"][tokenizer][raw_digest(body)]
         return assemble(data,lambda:grant["context"],measured,now)[0]
+    if kind=="prompt-draft/1":
+        from prompt_experiment import selected_draft
+        return selected_draft(data,grant["templatePlan"])
     if kind=="prompt-experiment":
         return experiment(data,grant["templatePlan"])
     if kind=="quality-trial":
