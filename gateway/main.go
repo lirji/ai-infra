@@ -384,7 +384,7 @@ func main() {
 	mux.HandleFunc("DELETE /v1/memory", memory)
 	mux.HandleFunc("POST /v1/chat/completions", infer)
 	taskRoutes(mux)
-	server := http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second}
+	server := http.Server{Addr: addr, Handler: classifiedRoutes(mux), ReadTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second}
 	if err := serveGateway(&server); err != nil {
 		log.Fatal(err)
 	}

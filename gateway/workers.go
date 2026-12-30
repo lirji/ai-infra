@@ -333,6 +333,10 @@ func (q *jobs) workerAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := r.PathValue("op")
+	if !workerOperation(op) {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	if op == "heartbeat" {
 		markWorker(a.Node)
 		w.WriteHeader(http.StatusNoContent)
