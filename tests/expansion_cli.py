@@ -100,3 +100,13 @@ with TemporaryDirectory() as tmp:
     result=submit("incident-trial/1",data,0,custodian=True)
     assert result["cases"]==30 and not result["stopRequired"]
 print("PASS incident trial requires independent custody")
+
+with TemporaryDirectory() as tmp:
+    from evidence_index_cases import visual,fixture,register
+    source,auth=Path(tmp)/"input.json",Path(tmp)/"grant.json"
+    data,page=visual()
+    assert submit("page-index/1",data,pageIndex=page)["region"]["page"]=="0"
+    data,relations=fixture()
+    register(data,relations)
+    assert len(submit("relation-index/1",data,relationIndex=relations)["paths"])==4
+print("PASS independent visual space and source manifests")

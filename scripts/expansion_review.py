@@ -167,6 +167,12 @@ def review(source, authorization, pin, project, clock=time.time):
         result=diagnose(m["data"],grant,current,clock())
     elif m["kind"]=="incident-trial/1":
         result=trial(m["data"],grant["trial"])
+    elif m["kind"] in ("page-index/1","relation-index/1"):
+        from evidence_index import pages,relations
+        if m["kind"]=="page-index/1":
+            result=pages(m["data"],lambda:current()["pageIndex"])
+        else:
+            result=relations(m["data"],lambda:current()["relationIndex"],int(clock()))
     elif m["kind"]=="page-search":
         from evidence_search import search
         result=search(m["data"],lambda:current()["pagePlan"])

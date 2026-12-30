@@ -116,6 +116,7 @@ python3 -B tests/quality_trial_cases.py
 python3 -B tests/prompt_experiment_cases.py
 python3 -B tests/knowledge_cases.py
 python3 -B tests/evidence_search_cases.py
+python3 -B tests/evidence_index_cases.py
 python3 -B tests/router_pilot.py
 python3 -B tests/inference_cases.py
 python3 -B tests/route_audit_cases.py
