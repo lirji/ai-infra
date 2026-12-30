@@ -263,3 +263,9 @@ review-export 的 training-trial 要求授权文件同级 checkpoint 下有 BASE
 [输入样例](../../tests/evidence_search_cases.py)使用 review-export。page-search 以 pagePlan 绑定查询、目标单元格、原页元数据摘要及授权视图。原页先裁剪、后顺时针旋转，回读逆向还原到原页。按授权页去重，文本与视觉各取五页，倒数排名融合后最多回读两页。页内表头、行列、脚注和方向必须唯一匹配，输出只含区域与受限引用。停用视觉时不接受页图或视觉排名。page-trial 使用独立 pageTrial，按版面损失与负对照分开计分。输入必须是获准导出，程序不读取真实页图或调用模型。
 
 graph 在扇出计数前按可见范围与时点过滤，保留并列最短证据链。trace-trial 使用 tracePlan 固定场景类型、起点和独立金标路径摘要，直接关系与文本结果只允许引用可核路径。图组汇总所有可达路径，包括中间节点。对比中出现额外扩散、遗漏或截断一律 HOLD。要验证真实查询时延与召回仍需各检索服务独立导出。
+
+### 站点写权与受控往返
+
+[runtime/site_authority.sql](../../runtime/site_authority.sql) 的适用范围仅为共用同一在线 PostgreSQL 权威库且同事务挂载 fence 的表。独立保管人按列写入短时 clearance，协调者仅执行 advance，两者与站点登录分离。业务写者无表所有权、触发器管理或 TRUNCATE 权限。按[小库演练](../../tests/site_authority.py)在受保护表装行触发器，并在每次写事务内 SET LOCAL nexus.writer_epoch 为原任务代际。业务端须保证该值由可信调度方固定，不能接收客户端自报代际。先等待旧写事务释放锁，再核 DRAIN、FENCED、RESTORED、VERIFIED、ACTIVE。中断后保持无新写，确认原凭据状态再继续。只用于同库实验，不能保护分裂后的独立可写副本或已派发出站。不得据此自动提升异地数据库。
+
+review-export 的 site-roundtrip 用 roundtripPlan 固定两个方向的原 I11 清单。[受控往返](../../tests/site_roundtrip.py)两次核验 13 类存储、回读、失权、断源、单一写权和连续负载。附加六类旧代拒绝、首写、反向日志前缀、未决与账差检查，旧主复活、预算中断、二次故障和回迁中断均须无新写、重扣或回源。报告不给切流权限。

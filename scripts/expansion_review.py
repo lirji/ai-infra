@@ -55,6 +55,9 @@ def refund(args, grant):
 
 
 def analyze(kind, data, grant, now, directory=None):
+    if kind=="site-roundtrip":
+        from site_roundtrip import roundtrip
+        return roundtrip(data,grant["roundtripPlan"])
     if kind=="page-trial":
         from evidence_search import page_trial
         return page_trial(data,grant["pageTrial"])

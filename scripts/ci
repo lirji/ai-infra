@@ -31,6 +31,7 @@ if [[ -x "$pg_bin/initdb" && -x "$pg_bin/postgres" ]]; then
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/task_page_replay.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/agent_runtime.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/model_registry.py
+    PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/site_authority.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/task_work.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/task_packs.py
     PATH="$pg_bin:$PATH" NEXUS_TEST_PG_BIN="$pg_bin" python3 -B tests/task_pool_allocation.py
@@ -123,6 +124,7 @@ python3 -B tests/experiment_cases.py
 python3 -B tests/expansion_cli.py
 python3 -B tests/recovery_watermark.py
 python3 -B tests/iteration_execution.py
+python3 -B tests/site_roundtrip.py
 python3 -B tests/tool_receipts.py
 python3 -B tests/business_ledger.py
 python3 tests/pressure_budget.py

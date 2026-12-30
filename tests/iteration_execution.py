@@ -170,7 +170,7 @@ class Execution(TestCase):
             policy["forbiddenFamilies"] = [b[0]["case"]["family"]]
             self.assertRaises(ValueError, run)
 
-    def test_offsite(self):
+    def offsite_fixture(self):
         r = runpy.run_path("tests/recovery_watermark.py")
         row = dict(r["row"], fullCapacityAt=1200)
         stores = row["stores"]
@@ -257,6 +257,11 @@ class Execution(TestCase):
                 for t in (200, 1200)
             ],
         )
+        return plan,proof
+
+    def test_offsite(self):
+        plan,proof=self.offsite_fixture()
+        readback=proof["readback"]
         self.assertTrue(verify(plan, proof)["passed"])
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
