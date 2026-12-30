@@ -98,6 +98,8 @@ public final class TaskValueImport {
             if (count<1 || count>500 || mapper.identities(e)!=count || mapper.timelines(e)!=count)
                 throw new IllegalStateException("任务归属冲突");
             if (mapper.bindRequests(e)!=requests) throw new IllegalStateException("请求归属冲突");
+            if (paged && mapper.bindDelivery(e)!=report.path("counts").path("aiOnly").asInt())
+                throw new IllegalStateException("送达归属冲突");
             if (mapper.events(e)!=mapper.eventCount(e)) throw new IllegalStateException("事件重投冲突");
             if (sequenced && mapper.receipt(e)!=1) throw new IllegalStateException("批次号冲突");
             if (paged && (mapper.seal(e)!=count || mapper.publishNotice(e)!=1))

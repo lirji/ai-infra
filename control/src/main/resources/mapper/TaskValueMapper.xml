@@ -106,6 +106,10 @@
     <select id="verified" resultType="int" timeout="8">
         select count(*) <include refid="original"/>
         where t.mapping_revision=#{mapping} and t.opened_at=(item->>'openedAt')::bigint
+          and (item->'delivery' is null or exists(
+            select 1 from task_delivery_link d where d.project=t.project and d.task_id=t.id
+              and d.authority=item->'delivery'->>'authority' and d.receipt_ref=item->'delivery'->>'receiptRef'
+              and d.request_id=(item->'delivery'->>'requestId')::uuid and d.evidence_digest=item->'delivery'->>'digest'))
           and s.item_digest=encode(sha256(convert_to(item::text,'UTF8')),'hex')
           and not exists(select 1 from jsonb_array_elements(item->'events') ev
             where not exists(select 1 from step_event f where f.project=t.project and f.task_id=t.id
@@ -219,6 +223,17 @@
         on conflict(request_id) do update set attempt=excluded.attempt
         where task_request_link.project=excluded.project
           and task_request_link.task_id=excluded.task_id and task_request_link.attempt=excluded.attempt
+    </insert>
+    <insert id="bindDelivery" timeout="5">
+        insert into task_delivery_link as old(project,task_id,authority,receipt_ref,request_id,evidence_digest)
+        select t.project,t.id,item->'delivery'->>'authority',item->'delivery'->>'receiptRef',
+               l.request_id,item->'delivery'->>'digest'
+        <include refid="projection"/>
+        join task_request_link l on l.project=t.project and l.task_id=t.id
+          and l.request_id=(item->'delivery'->>'requestId')::uuid
+        on conflict(project,authority,receipt_ref) do update set evidence_digest=excluded.evidence_digest
+        where old.task_id=excluded.task_id and old.request_id=excluded.request_id
+          and old.evidence_digest=excluded.evidence_digest
     </insert>
     <insert id="timelines" timeout="5">
         insert into task_timeline(project,task_id,version,cutoff,business_state,assisted,complete,steps)

@@ -43,10 +43,11 @@ public class TaskValueApi {
                 amounts.retain("TOOLS","INFRA","KNOWLEDGE","REWORK","SYSTEM","LOSS");
         }
         if (report.get("counts") instanceof ObjectNode counts) {
-            counts.retain("tasks","aiOnly","assistedSolved","human","reopened","observed","unknown","steps");
+            counts.retain("tasks","aiOnly","assistedSolved","human","reopened","observed","unknown","steps",
+                    "matureSolved","matureUnsolved","immatureOrMissing","unattributed");
         }
         // 老版本缺少轮次和人时校验。保留原账和金额，但不让历史查询重新展示失真的收益。
-        if (!"episode-2".equals(report.path("calculator").asText())) {
+        if (!java.util.Set.of("episode-2","episode-3").contains(report.path("calculator").asText())) {
             report.remove("economics");
             report.put("decision","HOLD");
             report.putArray("reasonCodes").add("LEGACY_RECALC_REQUIRED");

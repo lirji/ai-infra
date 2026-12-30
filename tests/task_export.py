@@ -8,7 +8,7 @@ from v9_evaluation import canonical, digest
 from v9_readiness import digest as raw_digest
 
 
-def sample(root):
+def sample(root, stream_id=None):
     root.mkdir(mode=0o700)
     at=1798761600
     request="00000000-0000-4000-8000-000000000042"
@@ -22,6 +22,11 @@ def sample(root):
         "gateway":dict(LINKS=[dict(key,request=request,attempt=1)]),
         "settlement":dict(USAGE=[dict(id=request,project=1,at=at+14,basis="confirmed",nanoUsd=12000000,evidence="synthetic")]),
     }
+    if stream_id:
+        domain=dict(schema="task-delivery/1",source="messaging",project=1,tenantRef="alpha",app="support",mappingRevision="m1")
+        row=dict(taskRef="t42",receiptRef="delivery-42",requestId=request,operationRef="infer-op",attempt=1,
+                 openVersion=1,closeVersion=2,recipientRef="contact-42",deliveredAt=at+15,authorized=True)
+        exports["orders"]["OUTCOMES"][-1]["evidence"]=digest(dict(context=domain,receipt=row))
     for role,parts in exports.items():
         directory=root/role/"1"
         directory.mkdir(parents=True)
@@ -57,6 +62,11 @@ def sample(root):
               definitionRevision="dev",observationSeconds=86400,finance=None,
               steps=dict(scope,pages=1,count=4,through=4,cutoff=m["cutoff"],sha256=digest(header)),
               handling=dict(source="staff",revision="staff-1",complete=True,cutoff=m["cutoff"],rows=[]))
+    if stream_id:
+        spec.update(delivery=dict(domain,cutoff=m["cutoff"],rows=[row]),
+                    publication=dict(schema="task-publication/2",streamId=stream_id,batchRef="window-1",sequence=1,
+                                     fromExclusive=0,throughInclusive=4,previousDigest="0"*64,
+                                     archiveRef="fixture-1",pageDigests=[digest(header)]))
     path=root/"value.json"
     path.write_text(canonical(spec))
     return path,snapshot,digest(spec)

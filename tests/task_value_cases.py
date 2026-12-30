@@ -91,6 +91,37 @@ class Value(TestCase):
         h["complete"] = False
         self.assertIsNone(self.check()["roi"])
 
+    def delivery_sample(self):
+        context=dict(self.scope,schema="task-delivery/1",source="messaging")
+        receipt=dict(receiptRef="ticket",taskRef="t42",operationRef="op",attempt=1,openVersion=1,closeVersion=2,
+                     requestId=self.data["window"]["links"][0]["request"],recipientRef="contact",deliveredAt=14,authorized=True)
+        self.spec["delivery"]=dict(context,cutoff=100,rows=[receipt])
+        self.data["outcomes"][-1]["evidence"]=digest(dict(context=context,receipt=receipt))
+        return context,receipt
+
+    def test_confirmed_delivery(self):
+        context,receipt=self.delivery_sample()
+        self.prepare()
+        self.spec["publication"]=dict(schema="task-publication/2",streamId="00000000-0000-4000-8000-000000000001",
+            batchRef="p",sequence=1,fromExclusive=0,throughInclusive=2,previousDigest="0"*64,archiveRef="a",
+            pageDigests=[self.spec["steps"]["sha256"]])
+        self.assertEqual(self.check()["counts"]["aiOnly"],1)
+        receipt["recipientRef"]="other"
+        self.assertEqual(self.check()["counts"]["aiOnly"],0)
+        receipt["recipientRef"]="contact"
+        for change in [dict(authorized=False),dict(openVersion=2),dict(closeVersion=3),dict(operationRef="other"),
+                       dict(requestId="other"),dict(deliveredAt=20),dict(deliveredAt=12),dict(attempt=2)]:
+            wrong=dict(receipt,**change)
+            self.spec["delivery"]["rows"]=[wrong]
+            self.data["outcomes"][-1]["evidence"]=digest(dict(context=context,receipt=wrong))
+            report=self.check()
+            self.assertIn("DELIVERY_UNVERIFIED",report["reasonCodes"])
+            self.assertEqual(report["counts"]["matureSolved"],1)
+            self.assertEqual(report["counts"]["unattributed"],1)
+            self.assertIsNone(report["roi"])
+        del self.spec["delivery"]
+        self.assertEqual(self.check()["counts"]["aiOnly"],0)
+
     def test_delivery_episode(self):
         for when in (20, 35):
             self.events[-1]["occurredAt"] = when

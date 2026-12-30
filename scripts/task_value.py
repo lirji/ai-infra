@@ -9,6 +9,7 @@ from pathlib import Path
 
 from task_cost_import import versioned
 from work_allocation import allocate
+from task_delivery import confirmed_deliveries
 from task_economics import economics
 from task_steps import pages, checked_page, SCOPE, project, ref, TERMINAL
 from v9_evaluation import canonical, digest, fields, integer, require, MAX_BYTES
@@ -96,6 +97,8 @@ def validate_source(snapshot,spec):
                (" pageDigests" if paged else ""))
         require(paged or publication["schema"]=="task-publication/1")
         if paged:
+            if "delivery" in spec:
+                extra+=" delivery"
             scope=spec["steps"]
             fields(scope,SCOPE+" pages through count sha256 cutoff")
             pins=publication["pageDigests"]
@@ -158,7 +161,7 @@ def calculate(snapshot, spec, events, timeline=None):
         reasons.add("COST_GAP")
     links = {r["request"]: (r["task"], r["attempt"]) for r in w["links"]}
     amounts = {r["id"]: r["nanoUsd"] for r in data["usage"]}
-    delivered, seen = defaultdict(list), set()
+    delivered, seen = defaultdict(dict), set()
     for node in nodes:
         t = node["taskRef"]
         if node["state"] not in TERMINAL:
@@ -175,13 +178,17 @@ def calculate(snapshot, spec, events, timeline=None):
         seen.add(req)
         if (node["kind"] == "INFERENCE" and node["state"] == "SUCCEEDED"
                 and node["refs"].get("delivery") == "DELIVERED"):
-            delivered[t].append((node["startedAt"], node["finishedAt"]))
+            delivered[t][req]=node
     unknown.update(links[r][0] for r in links.keys() - seen)
     history = defaultdict(list)
     for row in sorted(data["outcomes"], key=lambda x: x["version"]):
         history[row["task"]].append(row)
         if row["status"] == "TRANSFERRED":
             human.add(row["task"])
+    strict=spec.get("publication",{}).get("schema")=="task-publication/2"
+    proofs=confirmed_deliveries(spec.get("delivery"),s,w["source"],h["source"],tasks,delivered,history)
+    solved=set()
+    unsolved=set()
     ai, assisted, mature, reopened = set(), set(), set(), set()
     for t in tasks:
         end = history[t][-1] if history[t] else None
@@ -198,12 +205,17 @@ def calculate(snapshot, spec, events, timeline=None):
                 reopened.add(t)
         if not end or end["status"] not in ("SOLVED", "UNSOLVED") or closed > w["cutoff"]:
             unknown.add(t)
+        elif end["status"]=="UNSOLVED":
+            unsolved.add(t)
         elif end["status"] == "SOLVED":
+            solved.add(t)
             if t in human:
                 assisted.add(t)
-            # v1 无同秒因果序号，只有最后一轮内完成的成功推理能够证明交付。
+            elif strict and t not in proofs:
+                reasons.add("DELIVERY_UNVERIFIED")
+                unknown.add(t)
             elif opened is not None and t not in unknown and any(
-                    opened < start <= finish < end["at"] for start, finish in delivered[t]):
+                    opened < n["startedAt"] <= n["finishedAt"] < end["at"] for n in delivered[t].values()):
                 ai.add(t)
             else:
                 unknown.add(t)
@@ -216,6 +228,8 @@ def calculate(snapshot, spec, events, timeline=None):
             state = history[t][-1]["status"] if history[t] else "UNKNOWN"
             item = dict(taskRef=t, openedAt=tasks[t], businessState=state, complete=t not in unknown,
                         assisted=True if t in human else (None if t in unknown else False), steps=[], events=[], requests=[])
+            if t in ai and strict:
+                item["delivery"]=proofs[t]
             projected[t] = item
             timeline.append(item)
         for request, (task, attempt) in links.items():
@@ -240,11 +254,15 @@ def calculate(snapshot, spec, events, timeline=None):
         checked = finance(spec["finance"], total, seconds or 0)
         if complete:
             metrics = checked
-    return dict(schema="task-value-report/1", calculator="episode-2", version=digest(dict(input=spec, calculator="episode-2")), windowVersion=cost["version"],
+    calculator="episode-3" if strict else "episode-2"
+    outcomes=dict(matureSolved=len(solved),matureUnsolved=len(unsolved),
+                  immatureOrMissing=len(tasks)-len(solved)-len(unsolved),
+                  unattributed=len(solved-ai-assisted)) if strict else {}
+    return dict(schema="task-value-report/1", calculator=calculator, version=digest(dict(input=spec, calculator=calculator)), windowVersion=cost["version"],
                 definitionRevision=spec["definitionRevision"], decision="HOLD" if reasons else "REVIEW",
                 reasonCodes=sorted(reasons), knownUsd=cost["knownUsd"], usdPerSolved=cost["usdPerSolved"],
                 counts=dict(tasks=len(tasks), aiOnly=len(ai), assistedSolved=len(assisted), human=len(human),
-                            reopened=len(reopened), observed=len(mature), unknown=len(unknown), steps=len(nodes)),
+                            reopened=len(reopened), observed=len(mature), unknown=len(unknown), steps=len(nodes),**outcomes),
                 assistedSeconds=seconds, usdPerAiOnly=str(Decimal(total).scaleb(-9) / len(ai)) if ai and complete else None,
                 aiDirectNano=str(sum(n for r, n in amounts.items() if links[r][0] in ai)) if complete else None,
                 **metrics)

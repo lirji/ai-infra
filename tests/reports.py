@@ -498,6 +498,20 @@ def verify_task_pipeline(db):
     value=check.manage(path+"&version="+report["version"],user="admin",p=1)
     assert value==dict(report,cutoff=1798934400) and value["counts"]["aiOnly"]==1
     assert value["roi"] is None and value["reasonCodes"]==["FINANCE_GAP"]
+    # 切代后只用业务结单实际引用的送达凭据计算独立解决，不向财务端返回凭据内容。
+    stream=str(uuid.uuid4())
+    db.sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,active,page_required)
+             values('{stream}',1,'alpha','support','support-app','m1',true,true)""")
+    with TemporaryDirectory() as tmp, patch.dict(os.environ,TASK_DB_PORT=db.cmd[db.cmd.index("-p")+1],
+            TASK_DB_USER="nexus",TASK_DB_NAME="postgres",TASK_DB_PASSWORD=db.env["PGPASSWORD"]):
+        args=sample(Path(tmp)/"v2",stream)
+        assert run(*args,1,stage="RESUME")["decision"]=="STAGED"
+        updated=run(*args,1,expected=2)
+    published=check.manage(path,user="admin",p=1)
+    assert published==dict(updated,cutoff=1798934400) and published["calculator"]=="episode-3"
+    assert published["counts"]["aiOnly"]==published["counts"]["matureSolved"]==1
+    assert published["counts"]["unattributed"]==0 and "contact-42" not in json.dumps(published)
+    assert check.manage(path+"&version="+full["version"],user="admin",p=1)["roi"]=="1"
     active=verify_analysis_jobs(db,task)
     cursor=check.manage(steps,user="admin",p=1)["nextCursor"]
     request=str(uuid.uuid4())

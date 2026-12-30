@@ -11,12 +11,13 @@ def verify(db,case):
     sql=db.sql
     sql("""create table project(id int primary key,tenant text); insert into project values(1,'alpha');
            create table event_outbox(project int,topic text,reference text);""")
-    for version in (58,60,61,64,66,68,69):
+    for version in (58,60,61,64,66,68,69,70):
         file,=Path("control/src/main/resources/db/migration").glob(f"V{version}__*.sql")
         sql(file.read_text())
     stream="00000000-0000-4000-8000-000000000177"
     sql(f"""insert into task_source_checkpoint(stream_id,project,tenant_ref,app,source_ref,mapping_revision,active,page_required)
          values('{stream}',1,'alpha','support','support-app','m1',true,true)""")
+    case.delivery_sample()
     case.prepare(page_size=1)
     folder=case.root/"steps"
     pins=[raw_digest((folder/str(i)/"manifest.json").read_bytes()) for i in (1,2)]
@@ -73,6 +74,7 @@ def verify(db,case):
     assert status["decision"]=="PUBLISHED" and status["publishedRevision"]==1
     assert run(*args,stage="RESUME")==status
     (case.root/"offline").rename(folder)
+    assert sql("select count(*) from task_delivery_link")=="1"
     assert sql("select count(*) from event_outbox")=="1"
     assert sql("select next_sequence,through_offset from task_source_checkpoint")=="2|2"
     def check():
@@ -90,6 +92,9 @@ def verify(db,case):
     assert sql("select count(*) from event_outbox")=="1"
     assert sql("select count(*) from task_value_snapshot")=="1"
     assert sql("select count(*) from task_source_batch")=="1"
+    sql("update task_delivery_link set receipt_ref='changed'")
+    rejected(projection_action="REBUILD")
+    sql("update task_delivery_link set receipt_ref='ticket'")
     sql("update task_timeline set steps='[]';update step_event set payload_digest=repeat('a',64) where event_id='e1'")
     rejected(projection_action="REBUILD")
     assert sql("select steps from task_timeline")=="[]"

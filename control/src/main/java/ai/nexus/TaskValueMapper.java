@@ -15,6 +15,8 @@ public interface TaskValueMapper {
     int identities(TaskValueImport.Entry entry);
     /** 跨创建窗口锁定相同请求的唯一归属。 */
     int bindRequests(TaskValueImport.Entry entry);
+    /** 独立送达票据跨窗口不可换绑。 */
+    int bindDelivery(TaskValueImport.Entry entry);
     /** 保存任务投影。 */
     int timelines(TaskValueImport.Entry entry);
     /** 校验同号事件在后续导出中不可变。 */
